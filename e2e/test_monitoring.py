@@ -82,7 +82,7 @@ def main() -> int:
         expect(page.get_by_text("خبر رقم 3 عن أسعار الأدوية")).to_be_visible()
         page.get_by_label("بحث في المواد").fill("اسعار الادويه")  # دون همزات وبهاء بدل التاء المربوطة
         page.get_by_role("button", name="بحث", exact=True).click()
-        expect(page.get_by_text("3 مادة")).to_be_visible()
+        expect(page.get_by_text("3 مواد")).to_be_visible()
         page.get_by_text("خبر رقم 2 عن أسعار الأدوية").click()
         reader = page.get_by_role("complementary", name="قارئ المادة")
         expect(reader.get_by_text("المؤسسة العامة للغذاء والدواء").first).to_be_visible()
@@ -93,7 +93,7 @@ def main() -> int:
         expect(reader.get_by_role("button", name="تصغير")).to_be_visible()
         page.keyboard.press("Escape")  # يغلق القارئ ويعود للقائمة بالبحث نفسه
         expect(reader).to_have_count(0)
-        expect(page.get_by_text("3 مادة")).to_be_visible()
+        expect(page.get_by_text("3 مواد")).to_be_visible()
         page.get_by_text("خبر رقم 2 عن أسعار الأدوية").click()
         page.get_by_role("complementary", name="قارئ المادة").get_by_role("button", name="صفحة مستقلة").click()
         expect(page).to_have_url(re.compile(r"/item/\d+$"))

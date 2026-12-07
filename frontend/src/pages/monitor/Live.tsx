@@ -1,71 +1,134 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { fmtPublished } from "../../lib/time";
-import { useReader } from "../../components/Reader";
+import { countAr, dayStart, fmtDateTimeAr, W } from "../../lib/i18n";
+import { DockedReader, useDockedReader, useReader } from "../../components/Reader";
+import { SplitPane } from "../../ui/SplitPane";
+import { ExportMenu } from "../../components/ExportMenu";
 import { api } from "../../api";
+import { useCan } from "../../session";
 
 type It = { id: number; url: string; title: string; excerpt: string; source_title: string; source_kind: string; published_at: string | null; published_date_only?: boolean; published_tz?: string; published_tz_label?: string; published_tz_assumed?: boolean;
   captured_at: string; status: "live" | "edited" | "deleted"; version: number; media: { type: string; url: string }[]; author: string };
 type Status = { sources: number; ok: number; error: number; items_24h: number; edited_24h: number; deleted_24h: number; items_total: number };
 
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("ar", { dateStyle: "short", timeStyle: "short" }) : "—");
+/** الفترات السريعة: من بداية اليوم بتوقيت الجهاز. */
+const PERIODS: { key: string; label: string; range: () => [Date | null, Date | null] }[] = [
+  { key: "today", label: "اليوم", range: () => [dayStart(0), null] },
+  { key: "yesterday", label: "أمس", range: () => [dayStart(1), dayStart(0)] },
+  { key: "week", label: "هذا الأسبوع", range: () => [dayStart(6), null] },
+  { key: "", label: "الكل", range: () => [null, null] },
+];
 
 export function Live() {
   const [params, setParams] = useSearchParams();
   const [q, setQ] = useState(params.get("q") ?? "");
   const [status, setStatus] = useState(params.get("status") ?? "");
+  const period = params.get("d") ?? "";
   const [data, setData] = useState<{ total: number; total_capped?: boolean; engine: string; items: It[] } | null>(null);
+  const [err, setErr] = useState("");
   const [st, setSt] = useState<Status | null>(null);
   const reader = useReader();
-  const [ms, setMs] = useState(0);
+  const docked = useDockedReader();
+  const can = useCan();
   const load = useCallback(async () => {
-    const t0 = performance.now();
     const p = new URLSearchParams({ limit: "60" });
     if (params.get("q")) p.set("q", params.get("q")!);
     if (params.get("status")) p.set("status", params.get("status")!);
-    setData(await api(`/api/items?${p}`));
-    setMs(Math.round(performance.now() - t0));
+    const [from, to] = (PERIODS.find((x) => x.key === (params.get("d") ?? "")) ?? PERIODS[3]).range();
+    if (from) p.set("date_from", from.toISOString());
+    if (to) p.set("date_to", to.toISOString());
+    try {
+      setData(await api(`/api/items?${p}`));
+      setErr("");
+    } catch (e) {
+      setErr(`تعذّر تحميل الأخبار: ${(e as Error).message}. ستُعاد المحاولة تلقائيًا خلال لحظات.`);
+    }
     api<Status>("/api/monitor/status").then(setSt).catch(() => {});
   }, [params]);
   useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
 
-  return (
-    <div className="cols">
-      <div className="grow">
-        <form className="card" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center" }}
-          onSubmit={(e) => { e.preventDefault(); const p = new URLSearchParams(); if (q) p.set("q", q); if (status) p.set("status", status); setParams(p); }}>
-          <input className="inp" style={{ flex: "1 1 280px" }} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث في كل ما رُصد (كل أشكال الكلمة)" aria-label="بحث في المواد" />
-          <select className="inp" style={{ width: 150 }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="الحالة">
+  /** يغيّر مرشّحًا ويُبقي الباقي (والقارئ المفتوح) كما هو. */
+  const setParam = (k: string, v: string) => {
+    const p = new URLSearchParams(params);
+    if (v) p.set(k, v); else p.delete(k);
+    setParams(p);
+  };
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const p = new URLSearchParams(params);
+    if (q) p.set("q", q); else p.delete("q");
+    if (status) p.set("status", status); else p.delete("status");
+    p.delete("item");
+    setParams(p);
+  };
+  const query = params.get("q") ?? "";
+  const count = data ? `${data.total_capped ? "أكثر من " : ""}${countAr(data.total, W.item)}` : "";
+
+  const list: ReactNode = (
+    <div className="grow live-list">
+      <form className="card live-filter" onSubmit={submit}>
+        <div className="live-filter-row">
+          <input className="inp" style={{ flex: "1 1 260px" }} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث في كل ما رُصد (كل أشكال الكلمة)" aria-label="بحث في المواد" />
+          <select className="inp" style={{ width: 170 }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="الحالة">
             <option value="">كل المواد</option><option value="edited">عُدّلت بعد النشر</option><option value="deleted">حُذفت</option>
           </select>
           <button className="btn pri">بحث</button>
-          {data && <span className="mu">{data.total_capped ? `أكثر من ${data.total}` : data.total} مادة · {ms} مللي ثانية</span>}
-        </form>
-        <section className="card">
-          <h2>تدفّق المواد</h2>
-          {data && !data.items.length && <div className="empty"><span>لا أخبار بعد. الأخبار تأتي من المصادر التي تضيفها.</span><Link className="btn pri" to="/sources">أضف مصدرًا</Link></div>}
-          {data?.items.map((i) => (
-            <div key={i.id} className={`row clickable${reader.id === i.id ? " on" : ""}`}
-              onClick={() => reader.open(i.id)} onKeyDown={(e) => e.key === "Enter" && reader.open(i.id)} tabIndex={0} role="button" aria-pressed={reader.id === i.id}>
-              <span className="f"><b>{i.title || "(دون عنوان)"}</b><br /><span className="mu">{i.source_title} · رُصد {fmt(i.captured_at)}{i.published_at ? ` · نُشر ${fmtPublished(i.published_at, i.published_date_only, i, true)}` : ""}</span></span>
-              {i.status === "edited" && <span className="pill p-warn">عُدّل ({i.version - 1})</span>}
-              {i.status === "deleted" && <span className="pill p-bad">محذوف</span>}
-              {i.media.some((m) => m.type === "video") && <span className="pill p-n">فيديو</span>}
-            </div>
-          ))}
-        </section>
-      </div>
-      <div className="side" style={{ maxWidth: 520 }}>
-        {st && (
-          <section className="card">
-            <h2>آخر 24 ساعة</h2>
-            <div className="row"><span className="f">مواد جديدة</span><b>{st.items_24h}</b></div>
-            <div className="row"><span className="f">عُدّلت</span><b>{st.edited_24h}</b></div>
-            <div className="row"><span className="f">حُذفت</span><b>{st.deleted_24h}</b></div>
-            <div className="row"><span className="f">مصادر تعمل</span><span className={`pill ${st.error ? "p-bad" : "p-ok"}`}>{st.ok} من {st.sources}{st.error ? ` · ${st.error} بخطأ` : ""}</span></div>
-          </section>
-        )}
-      </div>
+        </div>
+        <div className="live-filter-row">
+          <div className="chips" role="group" aria-label="الفترة">
+            {PERIODS.map((x) => (
+              <button key={x.key || "all"} type="button" className={`chip${period === x.key ? " on" : ""}`} aria-pressed={period === x.key}
+                onClick={() => setParam("d", x.key)}>{x.label}</button>
+            ))}
+          </div>
+          <span style={{ flex: 1 }} />
+          {data && <span className="mu live-count" aria-live="polite">{count}</span>}
+          <span className="live-export"><ExportMenu dataset="items" params={{ q: query || undefined }} status={params.get("status") ?? ""} /></span>
+        </div>
+      </form>
+      <section className="card">
+        <h2>تدفّق المواد</h2>
+        {err && <div className="msg err">{err}</div>}
+        {data && !data.items.length && (query || period || params.get("status") ? (
+          <div className="empty"><span>{query ? `لا نتائج لـ«${query}» في هذه الفترة. جرّب كلمة أخرى أو اختر «الكل».` : "لا مواد في هذه الفترة. اختر «الكل» لترى كل ما رُصد."}</span></div>
+        ) : (
+          <div className="empty">
+            <span>لا أخبار بعد. الأخبار تأتي من المصادر التي يتابعها الفريق.</span>
+            {can("sources.manage") ? <Link className="btn pri" to="/sources">أضف مصدرًا</Link> : <span>اطلب من المحرّر أو المدير إضافة مصادر.</span>}
+          </div>
+        ))}
+        {data?.items.map((i) => (
+          <div key={i.id} className={`row clickable${reader.id === i.id ? " on" : ""}`}
+            onClick={() => reader.open(i.id)} onKeyDown={(e) => e.key === "Enter" && reader.open(i.id)} tabIndex={0} role="button" aria-pressed={reader.id === i.id}>
+            <span className="f"><b className="clamp2">{i.title || "(دون عنوان)"}</b><span className="mu">{i.source_title} · رُصد {fmtDateTimeAr(i.captured_at)}{i.published_at ? ` · نُشر ${fmtPublished(i.published_at, i.published_date_only, i, true)}` : ""}</span></span>
+            {i.status === "edited" && <span className="pill p-warn">عُدّل ({i.version - 1})</span>}
+            {i.status === "deleted" && <span className="pill p-bad">محذوف</span>}
+            {i.media.some((m) => m.type === "video") && <span className="pill p-n">فيديو</span>}
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+
+  const stats = st && (
+    <section className="card">
+      <h2>آخر 24 ساعة</h2>
+      <div className="row"><span className="f">مواد جديدة</span><b>{st.items_24h}</b></div>
+      <div className="row"><span className="f">عُدّلت</span><b>{st.edited_24h}</b></div>
+      <div className="row"><span className="f">حُذفت</span><b>{st.deleted_24h}</b></div>
+      <div className="row"><span className="f">مصادر تعمل</span><span className={`pill ${st.error ? "p-bad" : "p-ok"}`}>{st.ok} من {countAr(st.sources, W.source)}{st.error ? ` · ${st.error} بخطأ` : ""}</span></div>
+    </section>
+  );
+
+  // شاشة عريضة والقارئ مفتوح: القائمة والقارئ جنبًا إلى جنب، والحد بينهما يُسحب
+  if (docked && reader.id) {
+    return <SplitPane id="live" first={list} second={<DockedReader />} defaultRatio={0.46} minFirst={380} minSecond={440} label="اسحب لتغيير عرض القائمة والقارئ" />;
+  }
+  return (
+    <div className="cols">
+      {list}
+      <div className="side" style={{ maxWidth: 520 }}>{stats}</div>
     </div>
   );
 }
