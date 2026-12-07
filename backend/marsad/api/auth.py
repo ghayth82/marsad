@@ -153,15 +153,46 @@ def accept_invite(body: AcceptIn, request: Request, response: Response, db: Sess
 
 @router.get("/me/getting-started")
 def getting_started(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """خطوات «ابدأ من هنا» للمستخدم الجديد: تُشطب كل خطوة حين تُنجز."""
+    """خطوات «ابدأ من هنا»: ما فعله هذا المستخدم نفسه، لا ما فعله غيره في البرنامج."""
+    from marsad.models import AuditLog
     from marsad.models.claims import Claim
     from marsad.models.labs import MediaFile
-    from marsad.models.monitoring import Item, Source
 
-    return {"sources": db.scalar(select(func.count(Source.id))) or 0,
-            "items": db.scalar(select(func.count(Item.id))) or 0,
+    p = prefs.effective_preferences(db, user)
+    return {"sources": db.scalar(select(func.count(AuditLog.id)).where(AuditLog.actor_id == user.id,
+                                                                       AuditLog.action == "source.create")) or 0,
+            "items": 1 if p.get("first_item_read") else 0,
             "claims": db.scalar(select(func.count(Claim.id)).where(Claim.created_by == user.id)) or 0,
-            "media": db.scalar(select(func.count(MediaFile.id))) or 0}
+            "media": db.scalar(select(func.count(MediaFile.id)).where(MediaFile.uploaded_by == user.id)) or 0}
+
+
+# ---------- تنبيهاتي ----------
+
+@router.get("/me/notifications")
+def my_notifications(all: bool = True, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """تنبيهات هذا المستخدم وحده: الموجّهة إليه، والعامة التي تخص صلاحياته. كل تنبيه برابط يُفتح لا بمسار خام."""
+    from marsad import notifications as notes
+
+    return notes.listing(db, user, unread_only=not all)
+
+
+@router.post("/me/notifications/{nid}/read")
+def read_my_notification(nid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from marsad import notifications as notes
+
+    if not notes.mark_read(db, user, nid):
+        raise HTTPException(404, "هذا التنبيه غير موجود أو ليس لك.")
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/me/notifications/read-all")
+def read_all_notifications(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from marsad import notifications as notes
+
+    n = notes.mark_all_read(db, user)
+    db.commit()
+    return {"ok": True, "count": n}
 
 
 # ---------- تفضيلاتي ----------

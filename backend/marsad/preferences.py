@@ -50,6 +50,8 @@ class Preferences(BaseModel):
     font_scale: float = Field(1.0, ge=0.8, le=1.6)
     appearance: Appearance = Field(default_factory=Appearance)
     tour_done: bool = False  # الجولة التعريفية عُرضت أو تُخطّيت
+    first_item_read: bool = False  # فتح المستخدم أول خبر في القارئ («ابدأ من هنا»)
+    notes_read: list[int] = Field(default_factory=list)  # التنبيهات العامة التي قرأها (marsad.notifications)
     dashboard: list[str] = Field(default_factory=lambda: ["my_tasks", "rising_stories", "new_rumors", "alerts",
                                                           "sources_status", "daily_brief"])
     view_as_role: str | None = None  # «عرض الواجهة كـ» دور واحد لمن يحمل أكثر من دور

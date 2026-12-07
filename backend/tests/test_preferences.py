@@ -24,6 +24,10 @@ def test_hints_mode_tour_prefs_and_getting_started(admin):
     assert p["appearance"]["font"] == "noto"  # الباقي لم يُمس
     g = admin.get("/api/me/getting-started").json()
     assert g == {"sources": 0, "items": 0, "claims": 0, "media": 0}
+    assert p["first_item_read"] is False and p["notes_read"] == []
+    assert admin.patch("/api/me/preferences", json={"first_item_read": True}).status_code == 200
+    assert admin.get("/api/me/getting-started").json()["items"] == 1
+    assert admin.patch("/api/me/preferences", json={"first_item_read": "maybe"}).status_code == 422
 
 
 def test_concurrent_changes_are_not_lost(admin):

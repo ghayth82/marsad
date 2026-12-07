@@ -150,6 +150,9 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     app.include_router(org.router)
     app.include_router(org.v1)
     app.include_router(org.public)
+    from marsad.api import search_all
+
+    app.include_router(search_all.router)
 
     if static_dir is None:
         from marsad.core.paths import app_home

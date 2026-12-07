@@ -356,15 +356,18 @@ def decision(bid: int, body: DecisionIn, user: User = Depends(use), db: Session 
 # ---------- التنبيهات ----------
 
 @router.get("/notifications")
-def notifications(_: User = Depends(use), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Notification).where(Notification.read_at.is_(None)).order_by(Notification.id.desc()).limit(50))
-    return [{"id": n.id, "kind": n.kind, "text": n.text, "created_at": n.created_at.isoformat()} for n in rows]
+def notifications(user: User = Depends(use), db: Session = Depends(get_db)):
+    """للتوافق: التنبيهات غير المقروءة لهذا المستخدم وحده (الواجهة تستعمل /api/me/notifications)."""
+    from marsad import notifications as notes
+
+    return [{"id": n["id"], "kind": n["kind"], "text": n["text"], "link": n["link"], "created_at": n["created_at"]}
+            for n in notes.listing(db, user, unread_only=True, limit=50)["items"]]
 
 
 @router.post("/notifications/{nid}/read")
-def read_notification(nid: int, _: User = Depends(use), db: Session = Depends(get_db)):
-    n = db.get(Notification, nid)
-    if n:
-        n.read_at = utcnow()
+def read_notification(nid: int, user: User = Depends(use), db: Session = Depends(get_db)):
+    from marsad import notifications as notes
+
+    if notes.mark_read(db, user, nid):
         db.commit()
     return {"ok": True}
