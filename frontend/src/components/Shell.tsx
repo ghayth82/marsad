@@ -1,7 +1,7 @@
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
 import { DEFAULT_APPEARANCE, type Prefs } from "../api";
-import { GROUPS, navSections, SECTIONS } from "../nav";
+import { activeDestination, activeTab, navDestinations, sectionTitle } from "../nav";
 import { Icon } from "./Icon";
 import { HintLayer } from "../hints/HintLayer";
 import { PAGE_INTRO } from "../hints/data";
@@ -10,59 +10,126 @@ import { useSession } from "../session";
 import { Frame } from "./Frame";
 import { HistoryNav } from "./HistoryNav";
 import { ReaderDrawer } from "./Reader";
+import { Bell } from "../ui/Bell";
+
+const COLLAPSE_KEY = "marsad.nav.collapsed";
+const PHONE_SLOTS = 5; // الهاتف: خمس وجهات في الشريط السفلي، والباقي في «المزيد»
+
+/** «/» يضع المؤشر في البحث، ما لم يكن المستخدم يكتب في حقل. */
+function useSlashToSearch(ref: React.RefObject<HTMLInputElement | null>) {
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      e.preventDefault();
+      ref.current?.focus();
+      ref.current?.select();
+    };
+    addEventListener("keydown", k);
+    return () => removeEventListener("keydown", k);
+  }, [ref]);
+}
 
 export function Shell() {
   const { me, savePrefs } = useSession();
   const loc = useLocation();
   const nav = useNavigate();
   const [tour, setTour] = useState(false);
+  const [more, setMore] = useState(false);
+  const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(COLLAPSE_KEY) === "1"; } catch { return false; } });
+  const search = useRef<HTMLInputElement>(null);
+  useSlashToSearch(search);
   const welcome = new URLSearchParams(loc.search).has("welcome") || new URLSearchParams(loc.search).has("tour");
   const tourDone = me?.preferences.tour_done;
   // الجولة تُفتح وحدها بعد إنشاء الحساب أو قبول الدعوة، أو بطلبها (?tour=1)
   useEffect(() => { if (welcome && (!tourDone || new URLSearchParams(loc.search).has("tour"))) setTour(true); }, [welcome, tourDone]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setMore(false); }, [loc.pathname]);
+  // البحث في الشريط يعرض ما كُتب حين نكون في صفحة النتائج
+  useEffect(() => {
+    if (search.current && loc.pathname === "/search") search.current.value = new URLSearchParams(loc.search).get("q") ?? "";
+  }, [loc.pathname, loc.search]);
   if (!me) return null;
   const p = me.preferences;
   const en = p.language === "en";
-  const sections = navSections(me.access, p.view_as_role);
+  const dests = navDestinations(me.access, p.view_as_role);
   const ap = { ...DEFAULT_APPEARANCE, ...(p.appearance ?? {}) };
   const setAp = (c: Partial<typeof ap>) => savePrefs({ appearance: c } as unknown as Partial<Prefs>);
   const intro = PAGE_INTRO.find(([path]) => (path === "/" ? loc.pathname === "/" : loc.pathname.startsWith(path)));
-  const current = SECTIONS.find((s) => s.path !== "/" && loc.pathname.startsWith(s.path)) ?? SECTIONS[0];
+  const tab = activeTab(loc.pathname);
+  const destKey = activeDestination(loc.pathname)?.key;
+  const dest = dests.find((d) => d.key === destKey);
   const activeRoles = me.access.roles.filter((r) => r.active);
   const dark = p.theme === "dark" || (p.theme === "system" && (p.pattern === "a" || !!window.matchMedia?.("(prefers-color-scheme: dark)").matches));
+  const toggleCollapse = () => {
+    const v = !collapsed;
+    setCollapsed(v);
+    try { localStorage.setItem(COLLAPSE_KEY, v ? "1" : "0"); } catch { /* */ }
+  };
+  const label = (x: { ar: string; en: string }) => (en ? x.en : x.ar);
 
   return (
     <Frame prefs={p}>
-      <nav className="nav" aria-label={en ? "Sections" : "الأقسام"}>
-        <span className="logo" aria-hidden="true">{en ? "M" : "م"}</span>
-        {GROUPS.map((g) => {
-          const items = sections.filter((x) => x.group === g.key);
-          if (!items.length) return null;
+      <a className="skip" href="#main" onClick={(e) => { e.preventDefault(); document.getElementById("main")?.focus(); }}>
+        {en ? "Skip to content" : "تخطَّ إلى المحتوى"}
+      </a>
+      <nav className={`nav${collapsed ? " collapsed" : ""}`} aria-label={en ? "Sections" : "الأقسام"}>
+        <div className="nav-head">
+          <span className="logo" aria-hidden="true">{en ? "M" : "م"}</span>
+          <button className="nav-fold" onClick={toggleCollapse} aria-pressed={collapsed}
+            aria-label={collapsed ? (en ? "Expand menu" : "وسّع القائمة") : (en ? "Collapse menu" : "اطوِ القائمة")}
+            title={collapsed ? (en ? "Expand menu" : "وسّع القائمة") : (en ? "Collapse menu" : "اطوِ القائمة لتتسع الصفحة")}>
+            <span aria-hidden="true">{collapsed ? "«" : "»"}</span>
+          </button>
+        </div>
+        {dests.map((d, i) => {
+          const on = d.key === destKey;
           return (
-            <div key={g.key} className="nav-group" role="group" aria-label={(en ? g.en : g.ar) || undefined}>
-              {(en ? g.en : g.ar) && <span className="nav-title">{en ? g.en : g.ar}</span>}
-              {items.map((x) => (
-                <NavLink key={x.path} to={x.path} end={x.path === "/"}
-                  className={({ isActive }) => (isActive || (x.path === "/rumors" && loc.pathname.startsWith("/claims")) ? "on" : "")}>
-                  <span className="nav-ic"><Icon name={x.icon} /></span><span className="nav-tx">{en ? x.en : x.ar}</span>
-                </NavLink>
-              ))}
-            </div>
+            <Link key={d.key} to={d.to} className={`${on ? "on" : ""}${i >= PHONE_SLOTS ? " phone-more" : ""}`} aria-current={on ? "page" : undefined}
+              title={collapsed ? label(d) : undefined}>
+              <span className="nav-ic"><Icon name={d.icon} /></span><span className="nav-tx">{label(d)}</span>
+            </Link>
           );
         })}
+        <button className={`nav-more${more ? " on" : ""}`} onClick={() => setMore(!more)} aria-expanded={more} aria-label={en ? "More" : "المزيد"}>
+          <span className="nav-ic" aria-hidden="true">⋯</span><span className="nav-more-tx">{en ? "More" : "المزيد"}</span>
+        </button>
       </nav>
+      {more && (
+        <div className="more-sheet" role="dialog" aria-label={en ? "More" : "المزيد"} onClick={(e) => { if (e.target === e.currentTarget) setMore(false); }}>
+          <div className="more-card">
+            {dests.slice(PHONE_SLOTS).map((d) => (
+              <div key={d.key} className="more-group">
+                <b>{label(d)}</b>
+                {d.sections.map((s) => <Link key={s.path} to={s.path} className="goal">{label(s)}</Link>)}
+              </div>
+            ))}
+            <div className="more-group">
+              <b>{en ? "Help" : "المساعدة"}</b>
+              <Link to={`/help?topic=${intro?.[2] ?? "start"}`} className="goal">{en ? "Help for this screen" : "شرح هذه الشاشة"}</Link>
+              <Link to="/me" className="goal">{en ? "My preferences" : "تفضيلاتي"}</Link>
+            </div>
+            <button className="btn" onClick={() => setMore(false)}>{en ? "Close" : "إغلاق"}</button>
+          </div>
+        </div>
+      )}
       <div className="main">
         <header className="top">
           <HistoryNav en={en} />
-          <div style={{ display: "flex", flexDirection: "column", gap: 2, flex: "1 1 220px", minWidth: 0 }}>
-            <span className="crumb">{me.full_name || me.email}</span>
-            <h1>{/^\/me(\/|$)/.test(loc.pathname) ? (en ? "My preferences" : "تفضيلاتي") : en ? current.en : current.ar}</h1>
+          <div className="top-title">
+            <span className="crumb">{dest && dest.key !== "home" ? label(dest) : me.full_name || me.email}</span>
+            <h1>{sectionTitle(loc.pathname, en)}</h1>
           </div>
-          <form role="search" onSubmit={(e) => { e.preventDefault(); const q = new FormData(e.currentTarget).get("q"); nav(`/live?q=${encodeURIComponent(String(q ?? ""))}`); }}>
-            <input className="search" name="q" type="search" placeholder={en ? "Search everything monitored…" : "ابحث في كل ما رُصد…"} aria-label={en ? "Search" : "بحث"} />
+          <form role="search" className="top-search" onSubmit={(e) => {
+            e.preventDefault();
+            const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
+            if (q) nav(`/search?q=${encodeURIComponent(q)}`);
+          }}>
+            <input ref={search} className="search" name="q" type="search" defaultValue=""
+              placeholder={en ? "Search everything… ( / )" : "ابحث في كل شيء… (اضغط /)"} aria-label={en ? "Search" : "بحث"} aria-keyshortcuts="/" />
           </form>
           {activeRoles.length > 1 && (
-            <label className="chk" style={{ fontWeight: 600 }}>
+            <label className="chk view-as" style={{ fontWeight: 600 }}>
               <span>{en ? "View as" : "عرض كـ"}</span>
               <select className="inp" style={{ height: 36, width: "auto" }} value={p.view_as_role ?? ""}
                 onChange={(e) => savePrefs({ view_as_role: e.target.value || null })}>
@@ -71,9 +138,10 @@ export function Shell() {
               </select>
             </label>
           )}
-          <button className={`mode-btn${ap.hints ? " on" : ""}`} onClick={() => setAp({ hints: !ap.hints })} aria-pressed={ap.hints}
-            aria-label={en ? "Hints" : "التلميحات"} title={ap.hints ? (en ? "Hide hints" : "إخفاء التلميحات") : (en ? "Show hints" : "إظهار التلميحات: شرح قصير لكل زر وعنوان عند الوقوف عليه")}><Icon name="hint" /></button>
-          <button className="mode-btn" onClick={() => nav(`/help?topic=${intro?.[2] ?? "start"}`)} aria-label={en ? "Help for this screen" : "شرح هذه الشاشة"}
+          <Bell en={en} />
+          <button className={`mode-btn hide-phone${ap.hints ? " on" : ""}`} onClick={() => setAp({ hints: !ap.hints })} aria-pressed={ap.hints}
+            aria-label={en ? "Hints" : "التلميحات"} title={ap.hints ? (en ? "Hide hints" : "إخفاء التلميحات") : (en ? "Show hints" : "إظهار التلميحات: سطر يعرّف كل شاشة، وشرح قصير عند الوقوف على الأزرار")}><Icon name="hint" /></button>
+          <button className="mode-btn hide-phone" onClick={() => nav(`/help?topic=${intro?.[2] ?? "start"}`)} aria-label={en ? "Help for this screen" : "شرح هذه الشاشة"}
             title={en ? "Help for this screen" : "شرح هذه الشاشة من الدليل"}>؟</button>
           <button className="mode-btn" onClick={() => savePrefs({ theme: dark ? "light" : "dark", pattern: "c" })}
             title={dark ? (en ? "Switch to light" : "التبديل إلى الفاتح") : (en ? "Switch to dark" : "التبديل إلى الداكن")}
@@ -81,7 +149,16 @@ export function Shell() {
           <button className="av" title={en ? "My preferences" : "تفضيلاتي"} aria-label={en ? "My preferences" : "تفضيلاتي"}
             onClick={() => nav("/me")}>{(me.full_name || me.email).trim().charAt(0).toUpperCase()}</button>
         </header>
-        <main className="body">
+        {dest && dest.sections.length > 1 && (
+          <nav className="subtabs" aria-label={en ? "Sub-sections" : "الأقسام الفرعية"}>
+            {dest.sections.map((s) => (
+              <Link key={s.path} to={s.path} className={s.path === tab ? "on" : ""} aria-current={s.path === tab ? "page" : undefined}>
+                {label(s)}
+              </Link>
+            ))}
+          </nav>
+        )}
+        <main className="body" id="main" tabIndex={-1}>
           {ap.hints && intro && <p className="page-intro">{intro[1]}</p>}
           <Outlet />
           <ReaderDrawer />

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { ApiAccess } from "./ApiAccess";
 import { api } from "../../api";
+import { fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 import { Roles } from "./Roles";
 import { BackupPage } from "./BackupPage";
@@ -22,16 +23,17 @@ export function Admin() {
   return (
     <>
       <nav className="tabs" aria-label="أقسام الإدارة">
-        {tabs.map((t) => <NavLink key={t.to} to={t.to} className={({ isActive }) => (isActive ? "on" : "")}>{t.label}</NavLink>)}
+        {tabs.map((t) => <NavLink key={t.to} to={`/admin/${t.to}`} className={({ isActive }) => (isActive ? "on" : "")}>{t.label}</NavLink>)}
       </nav>
       <Routes>
-        <Route index element={<Navigate to={tabs[0].to} replace />} />
+        <Route index element={<Navigate to={`/admin/${tabs[0].to}`} replace />} />
         {can("users.manage") && <Route path="users" element={<Users />} />}
         {can("users.manage") && <Route path="roles" element={<Roles />} />}
         <Route path="settings" element={<Settings />} />
         {can("system.manage") && <Route path="backup" element={<BackupPage />} />}
         {can("audit.view") && <Route path="audit" element={<Audit />} />}
         {can("api.manage") && <Route path="api" element={<ApiAccess />} />}
+        <Route path="*" element={<Navigate to={`/admin/${tabs[0].to}`} replace />} />
       </Routes>
     </>
   );
@@ -58,7 +60,7 @@ function Audit() {
           <tbody>
             {rows.map((r) => (
               <tr key={r.id}>
-                <td dir="ltr" style={{ whiteSpace: "nowrap" }}>{r.at.slice(0, 19).replace("T", " ")}</td>
+                <td style={{ whiteSpace: "nowrap" }}>{fmtDateTimeAr(r.at)}</td>
                 <td>{ACTIONS[r.action] ?? r.action}</td>
                 <td>{r.actor_id ?? "—"}</td>
                 <td>{r.target_type} {r.target_id}</td>

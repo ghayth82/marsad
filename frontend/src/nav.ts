@@ -1,40 +1,46 @@
-// أقسام البرنامج والصلاحية التي يتطلبها كل قسم.
-// القسم يظهر إن كان للمستخدم أي صلاحية من صلاحياته.
+// أقسام البرنامج: سبع وجهات في القائمة الجانبية، ولكل وجهة تبويبات فرعية تحت عنوان الصفحة.
+// المسارات لم تتغير. التبويب يظهر إن كان للمستخدم أي صلاحية من صلاحياته، والوجهة تظهر إن ظهر أي تبويب فيها.
 import type { Access } from "./api";
 
-export type Section = { path: string; ar: string; en: string; any: string[]; group: GroupKey; icon: string; hidden?: boolean };
-export type GroupKey = "home" | "watch" | "verify" | "write" | "follow" | "setup";
+export type Section = { path: string; ar: string; en: string; any: string[]; icon: string; hidden?: boolean };
+export type DestKey = "home" | "news" | "verify" | "investigate" | "reports" | "settings";
+export type Destination = { key: DestKey; ar: string; en: string; icon: string; tabs: string[] };
+export type VisibleDestination = Destination & { sections: Section[]; to: string };
 
-/** مجموعات القائمة الجانبية بلغة ما يفعله المستخدم. */
-export const GROUPS: { key: GroupKey; ar: string; en: string }[] = [
-  { key: "home", ar: "", en: "" },
-  { key: "watch", ar: "أرصد", en: "Monitor" },
-  { key: "verify", ar: "أتحقق", en: "Verify" },
-  { key: "write", ar: "أحقق وأكتب", en: "Investigate" },
-  { key: "follow", ar: "أتابع", en: "Follow up" },
-  { key: "setup", ar: "الإعداد", en: "Setup" },
-];
+const CLAIM_PERMS = ["monitor.view", "claims.create", "verdicts.propose", "verdicts.approve"];
 
 export const SECTIONS: Section[] = [
-  { path: "/", ar: "الرئيسية", en: "Home", any: [], group: "home", icon: "home" },
-  { path: "/sources", ar: "المصادر", en: "Sources", any: ["sources.view"], group: "watch", icon: "sources" },
-  { path: "/live", ar: "الرصد", en: "Monitor", any: ["monitor.view"], group: "watch", icon: "live" },
-  { path: "/stories", ar: "القصة", en: "Stories", any: ["monitor.view"], group: "watch", icon: "stories" },
-  { path: "/rumors", ar: "الشائعات", en: "Rumors", any: ["monitor.view", "claims.create"], group: "verify", icon: "rumors" },
-  { path: "/claims", ar: "الادّعاء", en: "Claims", any: ["claims.create", "verdicts.propose", "verdicts.approve"], group: "verify", icon: "claims" },
-  { path: "/media-lab", ar: "الصور والفيديو", en: "Media lab", any: ["labs.use"], group: "verify", icon: "media" },
-  { path: "/audio-lab", ar: "الصوت", en: "Audio lab", any: ["labs.use"], group: "verify", icon: "audio" },
-  { path: "/tools", ar: "أدوات التحقق", en: "Tools", any: ["claims.create", "monitor.view", "labs.use", "cases.create", "verdicts.propose", "verdicts.approve"], group: "verify", icon: "tools" },
-  { path: "/cases", ar: "التحقيق", en: "Investigation", any: ["cases.create"], group: "write", icon: "cases" },
-  { path: "/story-builder", ar: "بناء القصة", en: "Story builder", any: ["stories.write", "stories.approve"], group: "write", icon: "write" },
-  { path: "/entities", ar: "الكيان", en: "Entities", any: ["monitor.view"], group: "write", icon: "entities" },
-  { path: "/reports", ar: "التقارير", en: "Reports", any: ["monitor.view"], group: "follow", icon: "reports" },
-  { path: "/stats", ar: "الإحصاءات", en: "Statistics", any: ["stats.view"], group: "follow", icon: "stats" },
-  { path: "/ratings", ar: "التقييم", en: "Ratings", any: ["ratings.view", "ratings.configure"], group: "follow", icon: "ratings" },
-  { path: "/engines", ar: "المحركات", en: "Engines", any: ["engines.use", "engines.manage"], group: "setup", icon: "engines" },
-  { path: "/training", ar: "التدريب", en: "Training", any: ["training.participate", "training.manage"], group: "setup", icon: "training" },
-  { path: "/admin", ar: "الإدارة", en: "Admin", any: ["users.manage", "system.manage", "audit.view", "api.manage"], group: "setup", icon: "admin" },
-  { path: "/help", ar: "الدليل", en: "Help", any: [], group: "setup", icon: "help" },
+  { path: "/", ar: "الرئيسية", en: "Home", any: [], icon: "home" },
+  { path: "/live", ar: "الرصد", en: "Monitor", any: ["monitor.view"], icon: "live" },
+  { path: "/stories", ar: "القصص", en: "Stories", any: ["monitor.view"], icon: "stories" },
+  { path: "/sources", ar: "المصادر", en: "Sources", any: ["sources.view"], icon: "sources" },
+  { path: "/rumors", ar: "الشائعات", en: "Rumors", any: CLAIM_PERMS, icon: "rumors" },
+  // بطاقة الادّعاء تُفتح من «الشائعات»؛ قائمة /claims تتحول إليها
+  { path: "/claims", ar: "الادّعاء", en: "Claim", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "claims", hidden: true },
+  { path: "/media-lab", ar: "الصور والفيديو", en: "Photos & video", any: ["labs.use"], icon: "media" },
+  { path: "/audio-lab", ar: "الصوت", en: "Audio", any: ["labs.use"], icon: "audio" },
+  { path: "/tools", ar: "أدوات التحقق", en: "Tools", any: ["claims.create", "monitor.view", "labs.use", "cases.create", "verdicts.propose", "verdicts.approve"], icon: "tools" },
+  { path: "/cases", ar: "التحقيق", en: "Investigation", any: ["cases.create"], icon: "cases" },
+  { path: "/story-builder", ar: "بناء القصة", en: "Story builder", any: ["stories.write", "stories.approve"], icon: "write" },
+  { path: "/entities", ar: "الأشخاص والجهات", en: "People & bodies", any: ["monitor.view"], icon: "entities" },
+  { path: "/reports", ar: "التقارير", en: "Reports", any: ["monitor.view"], icon: "reports" },
+  { path: "/stats", ar: "الإحصاءات", en: "Statistics", any: ["stats.view"], icon: "stats" },
+  { path: "/ratings", ar: "تقييم المواقع", en: "Site ratings", any: ["ratings.view", "ratings.configure"], icon: "ratings" },
+  { path: "/engines", ar: "المساعد الذكي", en: "AI assistant", any: ["engines.use", "engines.manage"], icon: "engines" },
+  { path: "/training", ar: "التدريب", en: "Training", any: ["training.participate", "training.manage"], icon: "training" },
+  { path: "/admin", ar: "الإدارة", en: "Admin", any: ["users.manage", "system.manage", "audit.view", "api.manage"], icon: "admin" },
+  { path: "/me", ar: "تفضيلاتي", en: "My preferences", any: [], icon: "admin" },
+  { path: "/help", ar: "الدليل", en: "Help", any: [], icon: "help", hidden: true },
+  { path: "/search", ar: "البحث", en: "Search", any: [], icon: "help", hidden: true },
+];
+
+export const DESTINATIONS: Destination[] = [
+  { key: "home", ar: "الرئيسية", en: "Home", icon: "home", tabs: ["/"] },
+  { key: "news", ar: "الأخبار", en: "News", icon: "live", tabs: ["/live", "/stories", "/sources"] },
+  { key: "verify", ar: "التحقق", en: "Verify", icon: "rumors", tabs: ["/rumors", "/media-lab", "/audio-lab", "/tools"] },
+  { key: "investigate", ar: "التحقيقات", en: "Investigations", icon: "cases", tabs: ["/cases", "/story-builder", "/entities"] },
+  { key: "reports", ar: "التقارير", en: "Reports", icon: "reports", tabs: ["/reports", "/stats", "/ratings"] },
+  { key: "settings", ar: "الإعدادات", en: "Settings", icon: "admin", tabs: ["/engines", "/training", "/admin", "/me"] },
 ];
 
 /** الصلاحيات التي تحكم ما يظهر: كلها، أو صلاحيات دور واحد عند «عرض الواجهة كـ». */
@@ -47,12 +53,48 @@ export function visiblePermissions(access: Access, viewAsRole: string | null): S
   return new Set(role.permissions.filter((p) => effective.has(p)));
 }
 
+/** كل الشاشات التي يحق للمستخدم فتحها (للمسارات)، بما فيها ما لا يظهر في القائمة. */
 export function visibleSections(access: Access, viewAsRole: string | null): Section[] {
   const perms = visiblePermissions(access, viewAsRole);
   return SECTIONS.filter((s) => s.any.length === 0 || s.any.some((p) => perms.has(p)));
 }
 
-/** بنود القائمة الجانبية (دون الشاشات التي تُفتح من داخل قسم آخر). */
+/** التبويبات الظاهرة (دون الشاشات التي تُفتح من داخل قسم آخر). */
 export function navSections(access: Access, viewAsRole: string | null): Section[] {
   return visibleSections(access, viewAsRole).filter((x) => !x.hidden);
+}
+
+/** الوجهات الظاهرة في القائمة، ولكل وجهة تبويباتها المسموحة وأول تبويب يُفتح عند اختيارها. */
+export function navDestinations(access: Access, viewAsRole: string | null): VisibleDestination[] {
+  const byPath = new Map(navSections(access, viewAsRole).map((s) => [s.path, s]));
+  return DESTINATIONS.map((d) => {
+    const sections = d.tabs.map((p) => byPath.get(p)).filter((s): s is Section => !!s);
+    return { ...d, sections, to: sections[0]?.path ?? "/" };
+  }).filter((d) => d.sections.length > 0);
+}
+
+const startsWith = (pathname: string, p: string) => pathname === p || pathname.startsWith(p + "/");
+
+/** التبويب النشط لهذا المسار. بطاقة الادّعاء تتبع «الشائعات»، والمادة المفتوحة في صفحة تتبع «الرصد». */
+export function activeTab(pathname: string): string {
+  if (pathname === "/") return "/";
+  if (startsWith(pathname, "/claims")) return "/rumors";
+  if (startsWith(pathname, "/item")) return "/live";
+  const s = SECTIONS.find((x) => x.path !== "/" && startsWith(pathname, x.path));
+  return s?.path ?? "";
+}
+
+/** الوجهة التي ينتمي إليها المسار (أو لا شيء: الدليل والبحث). */
+export function activeDestination(pathname: string): Destination | undefined {
+  const tab = activeTab(pathname);
+  return DESTINATIONS.find((d) => d.tabs.includes(tab));
+}
+
+export function sectionTitle(pathname: string, en: boolean): string {
+  const tab = activeTab(pathname);
+  const s = SECTIONS.find((x) => x.path === (startsWith(pathname, "/claims") ? "/claims" : tab))
+    ?? (startsWith(pathname, "/help") ? SECTIONS.find((x) => x.path === "/help") : undefined)
+    ?? (startsWith(pathname, "/search") ? SECTIONS.find((x) => x.path === "/search") : undefined);
+  if (!s) return en ? "Home" : "الرئيسية";
+  return en ? s.en : s.ar;
 }

@@ -21,7 +21,16 @@ INSECURE = os.environ.get("MARSAD_E2E_INSECURE") == "1"  # شهادة داخلي
 
 
 def nav_items(page) -> list[str]:
+    """وجهات القائمة الجانبية (سبع على الأكثر)."""
     return [t.strip() for t in page.locator("nav.nav a .nav-tx").all_inner_texts()]
+
+
+def sub_tabs(page, path: str) -> list[str]:
+    """تبويبات الوجهة التي ينتمي إليها المسار، كما تظهر تحت عنوان الصفحة."""
+    page.goto(f"{BASE}{path}")
+    bar = page.get_by_role("navigation", name="الأقسام الفرعية")
+    expect(bar).to_be_visible()
+    return [t.strip() for t in bar.get_by_role("link").all_inner_texts()]
 
 
 def main() -> int:
@@ -41,22 +50,50 @@ def main() -> int:
         admin.get_by_label("كلمة المرور (10 أحرف على الأقل)").fill("correct-horse-1")
         admin.get_by_label("تأكيد كلمة المرور").fill("correct-horse-1")
         admin.get_by_role("button", name="إنشاء حساب المدير").click()
-        # الجولة التعريفية تُفتح وحدها بعد إنشاء الحساب: خمس محطات، ثم لا تعود
+        # الجولة التعريفية تُفتح وحدها بعد إنشاء الحساب، فوق الرئيسية (لا «تفضيلاتي»)، ثم لا تعود
         tour = admin.get_by_role("dialog")
         expect(tour.get_by_role("heading", name="أهلًا بك في مرصد التحقق")).to_be_visible()
+        expect(admin).to_have_url(re.compile(r"/\?welcome=1$"))
         tour.get_by_role("button", name="التالي").click()
-        expect(tour.get_by_role("heading", name="1. أضف مصادرك")).to_be_visible()
-        for _ in range(3):
+        expect(tour.get_by_role("heading", name="1. أضف مصادرك")).to_be_visible()  # المدير يدير المصادر
+        while tour.get_by_role("button", name="التالي").count():
             tour.get_by_role("button", name="التالي").click()
+        expect(tour.get_by_text("زر المصباح")).to_be_visible()
+        expect(tour.get_by_text("زر «»")).to_have_count(0)
         tour.get_by_role("button", name="ابدأ العمل").click()
         expect(admin.get_by_role("dialog")).to_have_count(0)
         admin.reload()
         expect(admin.get_by_role("dialog")).to_have_count(0)
-        # القائمة مجموعات بعناوين وأيقونات مرسومة، والأسماء كما كانت
+        # القائمة سبع وجهات بأيقونات مرسومة، ولكل وجهة تبويبات تحت عنوان الصفحة
+        expect(admin.locator("nav.nav a", has_text="الإعدادات")).to_have_count(1)  # ينتظر اكتمال القائمة
         expect(admin.locator("nav.nav a svg.ic")).to_have_count(len(nav_items(admin)))
-        expect(admin.locator("nav.nav .nav-title")).to_have_text(["أرصد", "أتحقق", "أحقق وأكتب", "أتابع", "الإعداد"])
-        expect(admin.locator("nav.nav a", has_text="الادّعاء")).to_have_count(1)
-        assert "الشائعات" in nav_items(admin) and "الادّعاء" in nav_items(admin)
+        assert nav_items(admin) == ["الرئيسية", "الأخبار", "التحقق", "التحقيقات", "التقارير", "الإعدادات"], nav_items(admin)
+        assert sub_tabs(admin, "/rumors") == ["الشائعات", "الصور والفيديو", "الصوت", "أدوات التحقق"]
+        expect(admin.locator("nav.nav a.on")).to_have_text("التحقق")  # بند واحد نشط
+        assert sub_tabs(admin, "/live") == ["الرصد", "القصص", "المصادر"]
+        assert sub_tabs(admin, "/me") == ["المساعد الذكي", "التدريب", "الإدارة", "تفضيلاتي"]
+        admin.goto(f"{BASE}/claims")  # قائمة الادّعاءات هي «الشائعات»
+        expect(admin).to_have_url(f"{BASE}/rumors")
+        # تبويبات الإدارة روابط ثابتة: التنقل بينها لا يُطيل العنوان ولا يعرض صفحة فارغة
+        admin.goto(f"{BASE}/admin/users")
+        tabs = admin.get_by_role("navigation", name="أقسام الإدارة")
+        tabs.get_by_role("link", name="الأدوار").click()
+        expect(admin).to_have_url(f"{BASE}/admin/roles")
+        tabs.get_by_role("link", name="التخزين والإعدادات").click()
+        expect(admin).to_have_url(f"{BASE}/admin/settings")
+        tabs.get_by_role("link", name="المستخدمون").click()
+        expect(admin).to_have_url(f"{BASE}/admin/users")
+        expect(admin.get_by_role("heading", name="إضافة مستخدم")).to_be_visible()
+        # «/» يضع المؤشر في البحث العام، والنتيجة الفارغة تقول ذلك بوضوح
+        admin.locator("main").click(position={"x": 5, "y": 5})
+        admin.keyboard.press("/")
+        expect(admin.get_by_role("searchbox", name="بحث")).to_be_focused()
+        admin.keyboard.type("كلمةلاتوجد")
+        admin.keyboard.press("Enter")
+        expect(admin).to_have_url(re.compile(r"/search\?q="))
+        expect(admin.get_by_text('لا نتائج لـ"كلمةلاتوجد". جرّب كلمة أخرى.')).to_be_visible()
+        expect(admin.get_by_text("أضف مصدرًا")).to_have_count(0)
+        expect(admin.get_by_role("button", name="التنبيهات")).to_be_visible()
         # التلميحات: سطر تعريف الصفحة وفقاعة عند الوقوف، وتُخفى وتُظهر بزر 💡
         admin.goto(f"{BASE}/sources")
         expect(admin.locator(".page-intro")).to_contain_text("هنا تضيف المواقع والقنوات")
@@ -82,7 +119,7 @@ def main() -> int:
         admin.get_by_role("link", name="أتحقق من صورة أو فيديو").click()
         expect(admin).to_have_url(f"{BASE}/media-lab")
         admin.goto(f"{BASE}/me")
-        expect(admin.locator("nav.nav a", has_text="الإدارة")).to_have_count(1)  # ينتظر اكتمال القائمة
+        expect(admin.get_by_role("navigation", name="الأقسام الفرعية").get_by_role("link", name="الإدارة")).to_have_count(1)  # ينتظر اكتمال القائمة
         admin.screenshot(path=SHOTS / "01-admin-preferences-c.png", full_page=True)
 
         # 2) المظهر يتغير ويُحفظ: زر الداكن في الأعلى، والخط والألوان من «تفضيلاتي»
@@ -129,18 +166,28 @@ def main() -> int:
         sara.get_by_label("تأكيد كلمة المرور").fill("sara-password-1")
         sara.get_by_role("button", name="متابعة").click()
         expect(sara.get_by_role("dialog").get_by_role("heading", name="أهلًا بك في مرصد التحقق")).to_be_visible()
+        expect(sara).to_have_url(re.compile(r"/\?welcome=1$"))  # بعد قبول الدعوة: الرئيسية مع الجولة
+        # الجولة على قدر صلاحياتها: الصحفية لا تُطلب منها إضافة مصادر
+        sara.get_by_role("button", name="التالي").click()
+        expect(sara.get_by_role("dialog").get_by_role("heading", name="1. مصادر الفريق")).to_be_visible()
         sara.get_by_role("button", name="تخطَّ الجولة").click()
         expect(sara.get_by_role("dialog")).to_have_count(0)
-        expect(sara.locator("nav.nav a", has_text="التقييم")).to_have_count(1)  # ينتظر اكتمال القائمة
+        expect(sara.locator("nav.nav a", has_text="التقارير")).to_have_count(1)  # ينتظر اكتمال القائمة
         items = nav_items(sara)
-        assert "الادّعاء" in items and "التقييم" in items and "الإدارة" not in items, items
+        assert "التحقق" in items and "التقارير" in items and "التحقيقات" in items, items
+        assert "تقييم المواقع" in sub_tabs(sara, "/reports")
+        assert "الإدارة" not in sub_tabs(sara, "/me")
+        # «اقرأ أول خبر» لم يُشطب لأن المدير فعل شيئًا: خطوات سارة لها وحدها
+        sara.goto(BASE)
+        expect(sara.get_by_text("اقرأ أول خبر مرصود", exact=False)).to_be_visible()
         # واجهة سارة مستقلة عن واجهة المدير (المدير غيّر لونه وكثافته، وسارة على الافتراضي)
         expect(sara.locator(".app")).to_have_attribute("data-accent", "teal")
 
         # 5) «عرض كـ» الباحث يخفي أقسام الصحفي
         sara.get_by_label("عرض كـ").select_option("researcher")
-        expect(sara.locator("nav.nav a", has_text="الادّعاء")).to_have_count(0)
-        expect(sara.locator("nav.nav a", has_text="التقييم")).to_have_count(1)
+        expect(sara.get_by_label("عرض كـ")).to_have_value("researcher")
+        assert "الصور والفيديو" not in sub_tabs(sara, "/rumors")
+        assert "تقييم المواقع" in sub_tabs(sara, "/reports")
         sara.screenshot(path=SHOTS / "04-sara-view-as-researcher.png", full_page=True)
         sara.get_by_label("عرض كـ").select_option("")
 
@@ -152,7 +199,8 @@ def main() -> int:
         expect(admin.get_by_text("حُفظ الاستثناء.")).to_be_visible()
         admin.screenshot(path=SHOTS / "05-admin-user-overrides.png", full_page=True)
         sara.reload()
-        expect(sara.locator("nav.nav a", has_text="التقييم")).to_have_count(0)
+        expect(sara.locator("nav.nav a", has_text="التقارير")).to_have_count(1)
+        assert "تقييم المواقع" not in sub_tabs(sara, "/reports")
 
         # 7) المحرّر لا يرى الإدارة، ورابطها المباشر يعيده للرئيسية
         sara.goto(f"{BASE}/admin/users")
@@ -165,6 +213,10 @@ def main() -> int:
         phone.get_by_label("كلمة المرور").fill("correct-horse-1")
         phone.get_by_role("button", name="دخول").click()
         expect(phone.locator("nav.nav")).to_be_visible()
+        expect(phone.get_by_role("button", name="المزيد")).to_be_visible()  # الشريط السفلي: خمس وجهات و«المزيد»
+        phone.get_by_role("button", name="المزيد").click()
+        expect(phone.get_by_role("dialog", name="المزيد").get_by_role("link", name="الإدارة")).to_be_visible()
+        phone.get_by_role("dialog", name="المزيد").get_by_role("button", name="إغلاق").click()
         phone.screenshot(path=SHOTS / "06-phone.png", full_page=True)
 
         browser.close()

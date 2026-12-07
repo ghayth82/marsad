@@ -1,29 +1,58 @@
-// الجولة التعريفية: خمس محطات قصيرة عند أول دخول. تُتخطّى في أي لحظة، وتُعاد من «الدليل» أو «تفضيلاتي».
+// الجولة التعريفية: محطات قصيرة عند أول دخول، بحسب ما يستطيعه المستخدم فعلًا (لا نطلب من الصحفي إضافة مصادر لا يملك إضافتها).
+// تُتخطّى في أي لحظة، وتُعاد من «الدليل» أو «تفضيلاتي».
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import type { Prefs } from "../api";
-import { useSession } from "../session";
+import { useCan, useSession } from "../session";
+import { countAr } from "../lib/i18n";
 
-const STOPS: { title: string; text: string; to?: string; go?: string }[] = [
-  { title: "أهلًا بك في مرصد التحقق", text: "البرنامج يتابع المواقع والقنوات التي تختارها، ويحفظ ما تنشره، ويساعدك في التحقق من الأخبار والصور والتسجيلات. هذه جولة من خمس محطات، دقيقة واحدة." },
-  { title: "1. أضف مصادرك", text: "من «المصادر» الصق رابط موقع أو قناة، والبرنامج يتولى الباقي. أو أضف القائمة المقترحة (50 مصدرًا) بضغطة.", to: "/sources", go: "افتح المصادر" },
-  { title: "2. تابع الأخبار", text: "في «الرصد» تظهر الأخبار أولًا بأول. اضغط أي خبر لتقرأه، وترى إن عدّله الموقع أو حذفه بعد نشره.", to: "/live", go: "افتح الرصد" },
-  { title: "3. تحقّق", text: "سجّل الجملة المشكوك فيها في «الشائعات»، واجمع أدلتها. وافحص أي صورة أو فيديو أو تسجيل من قسم «أتحقق».", to: "/rumors", go: "افتح الادّعاءات" },
-  { title: "4. التلميحات معك دائمًا", text: "قف بالفأرة على أي زر أو عنوان فيظهر شرحه. علامة ⓘ تعني أن للعنوان شرحًا. زر «» في الأعلى يخفي التلميحات ويظهرها متى شئت، وزر «؟» يشرح الشاشة التي أنت فيها." },
-];
+type Stop = { title: string; text: string; to?: string; go?: string };
+type Can = (p: string) => boolean;
+
+/** المحطات بحسب صلاحيات المستخدم. المحطة الأولى والأخيرة للجميع، وما بينهما مرقّم بترتيبه. */
+export function tourStops(can: Can): Stop[] {
+  const mid: Stop[] = [];
+  if (can("sources.manage")) {
+    mid.push({ title: "أضف مصادرك", text: "من «الأخبار ← المصادر» الصق رابط موقع أو قناة، والبرنامج يتولى الباقي. أو أضف القائمة المقترحة (50 مصدرًا) بضغطة.", to: "/sources", go: "افتح المصادر" });
+  } else if (can("sources.view")) {
+    mid.push({ title: "مصادر الفريق", text: "في «الأخبار ← المصادر» ترى المواقع والقنوات التي يتابعها فريقك. إضافتها لمن يدير المصادر: اطلب من المحرّر أو المدير إضافة ما تحتاجه.", to: "/sources", go: "افتح المصادر" });
+  }
+  if (can("monitor.view")) {
+    mid.push({ title: "تابع الأخبار", text: "في «الأخبار ← الرصد» تظهر الأخبار أولًا بأول. اضغط أي خبر لتقرأه بجانب القائمة، وترى إن عدّله الموقع أو حذفه بعد نشره.", to: "/live", go: "افتح الرصد" });
+  }
+  if (can("claims.create")) {
+    mid.push({ title: "تحقّق", text: "سجّل الجملة المشكوك فيها في «التحقق ← الشائعات»، أو اضغط «تحقق من هذا الخبر» وأنت تقرأ. وافحص أي صورة أو فيديو أو تسجيل من تبويبات «التحقق».", to: "/rumors", go: "افتح الشائعات" });
+  } else if (can("labs.use")) {
+    mid.push({ title: "افحص الصور والتسجيلات", text: "من «التحقق» افحص أي صورة أو فيديو أو تسجيل صوتي: متى التُقط، وهل عُدّل، وهل ظهر من قبل.", to: "/media-lab", go: "افتح الفحص" });
+  }
+  if (can("cases.create")) {
+    mid.push({ title: "اعمل على تحقيق", text: "في «التحقيقات» ملف مغلق لفريقك: وثائقه وأشخاصه وتواريخه وأمواله في مكان واحد.", to: "/cases", go: "افتح التحقيقات" });
+  }
+  if (can("training.participate") && !can("monitor.view")) {
+    mid.push({ title: "تدرّب", text: "في «الإعدادات ← التدريب» تمارين مصحّحة تتعلم بها التحقق خطوة خطوة.", to: "/training", go: "افتح التدريب" });
+  }
+  const numbered = mid.slice(0, 4).map((s, k) => ({ ...s, title: `${k + 1}. ${s.title}` }));
+  return [
+    { title: "أهلًا بك في مرصد التحقق", text: `البرنامج يتابع المواقع والقنوات التي يختارها فريقك، ويحفظ ما تنشره، ويساعدك في التحقق من الأخبار والصور والتسجيلات. هذه جولة من ${countAr(numbered.length + 2, { one: "محطة", two: "محطتين", few: "محطات", many: "محطة", fem: true })} قصيرة، في دقيقة واحدة.` },
+    ...numbered,
+    { title: `${numbered.length + 1}. المساعدة معك دائمًا`, text: "القائمة على الجانب فيها وجهات قليلة، وتحت عنوان كل صفحة تبويباتها. زر المصباح في الأعلى يُظهر سطرًا يعرّف كل شاشة وشرحًا قصيرًا عند الوقوف على الأزرار، ويخفيه متى شئت. زر «؟» يشرح الشاشة التي أنت فيها، والجرس يجمع تنبيهاتك، والبحث في الأعلى يبحث في كل شيء (اضغط / للوصول إليه)." },
+  ];
+}
 
 export function Tour({ onClose }: { onClose: () => void }) {
   const { me, savePrefs } = useSession();
+  const can = useCan();
   const nav = useNavigate();
   const [i, setI] = useState(0);
   if (!me) return null;
-  const s = STOPS[i];
-  const last = i === STOPS.length - 1;
+  const stops = tourStops(can);
+  const s = stops[Math.min(i, stops.length - 1)];
+  const last = i >= stops.length - 1;
   const finish = () => { savePrefs({ tour_done: true } as Partial<Prefs>); onClose(); };
   return (
     <div className="tour-back" role="dialog" aria-modal="true" aria-labelledby="tour-h">
       <div className="tour-card">
-        <span className="mu">{i + 1} من {STOPS.length}</span>
+        <span className="mu">{i + 1} من {stops.length}</span>
         <h2 id="tour-h" style={{ margin: 0 }}>{s.title}</h2>
         <p style={{ margin: 0, lineHeight: 1.9 }}>{s.text}</p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>

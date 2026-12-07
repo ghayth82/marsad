@@ -1,27 +1,29 @@
-// «ابدأ من هنا»: ثلاث خطوات للمستخدم الجديد تُشطب حين تُنجز، و«ماذا تريد أن تفعل؟» يوصلك إلى الشاشة الصحيحة.
+// «ابدأ من هنا»: خطوات للمستخدم الجديد تُشطب حين يُنجزها هو نفسه (لا حين يُنجزها زميله)، و«ماذا تريد أن تفعل؟» يوصلك إلى الشاشة الصحيحة.
 import { Icon } from "./Icon";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { useCan } from "../session";
+import { useCan, useSession } from "../session";
 
 type G = { sources: number; items: number; claims: number; media: number };
 const KEY = "marsad.getstarted.hidden";
 
 export function GetStarted({ onTour }: { onTour: () => void }) {
   const can = useCan();
+  const { me } = useSession();
+  const key = `${KEY}.${me?.id ?? 0}`;  // لكل مستخدم على الجهاز نفسه
   const [g, setG] = useState<G | null>(null);
-  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(KEY) === "1"; } catch { return false; } });
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(key) === "1"; } catch { return false; } });
   useEffect(() => { api<G>("/api/me/getting-started").then(setG).catch(() => {}); }, []);
   if (!g || hidden) return null;
   const steps = [
     can("sources.manage") && { done: g.sources > 0, text: "أضف أول مصدر تتابعه", to: "/sources", go: "أضف مصدرًا" },
-    can("monitor.view") && { done: g.items > 0, text: "اقرأ أول خبر مرصود", to: "/live", go: "افتح الرصد" },
+    can("monitor.view") && { done: g.items > 0, text: "اقرأ أول خبر مرصود (اضغط أي خبر في «الرصد»)", to: "/live", go: "افتح الرصد" },
     can("claims.create") && { done: g.claims > 0, text: "سجّل أول ادّعاء للتحقق منه", to: "/rumors", go: "سجّل ادّعاءً" },
     can("labs.use") && { done: g.media > 0, text: "افحص أول صورة أو فيديو", to: "/media-lab", go: "افحص صورة" },
   ].filter(Boolean) as { done: boolean; text: string; to: string; go: string }[];
   if (!steps.length || steps.every((s) => s.done)) return null;
-  const hide = () => { try { localStorage.setItem(KEY, "1"); } catch { /* */ } setHidden(true); };
+  const hide = () => { try { localStorage.setItem(key, "1"); } catch { /* */ } setHidden(true); };
   return (
     <section className="card start-card" aria-labelledby="gs-h">
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

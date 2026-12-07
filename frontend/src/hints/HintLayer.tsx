@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import { GLOSSARY, HINT_PREFIX, HINTS, WHY_DISABLED, WHY_GENERIC } from "./data";
 
-const SELECTOR = "button, a.btn, .tabs a, nav.nav a, h2, h3, label.fld, label.chk, .pill, th, dt, summary > b, .seg button, [data-hint], .term";
-const MARKED = "h2, h3, label.fld"; // تظهر بجانبها علامة ⓘ
+const SELECTOR = "button, a.btn, .tabs a, nav.nav a, .subtabs a, h2, h3, label.fld, label.chk, .pill, th, dt, summary > b, .seg button, [data-hint], .term";
+// علامة ⓘ تظهر فقط بجانب عنوان أو حقل كُتب له شرح صريح (data-hint)، لا بجانب كل عنوان
+const MARKED = "h2[data-hint], h3[data-hint], label.fld[data-hint]";
+const TIP_H = 96; // ارتفاع تقريبي للفقاعة: لا تُرسم فوق العنصر إن كانت ستغطي الشريط العلوي أو التبويبات
 
 /** النص الظاهر للعنصر نفسه (دون نص الحقول والعناصر التي بداخله). */
 function ownText(el: Element): string {
@@ -38,10 +40,8 @@ export function HintLayer({ on }: { on: boolean }) {
     if (!on) { document.querySelectorAll("[data-h]").forEach((e) => e.removeAttribute("data-h")); setTip(null); return; }
     let timer = 0;
     const mark = () => {
-      document.querySelectorAll(MARKED).forEach((e) => {
-        const has = !!hintFor(e);
-        if (has !== e.hasAttribute("data-h")) has ? e.setAttribute("data-h", "") : e.removeAttribute("data-h");
-      });
+      document.querySelectorAll("[data-h]").forEach((e) => { if (!e.matches(MARKED)) e.removeAttribute("data-h"); });
+      document.querySelectorAll(MARKED).forEach((e) => { if (!e.hasAttribute("data-h")) e.setAttribute("data-h", ""); });
     };
     const obs = new MutationObserver(() => { clearTimeout(timer); timer = window.setTimeout(mark, 150); });
     obs.observe(document.body, { childList: true, subtree: true, characterData: true });
@@ -58,7 +58,13 @@ export function HintLayer({ on }: { on: boolean }) {
       if (!text) { hide(); return; }
       cur.current = el;
       const r = el.getBoundingClientRect();
-      const below = r.top < 90;
+      // فوق العنصر عادةً؛ وتحته إن كان في الشريط العلوي أو التبويبات، أو كانت ستغطيها
+      const guard = Math.max(0, ...[".subtabs", ".top", ".tabs"].map((q) => {
+        const g = document.querySelector(q)?.getBoundingClientRect();
+        return g && g.bottom > 0 && g.top < r.top ? g.bottom : 0;
+      }));
+      const inBar = !!el.closest(".top, .subtabs, .tabs, nav.nav");
+      const below = (inBar && r.top < innerHeight / 2) || r.top - TIP_H < guard;
       setTip({ text, x: Math.min(Math.max(r.left + r.width / 2, 150), innerWidth - 150), y: below ? r.bottom + 8 : r.top - 8, below });
     };
     const hide = () => { cur.current = null; setTip(null); };

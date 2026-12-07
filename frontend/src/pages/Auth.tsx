@@ -39,7 +39,7 @@ export function Setup() {
   const { err, busy, onSubmit } = useSubmit(async () => {
     if (f.password !== f.confirm) throw new Error("كلمتا المرور غير متطابقتين");
     setMe(await api<Me>("/api/setup", { method: "POST", body: { full_name: f.full_name, email: f.email, password: f.password } }));
-    nav("/me?welcome=1");
+    nav("/?welcome=1");
   });
   return (
     <AuthCard title="مرحبًا بك في مرصد التحقق" sub="أنشئ حساب المدير لتبدأ">
@@ -90,7 +90,7 @@ export function AcceptInvite() {
   const { err, busy, onSubmit } = useSubmit(async () => {
     if (f.password !== f.confirm) throw new Error("كلمتا المرور غير متطابقتين");
     setMe(await api<Me>("/api/invite/accept", { method: "POST", body: { token: params.get("token") ?? "", password: f.password } }));
-    nav("/me?welcome=1");
+    nav("/?welcome=1");
   });
   return (
     <AuthCard title="قبول الدعوة" sub="اختر كلمة مرورك، ثم واجهتك">

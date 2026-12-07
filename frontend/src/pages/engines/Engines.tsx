@@ -28,7 +28,6 @@ export function Engines() {
         <NavLink to="/engines/library" className={({ isActive }) => (isActive ? "on" : "")}>مكتبة المحركات</NavLink>
         {can("engines.manage") && <NavLink to="/engines/settings" className={({ isActive }) => (isActive ? "on" : "")}>الإعداد</NavLink>}
       </nav>
-      <Notifications />
       <Routes>
         <Route index element={<RunPage data={data} />} />
         <Route path="batch/:id" element={<BatchRoute engines={data.engines} />} />
@@ -42,22 +41,6 @@ export function Engines() {
 function BatchRoute({ engines }: { engines: EngineT[] }) {
   const { id } = useParams();
   return <BatchView key={id} id={Number(id)} engines={engines} />;
-}
-
-function Notifications() {
-  const [rows, setRows] = useState<{ id: number; text: string }[]>([]);
-  useEffect(() => { api<{ id: number; text: string }[]>("/api/engines/notifications").then(setRows).catch(() => {}); }, []);
-  if (!rows.length) return null;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      {rows.slice(0, 3).map((n) => (
-        <div key={n.id} className="msg warn" style={{ display: "flex", gap: 10, alignItems: "center" }}>
-          <span style={{ flex: 1 }}>{n.text}</span>
-          <button className="btn sm" onClick={async () => { await api(`/api/engines/notifications/${n.id}/read`, { method: "POST" }); setRows(rows.filter((r) => r.id !== n.id)); }}>تم</button>
-        </div>
-      ))}
-    </div>
-  );
 }
 
 function RunPage({ data }: { data: EnginesPayload }) {

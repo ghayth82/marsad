@@ -2,8 +2,14 @@
 // يُفتح من أي شاشة (الرصد، القصص، الكيانات) بإضافة ?item=رقم إلى العنوان، فزر الرجوع يغلقه.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api } from "../api";
-import { fmtPublished, fmtTime } from "../lib/time";
+import { api, type Prefs } from "../api";
+import { fmtPublished } from "../lib/time";
+import { fmtDateTimeAr } from "../lib/i18n";
+import { useCan, useSession } from "../session";
+import { useMinWidth } from "../ui/SplitPane";
+
+/** العرض الذي يُثبَّت فيه القارئ بجانب قائمة الرصد بدل أن يغطيها. */
+export const DOCK_WIDTH = 1200;
 
 type Full = {
   id: number; url: string; title: string; text: string; source_title: string; author: string; status: string;
@@ -49,17 +55,71 @@ export async function openItemWindow(id: number) {
   window.open(url, "_blank", "noopener");
 }
 
+/** أول خبر يفتحه المستخدم يشطب «اقرأ أول خبر» من «ابدأ من هنا» (علامة في تفضيلاته). */
+function useMarkFirstRead(loaded: boolean) {
+  const { me, savePrefs } = useSession();
+  const done = (me?.preferences as (Prefs & { first_item_read?: boolean }) | undefined)?.first_item_read;
+  useEffect(() => {
+    if (loaded && me && !done) savePrefs({ first_item_read: true } as unknown as Partial<Prefs>).catch(() => {});
+  }, [loaded, me, done, savePrefs]);
+}
+
+/** نص الادّعاء من الخبر: العنوان، ويُكمَّل من النص إن كان العنوان أقصر من الحد الأدنى. */
+export function claimTextFrom(title: string, text: string): string {
+  const t = (title || "").trim();
+  if (t.length >= 10) return t;
+  const extra = (text || "").replace(/\s+/g, " ").trim().slice(0, 240);
+  return [t, extra].filter(Boolean).join(" — ");
+}
+
+function ItemActions({ it }: { it: Full }) {
+  const can = useCan();
+  const nav = useNavigate();
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const verify = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const c = await api<{ id: number }>("/api/claims", { method: "POST", body: { text: claimTextFrom(it.title, it.text), item_id: it.id } });
+      nav(`/claims/${c.id}`);
+    } catch (e) {
+      setMsg({ ok: false, text: `لم يُسجَّل الادّعاء: ${(e as Error).message}. جرّب مرة أخرى، أو سجّله من «الشائعات».` });
+    } finally { setBusy(false); }
+  };
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(it.url);
+      setMsg({ ok: true, text: "نُسخ رابط الخبر الأصلي." });
+    } catch {
+      setMsg({ ok: false, text: "لم يسمح المتصفح بالنسخ. افتح «الرابط الأصلي» وانسخه من شريط العنوان." });
+    }
+    setTimeout(() => setMsg(null), 4000);
+  };
+  return (
+    <div className="reader-actions">
+      {can("claims.create") && (
+        <button className="btn sm pri" onClick={verify} disabled={busy}
+          data-hint="يسجّل عنوان الخبر ادّعاءً مرتبطًا به، ويفتح بطاقته لتجمع الأدلة وتقترح الحكم.">{busy ? "يُسجَّل…" : "تحقق من هذا الخبر"}</button>
+      )}
+      <button className="btn sm" onClick={copy}>انسخ الرابط</button>
+      {msg && <span className={`msg ${msg.ok ? "ok" : "err"}`} role="status">{msg.text}</span>}
+    </div>
+  );
+}
+
 export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
   const [it, setIt] = useState<Full | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => { setIt(null); setErr(""); api<Full>(`/api/items/${id}`).then(setIt).catch((e) => setErr(e.message)); }, [id]);
-  if (err) return <div className="msg err">{err}</div>;
+  useMarkFirstRead(!!it);
+  if (err) return <div className="msg err">تعذّر فتح هذا الخبر: {err}. ارجع إلى القائمة وجرّب مرة أخرى.</div>;
   if (!it) return <span className="mu">يُحمَّل…</span>;
   return (
     <article className="reader-body">
       <h2 className="reader-title">{it.title || "(دون عنوان)"}</h2>
+      <ItemActions it={it} />
       <span className="mu">
-        {it.source_title}{it.author ? ` · ${it.author}` : ""} · رُصد {fmtTime(it.captured_at)}
+        {it.source_title}{it.author ? ` · ${it.author}` : ""} · رُصد {fmtDateTimeAr(it.captured_at)}
         {it.published_at ? ` · نُشر ${fmtPublished(it.published_at, it.published_date_only, it)}` : " · وقت النشر غير معلن"}
         {it.published_source ? <span title="من أين قرأ البرنامج وقت النشر"> (المصدر: {it.published_source})</span> : null} ·{" "}
         <a href={it.url} target="_blank" rel="noreferrer noopener">الرابط الأصلي</a>
@@ -78,7 +138,7 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
         <span className="mu">يحفظ البرنامج الخبر كما نُشر، وكل تعديل يجريه الموقع عليه لاحقًا، فيبقى الأصل دليلًا حتى لو غُيّر أو حُذف.{!compact && " «النسخة المحفوظة» تفتح الصفحة كما كانت لحظة الرصد."}</span>
         {it.versions.map((v) => (
           <div key={v.version} className="row">
-            <span className="f">النسخة {v.version}: {CH[v.change] ?? v.change} · {fmtTime(v.captured_at)}</span>
+            <span className="f">النسخة {v.version}: {CH[v.change] ?? v.change} · {fmtDateTimeAr(v.captured_at)}</span>
             {v.archived && <a className="btn sm" href={`/api/items/${it.id}/archive/${v.version}`} target="_blank" rel="noreferrer" title={`بصمة SHA-256: ${v.archive_sha256}`}>النسخة المحفوظة</a>}
             {v.archived && <a className="btn sm" href={`/api/items/${it.id}/archive/${v.version}/download`} download
               data-hint="ملف الصفحة الأصلية (.html) كما وصلت، لتقدّمه دليلًا أو تفتحه خارج البرنامج. بصمته تطابق البصمة المسجّلة. يظهر نصها كاملًا، أما الصور والتنسيق فقد لا تظهر.">نزّل الصفحة الأصلية</a>}
@@ -89,22 +149,63 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
   );
 }
 
-/** اللوحة الجانبية: تُوسَّع بسحب حافتها، وزر ملء الشاشة، ونافذة مستقلة، وEsc يغلقها. */
-export function ReaderDrawer() {
-  const { id, close } = useReader();
+/** أزرار القارئ ومحتواه: يُستعمل في اللوحة العائمة وفي اللوحة الملتصقة بجانب قائمة الرصد. */
+function ReaderInner({ id, full, setFull, close }: { id: number; full: boolean; setFull: (v: boolean) => void; close: () => void }) {
   const nav = useNavigate();
-  const [w, setW] = useState(readW);
-  const [full, setFull] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [id]);
+  return (
+    <div className="reader-scroll" ref={scroller}>
+      <div className="reader-bar">
+        <button className="btn sm" onClick={() => setFull(!full)} aria-pressed={full}>{full ? "تصغير" : "ملء الشاشة"}</button>
+        <button className="btn sm" onClick={() => nav(`/item/${id}`)}>صفحة مستقلة</button>
+        <button className="btn sm hide-phone" onClick={() => openItemWindow(id)}>نافذة مستقلة</button>
+        <span style={{ flex: 1 }} />
+        <button className="btn sm" onClick={close} aria-label="إغلاق (Esc)" title="إغلاق (Esc)">✕ إغلاق</button>
+      </div>
+      <ItemView id={id} />
+    </div>
+  );
+}
+
+function useEscape(on: boolean, close: () => void) {
   useEffect(() => {
-    if (!id) return;
+    if (!on) return;
     const k = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
     addEventListener("keydown", k);
     return () => removeEventListener("keydown", k);
-  }, [id, close]);
-  const scroller = useRef<HTMLDivElement>(null);
-  useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [id]);
+  }, [on, close]);
+}
+
+/** هل يُثبَّت القارئ في هذه الشاشة بجانب القائمة (الرصد على شاشة عريضة). */
+export function useDockedReader(): boolean {
+  const wide = useMinWidth(DOCK_WIDTH);
+  const loc = useLocation();
+  return wide && loc.pathname === "/live";
+}
+
+/** القارئ الملتصق بجانب قائمة الرصد (داخل SplitPane). «ملء الشاشة» يجعله يغطي الصفحة كلها. */
+export function DockedReader() {
+  const { id, close } = useReader();
+  const [full, setFull] = useState(false);
+  useEscape(!!id, close);
   if (!id) return null;
+  return (
+    <aside className={full ? "reader-drawer full" : "reader-dock"} aria-label="قارئ المادة">
+      <ReaderInner id={id} full={full} setFull={setFull} close={close} />
+    </aside>
+  );
+}
+
+/** اللوحة العائمة: تُوسَّع بسحب حافتها، وزر ملء الشاشة، ونافذة مستقلة، وEsc يغلقها. */
+export function ReaderDrawer() {
+  const { id, close } = useReader();
+  const docked = useDockedReader();
+  const [w, setW] = useState(readW);
+  const [full, setFull] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEscape(!!id && !docked, close);
+  if (!id || docked) return null;
   const drag = (e: React.PointerEvent) => {
     e.preventDefault();
     const box = ref.current!.getBoundingClientRect();
@@ -116,19 +217,17 @@ export function ReaderDrawer() {
     };
     addEventListener("pointermove", move); addEventListener("pointerup", up);
   };
+  const key = (e: React.KeyboardEvent) => {
+    const rtl = document.documentElement.dir === "rtl";
+    const d = e.key === "ArrowLeft" ? 1 : e.key === "ArrowRight" ? -1 : 0;
+    if (!d) return;
+    e.preventDefault();
+    setW((x) => { const v = Math.min(innerWidth - 80, Math.max(360, x + (rtl ? d : -d) * 40)); try { localStorage.setItem(W_KEY, String(v)); } catch { /* */ } return v; });
+  };
   return (
     <aside ref={ref} className={`reader-drawer${full ? " full" : ""}`} style={full ? undefined : { width: w }} aria-label="قارئ المادة">
-      {!full && <div className="reader-grip" onPointerDown={drag} role="separator" aria-orientation="vertical" aria-label="اسحب لتغيير عرض اللوحة" title="اسحب لتوسيع اللوحة أو تضييقها" />}
-      <div className="reader-scroll" ref={scroller}>
-        <div className="reader-bar">
-          <button className="btn sm" onClick={() => setFull(!full)} aria-pressed={full}>{full ? "تصغير" : "ملء الشاشة"}</button>
-          <button className="btn sm" onClick={() => nav(`/item/${id}`)}>صفحة مستقلة</button>
-          <button className="btn sm" onClick={() => openItemWindow(id)}>نافذة مستقلة</button>
-          <span style={{ flex: 1 }} />
-          <button className="btn sm" onClick={close} aria-label="إغلاق (Esc)" title="إغلاق (Esc)">✕ إغلاق</button>
-        </div>
-        <ItemView id={id} />
-      </div>
+      {!full && <div className="reader-grip" onPointerDown={drag} onKeyDown={key} tabIndex={0} role="separator" aria-orientation="vertical" aria-label="اسحب لتغيير عرض اللوحة" title="اسحب لتوسيع اللوحة أو تضييقها (أو الأسهم من لوحة المفاتيح)" />}
+      <ReaderInner id={id} full={full} setFull={setFull} close={close} />
     </aside>
   );
 }

@@ -37,10 +37,11 @@ import { Sources } from "./pages/monitor/Sources";
 import { AcceptInvite, Login, Setup } from "./pages/Auth";
 import { Dashboard, Placeholder } from "./pages/Dashboard";
 import { Preferences } from "./pages/Preferences";
+import { Search } from "./pages/Search";
 import { SessionProvider, useSession } from "./session";
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
-const BUILT = new Set(["/", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help"]);
+const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help"]);
 
 function Routed() {
   const { me, loading, needsSetup } = useSession();
@@ -70,8 +71,10 @@ function Routed() {
         <Route path="stats" element={allowed.has("/stats") ? <Stats /> : <Navigate to="/" replace />} />
         <Route path="training/:id?" element={allowed.has("/training") ? <Training /> : <Navigate to="/" replace />} />
         <Route path="help" element={<Help />} />
+        <Route path="search" element={<Search />} />
         <Route path="item/:id" element={allowed.has("/live") || allowed.has("/stories") || allowed.has("/entities") ? <ItemPage /> : <Navigate to="/" replace />} />
         <Route path="ratings/*" element={allowed.has("/ratings") ? <Ratings /> : <Navigate to="/" replace />} />
+        <Route path="claims" element={<Navigate to="/rumors" replace />} />
         <Route path="claims/*" element={allowed.has("/claims") || allowed.has("/rumors") ? <Claims /> : <Navigate to="/" replace />} />
         {SECTIONS.filter((s) => !BUILT.has(s.path)).map((s) => (
           <Route key={s.path} path={s.path.slice(1) + "/*"} element={allowed.has(s.path) ? <Placeholder title={s.ar} /> : <Navigate to="/" replace />} />

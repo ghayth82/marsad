@@ -1,43 +1,78 @@
 import { describe, expect, it } from "vitest";
-import { navSections, visibleSections } from "./nav";
+import { activeDestination, activeTab, navDestinations, navSections, visibleSections } from "./nav";
 import type { Access } from "./api";
 
 const role = (key: string, permissions: string[], active = true) => ({ key, name_ar: key, expires_at: null, active, permissions });
+const dests = (a: Access, as: string | null = null) => navDestinations(a, as).map((d) => d.ar);
+const tabs = (a: Access, key: string, as: string | null = null) => navDestinations(a, as).find((d) => d.key === key)?.sections.map((s) => s.ar) ?? [];
 
-describe("الأقسام حسب الأدوار", () => {
-  it("المتدرّب يرى الرئيسية والتدريب والدليل فقط", () => {
+describe("الوجهات والتبويبات حسب الأدوار", () => {
+  it("المتدرّب يرى الرئيسية والإعدادات (التدريب وتفضيلاتي) فقط؛ الدليل زر «؟» لا بند", () => {
     const a: Access = { roles: [role("trainee", ["training.participate"])], overrides: [], effective: ["training.participate"] };
-    expect(visibleSections(a, null).map((s) => s.path)).toEqual(["/", "/training", "/help"]);
-    expect(navSections(a, null).map((s) => s.ar)).toEqual(["الرئيسية", "التدريب", "الدليل"]);
+    expect(dests(a)).toEqual(["الرئيسية", "الإعدادات"]);
+    expect(tabs(a, "settings")).toEqual(["التدريب", "تفضيلاتي"]);
+    expect(visibleSections(a, null).map((s) => s.path)).toContain("/help");
+    expect(navSections(a, null).map((s) => s.path)).not.toContain("/help");
   });
 
-  it("دوران معًا يجمعان الأقسام، و«عرض كـ» يركّز على دور واحد", () => {
+  it("المدير يرى الوجهات السبع (الرئيسية وست غيرها) بتبويباتها", () => {
+    const all = ["sources.view", "sources.manage", "monitor.view", "claims.create", "verdicts.propose", "verdicts.approve", "labs.use",
+      "cases.create", "stories.write", "stories.approve", "ratings.view", "stats.view", "engines.use", "engines.manage",
+      "training.participate", "users.manage", "system.manage"];
+    const a: Access = { roles: [], overrides: [], effective: all };
+    expect(dests(a)).toEqual(["الرئيسية", "الأخبار", "التحقق", "التحقيقات", "التقارير", "الإعدادات"]);
+    expect(tabs(a, "news")).toEqual(["الرصد", "القصص", "المصادر"]);
+    expect(tabs(a, "verify")).toEqual(["الشائعات", "الصور والفيديو", "الصوت", "أدوات التحقق"]);
+    expect(tabs(a, "investigate")).toEqual(["التحقيق", "بناء القصة", "الأشخاص والجهات"]);
+    expect(tabs(a, "reports")).toEqual(["التقارير", "الإحصاءات", "تقييم المواقع"]);
+    expect(tabs(a, "settings")).toEqual(["المساعد الذكي", "التدريب", "الإدارة", "تفضيلاتي"]);
+    expect(navDestinations(a, null).find((d) => d.key === "news")?.to).toBe("/live");
+  });
+
+  it("دوران معًا يجمعان التبويبات، و«عرض كـ» يركّز على دور واحد", () => {
     const j = ["sources.view", "monitor.view", "claims.create", "labs.use"];
     const r = ["sources.view", "monitor.view", "ratings.view", "data.export"];
     const a: Access = { roles: [role("journalist", j), role("researcher", r)], overrides: [], effective: [...new Set([...j, ...r])] };
-    const all = visibleSections(a, null).map((s) => s.path);
-    expect(all).toContain("/claims");
-    expect(all).toContain("/ratings");
-    const asResearcher = visibleSections(a, "researcher").map((s) => s.path);
-    expect(asResearcher).not.toContain("/claims");
-    expect(asResearcher).toContain("/ratings");
+    expect(tabs(a, "reports")).toContain("تقييم المواقع");
+    expect(tabs(a, "verify")).toContain("الصور والفيديو");
+    expect(tabs(a, "verify", "researcher")).not.toContain("الصور والفيديو");
+    expect(tabs(a, "reports", "researcher")).toContain("تقييم المواقع");
+    expect(visibleSections(a, "researcher").map((s) => s.path)).not.toContain("/claims");
   });
 
   it("الصلاحية المسحوبة فرديًا لا تعود عبر «عرض كـ»", () => {
     const a: Access = { roles: [role("researcher", ["ratings.view", "data.export"])], overrides: [], effective: ["data.export"] };
     expect(visibleSections(a, "researcher").map((s) => s.path)).not.toContain("/ratings");
+    expect(dests(a, "researcher")).not.toContain("التقارير");
   });
 
-  it("الشائعات والادّعاء بندان مستقلان في القائمة", () => {
+  it("الشائعات والادّعاء شاشة واحدة: بند واحد، وبطاقة الادّعاء تُضيء «الشائعات»", () => {
     const a: Access = { roles: [], overrides: [], effective: ["claims.create", "monitor.view"] };
     expect(visibleSections(a, null).map((s) => s.path)).toContain("/claims");
     const labels = navSections(a, null).map((s) => s.ar);
     expect(labels).toContain("الشائعات");
-    expect(labels).toContain("الادّعاء");
+    expect(labels).not.toContain("الادّعاء");
+    expect(activeTab("/claims/12")).toBe("/rumors");
+    expect(activeTab("/rumors")).toBe("/rumors");
+    expect(activeDestination("/claims/12")?.key).toBe("verify");
+    // المحرّر الذي يعتمد الأحكام فقط يصل إلى الشائعات أيضًا
+    const ed: Access = { roles: [], overrides: [], effective: ["verdicts.approve"] };
+    expect(tabs(ed, "verify")).toContain("الشائعات");
+  });
+
+  it("تبويب واحد نشط لكل مسار، والمسارات المتشابهة لا تختلط", () => {
+    expect(activeTab("/")).toBe("/");
+    expect(activeTab("/stories/4")).toBe("/stories");
+    expect(activeTab("/story-builder/2")).toBe("/story-builder");
+    expect(activeTab("/admin/users")).toBe("/admin");
+    expect(activeTab("/item/5")).toBe("/live");
+    expect(activeTab("/help")).toBe("/help");
+    expect(activeDestination("/help")).toBeUndefined();
+    expect(activeDestination("/me")?.key).toBe("settings");
   });
 
   it("الإدارة تظهر لمن يملك إدارة المستخدمين وحدها", () => {
     const a: Access = { roles: [], overrides: [], effective: ["users.manage"] };
-    expect(visibleSections(a, null).map((s) => s.path)).toContain("/admin");
+    expect(tabs(a, "settings")).toContain("الإدارة");
   });
 });
