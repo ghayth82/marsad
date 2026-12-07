@@ -326,9 +326,34 @@ def _sentences(text: str) -> list[str]:
     return [s.strip() for s in re.split(r"(?<=[.!؟?])\s+|\n+", text) if len(s.strip()) > 8]
 
 
+# المسمّى الوظيفي ليس شخصًا: «مدير الشركة»، «المدير العام للشركة»، «رئيس مجلس الإدارة».
+ROLE_WORDS = {normalize_ar(w) for w in (
+    "مدير المدير رئيس الرئيس نائب وزير الوزير مستشار المستشار محافظ المحافظ أمين الأمين ناطق الناطق متحدث المتحدث "
+    "مساعد المساعد عضو العضو مسؤول المسؤول موظف الموظف مندوب المندوب وكيل الوكيل سفير السفير قائد القائد عميد العميد "
+    "عام العام العامة للشركة الشركة للوزارة الوزارة الهيئة للهيئة المؤسسة للمؤسسة البنك للبنك الدائرة للدائرة مجلس المجلس "
+    "الإدارة الادارة إدارة التنفيذي التنفيذية المالي المالية الرسمي الرسمية باسم التحرير القسم للقسم الفرع للفرع المشروع للمشروع "
+    "البلدية للبلدية الجامعة للجامعة الجمعية للجمعية النقابة للنقابة السابق الحالي").split()}
+
+
+def _role_only(norm: str) -> tuple[bool, int]:
+    """(كله مسمّى وظيفي؟، عدد كلمات المسمّى في أوله)."""
+    toks = norm.split()
+    n = 0
+    while n < len(toks) and toks[n] in ROLE_WORDS:
+        n += 1
+    return n == len(toks), n
+
+
 def _entities(text: str) -> list[dict]:
     out = {}
     for e in extract_entities(text):
+        whole, lead = _role_only(e["norm"])
+        if whole:  # «مدير الشركة» مسمّى لا اسم
+            continue
+        if lead and e["kind"] == "person":  # «عام شركة الأفق» ← «شركة الأفق»
+            rest_norm = " ".join(e["norm"].split()[lead:])
+            words = e["name"].split()
+            e = {**e, "name": " ".join(words[lead:]) if len(words) == len(e["norm"].split()) else e["name"], "norm": rest_norm}
         kind = "org" if ORG_START.match(e["norm"]) else e["kind"]
         out[e["norm"]] = {"name": e["name"], "norm": e["norm"], "kind": kind}
     # الأقصر الذي هو بداية لأطول من النوع نفسه مكرر («شركة الأفق» داخل «شركة الأفق للمقاولات»)
@@ -339,11 +364,49 @@ def _entities(text: str) -> list[dict]:
     return list(out.values())
 
 
+TO_MARK = re.compile(r"(?:^|\s)(?:الى|إلى|لصالح|لحساب|مع|ل)\s*$")
+FROM_MARK = re.compile(r"(?:^|\s)(?:من|من قبل|من حساب)\s*$")
+RECEIVE = re.compile(r"(?:^|\s)(?:حصل|حصلت|تلقى|تلقت|تسلم|تسلمت|استلم|استلمت|قبض|قبضت|منح|منحت|نال|نالت|ربح|ربحت)\s")
+
+
+DEAL = re.compile(r"عقد|العقد|اتفاق|صفقه|مناقصه|عطاء")
+
+
+def money_direction(sentence: str, parties: list[str]) -> tuple[str, str]:
+    """(الدافع، المستفيد) من مواضع الأطراف في الجملة: «إلى/لصالح/مع X» مستفيد، «من X» دافع،
+    وفاعل «حصلت/تلقّت» مستفيد. ما لا يُعرف يبقى فارغًا ولا يُخمَّن."""
+    ns = _light(sentence)
+    payer = payee = ""
+    loose = []
+    for p in parties:
+        i = ns.find(_light(p))
+        if i < 0:
+            loose.append(p)
+            continue
+        before = ns[max(0, i - 12):i]
+        if TO_MARK.search(before) and not payee:
+            payee = p
+        elif FROM_MARK.search(before) and not payer:
+            payer = p
+        else:
+            loose.append(p)
+    receiver_subject = bool(RECEIVE.search(" " + ns))
+    for p in loose:
+        if receiver_subject and not payee:
+            payee = p
+        elif not payer:
+            payer = p
+        elif not payee:
+            payee = p
+    return payer, payee
+
+
 def analyze_text(pages: list[str]) -> dict:
     ents: dict[str, dict] = {}
     pairs: dict[tuple[str, str], dict] = {}
     dates, money = [], []
     for pno, page in enumerate(pages, 1):
+        prev_pair: list[str] = []  # طرفا آخر عقد في الصفحة في الصفحة ذكرت طرفين («وقعت الوزارة عقدًا مع الشركة» ثم «بلغت قيمة العقد…»)
         for s in _sentences(page):
             se = _entities(s)
             for e in se:
@@ -372,14 +435,163 @@ def analyze_text(pages: list[str]) -> dict:
                     amount = float(v) * MULT.get(m.group(2) or "", 1)
                 except ValueError:
                     continue
-                money.append({"amount": amount, "currency": m.group(3), "sentence": s[:300], "page": pno,
-                              "parties": [e["name"] for e in se if e["kind"] != "place"]})
+                parties = [e["name"] for e in se if e["kind"] != "place"]
+                inferred = False
+                if not parties and prev_pair and DEAL.search(ns):
+                    parties, inferred = prev_pair, True
+                payer, payee = money_direction(s, parties) if not inferred else (prev_pair[0], prev_pair[1])
+                money.append({"amount": amount, "currency": m.group(3), "sentence": s[:300], "page": pno, "parties": parties,
+                              "from": payer, "to": payee, "inferred": inferred})
+            named = [e["name"] for e in se if e["kind"] != "place"]
+            if len(named) >= 2 and DEAL.search(_light(s)):
+                prev_pair = list(money_direction(s, named))
+                if not all(prev_pair):
+                    prev_pair = []
     return {"entities": sorted(ents.values(), key=lambda e: -e["count"]), "pairs": list(pairs.values()), "dates": dates, "money": money}
 
 
-def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
+# ---------- جداول الحركات (CSV/Excel) ----------
+
+COLUMNS = {
+    "date": "التاريخ تاريخ تاريخ_الحركة تاريخ_التحويل اليوم date day transaction_date",
+    "from": "الجهة الجهة_الدافعة الدافع من المرسل المحول المحوِّل الممول المصدر payer from sender source debtor",
+    "to": "المستفيد الجهة_المستفيدة إلى الى المستلم المحول_اليه المحوَّل_إليه payee to recipient beneficiary receiver creditor",
+    "amount": "المبلغ القيمة قيمة_المبلغ amount value sum total",
+    "currency": "العملة currency",
+    "purpose": "البيان الغرض الوصف التفاصيل ملاحظات ملاحظة السبب purpose description details memo note notes",
+    "event": "الحدث العنوان event title",
+}
+_COL = {normalize_ar(w.replace("_", " ")).replace(" ", ""): k for k, ws in COLUMNS.items() for w in ws.split()}
+CURRENCIES = {normalize_ar(x): x for x in ("دينار", "دولار", "يورو", "ريال", "درهم", "جنيه", "ليرة", "شيكل")}
+CURRENCY_CODES = {"jod": "دينار", "usd": "دولار", "eur": "يورو", "sar": "ريال", "aed": "درهم", "egp": "جنيه", "ils": "شيكل"}
+
+
+def _colkey(h) -> str | None:
+    k = normalize_ar(str(h or "")).replace(" ", "").replace("_", "").lower()
+    return _COL.get(k)
+
+
+def read_tables(kind: str, raw: bytes, filename: str) -> list[list[list]]:
+    """صفوف كل ورقة (Excel) أو ملف CSV كما هي."""
+    if kind == "xlsx":
+        import openpyxl
+
+        try:
+            wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+        except Exception:
+            return []
+        return [[list(r) for r in ws.iter_rows(values_only=True)] for ws in wb.worksheets]
+    if Path(filename).suffix.lower() in (".csv", ".tsv"):
+        import csv
+
+        for enc_ in ("utf-8-sig", "cp1256"):
+            try:
+                text = raw.decode(enc_)
+                break
+            except UnicodeDecodeError:
+                continue
+        else:
+            return []
+        try:
+            dialect = csv.Sniffer().sniff(text[:4000], delimiters=",;\t|")
+        except csv.Error:
+            dialect = csv.excel
+        return [[list(r) for r in csv.reader(io.StringIO(text), dialect)]]
+    return []
+
+
+def _cell_date(v) -> str | None:
+    if isinstance(v, datetime):
+        return v.date().isoformat()
+    from datetime import date as _date
+
+    if isinstance(v, _date):
+        return v.isoformat()
+    t = _light(str(v or ""))
+    m = DATE_RE.search(t)
+    if not m:
+        return None
     try:
-        pages, method = _extract(d.kind, read_document(c, d), dec(c, d.filename_enc, ""))
+        if m.group(1):
+            return datetime(int(m.group(3)), MONTHS[m.group(2)], int(m.group(1))).date().isoformat()
+        if m.group(4):
+            return datetime(int(m.group(4)), int(m.group(5)), int(m.group(6))).date().isoformat()
+        return datetime(int(m.group(9)), int(m.group(8)), int(m.group(7))).date().isoformat()
+    except (ValueError, KeyError):
+        return None
+
+
+def _cell_amount(v) -> tuple[float | None, str]:
+    """(المبلغ، العملة إن كُتبت في الخلية نفسها)."""
+    if isinstance(v, (int, float)) and not isinstance(v, bool):
+        return float(v), ""
+    t = _light(str(v or ""))
+    cur = next((CURRENCIES[w] for w in t.split() if w in CURRENCIES), "") or next(
+        (name for code, name in CURRENCY_CODES.items() if code in t.lower()), "")
+    m = re.search(r"-?\d[\d,]*(?:\.\d+)?", t)
+    if not m:
+        return None, cur
+    num = m.group(0)
+    num = num.replace(",", "") if re.fullmatch(r"-?\d{1,3}(,\d{3})+(\.\d+)?", num) or "." in num else num.replace(",", ".")
+    try:
+        x = float(num)
+    except ValueError:
+        return None, cur
+    rest = t[m.end():]
+    mult = next((MULT[w] for w in rest.split()[:1] if w in MULT), 1)
+    return x * mult, cur
+
+
+def table_rows(sheets: list[list[list]]) -> dict:
+    """يتعرّف على جدول حركات بأعمدته (التاريخ/الجهة/المستفيد/المبلغ/العملة أو date/from/to/amount/currency)،
+    ويحوّل كل صف إلى حركة مال (إن كان فيه مبلغ) وحدث في الخط الزمني (إن كان فيه تاريخ)."""
+    money, events, columns = [], [], {}
+    for pno, rows in enumerate(sheets, 1):
+        head_i, cols = None, {}
+        for i, r in enumerate(rows[:10]):
+            found = {}
+            for j, h in enumerate(r):
+                k = _colkey(h)
+                if k and k not in found:
+                    found[k] = j
+            if len(found) >= 2 and ("amount" in found or "date" in found):
+                head_i, cols = i, found
+                break
+        if head_i is None:
+            continue
+        columns = {k: str(rows[head_i][j]) for k, j in cols.items()}
+        for i, r in enumerate(rows[head_i + 1:], head_i + 2):
+            def cell(k):
+                j = cols.get(k)
+                return r[j] if j is not None and j < len(r) else None
+
+            if not any(v not in (None, "") for v in r):
+                continue
+            date = _cell_date(cell("date"))
+            amount, cur_in = _cell_amount(cell("amount")) if "amount" in cols else (None, "")
+            payer, payee = str(cell("from") or "").strip()[:200], str(cell("to") or "").strip()[:200]
+            cur = str(cell("currency") or "").strip()
+            cur = CURRENCIES.get(normalize_ar(cur), CURRENCY_CODES.get(cur.lower(), cur)) or cur_in
+            purpose = str(cell("purpose") or cell("event") or "").strip()[:300]
+            if amount is not None:
+                money.append({"amount": amount, "currency": cur[:20], "from": payer, "to": payee, "purpose": purpose,
+                              "date": date, "page": pno, "row": i})
+            if date:
+                if amount is not None:
+                    title = f"{payer or 'جهة غير مذكورة'} ← {payee or 'جهة غير مذكورة'}: {amount:,.0f} {cur}".strip()
+                    title += f" ({purpose})" if purpose else ""
+                else:
+                    title = purpose or " · ".join(str(v) for v in r if v not in (None, "") and str(v) != str(cell("date")))
+                events.append({"date": date, "title": title[:300], "page": pno, "row": i})
+    return {"money": money, "events": events, "columns": columns}
+
+
+def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
+    fname = dec(c, d.filename_enc, "")
+    try:
+        raw = read_document(c, d)
+        pages, method = _extract(d.kind, raw, fname)
+        tables = read_tables(d.kind, raw, fname) if d.kind in ("xlsx", "text") else []
     except CaseError as e:
         d.status, d.error = "failed", str(e)
         return d
@@ -387,8 +599,28 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
         d.status, d.error = "failed", f"تعذّرت قراءة الملف: {e.__class__.__name__}"
         return d
     meta = analyze_text(pages)
+    if tables:
+        rows = table_rows(tables)
+        if rows["money"] or rows["events"]:
+            # جدول حركات: صفوفه نفسها هي الحركات والأحداث، فلا نستخرج منه بالتخمين مرة ثانية
+            meta["dates"], meta["money"] = [], []
+            meta["table_money"], meta["table_events"], meta["table_columns"] = rows["money"], rows["events"], rows["columns"]
+            for x in rows["money"]:
+                if x["from"] and x["to"]:
+                    a, b = sorted([normalize_ar(x["from"]), normalize_ar(x["to"])])
+                    if not any(p["a"] == a and p["b"] == b for p in meta["pairs"]):
+                        meta["pairs"].append({"a": a, "b": b, "snippet": x["purpose"] or f"{x['from']} ← {x['to']}", "page": x["page"],
+                                              "relation": "تحويل مالي"})
+                    for name in (x["from"], x["to"]):
+                        n = normalize_ar(name)
+                        if n not in {e["norm"] for e in meta["entities"]}:
+                            meta["entities"].append({"name": name, "norm": n, "kind": "org" if ORG_START.match(n) else "person",
+                                                     "count": 1, "pages": [x["page"]]})
     d.text_enc, d.meta_enc, d.pages, d.method, d.status = enc(c, pages), enc(c, meta), len(pages), method, "ready"
     names = {e["norm"]: e for e in meta["entities"]}
+    for p in meta["pairs"]:
+        for side in ("a", "b"):
+            names.setdefault(p[side], {"name": p[side], "norm": p[side], "kind": ""})
     existing = {}
     for r in db.scalars(select(CaseRecord).where(CaseRecord.case_id == c.id, CaseRecord.kind == "link")):
         b = dec(c, r.body_enc, {})
@@ -403,7 +635,7 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
                 r.body_enc = enc(c, b)
             continue
         body = {"a": names[p["a"]]["name"], "a_norm": p["a"], "a_kind": names[p["a"]]["kind"], "b": names[p["b"]]["name"],
-                "b_norm": p["b"], "b_kind": names[p["b"]]["kind"], "relation": "ذُكرا معًا", "sources": [src]}
+                "b_norm": p["b"], "b_kind": names[p["b"]]["kind"], "relation": p.get("relation", "ذُكرا معًا"), "sources": [src]}
         r = CaseRecord(case_id=c.id, kind="link", status="suggested", doc_id=d.id, body_enc=enc(c, body))
         db.add(r)
         existing[key] = (r, body)
@@ -413,8 +645,18 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
                           body_enc=enc(c, {"title": x["sentence"][:160], "detail": x["sentence"], "page": x["page"]})))
     for x in meta["money"]:
         db.add(CaseRecord(case_id=c.id, kind="money", status="suggested", doc_id=d.id, amount=x["amount"],
-                          body_enc=enc(c, {"from": x["parties"][0] if x["parties"] else "", "to": x["parties"][1] if len(x["parties"]) > 1 else "",
-                                           "currency": x["currency"], "purpose": x["sentence"][:200], "page": x["page"]})))
+                          body_enc=enc(c, {"from": x.get("from", ""), "to": x.get("to", ""), "currency": x["currency"],
+                                           "purpose": x["sentence"][:200], "page": x["page"],
+                                           **({"note": "الطرفان من الجملة السابقة في الوثيقة"} if x.get("inferred") else {})})))
+    for x in meta.get("table_money", []):
+        db.add(CaseRecord(case_id=c.id, kind="money", status="confirmed", doc_id=d.id, amount=x["amount"],
+                          at_date=datetime.fromisoformat(x["date"]).replace(tzinfo=timezone.utc) if x.get("date") else None,
+                          body_enc=enc(c, {"from": x["from"], "to": x["to"], "currency": x["currency"], "purpose": x["purpose"],
+                                           "page": x["page"], "row": x["row"], "source": "table"})))
+    for x in meta.get("table_events", []):
+        db.add(CaseRecord(case_id=c.id, kind="event", status="confirmed", doc_id=d.id,
+                          at_date=datetime.fromisoformat(x["date"]).replace(tzinfo=timezone.utc),
+                          body_enc=enc(c, {"title": x["title"], "detail": x["title"], "page": x["page"], "row": x["row"], "source": "table"})))
     custody(db, c, None, "extract", d, detail=f"استُخرج النص ({method}، {len(pages)} صفحة، {len(meta['entities'])} كيانًا)")
     touch(c)
     return d
@@ -552,8 +794,65 @@ def draft_check(db: Session, c: Case, body: str) -> dict:
             "all_sourced": not unsourced and not broken and bool(sentences)}
 
 
+def _cite(doc: int | None, page=None, table: bool = False) -> str:
+    if not doc:
+        return ""
+    return f" [وثيقة {doc}" + (f" ص {page}" if page and not table else "") + "]"
+
+
+def _d(iso: str | None) -> str:
+    if not iso:
+        return ""
+    y, m, d = iso[:10].split("-")
+    return f"{int(d)}/{int(m)}/{y}"
+
+
+def _amount(x: float) -> str:
+    return f"{x:,.0f}" if float(x).is_integer() else f"{x:,.2f}"
+
+
+def fact_sentences(links: list[dict], events: list[dict], money: list[dict]) -> list[str]:
+    """جمل خبرية من الحقائق المؤكدة، كل جملة بإحالتها إلى الوثيقة التي جاءت منها. ما لا مصدر له يبقى بلا إحالة فيظهر في الفحص."""
+    out: list[str] = []
+    for l in links:
+        src = (l.get("sources") or [{}])[0]
+        cite = _cite(src.get("doc") or l.get("doc"), src.get("page"))
+        rel = (l.get("relation") or "").strip()
+        if rel in ("", "ذُكرا معًا"):
+            out.append(f"ورد اسم {l['a']} مع {l['b']} في الوثيقة نفسها{cite}.")
+        elif rel == "تحويل مالي":
+            out.append(f"جرى تحويل مالي بين {l['a']} و{l['b']}{cite}.")
+        else:
+            out.append(f"بين {l['a']} و{l['b']} صلة: {rel}{cite}.")
+    money_rows = {(m["doc"], m.get("row")) for m in money if m.get("source") == "table"}
+    for e in events:
+        if e.get("source") == "table" and (e["doc"], e.get("row")) in money_rows:
+            continue  # صف الجدول نفسه يرد في حركة المال
+        title = (e.get("title") or "").strip().rstrip(".")
+        out.append(f"في {_d(e['date'])}، {title}{_cite(e['doc'], e.get('page'), e.get('source') == 'table')}.")
+    for m in sorted(money, key=lambda m: m.get("date") or ""):
+        cur = (m.get("currency") or "").strip()
+        amt = f"{_amount(m['amount'])} {cur}".strip()
+        when = f"في {_d(m['date'])}، " if m.get("date") else ""
+        payer, payee = (m.get("from") or "").strip(), (m.get("to") or "").strip()
+        if payer and payee:
+            core_ = f"دفعت {payer} مبلغ {amt} إلى {payee}"
+        elif payer:
+            core_ = f"دفعت {payer} مبلغ {amt}"
+        elif payee:
+            core_ = f"تلقّت {payee} مبلغ {amt}"
+        else:
+            core_ = f"دُفع مبلغ {amt}"
+        purpose = (m.get("purpose") or "").strip()
+        if purpose and m.get("source") == "table":
+            core_ += f" ({purpose})"
+        out.append(f"{when}{core_}{_cite(m['doc'], m.get('page'), m.get('source') == 'table')}.")
+    return out
+
+
 def skeleton(db: Session, c: Case) -> dict:
-    """هيكل القصة من القضية: الأطراف المؤكدة، الخط الزمني المؤكد، حركة المال، والأسئلة المفتوحة (المهام غير المنجزة)."""
+    """هيكل القصة من القضية: الأطراف المؤكدة، الخط الزمني المؤكد، حركة المال، والأسئلة المفتوحة (المهام غير المنجزة)،
+    ومسودة أولى من جمل مُسندة إلى أدلتها."""
     docs = {d.id: d.number for d in db.scalars(select(CaseDocument).where(CaseDocument.case_id == c.id))}
     recs = [record_view(c, r, docs) for r in db.scalars(select(CaseRecord).where(CaseRecord.case_id == c.id))]
     links = [r for r in recs if r["kind"] == "link" and r["status"] == "confirmed"]
@@ -561,13 +860,9 @@ def skeleton(db: Session, c: Case) -> dict:
     events = sorted([r for r in recs if r["kind"] == "event" and r["status"] == "confirmed"], key=lambda r: r["date"] or "")
     money = [r for r in recs if r["kind"] == "money" and r["status"] == "confirmed"]
     questions = [r.get("title", "") for r in recs if r["kind"] == "task" and r["status"] != "done"]
-    lines = []
-    for e in events:
-        lines.append(f"في {e['date']}: {e.get('title', '')} [وثيقة {e['doc']}" + (f" ص {e['page']}" if e.get("page") else "") + "]" if e["doc"] else
-                     f"في {e['date']}: {e.get('title', '')}")
-    for m in money:
-        lines.append(f"{m.get('from') or 'طرف'} → {m.get('to') or 'طرف'}: {m['amount']:,.0f} {m.get('currency', '')}" + (f" [وثيقة {m['doc']}]" if m["doc"] else ""))
-    return {"parties": parties, "timeline": events, "money": money, "questions": questions, "suggested_body": "\n".join(lines)}
+    lines = fact_sentences(links, events, money)
+    return {"parties": parties, "timeline": events, "money": money, "questions": questions, "suggested_body": "\n".join(lines),
+            "facts": lines}
 
 
 def export_docx(db: Session, c: Case, d: Draft, author: User) -> bytes:

@@ -1,5 +1,6 @@
 """غرفة التحقيق وبناء القصة: الحالتان 30 و31، والتشفير، وسلسلة الحفظ، والسرية، والعقوبات، والعمل المشترك على المسودة."""
 
+import datetime as dt
 import io
 import shutil
 from pathlib import Path
@@ -198,8 +199,8 @@ def test_records_graph_money_and_timeline(admin):
     assert t["status"] == "open"
     sk = admin.get(f"/api/cases/{cid}/skeleton").json()
     assert "خالد العمري" in sk["parties"] and sk["questions"] == ["طلب نسخة محضر الإحالة"]
-    assert "في 2024-03-12: توقيع العقد [وثيقة 1 ص 1]" in sk["suggested_body"]
-    assert "شركة الأفق للمقاولات → شركة النخيل للتجارة: 150,000 دينار [وثيقة 1]" in sk["suggested_body"]
+    assert "في 12/3/2024، توقيع العقد [وثيقة 1 ص 1]." in sk["suggested_body"]
+    assert "في 1/5/2024، دفعت شركة الأفق للمقاولات مبلغ 150,000 دينار إلى شركة النخيل للتجارة [وثيقة 1]." in sk["suggested_body"]
 
 
 def test_case31_story_to_word_with_linked_sources(admin, make_client):
@@ -252,3 +253,65 @@ def test_case31_story_to_word_with_linked_sources(admin, make_client):
     assert d2["status"] == "draft"
     actions = [x["action"] for x in admin.get(f"/api/cases/{cid}/custody").json()["rows"]]
     assert "export" in actions and "approve" in actions
+
+
+def test_csv_and_xlsx_ledgers_become_money_flows_and_timeline(admin):
+    import openpyxl
+
+    cid = new_case(admin, "تحويلات الصيانة")
+    csv_raw = ("التاريخ,الجهة,المستفيد,المبلغ,العملة,البيان\n"
+               "2024-03-01,وزارة الأشغال العامة,شركة الأفق للمقاولات,\"2,400,000\",دينار,دفعة العقد\n"
+               "12/4/2024,شركة الأفق للمقاولات,شركة النخيل للتجارة,150000,دينار,عمولة\n").encode()
+    wb = openpyxl.Workbook()
+    wb.active.append(["date", "payer", "payee", "amount", "currency"])
+    wb.active.append([dt.datetime(2024, 5, 2), "شركة النخيل للتجارة", "سامي الحسن", 20000, "USD"])
+    bx = io.BytesIO()
+    wb.save(bx)
+    res = upload(admin, cid, [("حركات.csv", csv_raw), ("ledger.xlsx", bx.getvalue())])
+    assert len(res["added"]) == 2, res
+    money = admin.get(f"/api/cases/{cid}/money").json()
+    flows = {(f["from"], f["to"]): f for f in money["flows"]}
+    assert flows[("وزارة الأشغال العامة", "شركة الأفق للمقاولات")]["total"] == 2400000
+    assert flows[("شركة الأفق للمقاولات", "شركة النخيل للتجارة")]["total"] == 150000
+    assert flows[("شركة النخيل للتجارة", "سامي الحسن")]["currency"] == "دولار"
+    assert all(r["status"] == "confirmed" and r["source"] == "table" for r in money["rows"])
+    ev = admin.get(f"/api/cases/{cid}/records?kind=event").json()
+    assert {e["date"] for e in ev} == {"2024-03-01", "2024-04-12", "2024-05-02"} and len(ev) == 3  # لا تكرار من الاستخراج بالنص
+    # الأطراف في خريطة العلاقات بصلة «تحويل مالي»
+    g = admin.get(f"/api/cases/{cid}/graph").json()
+    assert any(e["relation"] == "تحويل مالي" for e in g["edges"])
+    # القصة تبدأ بجمل مُسندة
+    d = admin.post(f"/api/cases/{cid}/drafts", json={}).json()
+    assert "في 1/3/2024، دفعت وزارة الأشغال العامة مبلغ 2,400,000 دينار إلى شركة الأفق للمقاولات (دفعة العقد) [وثيقة 1]." in d["body"]
+    assert "[وثيقة 2]" in d["body"] and d["check"]["all_sourced"] is True
+
+
+def test_money_direction_and_job_titles():
+    from marsad.cases.core import _entities, analyze_text, money_direction
+
+    m = analyze_text(["وقعت وزارة الأشغال العامة عقد صيانة مع شركة الأفق للمقاولات\n"
+                      "حولت شركة الأفق للمقاولات مبلغ 150000 دينار إلى شركة النخيل للتجارة\n"
+                      "بلغت قيمة العقد 2400000 دينار بتاريخ 12 آذار 2024"])["money"]
+    by = {x["amount"]: x for x in m}
+    assert (by[150000]["from"], by[150000]["to"]) == ("شركة الأفق للمقاولات", "شركة النخيل للتجارة")
+    assert (by[2400000]["from"], by[2400000]["to"]) == ("وزارة الأشغال العامة", "شركة الأفق للمقاولات") and by[2400000]["inferred"]
+    assert money_direction("حصلت شركة النخيل للتجارة على 5000 دينار من وزارة الأشغال العامة",
+                           ["شركة النخيل للتجارة", "وزارة الأشغال العامة"]) == ("وزارة الأشغال العامة", "شركة النخيل للتجارة")
+    assert _entities("قال مدير الشركة إن العقد سليم") == []
+    assert "مدير" not in " ".join(e["name"] for e in _entities("وأكد المدير العام للشركة ذلك"))
+
+
+def test_story_prefill_cites_confirmed_facts(admin):
+    cid = new_case(admin)
+    upload(admin, cid, [("العقد.txt", "وقعت وزارة الأشغال العامة عقدا مع شركة الأفق للمقاولات بتاريخ 2024-03-12.".encode())])
+    g = admin.get(f"/api/cases/{cid}/graph").json()
+    admin.patch(f"/api/cases/{cid}/records/{g['edges'][0]['id']}", json={"kind": "link", "status": "confirmed"})
+    ev = admin.get(f"/api/cases/{cid}/records?kind=event").json()
+    admin.patch(f"/api/cases/{cid}/records/{ev[0]['id']}", json={"kind": "event", "status": "confirmed"})
+    admin.post(f"/api/cases/{cid}/records", json={"kind": "money", "amount": 5000, "data": {"from": "", "to": "شركة الأفق للمقاولات", "currency": "دينار"}})
+    sk = admin.get(f"/api/cases/{cid}/skeleton").json()
+    body = sk["suggested_body"]
+    assert "ورد اسم" in body and "[وثيقة 1 ص 1]" in body and "في 12/3/2024، " in body
+    assert "تلقّت شركة الأفق للمقاولات مبلغ 5,000 دينار." in body  # بلا وثيقة: بلا إحالة، فيظهر في فحص المصادر
+    d = admin.post(f"/api/cases/{cid}/drafts", json={}).json()
+    assert d["check"]["unsourced"] == ["تلقّت شركة الأفق للمقاولات مبلغ 5,000 دينار."]
