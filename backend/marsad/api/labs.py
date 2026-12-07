@@ -42,8 +42,15 @@ def view(m: MediaFile) -> dict:
     return {"id": m.id, "kind": m.kind, "mime": m.mime, "filename": m.filename, "size": m.size, "sha256": m.sha256,
             "phash": m.phash, "width": m.width, "height": m.height, "duration": m.duration, "origin": m.origin, "url": m.url,
             "seen_at": m.seen_at.isoformat(), "overall": lab.overall(m),
-            "checks": [{"id": c.id, "check": c.check, "label": LABELS.get(c.check, c.check), "grade": c.grade, "summary": c.summary, "result": c.result} for c in m.checks],
-            "reverse_links": lab.reverse_search_links(m.url)}
+            "checks": [{"id": c.id, "check": c.check, "label": LABELS.get(c.check, c.check), "grade": c.grade, "summary": _summary(c), "result": c.result}
+                       for c in m.checks],
+            "reverse_links": lab.reverse_search_links(m.url), "reused": bool(getattr(m, "reused", False))}
+
+
+def _summary(c) -> str:
+    if c.check == "transcript" and not (c.result or {}).get("available"):
+        return "غير مفعّل بعد: يحتاج محرك تفريغ الكلام إلى نص، ويضيفه المدير"
+    return c.summary
 
 
 def _get(db: Session, mid: int) -> MediaFile:
@@ -54,9 +61,20 @@ def _get(db: Session, mid: int) -> MediaFile:
 
 
 @router.post("/media")
-async def upload(file: UploadFile | None = File(None), url: str = Form(""), claimed_at: str = Form(""),
-                 user: User = Depends(use), db: Session = Depends(get_db)):
+async def upload(file: UploadFile | None = File(None), url: str = Form(""), claimed_at: str = Form(""), claim_id: int | None = Form(None),
+                 note: str = Form(""), user: User = Depends(use), db: Session = Depends(get_db)):
+    """يفحص ملفًا. مع claim_id (من بطاقة الادّعاء): يُقارن بتاريخ ظهور الادّعاء ويُرفق دليلًا في الخطوة نفسها."""
     claimed = _parse_when(claimed_at)
+    claim = None
+    if claim_id is not None:
+        from marsad.rbac.service import effective_permissions
+
+        if "claims.create" not in effective_permissions(user):
+            raise HTTPException(403, "لا تملك صلاحية إضافة الأدلة. اطلبها من المدير.")
+        claim = db.get(Claim, claim_id)
+        if claim is None:
+            raise HTTPException(404, "الادّعاء غير موجود")
+        claimed = claimed or claim.first_seen_at
     if file is not None:
         raw = await file.read(lab.VIDEO_MAX + 1)
         name = file.filename or ""
@@ -76,13 +94,17 @@ async def upload(file: UploadFile | None = File(None), url: str = Form(""), clai
         raise HTTPException(422, "الملف فارغ")
     try:
         m = lab.ingest(db, raw, name, origin="upload" if file is not None else "url", url=url, user_id=user.id, run=False)
-        lab.analyze(db, m, claimed)
+        if not m.reused or not m.checks or claimed is not None:  # الملف نفسه فُحص من قبل: تُعرض نتيجته دون إعادة
+            lab.analyze(db, m, claimed)
     except lab.LabError as e:
         db.rollback()
         raise HTTPException(422, str(e)) from None
-    record(db, user, "labs.check", "media", m.id, after={"sha256": m.sha256, "kind": m.kind})
+    record(db, user, "labs.check", "media", m.id, after={"sha256": m.sha256, "kind": m.kind, "reused": m.reused})
+    out = view(m)
+    if claim is not None:
+        out["attached"] = _attach(db, user, m, claim, note)
     db.commit()
-    return view(m)
+    return out
 
 
 def _sample_image() -> bytes:
@@ -198,6 +220,32 @@ class AttachIn(BaseModel):
     note: str = ""
 
 
+GRADE_SHOWN = {"مؤشر": "مؤشر (لا يكفي وحده للحكم)"}
+
+
+def _attach(db: Session, user: User, m: MediaFile, c: Claim, note: str = "") -> dict:
+    """يضيف نتيجة المختبر دليلًا بدرجتها كما هي: «مؤشر» يبقى مؤشرًا (لا يكفي وحده للحكم)، لا يُخفى في «لا يكفي»."""
+    o = lab.overall(m)
+    because = "؛ ".join(b["summary"] for b in o["because"])
+    when = c.first_seen_at or c.created_at
+    cmp = lab.capture_vs(m, when) if m.kind == "image" else None
+    gps = next(((k.result or {}).get("gps") for k in m.checks if k.check == "exif"), None) or None
+    dup = db.scalars(select(Evidence).where(Evidence.claim_id == c.id, Evidence.sha256 == m.sha256, Evidence.kind == "check")).first()
+    if dup is not None:  # الملف نفسه مرفق بالادّعاء من قبل
+        return {"evidence_id": dup.id, "grade": dup.grade, "grade_text": GRADE_SHOWN.get(dup.grade, dup.grade), "summary": because,
+                "date_check": cmp, "gps": gps, "media_id": m.id, "already": True}
+    e = Evidence(claim_id=c.id, kind="check", title=f"فحص {m.filename or lab.KIND_LABEL.get(m.kind, m.kind)}: {because or 'لا نتيجة حاسمة'}"[:400],
+                 url=m.url, file_path=m.path, sha256=m.sha256, grade=o["grade"], note=note or (cmp["text"] if cmp else ""),
+                 added_by=user.id, is_conclusive=o["grade"] == "قاطع",
+                 data={"media_id": m.id, "media_kind": m.kind, "grade_text": GRADE_SHOWN.get(o["grade"], o["grade"]), "date_check": cmp,
+                       "gps": gps, "checks": [{"check": k.check, "grade": k.grade, "summary": k.summary} for k in m.checks]})
+    db.add(e)
+    db.flush()
+    record(db, user, "labs.attach", "claim", c.id, after={"media_id": m.id, "grade": e.grade})
+    return {"evidence_id": e.id, "grade": e.grade, "grade_text": GRADE_SHOWN.get(e.grade, e.grade), "summary": because,
+            "date_check": cmp, "gps": gps, "media_id": m.id, "already": False}
+
+
 @router.post("/media/{mid}/attach")
 def attach(mid: int, body: AttachIn, user: User = Depends(require("labs.use", "claims.create")), db: Session = Depends(get_db)):
     """يضيف نتيجة المختبر دليلًا في بطاقة الادّعاء، بدرجتها كما هي."""
@@ -205,16 +253,9 @@ def attach(mid: int, body: AttachIn, user: User = Depends(require("labs.use", "c
     c = db.get(Claim, body.claim_id)
     if c is None:
         raise HTTPException(404, "الادّعاء غير موجود")
-    o = lab.overall(m)
-    because = "؛ ".join(b["summary"] for b in o["because"])
-    e = Evidence(claim_id=c.id, kind="check", title=f"فحص {m.filename or m.kind}: {because}"[:400], url=m.url,
-                 file_path=m.path, sha256=m.sha256, grade="لا يكفي" if o["grade"] == "مؤشر" else o["grade"],  # المؤشر وحده لا يكفي للحكم (درجات الخطة الثلاث)
-                 note=body.note, added_by=user.id, is_conclusive=o["grade"] == "قاطع",
-                 data={"media_id": m.id, "checks": [{"check": k.check, "grade": k.grade, "summary": k.summary} for k in m.checks]})
-    db.add(e)
-    record(db, user, "labs.attach", "claim", c.id, after={"media_id": m.id, "grade": e.grade})
+    out = _attach(db, user, m, c, body.note)
     db.commit()
-    return {"evidence_id": e.id, "grade": e.grade}
+    return out
 
 
 @router.get("/media/{mid}/report")
@@ -226,7 +267,7 @@ def report(mid: int, user: User = Depends(use), db: Session = Depends(get_db)):
 
     m = _get(db, mid)
     o = lab.overall(m)
-    rows = "".join(f"<tr><td>{escape(LABELS.get(c.check, c.check))}</td><td>{escape(c.summary)}</td><td><b>{escape(c.grade)}</b></td></tr>"
+    rows = "".join(f"<tr><td>{escape(LABELS.get(c.check, c.check))}</td><td>{escape(_summary(c))}</td><td><b>{escape(c.grade)}</b></td></tr>"
                    for c in m.checks if c.check not in ("hashes",))
     html = f"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>تقرير تحقق #{m.id}</title>
 <style>body{{font-family:system-ui,'Noto Sans Arabic',sans-serif;max-width:820px;margin:24px auto;color:#111;line-height:1.6}}
@@ -237,7 +278,7 @@ table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #ccc;padding
 <p class="mu">داخلي للفريق · أعدّه {escape(user.full_name or user.email)} · {escape(lab.utcnow().strftime('%Y-%m-%d %H:%M'))} UTC</p>
 <p class="g">النتيجة: {escape(o['grade'])}</p>
 <p>{escape('؛ '.join(b['summary'] for b in o['because']))}</p>
-<p class="mu">لا تُصدر الأداة حكمًا قاطعًا دون دليل قاطع. تحليل الضغط والبيانات الوصفية مؤشرات فقط.</p>
+<p class="mu">لا تُصدر الأداة حكمًا قاطعًا دون دليل قاطع.{'' if m.kind == 'audio' else ' تحليل الضغط والبيانات الوصفية مؤشرات فقط.'}</p>
 <table><tr><th>الفحص</th><th>النتيجة</th><th>الدرجة</th></tr>{rows}</table>
 <h3>سلسلة الحفظ</h3><p class="mu">SHA-256: {m.sha256}<br>أول رصد: {m.seen_at.isoformat()}<br>المصدر: {escape(m.url or 'رفع يدوي')}</p>
 </html>"""
@@ -246,4 +287,4 @@ table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #ccc;padding
 
 LABELS = {"exif": "البيانات الوصفية", "c2pa": "توقيع المصدر (C2PA)", "ela": "تحليل مستوى الضغط", "ocr": "النص في الصورة",
           "archive": "البحث العكسي في الأرشيف", "probe": "بيانات الفيديو", "keyframes": "اللقطات المفتاحية", "splice": "علامات القص واللصق",
-          "transcript": "التفريغ («صوتي»)", "synthetic": "مؤشر توليد الصوت"}
+          "transcript": "تفريغ الكلام إلى نص", "synthetic": "مؤشر توليد الصوت"}

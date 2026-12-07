@@ -230,7 +230,7 @@ def test_case21_audio_transcribed_by_sawti_with_timestamps(admin, tmp_path, monk
     r = upload(admin, raw, "a.wav").json()
     assert r["kind"] == "audio"
     t = check(r, "transcript")
-    assert t["result"]["available"] is False and "صوتي" in t["summary"]  # بلا اختراع تفريغ
+    assert t["result"]["available"] is False and "غير مفعّل بعد" in t["summary"]  # بلا اختراع تفريغ
     assert "لا يُعطى حكم" in check(r, "synthetic")["summary"]
     srv = HTTPServer(("127.0.0.1", 0), _Sawti)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -297,3 +297,55 @@ def test_try_with_sample_image(admin):
     assert m["kind"] == "image" and m["filename"] == "مثال-تجريبي.jpg"
     exif = next(c for c in m["checks"] if c["check"] == "exif")
     assert "Marsad Demo" in json.dumps(exif, ensure_ascii=False)
+
+
+def _gps_jpeg(seed=77, when="2024:05:10 14:20:00") -> bytes:
+    ex = Image.Exif()
+    ex[0x010F], ex[0x0110] = "TestCam", "X1"
+    ex.get_ifd(0x8769)[0x9003] = when
+    g = ex.get_ifd(0x8825)
+    g[1], g[2], g[3], g[4] = "N", (31.0, 57.0, 0.0), "E", (35.0, 55.0, 48.0)
+    return jpeg(scene(seed), exif=ex)
+
+
+def test_exif_gps_and_capture_date_compared_with_claim(admin):
+    cid = admin.post("/api/claims", json={"text": "صورة جديدة من وسط البلد التُقطت هذا الأسبوع"}).json()["id"]
+    r = admin.post("/api/labs/media", files={"file": ("gps.jpg", _gps_jpeg())}, data={"claim_id": str(cid)})
+    assert r.status_code == 200, r.text
+    m = r.json()
+    exif = check(m, "exif")
+    assert exif["result"]["gps"] == {"lat": 31.95, "lon": 35.93}
+    assert exif["result"]["taken_at"] == "2024-05-10T14:20:00"
+    assert "10/5/2024، 2:20 م" in exif["summary"] and exif["grade"] == "مؤشر"
+    a = m["attached"]
+    assert a["date_check"]["older"] is True and a["date_check"]["text"].startswith("الصورة أقدم من الادّعاء بـ")
+    assert a["gps"] == {"lat": 31.95, "lon": 35.93}
+    # المؤشر يبقى مؤشرًا، ويظهر أنه لا يكفي وحده للحكم
+    assert a["grade"] == "مؤشر" and a["grade_text"] == "مؤشر (لا يكفي وحده للحكم)"
+    ev = admin.get(f"/api/claims/{cid}").json()["evidence"]
+    assert len(ev) == 1 and ev[0]["grade"] == "مؤشر" and ev[0]["sha256"] == m["sha256"]
+    assert "أقدم من الادّعاء" in ev[0]["note"]
+    # المؤشر لا يسمح بحكم قاطع
+    assert admin.post(f"/api/claims/{cid}/verdict", json={"label": "مضلل", "evidence_grade": "قاطع",
+                                                          "explanation": "تاريخ الالتقاط أقدم."}).status_code == 422
+
+
+def test_same_file_reuses_record_and_is_not_attached_twice(admin):
+    raw = _gps_jpeg(78)
+    a = upload(admin, raw, "first.jpg").json()
+    b = upload(admin, raw, "renamed.jpg").json()
+    assert b["id"] == a["id"] and b["reused"] is True and a["reused"] is False
+    assert len([x for x in admin.get("/api/labs/media").json() if x["id"] == a["id"]]) == 1
+    cid = admin.post("/api/claims", json={"text": "الصورة نفسها تنتشر مرة أخرى على المنصات"}).json()["id"]
+    one = admin.post("/api/labs/media", files={"file": ("x.jpg", raw)}, data={"claim_id": str(cid)}).json()["attached"]
+    two = admin.post(f"/api/labs/media/{a['id']}/attach", json={"claim_id": cid}).json()
+    assert two["already"] is True and two["evidence_id"] == one["evidence_id"]
+    assert len(admin.get(f"/api/claims/{cid}").json()["evidence"]) == 1
+
+
+def test_empty_ocr_noise_is_hidden():
+    from marsad.labs import media as lab
+
+    assert lab.ar_span(3) == "3 أيام" and lab.ar_span(1) == "يوم واحد" and lab.ar_span(400).startswith("سنة واحدة")
+    assert lab.exif_time("2026:01:15 10:30:00") == dt.datetime(2026, 1, 15, 10, 30)
+    assert lab.exif_time("0000:00:00 00:00:00") is None

@@ -146,7 +146,17 @@ def sniff(raw: bytes, filename: str) -> tuple[str, str, str]:
 
 
 def ingest(db: Session, raw: bytes, filename: str = "", *, origin: str = "upload", url: str = "", user_id: int | None = None,
-           item_id: int | None = None, seen_at: datetime | None = None, run: bool = True) -> MediaFile:
+           item_id: int | None = None, seen_at: datetime | None = None, run: bool = True, reuse: bool = True) -> MediaFile:
+    """يحفظ الملف ويسجّله. الملف نفسه (البصمة نفسها) لا يُسجَّل مرتين: يُعاد سجله القديم و``m.reused = True``."""
+    sha = hashlib.sha256(raw).hexdigest()
+    if reuse:
+        old = db.scalars(select(MediaFile).where(MediaFile.sha256 == sha, MediaFile.kind != "keyframe", MediaFile.parent_id.is_(None))
+                         .order_by(MediaFile.id)).first()
+        if old is not None and abs_path(old).exists():
+            old.reused = True  # type: ignore[attr-defined]  # علامة مؤقتة للواجهة، لا تُحفظ
+            if run and not old.checks:
+                analyze(db, old)
+            return old
     kind, mime, ext = sniff(raw, filename)
     if len(raw) > (IMAGE_MAX if kind == "image" else VIDEO_MAX):
         raise LabError("الملف أكبر من المسموح")
@@ -157,6 +167,7 @@ def ingest(db: Session, raw: bytes, filename: str = "", *, origin: str = "upload
         with Image.open(io.BytesIO(raw)) as im:
             m.width, m.height = im.size
             m.phash, m.dhash = phash(im), dhash(im)
+    m.reused = False  # type: ignore[attr-defined]
     db.add(m)
     db.flush()
     if run:
@@ -206,12 +217,67 @@ def check_exif(db: Session, m: MediaFile, im: Image.Image) -> None:
         notes.append(f"حُفظت ببرنامج تحرير: {sw}")
     if keep.get("DateTimeOriginal") and keep.get("DateTime") and keep["DateTimeOriginal"] != keep["DateTime"]:
         notes.append("تاريخ الالتقاط يختلف عن تاريخ آخر حفظ")
-    if not keep:
+    taken = exif_time(keep.get("DateTimeOriginal") or keep.get("DateTimeDigitized") or keep.get("DateTime") or "")
+    if not keep and not gps:
         summary, grade = "لا بيانات وصفية (أغلب المنصات تحذفها عند الرفع)، فلا يُبنى عليها", "لا يكفي"
     else:
-        summary = "؛ ".join(notes) or f"التقاط: {keep.get('DateTimeOriginal', 'غير مذكور')}، جهاز: {keep.get('Make', '')} {keep.get('Model', '')}".strip()
+        device = f"{keep.get('Make', '')} {keep.get('Model', '')}".strip()
+        parts = [f"التقاط: {ar_datetime(taken)}" if taken else "تاريخ الالتقاط غير مذكور"]
+        if device:
+            parts.append(f"الجهاز: {device}")
+        if gps:
+            parts.append("فيها موقع التقاط (GPS)")
+        summary = "؛ ".join(notes + parts)
         grade = "مؤشر"  # البيانات الوصفية تُعدَّل بسهولة: مؤشر فقط
-    _add(db, m, "exif", grade, summary, {"tags": keep, "gps": gps, "notes": notes})
+    _add(db, m, "exif", grade, summary, {"tags": keep, "gps": gps, "notes": notes, "taken_at": taken.isoformat() if taken else None})
+
+
+def exif_time(v: str) -> datetime | None:
+    """«2026:01:15 10:30:00» ← وقت محلي للجهاز الذي التقطها (دون منطقة زمنية؛ EXIF لا يحفظها غالبًا)."""
+    v = (v or "").strip().replace("\x00", "")
+    for f in ("%Y:%m:%d %H:%M:%S", "%Y-%m-%d %H:%M:%S", "%Y:%m:%d %H:%M", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            d = datetime.strptime(v[:19], f)
+            return d if 1900 < d.year < 2200 else None
+        except ValueError:
+            continue
+    return None
+
+
+def ar_datetime(d: datetime) -> str:
+    """يوم/شهر/سنة والساعة بنظام 12 ساعة: «15/1/2026، 10:30 ص»."""
+    h = d.hour % 12 or 12
+    return f"{d.day}/{d.month}/{d.year}، {h}:{d.minute:02d} {'ص' if d.hour < 12 else 'م'}"
+
+
+def ar_span(days: float) -> str:
+    """مدة مفهومة: «3 أيام»، «سنتان و4 أشهر»."""
+    d = int(abs(days))
+    if d < 1:
+        return "أقل من يوم"
+    def cnt(n: int, one: str, two: str, few: str, many: str) -> str:
+        return one if n == 1 else two if n == 2 else f"{n} {few}" if 3 <= n <= 10 else f"{n} {many}"
+    if d < 60:
+        return cnt(d, "يوم واحد", "يومان", "أيام", "يومًا")
+    y, mo = divmod(round(d / 30.44), 12)
+    if not y:
+        return cnt(mo, "شهر واحد", "شهران", "أشهر", "شهرًا")
+    ys = cnt(y, "سنة واحدة", "سنتان", "سنوات", "سنة")
+    return ys + (f" و{cnt(mo, 'شهر واحد', 'شهران', 'أشهر', 'شهرًا')}" if mo else "")
+
+
+def capture_vs(m: MediaFile, when: datetime | None) -> dict | None:
+    """يقارن وقت الالتقاط (EXIF) بتاريخ الادّعاء. مؤشر فقط: البيانات الوصفية تُعدَّل."""
+    ex = next((c for c in m.checks if c.check == "exif"), None)
+    taken = (ex.result or {}).get("taken_at") if ex else None
+    if not taken or when is None:
+        return None
+    t = datetime.fromisoformat(taken)
+    ref = when.astimezone(timezone.utc).replace(tzinfo=None) if when.tzinfo else when
+    days = (ref - t).total_seconds() / 86400
+    if days > 1:  # فرق المناطق الزمنية لا يتجاوز يومًا
+        return {"older": True, "days": round(days, 1), "text": f"الصورة أقدم من الادّعاء بـ{ar_span(days)} (حسب بياناتها الوصفية، وهي مؤشر لا يكفي وحده)"}
+    return {"older": False, "days": round(days, 1), "text": "تاريخ التقاط الصورة لا يسبق ظهور الادّعاء (حسب بياناتها الوصفية)"}
 
 
 def c2pa_trust_anchors(db: Session) -> str:
@@ -318,6 +384,8 @@ def check_ocr(db: Session, m: MediaFile, im: Image.Image) -> None:
         _add(db, m, "ocr", "—", "قارئ النص (OCR) غير مثبّت", {})
         return
     text = " ".join(ocr_text(im).split())
+    if sum(ch.isalnum() for ch in text) < 2:  # «=» أو رموز متناثرة: ليست نصًا
+        text = ""
     _add(db, m, "ocr", "—", (f"النص في الصورة: {text[:200]}" if text else "لا نص مقروء في الصورة"), {"text": text})
 
 
