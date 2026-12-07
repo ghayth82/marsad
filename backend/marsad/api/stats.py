@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import csv
-import io
-from html import escape
-
 from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import HTMLResponse, Response
 from sqlalchemy.orm import Session
 
 from marsad.analytics import core
+from marsad.core import exports
+from marsad.core.exports import Doc, Table
 from marsad.api.deps import require
 from marsad.db import get_db
 from marsad.models import User
@@ -64,52 +61,61 @@ def _impact(days, start, end, db):
     return s, e, core.impact(db, s, e), core.verification(db, s, e)
 
 
+def impact_table(db: Session, s, e) -> Table:
+    imp, ver = core.impact(db, s, e), core.verification(db, s, e)
+    ids = lambda m: " ".join(map(str, m["drill"]["ids"]))  # noqa: E731
+    rows = [("ادّعاءات ظهرت", ver["claims"]["n"], ids(ver["claims"])),
+            ("تحققات معتمدة", imp["verified"]["n"], ids(imp["verified"])),
+            ("أحكام غير «صحيح»", imp["not_true"]["n"], ids(imp["not_true"])),
+            ("صحّحه ناشره بعد التحقق", imp["publisher_corrected"]["n"], ids(imp["publisher_corrected"])),
+            ("نسبة ما صحّحه ناشره ٪", imp["publisher_corrected"]["pct"], ""),
+            ("قيس انتشاره قبل الحكم وبعده", imp["spread_measured"]["n"], ids(imp["spread_measured"])),
+            ("هبط انتشاره بعد التصحيح", imp["spread_dropped"]["n"], ids(imp["spread_dropped"])),
+            ("وسيط زمن التحقق (ساعة)", ver["time_to_verdict_hours"]["median"], "")]
+    rows += [(f"حكم «{x['label']}»", x["n"], "") for x in ver["labels"]]
+    return Table("تقرير الأثر", [("k", "المؤشر"), ("v", "القيمة"), ("ids", "المعرّفات")],
+                 [{"k": k, "v": v, "ids": i} for k, v, i in rows], {"period": (s, e), "subtitle": imp["method"]})
+
+
+def impact_doc(db: Session, s, e) -> Doc:
+    imp, ver = core.impact(db, s, e), core.verification(db, s, e)
+    pct = lambda v: "—" if v is None else f"{v}٪"  # noqa: E731
+    t = ver["time_to_verdict_hours"]
+    return Doc("تقرير الأثر", [
+        ("stats", [(imp["verified"]["n"], "تحقق معتمد"),
+                   (pct(imp["publisher_corrected"]["pct"]), f"صحّحه ناشره بعد التحقق ({imp['publisher_corrected']['n']})"),
+                   (imp["spread_dropped"]["n"], f"شائعة هبط انتشارها بعد التصحيح (من {imp['spread_measured']['n']} قيس انتشارها)"),
+                   (ver["claims"]["n"], "ادّعاء ظهر في الفترة"), ("—" if t["median"] is None else t["median"], "ساعة وسيط زمن التحقق"),
+                   (imp["not_true"]["n"], "حكم غير «صحيح»")]),
+        ("h", "توزيع الأحكام"),
+        ("table", Table("توزيع الأحكام", [("label", "الحكم"), ("n", "العدد")], [{"label": x["label"], "n": x["n"]} for x in ver["labels"]])),
+        ("h", "الطريقة"), ("p", f"{imp['method']} كل رقم يُتتبع إلى مواده من صفحة «الإحصاءات» في البرنامج."),
+        ("table", impact_table(db, s, e))], {"period": (s, e)})
+
+
 @router.get("/impact.csv")
 def impact_csv(days: int = 30, start: str | None = None, end: str | None = None,
                _: User = Depends(require("stats.view", "data.export")), db: Session = Depends(get_db)):
-    s, e, imp, ver = _impact(days, start, end, db)
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["المؤشر", "القيمة", "المعرّفات"])
-    rows_ = [("بداية الفترة", s.date().isoformat(), ""), ("نهاية الفترة", e.date().isoformat(), ""),
-             ("ادّعاءات ظهرت", ver["claims"]["n"], ver["claims"]["drill"]["ids"]),
-             ("تحققات معتمدة", imp["verified"]["n"], imp["verified"]["drill"]["ids"]),
-             ("أحكام غير «صحيح»", imp["not_true"]["n"], imp["not_true"]["drill"]["ids"]),
-             ("صحّحه ناشره بعد التحقق", imp["publisher_corrected"]["n"], imp["publisher_corrected"]["drill"]["ids"]),
-             ("نسبة ما صحّحه ناشره ٪", imp["publisher_corrected"]["pct"], ""),
-             ("قيس انتشاره قبل الحكم وبعده", imp["spread_measured"]["n"], imp["spread_measured"]["drill"]["ids"]),
-             ("هبط انتشاره بعد التصحيح", imp["spread_dropped"]["n"], imp["spread_dropped"]["drill"]["ids"]),
-             ("وسيط زمن التحقق (ساعة)", ver["time_to_verdict_hours"]["median"], "")]
-    for k, v, ids in rows_:
-        w.writerow([k, "" if v is None else v, " ".join(map(str, ids)) if ids else ""])
-    w.writerow([])
-    w.writerow(["الطريقة", imp["method"], ""])
-    from marsad.core import naming
-
-    body = "﻿" + buf.getvalue()
-    return Response(body, media_type="text/csv; charset=utf-8",
-                    headers=naming.export("reports", f"تصدير - أثر التحقق - {naming.today()}.csv", body))
+    """رابط قديم باقٍ: الجدول نفسه بخدمة التصدير الموحّدة."""
+    s, e = _period(days, start, end)
+    return exports.respond(impact_table(db, s, e), "csv", exports.context(db), key="reports", label="تصدير", title="أثر التحقق")
 
 
 @router.get("/impact/print")
-def impact_print(days: int = 30, start: str | None = None, end: str | None = None,
+def impact_print(days: int = 30, start: str | None = None, end: str | None = None, auto: bool = False,
                  _: User = Depends(view), db: Session = Depends(get_db)):
-    s, e, imp, ver = _impact(days, start, end, db)
-    pct = lambda v: "—" if v is None else f"{v}٪"  # noqa: E731
-    t = ver["time_to_verdict_hours"]
-    labels = "".join(f"<tr><td>{escape(x['label'])}</td><td>{x['n']}</td></tr>" for x in ver["labels"])
-    html = f"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>تقرير الأثر</title>
-<style>body{{font-family:system-ui,'Noto Sans Arabic',sans-serif;max-width:820px;margin:24px auto;line-height:1.7}}
-.k{{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}}.k div{{border:1px solid #ddd;border-radius:10px;padding:10px}}
-.k b{{font-size:26px;display:block}}table{{border-collapse:collapse}}td{{border:1px solid #ddd;padding:4px 10px}}
-@media print{{button{{display:none}}}}</style><button onclick="print()">طباعة أو حفظ PDF</button>
-<h1>تقرير الأثر</h1><p>من {s.date().isoformat()} إلى {e.date().isoformat()}</p>
-<div class="k"><div><b>{imp['verified']['n']}</b>تحقق معتمد</div>
-<div><b>{pct(imp['publisher_corrected']['pct'])}</b>صحّحه ناشره بعد التحقق ({imp['publisher_corrected']['n']})</div>
-<div><b>{imp['spread_dropped']['n']}</b>شائعة هبط انتشارها بعد التصحيح (من {imp['spread_measured']['n']} قيس انتشارها)</div>
-<div><b>{ver['claims']['n']}</b>ادّعاء ظهر في الفترة</div>
-<div><b>{'—' if t['median'] is None else t['median']}</b>ساعة وسيط زمن التحقق</div>
-<div><b>{imp['not_true']['n']}</b>حكم غير «صحيح»</div></div>
-<h2>توزيع الأحكام</h2><table>{labels}</table>
-<h2>الطريقة</h2><p>{escape(imp['method'])} كل رقم يُتتبع إلى مواده من صفحة «الإحصاءات» في البرنامج.</p></html>"""
-    return HTMLResponse(html, headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"})
+    s, e = _period(days, start, end)
+    return exports.respond(impact_doc(db, s, e), "print", exports.context(db), key="reports", label="تقرير", title="الأثر", autoprint=auto)
+
+
+@router.get("/impact/export")
+def impact_export(fmt: str = "xlsx", days: int = 30, start: str | None = None, end: str | None = None, auto: bool = False,
+                  user: User = Depends(view), db: Session = Depends(get_db)):
+    """تقرير الأثر بكل الصيغ. الملفات تحتاج «تصدير البيانات»؛ الطباعة والنسخ لمن يرى الإحصاءات."""
+    if fmt not in exports.FORMATS:
+        raise HTTPException(422, "صيغة غير معروفة")
+    if fmt not in ("print", "text") and not has_permission(user, "data.export"):
+        raise HTTPException(403, "لا تملك صلاحية التصدير. اطلبها من المدير.")
+    s, e = _period(days, start, end)
+    obj = impact_table(db, s, e) if fmt == "csv" else impact_doc(db, s, e)
+    return exports.respond(obj, fmt, exports.context(db), key="reports", label="تقرير", title="الأثر", autoprint=auto)

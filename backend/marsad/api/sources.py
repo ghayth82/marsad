@@ -295,17 +295,15 @@ def check_now(sid: int, bg: BackgroundTasks, wait: bool = False, actor: User = D
 
 @router.get("/sources/export")
 def export_sources(_: User = Depends(view_sources), db: Session = Depends(get_db)):
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["outlet", "outlet_kind", "country", "url", "kind", "read_url", "title", "check_minutes", "tags", "active"])
-    for s in db.scalars(select(Source).order_by(Source.outlet_id, Source.id)):
-        w.writerow([s.outlet.name, s.outlet.kind, s.outlet.country, s.url, s.kind, s.read_url, s.title,
-                    s.check_minutes, "|".join(s.tags), int(s.active)])
-    from marsad.core import naming
+    """قائمة المصادر بالأعمدة التي يقرؤها الاستيراد (للنقل إلى جهاز آخر). الجدول العربي: /api/export/sources."""
+    from marsad.core import exports
 
-    body = "﻿" + buf.getvalue()
-    return Response(body, media_type="text/csv; charset=utf-8",
-                    headers=naming.export("monitor", f"تصدير - المصادر - {naming.today()}.csv", body))
+    keys = ["outlet", "outlet_kind", "country", "url", "kind", "read_url", "title", "check_minutes", "tags", "active"]
+    rows = [dict(zip(keys, [s.outlet.name, s.outlet.kind, s.outlet.country, s.url, s.kind, s.read_url, s.title,
+                            s.check_minutes, "|".join(s.tags), int(s.active)]))
+            for s in db.scalars(select(Source).order_by(Source.outlet_id, Source.id))]
+    return exports.respond(exports.Table("المصادر", [(k, k) for k in keys], rows), "csv", exports.context(db),
+                           key="monitor", label="تصدير", title="المصادر")
 
 
 class ImportIn(BaseModel):

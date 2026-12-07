@@ -1,0 +1,667 @@
+"""خدمة التصدير الموحّدة: جدول أو مستند يُخرَج بخمس صيغ يفهمها غير التقني.
+
+- Excel: ورقة من اليمين، عناوين عربية عريضة، عرض أعمدة مناسب، صف العناوين ثابت، والتواريخ تواريخ Excel حقيقية بالتوقيت المحلي.
+- CSV: UTF-8 مع BOM (يفتحه Excel بالعربية مباشرة) وعناوين عربية.
+- Word: فقرات وجداول من اليمين.
+- JSON: للأنظمة الأخرى.
+- عرض طباعة: صفحة A4 بخط البرنامج العربي، تُحفظ PDF من نافذة الطباعة (لا مكتبة PDF تدعم العربية دون اتصال).
+- نص: للنسخ إلى واتساب أو البريد.
+
+لا شعارات ولا أسماء مؤسسات على أي ملف؛ اسم الجهة فقط إن أضافه المدير في الإعدادات.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, timezone
+from html import escape
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+FORMATS = ("xlsx", "csv", "docx", "json", "print", "text")
+MEDIA = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "csv": "text/csv; charset=utf-8",
+         "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "json": "application/json",
+         "print": "text/html; charset=utf-8", "text": "text/plain; charset=utf-8"}
+EXT = {"xlsx": ".xlsx", "csv": ".csv", "docx": ".docx", "json": ".json", "print": ".html", "text": ".txt"}
+PRINT_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; font-src 'self'; img-src 'self' data:"
+DOCX_MAX_ROWS = 2000  # جدول Word أطول من هذا يصعب فتحه؛ الجدول كاملًا في Excel
+PRINT_MAX_ROWS = 5000
+TEXT_MAX_ROWS = 50
+# لا يظهر اسم جهة أكاديمية أو تدريبية على أي تقرير، ولو كتبه المدير اسمًا للجهة
+_BLOCKED_ORG = re.compile(r"مؤت[ةه]|mu.?tah|معهد الإعلام الأردني|jordan media institute", re.I)
+
+
+class ExportError(ValueError):
+    """صيغة لا تناسب هذا المحتوى."""
+
+
+# ---------- البنية ----------
+
+@dataclass
+class Table:
+    """جدول: columns = [(المفتاح، العنوان العربي)] أو [(المفتاح، العنوان، النوع)] والنوع url أو text."""
+
+    title: str
+    columns: list[tuple]
+    rows: list[dict]
+    meta: dict = field(default_factory=dict)  # period: (من، إلى)، notice، subtitle، note
+
+    def cols(self) -> list[tuple[str, str, str]]:
+        return [(c[0], c[1], c[2] if len(c) > 2 else "") for c in self.columns]
+
+
+@dataclass
+class Doc:
+    """مستند: كتل بالترتيب. الكتل:
+    ("h", نص) عنوان · ("p", نص) فقرة · ("notice", نص) تنبيه بارز · ("kv", [(عنوان، قيمة)]) · ("stats", [(رقم، وصف)])
+    · ("list", [نص أو (نص، رابط)]) · ("table", Table)."""
+
+    title: str
+    blocks: list[tuple]
+    meta: dict = field(default_factory=dict)
+
+    def tables(self) -> list[Table]:
+        return [b[1] for b in self.blocks if b[0] == "table"]
+
+
+@dataclass
+class Ctx:
+    tz: ZoneInfo
+    org: str = ""
+    now: datetime | None = None
+
+    @property
+    def generated(self) -> datetime:
+        return (self.now or datetime.now(timezone.utc)).astimezone(self.tz)
+
+
+def context(db) -> Ctx:
+    """التوقيت المحلي من جدول التقارير (الافتراضي عمّان)، واسم الجهة إن أضافه المدير."""
+    from marsad.rbac.service import get_setting
+    from marsad.reports.core import schedule
+
+    try:
+        tz = ZoneInfo(schedule(db)["tz"])
+    except Exception:  # noqa: BLE001
+        tz = ZoneInfo("Asia/Amman")
+    org = (get_setting(db, "org.name", "") or "").strip()
+    if org == "مرصد التحقق" or _BLOCKED_ORG.search(org):
+        org = ""
+    return Ctx(tz=tz, org=org)
+
+
+# ---------- الوقت بالعربية: يوم/شهر/سنة بالتوقيت المحلي ----------
+
+DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+
+
+def local(dt: datetime, tz: ZoneInfo) -> datetime:
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(tz)
+
+
+def fmt_date(d: datetime | date | None, tz: ZoneInfo | None = None) -> str:
+    if d is None:
+        return ""
+    if isinstance(d, datetime) and tz:
+        d = local(d, tz)
+    return f"{d.day}/{d.month}/{d.year}"
+
+
+def fmt_dt(dt: datetime | None, tz: ZoneInfo) -> str:
+    if dt is None:
+        return ""
+    d = local(dt, tz)
+    return f"{d.day}/{d.month}/{d.year} {d:%H:%M}"
+
+
+def fmt_long(dt: datetime, tz: ZoneInfo) -> str:
+    """«الثلاثاء 8/12/2026 الساعة 14:05»."""
+    d = local(dt, tz)
+    return f"{DAYS_AR[d.weekday()]} {d.day}/{d.month}/{d.year} الساعة {d:%H:%M}"
+
+
+def _period_text(meta: dict, tz: ZoneInfo) -> str:
+    p = meta.get("period")
+    if not p:
+        return ""
+    a, b = p
+    if a and b:
+        return f"من {fmt_date(a, tz)} إلى {fmt_date(b, tz)}"
+    if a:
+        return f"منذ {fmt_date(a, tz)}"
+    return f"حتى {fmt_date(b, tz)}" if b else ""
+
+
+def _plain(v: Any, tz: ZoneInfo) -> str:
+    """القيمة نصًا (للـCSV والطباعة وWord والنص)."""
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "نعم" if v else "لا"
+    if isinstance(v, datetime):
+        return fmt_dt(v, tz)
+    if isinstance(v, date):
+        return fmt_date(v)
+    if isinstance(v, float):
+        return f"{v:,.2f}".rstrip("0").rstrip(".") if v != int(v) else f"{int(v):,}"
+    if isinstance(v, (list, tuple)):
+        return "، ".join(_plain(x, tz) for x in v)
+    return str(v)
+
+
+def _head_lines(obj: Table | Doc, ctx: Ctx) -> list[str]:
+    meta = obj.meta
+    out = []
+    if meta.get("subtitle"):
+        out.append(meta["subtitle"])
+    if (p := _period_text(meta, ctx.tz)):
+        out.append(f"الفترة: {p}")
+    if meta.get("filters"):
+        out.append(f"التصفية: {meta['filters']}")
+    out.append(f"أُنشئ في: {fmt_long(ctx.generated, ctx.tz)}")
+    if ctx.org:
+        out.append(ctx.org)
+    return out
+
+
+# ---------- Excel ----------
+
+_SHEET_BAD = re.compile(r"[\[\]:*?/\\]")
+
+
+def _sheet_name(title: str, used: set[str]) -> str:
+    base = (_SHEET_BAD.sub(" ", title).strip() or "ورقة")[:28]
+    name, n = base, 1
+    while name in used:
+        n += 1
+        name = f"{base[:25]} {n}"
+    used.add(name)
+    return name
+
+
+def _xl_value(v: Any, tz: ZoneInfo):
+    if isinstance(v, datetime):
+        return local(v, tz).replace(tzinfo=None), "d/m/yyyy hh:mm"
+    if isinstance(v, date):
+        return v, "d/m/yyyy"
+    if isinstance(v, bool):
+        return ("نعم" if v else "لا"), None
+    if isinstance(v, (int, float)) or v is None:
+        return v, None
+    if isinstance(v, (list, tuple)):
+        return "، ".join(_plain(x, tz) for x in v), None
+    s = str(v)
+    return (s[:32000] if len(s) > 32000 else s), None
+
+
+def _write_table(ws, t: Table, ctx: Ctx, with_head: bool = True) -> None:
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    ws.sheet_view.rightToLeft = True
+    cols = t.cols()
+    r = 1
+    if with_head:
+        ws.cell(row=1, column=1, value=t.title).font = Font(bold=True, size=14)
+        info = " · ".join(_head_lines(t, ctx))
+        if t.meta.get("notice"):
+            info = f"{t.meta['notice']} · {info}"
+        c = ws.cell(row=2, column=1, value=info)
+        c.font = Font(italic=True, color="555555", bold=bool(t.meta.get("notice")))
+        r = 3
+    head_fill = PatternFill("solid", fgColor="E6EEF0")
+    widths = [len(label) + 2 for _k, label, _t in cols]
+    for j, (_k, label, _t) in enumerate(cols, 1):
+        c = ws.cell(row=r, column=j, value=label)
+        c.font = Font(bold=True)
+        c.fill = head_fill
+        c.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
+    for i, row in enumerate(t.rows, r + 1):
+        for j, (k, _label, kind) in enumerate(cols, 1):
+            val, fmt = _xl_value(row.get(k), ctx.tz)
+            c = ws.cell(row=i, column=j, value=val)
+            if fmt:
+                c.number_format = fmt
+                widths[j - 1] = max(widths[j - 1], 17)
+            else:
+                widths[j - 1] = max(widths[j - 1], min(len(str(val or "")), 60) + 2)
+            if kind == "url" and isinstance(val, str) and val.startswith(("http://", "https://")):
+                c.hyperlink = val
+                c.font = Font(color="0563C1", underline="single")
+            if isinstance(val, str) and len(val) > 60:
+                c.alignment = Alignment(wrap_text=True, vertical="top", horizontal="right")
+    for j, w in enumerate(widths, 1):
+        ws.column_dimensions[get_column_letter(j)].width = max(8, min(w, 62))
+    ws.freeze_panes = ws.cell(row=r + 1, column=1)
+    if cols:
+        ws.auto_filter.ref = f"A{r}:{get_column_letter(len(cols))}{r + max(len(t.rows), 1)}"
+    ws.page_setup.orientation = "landscape" if len(cols) > 5 else "portrait"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.print_title_rows = f"{r}:{r}"
+
+
+def to_xlsx(obj: Table | Doc, ctx: Ctx) -> bytes:
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font
+
+    wb = Workbook()
+    ws = wb.active
+    used: set[str] = set()
+    if isinstance(obj, Table):
+        ws.title = _sheet_name(obj.title, used)
+        _write_table(ws, obj, ctx)
+    else:
+        ws.title = _sheet_name("ملخص", used)
+        ws.sheet_view.rightToLeft = True
+        ws.column_dimensions["A"].width = 34
+        ws.column_dimensions["B"].width = 70
+        ws.cell(row=1, column=1, value=obj.title).font = Font(bold=True, size=14)
+        r = 2
+        for line in _head_lines(obj, ctx):
+            ws.cell(row=r, column=1, value=line).font = Font(color="555555")
+            r += 1
+        r += 1
+        wrap = Alignment(wrap_text=True, vertical="top", horizontal="right")
+        for b in obj.blocks:
+            kind = b[0]
+            if kind == "h":
+                ws.cell(row=r, column=1, value=b[1]).font = Font(bold=True, size=12)
+            elif kind in ("p", "notice"):
+                c = ws.cell(row=r, column=1, value=b[1])
+                c.font = Font(bold=kind == "notice")
+                ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2)
+                c.alignment = wrap
+            elif kind in ("kv", "stats"):
+                for x in b[1]:
+                    label, val = (x[0], x[1]) if kind == "kv" else (x[1], x[0])
+                    ws.cell(row=r, column=1, value=label).font = Font(bold=True)
+                    v, fmt = _xl_value(val, ctx.tz)
+                    c = ws.cell(row=r, column=2, value=v)
+                    c.alignment = wrap
+                    if fmt:
+                        c.number_format = fmt
+                    r += 1
+                r -= 1
+            elif kind == "list":
+                for x in b[1] or [("لا شيء", "")]:
+                    text, url = (x if isinstance(x, tuple) else (x, ""))
+                    c = ws.cell(row=r, column=1, value=f"• {text}")
+                    ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2)
+                    c.alignment = wrap
+                    if url.startswith(("http://", "https://")):
+                        c.hyperlink = url
+                    r += 1
+                r -= 1
+            elif kind == "table":
+                ws.cell(row=r, column=1, value=f"الجدول في ورقة «{_sheet_name(b[1].title, set(used))}»").font = Font(color="555555")
+                _write_table(wb.create_sheet(_sheet_name(b[1].title, used)), b[1], ctx)
+            r += 1
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+# ---------- CSV ----------
+
+def to_csv(obj: Table | Doc, ctx: Ctx) -> bytes:
+    tables = [obj] if isinstance(obj, Table) else obj.tables()
+    if not tables:
+        raise ExportError("لا جدول في هذا المحتوى؛ اختر Word أو PDF.")
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    for n, t in enumerate(tables):
+        if n:
+            w.writerow([])
+            w.writerow([t.title])
+        cols = t.cols()
+        w.writerow([label for _k, label, _t in cols])
+        for row in t.rows:
+            w.writerow([_plain(row.get(k), ctx.tz) for k, _l, _t in cols])
+    return ("﻿" + buf.getvalue()).encode("utf-8")
+
+
+# ---------- JSON ----------
+
+def _jsonable(v: Any):
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if isinstance(v, Table):
+        return {"title": v.title, "meta": _jsonable(v.meta), "columns": [{"key": k, "label": label} for k, label, _t in v.cols()],
+                "rows": [{k: _jsonable(r.get(k)) for k, _l, _t in v.cols()} for r in v.rows]}
+    if isinstance(v, dict):
+        return {str(k): _jsonable(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_jsonable(x) for x in v]
+    return v
+
+
+def to_json(obj: Table | Doc, ctx: Ctx) -> bytes:
+    out = _jsonable(obj) if isinstance(obj, Table) else {
+        "title": obj.title, "meta": _jsonable(obj.meta),
+        "blocks": [{"type": b[0], "value": _jsonable(b[1])} for b in obj.blocks]}
+    out["generated_at"] = ctx.generated.isoformat()
+    return json.dumps(out, ensure_ascii=False, indent=1).encode("utf-8")
+
+
+# ---------- Word ----------
+
+def rtl(p):
+    """فقرة Word من اليمين إلى اليسار، بكل مقاطعها."""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+
+    pPr = p._p.get_or_add_pPr()
+    if pPr.find(qn("w:bidi")) is None:
+        b = OxmlElement("w:bidi")
+        b.set(qn("w:val"), "1")
+        pPr.append(b)
+    p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    for r in p.runs:
+        rPr = r._r.get_or_add_rPr()
+        if rPr.find(qn("w:rtl")) is None:
+            x = OxmlElement("w:rtl")
+            x.set(qn("w:val"), "1")
+            rPr.append(x)
+    return p
+
+
+def new_docx():
+    """مستند Word بخط يدعم العربية، صفحة A4، واتجاه القسم من اليمين."""
+    import docx
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Cm, Pt
+
+    d = docx.Document()
+    st = d.styles["Normal"]
+    st.font.name = "Arial"
+    st.font.size = Pt(12)
+    st.element.get_or_add_rPr().get_or_add_rFonts().set(qn("w:cs"), "Arial")
+    for s in d.sections:
+        s.page_width, s.page_height = Cm(21), Cm(29.7)
+        s.left_margin = s.right_margin = Cm(2)
+        s.top_margin = s.bottom_margin = Cm(2)
+        bidi = OxmlElement("w:bidi")
+        s._sectPr.append(bidi)
+    return d
+
+
+def _docx_table(d, t: Table, ctx: Ctx) -> None:
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    cols = t.cols()
+    rows = t.rows[:DOCX_MAX_ROWS]
+    tbl = d.add_table(rows=1, cols=len(cols))
+    tbl.style = "Table Grid"
+    tblPr = tbl._tbl.tblPr
+    bv = OxmlElement("w:bidiVisual")
+    bv.set(qn("w:val"), "1")
+    tblPr.append(bv)
+    for j, (_k, label, _t) in enumerate(cols):
+        p = tbl.rows[0].cells[j].paragraphs[0]
+        run = p.add_run(label)
+        run.bold = True
+        run.font.size = Pt(10)
+        rtl(p)
+    for row in rows:
+        cells = tbl.add_row().cells
+        for j, (k, _l, _t) in enumerate(cols):
+            p = cells[j].paragraphs[0]
+            run = p.add_run(_plain(row.get(k), ctx.tz))
+            run.font.size = Pt(10)
+            rtl(p)
+    if len(t.rows) > len(rows):
+        rtl(d.add_paragraph(f"عُرض أول {len(rows):,} صف من {len(t.rows):,}. الجدول كاملًا في ملف Excel."))
+
+
+def to_docx(obj: Table | Doc, ctx: Ctx) -> bytes:
+    from docx.shared import Pt, RGBColor
+
+    d = new_docx()
+    rtl(d.add_heading(obj.title, level=1))
+    for line in _head_lines(obj, ctx):
+        p = rtl(d.add_paragraph(line))
+        for r in p.runs:
+            r.font.size = Pt(10)
+            r.font.color.rgb = RGBColor(0x55, 0x55, 0x55)
+    if obj.meta.get("notice"):
+        p = rtl(d.add_paragraph(obj.meta["notice"]))
+        p.runs[0].bold = True
+    if isinstance(obj, Table):
+        _docx_table(d, obj, ctx)
+    else:
+        for b in obj.blocks:
+            kind, val = b[0], b[1]
+            if kind == "h":
+                rtl(d.add_heading(val, level=2))
+            elif kind == "p":
+                rtl(d.add_paragraph(val))
+            elif kind == "notice":
+                p = rtl(d.add_paragraph(val))
+                p.runs[0].bold = True
+            elif kind == "kv":
+                for label, v in val:
+                    p = d.add_paragraph()
+                    p.add_run(f"{label}: ").bold = True
+                    p.add_run(_plain(v, ctx.tz))
+                    rtl(p)
+            elif kind == "stats":
+                rtl(d.add_paragraph(" · ".join(f"{_plain(n, ctx.tz)} {label}" for n, label in val)))
+            elif kind == "list":
+                for x in val or ["لا شيء"]:
+                    text, url = (x if isinstance(x, tuple) else (x, ""))
+                    rtl(d.add_paragraph(f"{text}" + (f" — {url}" if url.startswith("http") else ""), style="List Bullet"))
+            elif kind == "table":
+                rtl(d.add_heading(val.title, level=3))
+                _docx_table(d, val, ctx)
+    buf = io.BytesIO()
+    d.save(buf)
+    return buf.getvalue()
+
+
+# ---------- عرض الطباعة ----------
+
+def _static_dir() -> Path | None:
+    from marsad.core.paths import app_home
+
+    for c in (os.environ.get("MARSAD_STATIC_DIR"), Path(__file__).resolve().parents[3] / "frontend" / "dist",
+              app_home() / "frontend" / "dist"):
+        if c and (Path(c) / "assets").is_dir():
+            return Path(c)
+    return None
+
+
+def font_faces() -> str:
+    """خط البرنامج العربي من ملفات الواجهة نفسها (/assets)، وإلا خط الجهاز."""
+    d = _static_dir()
+    out = []
+    for family, slug in (("Noto Sans Arabic", "noto-sans-arabic"), ("Noto Naskh Arabic", "noto-naskh-arabic")):
+        for weight in (400, 700):
+            files = sorted((d / "assets").glob(f"{slug}-arabic-{weight}-normal-*.woff2")) if d else []
+            src = f"local('{family}')" + (f", url('/assets/{files[0].name}') format('woff2')" if files else "")
+            out.append(f"@font-face{{font-family:'{family}';font-weight:{weight};font-display:swap;src:{src}}}")
+    return "".join(out)
+
+
+PRINT_CSS = """
+@page{size:A4;margin:16mm 14mm 18mm}
+@page{@bottom-center{content:counter(page) " / " counter(pages);font:10px 'Noto Sans Arabic',sans-serif;color:#777}}
+*{box-sizing:border-box}
+html{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font-family:'Noto Sans Arabic','Noto Naskh Arabic',Tahoma,sans-serif;color:#1d2530;background:#eef1f4;margin:0;line-height:1.75;font-size:13px}
+.sheet{background:#fff;max-width:210mm;margin:18px auto;padding:16mm 14mm;box-shadow:0 1px 6px rgba(0,0,0,.12)}
+.bar{position:sticky;top:0;background:#1d2530;color:#fff;display:flex;gap:10px;align-items:center;padding:8px 16px;font-size:14px}
+.bar button{font:inherit;background:#0f766e;color:#fff;border:0;border-radius:8px;padding:6px 16px;cursor:pointer}
+.bar span{opacity:.85}
+h1{font-size:22px;margin:0 0 4px;line-height:1.4}
+h2{font-size:16px;margin:20px 0 6px;padding-bottom:3px;border-bottom:2px solid #0f766e;break-after:avoid}
+h3{font-size:14px;margin:14px 0 4px;break-after:avoid}
+.meta{color:#5b6673;font-size:12px;margin:0 0 10px}
+.meta div{margin:0}
+.notice{border:1px solid #b45309;background:#fff7ed;color:#7c2d12;border-radius:6px;padding:6px 10px;font-weight:700;margin:8px 0}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px;margin:8px 0}
+.stats div{border:1px solid #d7dde3;border-radius:8px;padding:8px 10px}
+.stats b{display:block;font-size:22px;line-height:1.3}
+dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 14px;margin:6px 0}
+dt{font-weight:700;color:#3b4652}dd{margin:0}
+ul{margin:4px 0;padding-inline-start:20px}li{margin:2px 0;break-inside:avoid}
+table{border-collapse:collapse;width:100%;margin:6px 0;font-size:11.5px}
+th,td{border:1px solid #cfd6dd;padding:4px 6px;text-align:right;vertical-align:top;overflow-wrap:anywhere}
+th{background:#e6eef0;font-weight:700}
+thead{display:table-header-group}tr{break-inside:avoid}
+tbody tr:nth-child(even) td{background:#f8fafb}
+a{color:#0f5f8a;text-decoration:none}
+.more{color:#5b6673;font-size:12px}
+.foot{margin-top:18px;color:#8a949e;font-size:11px;border-top:1px solid #e1e6ea;padding-top:6px}
+@media print{body{background:#fff;font-size:12px}.bar{display:none}.sheet{box-shadow:none;margin:0;padding:0;max-width:none}a{color:inherit}}
+"""
+
+
+def _cell_html(v: Any, kind: str, tz: ZoneInfo) -> str:
+    s = _plain(v, tz)
+    if kind == "url" and s.startswith(("http://", "https://")):
+        short = s if len(s) <= 60 else s[:57] + "…"
+        return f'<a href="{escape(s)}" dir="ltr">{escape(short)}</a>'
+    return escape(s)
+
+
+def _table_html(t: Table, ctx: Ctx) -> str:
+    cols = t.cols()
+    rows = t.rows[:PRINT_MAX_ROWS]
+    head = "".join(f"<th>{escape(label)}</th>" for _k, label, _t in cols)
+    body = "".join("<tr>" + "".join(f"<td>{_cell_html(r.get(k), kind, ctx.tz)}</td>" for k, _l, kind in cols) + "</tr>" for r in rows)
+    if not rows:
+        body = f'<tr><td colspan="{len(cols)}">لا صفوف.</td></tr>'
+    more = f'<p class="more">عُرض أول {len(rows):,} صف من {len(t.rows):,}. الجدول كاملًا في ملف Excel.</p>' if len(t.rows) > len(rows) else ""
+    return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{more}"
+
+
+def to_print(obj: Table | Doc, ctx: Ctx, autoprint: bool = False) -> bytes:
+    parts = []
+    if isinstance(obj, Table):
+        parts.append(f'<p class="more">{len(obj.rows):,} صف</p>' if obj.rows else "")
+        parts.append(_table_html(obj, ctx))
+    else:
+        for b in obj.blocks:
+            kind, val = b[0], b[1]
+            if kind == "h":
+                parts.append(f"<h2>{escape(val)}</h2>")
+            elif kind == "p":
+                parts.append(f"<p>{escape(val)}</p>")
+            elif kind == "notice":
+                parts.append(f'<div class="notice">{escape(val)}</div>')
+            elif kind == "kv":
+                parts.append("<dl>" + "".join(f"<dt>{escape(k)}</dt><dd>{escape(_plain(v, ctx.tz))}</dd>" for k, v in val) + "</dl>")
+            elif kind == "stats":
+                parts.append('<div class="stats">' + "".join(f"<div><b>{escape(_plain(n, ctx.tz))}</b>{escape(label)}</div>" for n, label in val) + "</div>")
+            elif kind == "list":
+                lis = []
+                for x in val:
+                    text, url = (x if isinstance(x, tuple) else (x, ""))
+                    lis.append(f'<li><a href="{escape(url)}">{escape(text)}</a></li>' if url.startswith("http") else f"<li>{escape(text)}</li>")
+                parts.append("<ul>" + ("".join(lis) or "<li>لا شيء</li>") + "</ul>")
+            elif kind == "table":
+                parts.append(f"<h3>{escape(val.title)}</h3>{_table_html(val, ctx)}")
+    meta = "".join(f"<div>{escape(x)}</div>" for x in _head_lines(obj, ctx))
+    notice = f'<div class="notice">{escape(obj.meta["notice"])}</div>' if obj.meta.get("notice") else ""
+    auto = ("<script>window.addEventListener('load',function(){(document.fonts?document.fonts.ready:Promise.resolve())"
+            ".then(function(){setTimeout(function(){window.print()},150)})})</script>") if autoprint else ""
+    html = f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{escape(obj.title)}</title><style>{font_faces()}{PRINT_CSS}</style></head><body>
+<div class="bar"><button type="button" onclick="window.print()">اطبع أو احفظ PDF</button><span>اختر «حفظ بتنسيق PDF» في نافذة الطباعة لحفظه ملفًا.</span></div>
+<main class="sheet"><h1>{escape(obj.title)}</h1><div class="meta">{meta}</div>{notice}{''.join(parts)}
+<div class="foot">مرصد التحقق · {escape(fmt_long(ctx.generated, ctx.tz))}</div></main>{auto}</body></html>"""
+    return html.encode("utf-8")
+
+
+# ---------- نص للنسخ (واتساب، بريد) ----------
+
+def to_text(obj: Table | Doc, ctx: Ctx) -> bytes:
+    lines = [f"*{obj.title}*"]
+    if (p := _period_text(obj.meta, ctx.tz)):
+        lines.append(p)
+    if obj.meta.get("notice"):
+        lines.append(f"⚠️ {obj.meta['notice']}")
+
+    def table_lines(t: Table) -> list[str]:
+        cols = t.cols()
+        out = []
+        for r in t.rows[:TEXT_MAX_ROWS]:
+            vals = [(label, _plain(r.get(k), ctx.tz)) for k, label, _t in cols]
+            vals = [(label, v) for label, v in vals if v]
+            if vals:
+                out.append("• " + vals[0][1] + "".join(f" · {label}: {v}" for label, v in vals[1:4]))
+        if len(t.rows) > TEXT_MAX_ROWS:
+            out.append(f"… و{len(t.rows) - TEXT_MAX_ROWS:,} صفًا آخر في ملف Excel.")
+        return out or ["لا صفوف."]
+
+    if isinstance(obj, Table):
+        lines += table_lines(obj)
+    else:
+        for b in obj.blocks:
+            kind, val = b[0], b[1]
+            if kind == "h":
+                lines += ["", f"*{val}*"]
+            elif kind in ("p", "notice"):
+                lines.append(val)
+            elif kind == "kv":
+                lines += [f"{k}: {_plain(v, ctx.tz)}" for k, v in val]
+            elif kind == "stats":
+                lines.append(" · ".join(f"{_plain(n, ctx.tz)} {label}" for n, label in val))
+            elif kind == "list":
+                lines += [f"• {x[0] if isinstance(x, tuple) else x}" for x in val] or ["لا شيء"]
+            elif kind == "table":
+                lines += ["", f"*{val.title}*", *table_lines(val)]
+    lines += ["", f"مرصد التحقق · {fmt_long(ctx.generated, ctx.tz)}"]
+    return "\n".join(lines).encode("utf-8")
+
+
+RENDER = {"xlsx": to_xlsx, "csv": to_csv, "docx": to_docx, "json": to_json, "text": to_text}
+
+
+def render(obj: Table | Doc, fmt: str, ctx: Ctx, autoprint: bool = False) -> bytes:
+    if fmt == "print":
+        return to_print(obj, ctx, autoprint)
+    if fmt not in RENDER:
+        raise ExportError("صيغة غير معروفة")
+    return RENDER[fmt](obj, ctx)
+
+
+def file_name(label: str, title: str, fmt: str, ctx: Ctx) -> str:
+    """«تصدير - الادعاءات - 2026-12-08.xlsx» بتاريخ اليوم المحلي."""
+    from marsad.core import naming
+
+    return naming.file_name(label, title, "", ctx.generated, EXT[fmt])
+
+
+def respond(obj: Table | Doc, fmt: str, ctx: Ctx, *, key: str, label: str, title: str | None = None,
+            folders: tuple[str, ...] = (), save: bool = True, autoprint: bool = False):
+    """الاستجابة جاهزة: تنزيل باسم عربي ونسخة في مجلد الوظيفة، أو صفحة طباعة، أو نص للنسخ."""
+    from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+
+    from marsad.core import naming
+
+    try:
+        raw = render(obj, fmt, ctx, autoprint)
+    except ExportError as e:
+        from fastapi import HTTPException
+
+        raise HTTPException(422, str(e)) from None
+    name = file_name(label, title or obj.title, fmt, ctx)
+    if fmt == "text":
+        return PlainTextResponse(raw.decode("utf-8"))
+    if fmt == "print":
+        if save:
+            naming.save_copy(key, *folders, name=name, raw=raw)
+        return HTMLResponse(raw.decode("utf-8"), headers={"Content-Security-Policy": PRINT_CSP})
+    headers = naming.export(key, name, raw, *folders) if save else naming.attachment(name)
+    return Response(raw, media_type=MEDIA[fmt], headers=headers)

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 from collections import Counter
 from datetime import datetime, timedelta
 
@@ -279,24 +277,26 @@ def export_claimreview(request: Request, _: User = Depends(export), db: Session 
 
     from marsad.core import naming
 
+    from marsad.core import exports
+
     body = json.dumps(out, ensure_ascii=False, indent=1)
-    return Response(body, media_type="application/json",
-                    headers=naming.export("claims", f"تصدير - ClaimReview - {naming.today()}.json", body))
+    name = exports.file_name("تصدير", "ClaimReview", "json", exports.context(db))
+    return Response(body, media_type="application/json", headers=naming.export("claims", name, body))
 
 
 @router.get("/claims/export/csv")
 def export_csv(_: User = Depends(export), db: Session = Depends(get_db)):
-    buf = io.StringIO()
-    w = csv.writer(buf)
-    w.writerow(["id", "claim", "speaker", "first_seen", "appearances", "returns", "status", "verdict", "evidence_grade",
-                "explanation", "approved_at"])
+    """رابط قديم باقٍ بأعمدته الإنجليزية (للأنظمة التي تقرؤه). الجدول العربي الكامل: /api/export/claims."""
+    from marsad.core import exports
+
+    keys = ["id", "claim", "speaker", "first_seen", "appearances", "returns", "status", "verdict", "evidence_grade",
+            "explanation", "approved_at"]
+    rows = []
     for c in db.scalars(select(Claim).order_by(Claim.id)):
         v = core.current_verdict(c, approved_only=True)
-        w.writerow([c.id, c.text, c.speaker, c.first_seen_at.isoformat() if c.first_seen_at else "", len(c.appearances),
-                    sum(a.kind == "return" for a in c.appearances), c.status, v.label if v else "", v.evidence_grade if v else "",
-                    v.explanation if v else "", v.approved_at.isoformat() if v and v.approved_at else ""])
-    from marsad.core import naming
-
-    body = "﻿" + buf.getvalue()
-    return Response(body, media_type="text/csv; charset=utf-8",
-                    headers=naming.export("claims", f"تصدير - الادعاءات - {naming.today()}.csv", body))
+        rows.append(dict(zip(keys, [c.id, c.text, c.speaker, c.first_seen_at.isoformat() if c.first_seen_at else "", len(c.appearances),
+                                    sum(a.kind == "return" for a in c.appearances), c.status, v.label if v else "",
+                                    v.evidence_grade if v else "", v.explanation if v else "",
+                                    v.approved_at.isoformat() if v and v.approved_at else ""])))
+    return exports.respond(exports.Table("الادعاءات", [(k, k) for k in keys], rows), "csv", exports.context(db),
+                           key="claims", label="تصدير", title="الادعاءات")

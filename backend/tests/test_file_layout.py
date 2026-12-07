@@ -67,12 +67,13 @@ def test_new_files_go_to_function_folders_with_readable_names(admin):
 
 
 def test_exports_and_reports_are_saved_with_dated_names(admin):
-    from datetime import date
+    from datetime import datetime
     from urllib.parse import unquote
+    from zoneinfo import ZoneInfo
 
     from marsad.core.paths import ensure_storage
 
-    today = date.today().isoformat()
+    today = datetime.now(ZoneInfo("Asia/Amman")).date().isoformat()  # التاريخ في الاسم محلي بتوقيت البرنامج
     p = ensure_storage()
     r = admin.get("/api/claims/export/csv")
     assert f"تصدير - الادعاءات - {today}.csv" in unquote(r.headers["content-disposition"])
@@ -83,8 +84,9 @@ def test_exports_and_reports_are_saved_with_dated_names(admin):
     assert (p.monitor / f"تصدير - المصادر - {today}.csv").read_bytes() == r.content
     # التقرير يُحفظ ملفًا عند توليده
     m = admin.post("/api/reports/morning").json()
-    f = p.reports / f"الموجز الصباحي - {m['local_date']}.html"
-    assert f.exists() and "الموجز الصباحي" in f.read_text(encoding="utf-8")
+    # الاسم بالتاريخ والوقت المحليين: موجزان في اليوم نفسه لا يكتب أحدهما فوق الآخر
+    f = next(x for x in p.reports.iterdir() if x.name.startswith(f"الموجز الصباحي - {m['local_date']} الساعة "))
+    assert "الموجز الصباحي" in f.read_text(encoding="utf-8")
     w = admin.post("/api/reports/weekly").json()
     assert any(x.name.startswith("التقرير الأسبوعي - ") and x.name.endswith(f"إلى {w['local_date']}.html") for x in p.reports.iterdir())
     # «أين ملفاتي؟» تعدّ ما حُفظ

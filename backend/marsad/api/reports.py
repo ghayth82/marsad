@@ -95,17 +95,59 @@ def test_alert(user: User = Depends(current_user), db: Session = Depends(get_db)
 
 # ---------- التقارير ----------
 
-def _report(r: Report, full: bool = False) -> dict:
+def _report(r: Report, db: Session, user: User, full: bool = False) -> dict:
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo(core.schedule(db)["tz"])
     d = {"id": r.id, "kind": r.kind, "local_date": r.local_date, "created_at": r.created_at.isoformat(), "auto": r.auto,
-         "summary": core.summary_text(r.content)}
+         "title": f"{core.report_title(r)} · {core.report_when(r, tz)}", "summary": core.summary_text(r.content)}
     if full:
-        d["content"] = r.content
+        c = dict(r.content)
+        if "engines.manage" not in effective_permissions(user):
+            c.pop("engine_cost_usd", None)  # كلفة المحركات لمن يديرها فقط
+        pend = core.live_pending(db, user)
+        if pend is None:
+            c.pop("pending", None)
+        else:
+            c["pending"] = pend
+        c["sources_line"] = core.sources_line(c["sources"])
+        d["content"] = c
     return d
 
 
 @router.get("/reports")
-def reports(_: User = Depends(require("monitor.view")), db: Session = Depends(get_db)):
-    return {"schedule": core.schedule(db), "rows": [_report(r) for r in db.scalars(select(Report).order_by(Report.id.desc()).limit(60))]}
+def reports(user: User = Depends(require("monitor.view")), db: Session = Depends(get_db)):
+    return {"schedule": core.schedule(db),
+            "rows": [_report(r, db, user) for r in db.scalars(select(Report).order_by(Report.id.desc()).limit(60))]}
+
+
+class CustomIn(BaseModel):
+    start: str
+    end: str
+
+
+@router.post("/reports/custom")
+def generate_custom(body: CustomIn, user: User = Depends(require("monitor.view")), db: Session = Depends(get_db)):
+    """تقرير لفترة يختارها المستخدم (بالأيام المحلية، والنهاية حتى آخر اليوم)."""
+    from datetime import datetime, time, timedelta
+    from zoneinfo import ZoneInfo
+
+    from marsad.db import utcnow
+
+    tz = ZoneInfo(core.schedule(db)["tz"])
+    try:
+        s = datetime.combine(datetime.fromisoformat(body.start[:10]).date(), time.min, tz)
+        e = datetime.combine(datetime.fromisoformat(body.end[:10]).date(), time.min, tz) + timedelta(days=1)
+    except ValueError:
+        raise HTTPException(422, "التاريخ بصيغة 2026-12-01") from None
+    e = min(e, utcnow())
+    if e <= s:
+        raise HTTPException(422, "تاريخ النهاية قبل تاريخ البداية")
+    if e - s > timedelta(days=366):
+        raise HTTPException(422, "الفترة سنة على الأكثر")
+    r = core.generate(db, "custom", user, now=e, since=s)
+    db.commit()
+    return _report(r, db, user, True)
 
 
 @router.post("/reports/{kind}")
@@ -114,24 +156,25 @@ def generate(kind: str, user: User = Depends(require("monitor.view")), db: Sessi
         raise HTTPException(404, "نوع غير معروف")
     r = core.generate(db, kind, user)
     db.commit()
-    return _report(r, True)
+    return _report(r, db, user, True)
 
 
 @router.get("/reports/{rid}")
-def report(rid: int, _: User = Depends(require("monitor.view")), db: Session = Depends(get_db)):
+def report(rid: int, user: User = Depends(require("monitor.view")), db: Session = Depends(get_db)):
     r = db.get(Report, rid)
     if r is None:
         raise HTTPException(404, "غير موجود")
-    return _report(r, True)
+    return _report(r, db, user, True)
 
 
 @router.get("/reports/{rid}/print")
-def print_report(rid: int, _: User = Depends(require("monitor.view")), db: Session = Depends(get_db)):
+def print_report(rid: int, auto: bool = False, user: User = Depends(require("monitor.view")), db: Session = Depends(get_db)):
+    from marsad.core.exports import PRINT_CSP
+
     r = db.get(Report, rid)
     if r is None:
         raise HTTPException(404, "غير موجود")
-    html = core.report_html(r)
-    return HTMLResponse(html, headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"})
+    return HTMLResponse(core.report_html(r, db, user, auto), headers={"Content-Security-Policy": PRINT_CSP})
 
 
 class ScheduleIn(BaseModel):

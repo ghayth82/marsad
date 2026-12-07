@@ -38,47 +38,93 @@ def _rising(db: Session, since: datetime, limit: int = 8) -> list[dict]:
     return out
 
 
-def _claims(db: Session, since: datetime) -> dict:
-    new = list(db.scalars(select(Claim).where(Claim.created_at >= since).order_by(Claim.created_at.desc()).limit(15)))
-    returns = db.execute(select(ClaimItem.claim_id, func.count()).where(ClaimItem.added_at >= since, ClaimItem.kind == "return")
-                         .group_by(ClaimItem.claim_id)).all()
-    verdicts = list(db.scalars(select(Verdict).where(Verdict.approved_at >= since, Verdict.status == "approved")))
+def _latest_verdicts(db: Session, since: datetime, until: datetime | None = None) -> list[tuple[Claim, Verdict, bool]]:
+    """آخر حكم معتمد لكل ادّعاء اعتُمد في الفترة. التصحيح يحل محل الحكم السابق، فلا يظهر الادّعاء مرتين بحكمين متعاكسين.
+    الثالث: هل صُحّح حكم سبق اعتماده."""
+    stmt = select(Verdict.claim_id).where(Verdict.approved_at >= since, Verdict.status == "approved")
+    if until is not None:
+        stmt = stmt.where(Verdict.approved_at < until)
+    out = []
+    for cid in dict.fromkeys(db.scalars(stmt.order_by(Verdict.approved_at.desc()))):
+        c = db.get(Claim, cid)
+        approved = [v for v in c.verdicts if v.status == "approved"] if c else []
+        if not approved:
+            continue
+        last = approved[-1]
+        if last.approved_at and last.approved_at >= since and (until is None or last.approved_at < until):
+            out.append((c, last, len(approved) > 1))
+    return out
+
+
+def _claims(db: Session, since: datetime, until: datetime | None = None) -> dict:
+    cw = [Claim.created_at >= since] + ([Claim.created_at < until] if until is not None else [])
+    rw = [ClaimItem.added_at >= since, ClaimItem.kind == "return"] + ([ClaimItem.added_at < until] if until is not None else [])
+    new = list(db.scalars(select(Claim).where(*cw).order_by(Claim.created_at.desc()).limit(15)))
+    returns = db.execute(select(ClaimItem.claim_id, func.count()).where(*rw).group_by(ClaimItem.claim_id)).all()
     return {"new": [{"id": c.id, "text": c.text[:200], "link": f"/claims/{c.id}"} for c in new],
-            "new_count": db.scalar(select(func.count()).select_from(Claim).where(Claim.created_at >= since)),
+            "new_count": db.scalar(select(func.count()).select_from(Claim).where(*cw)),
             "returns": [{"id": cid, "text": db.get(Claim, cid).text[:200], "times": k, "link": f"/claims/{cid}"} for cid, k in returns],
-            "verdicts": [{"claim_id": v.claim_id, "label": v.label, "grade": v.evidence_grade, "text": db.get(Claim, v.claim_id).text[:160],
-                          "link": f"/claims/{v.claim_id}"} for v in verdicts]}
+            "verdicts": [{"claim_id": c.id, "label": v.label, "grade": v.evidence_grade, "text": c.text[:160], "corrected": corrected,
+                          "link": f"/claims/{c.id}"} for c, v, corrected in _latest_verdicts(db, since, until)]}
+
+
+def _counts(db: Session, since: datetime, until: datetime) -> dict:
+    """أرقام المقارنة بين فترتين: ادّعاءات جديدة، أحكام معتمدة، شائعات عادت."""
+    return {"new_claims": db.scalar(select(func.count()).select_from(Claim).where(Claim.created_at >= since, Claim.created_at < until)) or 0,
+            "verdicts": len(_latest_verdicts(db, since, until)),
+            "returns": db.scalar(select(func.count()).select_from(ClaimItem).where(
+                ClaimItem.added_at >= since, ClaimItem.added_at < until, ClaimItem.kind == "return")) or 0}
+
+
+def pending_verdicts(db: Session, limit: int = 20) -> list[dict]:
+    """«يحتاج قرارك»: أحكام مقترحة تنتظر الاعتماد، الأقدم أولًا."""
+    rows = db.scalars(select(Verdict).where(Verdict.status == "proposed").order_by(Verdict.created_at).limit(limit))
+    out = []
+    for v in rows:
+        c = db.get(Claim, v.claim_id)
+        if c is not None:
+            out.append({"claim_id": c.id, "text": c.text[:160], "label": v.label, "grade": v.evidence_grade,
+                        "since": v.created_at.isoformat(), "link": f"/claims/{c.id}"})
+    return out
 
 
 def _sources(db: Session) -> dict:
+    """حالة المصادر المفعّلة، وكل الأرقام من المجموع نفسه: تعمل + متوقفة + بانتظار أول فحص + موقوفة = المجموع."""
     rows = Counter(s for (s,) in db.execute(select(Source.status).where(Source.active.is_(True))).all())
+    ok, error, paused = rows.get("ok", 0), rows.get("error", 0), rows.get("paused", 0)
+    total = sum(rows.values())
     broken = [{"id": s.id, "title": s.title or s.url, "error": s.last_error[:160]}
               for s in db.scalars(select(Source).where(Source.active.is_(True), Source.status == "error").limit(10))]
-    return {"ok": rows.get("ok", 0), "error": rows.get("error", 0), "new": rows.get("new", 0), "paused": rows.get("paused", 0),
-            "total": sum(rows.values()), "broken": broken}
+    return {"ok": ok, "error": error, "new": total - ok - error - paused, "paused": paused, "total": total, "broken": broken}
 
 
-def build(db: Session, kind: str, now: datetime | None = None) -> dict:
+def build(db: Session, kind: str, now: datetime | None = None, since: datetime | None = None) -> dict:
     now = now or utcnow()
-    since = now - (timedelta(days=7) if kind == "weekly" else timedelta(hours=24))
-    items = db.scalar(select(func.count()).select_from(Item).where(Item.captured_at >= since)) or 0
+    since = since or now - (timedelta(days=7) if kind == "weekly" else timedelta(hours=24))
+    span = now - since
+    w = (Item.captured_at >= since, Item.captured_at < now)
+    items = db.scalar(select(func.count()).select_from(Item).where(*w)) or 0
     by_outlet = db.execute(select(Outlet.name, func.count(Item.id)).join(Item, Item.outlet_id == Outlet.id)
-                           .where(Item.captured_at >= since).group_by(Outlet.name).order_by(func.count(Item.id).desc()).limit(8)).all()
-    edits = db.scalar(select(func.count()).select_from(Item).where(Item.captured_at >= since, Item.status.in_(("edited", "deleted")))) or 0
+                           .where(*w).group_by(Outlet.name).order_by(func.count(Item.id).desc()).limit(8)).all()
+    edits = db.scalar(select(func.count()).select_from(Item).where(*w, Item.status.in_(("edited", "deleted")))) or 0
     content = {"kind": kind, "period": {"start": since.isoformat(), "end": now.isoformat()}, "items": items, "edited_or_deleted": edits,
                "top_outlets": [{"name": n, "items": k} for n, k in by_outlet], "rising_stories": _rising(db, since),
-               "claims": _claims(db, since), "sources": _sources(db),
+               "claims": _claims(db, since, now), "sources": _sources(db),
+               "compare": {"now": _counts(db, since, now), "before": _counts(db, since - span, since)},
+               "pending": pending_verdicts(db),
                "alerts": [{"kind": n.kind, "text": n.text[:240], "at": n.created_at.isoformat()}
-                          for n in db.scalars(select(Notification).where(Notification.created_at >= since, Notification.kind.in_(
-                              ("rumor.return", "rumor.spike", "campaign"))).order_by(Notification.id.desc()).limit(15))]}
-    if kind == "weekly":
-        cost = db.scalar(select(func.coalesce(func.sum(EngineRun.cost_usd), 0.0)).where(EngineRun.created_at >= since)) if hasattr(EngineRun, "cost_usd") else None
+                          for n in db.scalars(select(Notification).where(Notification.created_at >= since, Notification.created_at < now,
+                                                                         Notification.kind.in_(("rumor.return", "rumor.spike", "campaign")))
+                                              .order_by(Notification.id.desc()).limit(15))]}
+    if kind in ("weekly", "custom"):
+        cost = db.scalar(select(func.coalesce(func.sum(EngineRun.cost_usd), 0.0)).where(
+            EngineRun.created_at >= since, EngineRun.created_at < now)) if hasattr(EngineRun, "cost_usd") else None
         content["engine_cost_usd"] = round(float(cost or 0), 2) if cost is not None else None
     return content
 
 
 def summary_text(c: dict) -> str:
-    title = "الموجز الصباحي" if c["kind"] == "morning" else "التقرير الأسبوعي"
+    title = TITLES.get(c.get("kind"), "التقرير")
     lines = [f"{title} — مرصد التحقق", f"{c['items']} مادة جديدة، {c['claims']['new_count']} ادّعاء جديد، {len(c['claims']['verdicts'])} حكم معتمد."]
     if c["claims"]["returns"]:
         lines.append(f"عادت {len(c['claims']['returns'])} شائعة مكشوفة.")
@@ -89,57 +135,135 @@ def summary_text(c: dict) -> str:
     return "\n".join(lines)
 
 
-def generate(db: Session, kind: str, user: User | None = None, now: datetime | None = None) -> Report:
+def generate(db: Session, kind: str, user: User | None = None, now: datetime | None = None, since: datetime | None = None) -> Report:
     now = now or utcnow()
     tz = ZoneInfo(schedule(db)["tz"])
-    c = build(db, kind, now)
+    c = build(db, kind, now, since)
     r = Report(kind=kind, period_start=datetime.fromisoformat(c["period"]["start"]), period_end=now, content=c,
                local_date=now.astimezone(tz).date().isoformat(), auto=user is None, created_by=user.id if user else None)
     db.add(r)
     db.flush()
-    db.add(Notification(kind=f"report.{kind}", text=summary_text(c) + f"\n/reports/{r.id}"))
-    save_file(r)
+    if kind != "custom":
+        db.add(Notification(kind=f"report.{kind}", text=summary_text(c) + f"\n/reports/{r.id}"))
+    save_file(r, db)
     return r
 
 
+TITLES = {"morning": "الموجز الصباحي", "weekly": "التقرير الأسبوعي", "custom": "تقرير لفترة مختارة"}
+
+
 def report_title(r: Report) -> str:
-    return "الموجز الصباحي" if r.kind == "morning" else "التقرير الأسبوعي"
+    return TITLES.get(r.kind, "التقرير")
+
+
+def _tz(db: Session | None) -> ZoneInfo:
+    return ZoneInfo(schedule(db)["tz"]) if db is not None else ZoneInfo(DEFAULT_SCHEDULE["tz"])
+
+
+def report_when(r: Report, tz: ZoneInfo) -> str:
+    """اسم التقرير بتاريخه ووقته المحليين: «8/12/2026 الساعة 07:00»، وللفترات «من 1/12/2026 إلى 8/12/2026»."""
+    from marsad.core.exports import fmt_date, local
+
+    end = local(r.created_at or r.period_end, tz)
+    if r.kind == "morning":
+        return f"{end.day}/{end.month}/{end.year} الساعة {end:%H:%M}"
+    return f"من {fmt_date(r.period_start, tz)} إلى {fmt_date(r.period_end, tz)}"
 
 
 def report_filename(r: Report, tz: ZoneInfo | None = None) -> str:
-    """«الموجز الصباحي - 2026-11-27.html» أو «التقرير الأسبوعي - 2026-11-21 إلى 2026-11-27.html»."""
-    if r.kind == "weekly":
-        start = r.period_start.astimezone(tz).date().isoformat() if tz else r.period_start.date().isoformat()
-        return f"{report_title(r)} - {start} إلى {r.local_date}.html"
-    return f"{report_title(r)} - {r.local_date}.html"
+    """«الموجز الصباحي - 2026-11-27 الساعة 07-00.html» أو «التقرير الأسبوعي - 2026-11-21 إلى 2026-11-27.html»."""
+    tz = tz or ZoneInfo(DEFAULT_SCHEDULE["tz"])
+    if r.kind in ("weekly", "custom"):
+        start = r.period_start.astimezone(tz).date().isoformat()
+        end = r.local_date if r.kind == "weekly" else r.period_end.astimezone(tz).date().isoformat()
+        return f"{report_title(r)} - {start} إلى {end}.html"
+    at = (r.created_at or r.period_end).astimezone(tz)
+    return f"{report_title(r)} - {r.local_date} الساعة {at:%H-%M}.html"
 
 
-def report_html(r: Report) -> str:
-    """صفحة التقرير كاملة (للطباعة وللحفظ ملفًا في «التقارير»)."""
-    from html import escape
+def _arrow(now: int, before: int) -> str:
+    if now == before:
+        return "كما في الفترة السابقة"
+    return f"{'أكثر' if now > before else 'أقل'} من الفترة السابقة ({before})"
 
+
+def report_doc(db: Session | None, r: Report, user: User | None = None):
+    """التقرير مستندًا واحدًا يُخرَج Word أو PDF أو Excel. كلفة المحركات تظهر لمن يدير المحركات فقط، وبكلمات واضحة."""
+    from marsad.core.exports import Doc, Table, fmt_dt
+    from marsad.rbac.service import effective_permissions
+
+    perms = effective_permissions(user) if user is not None else set()
+    tz = _tz(db)
     c = r.content
-    li = lambda rows, f: "".join(f"<li>{f(x)}</li>" for x in rows) or "<li>لا شيء</li>"  # noqa: E731
-    title = report_title(r)
-    return f"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><title>{title} {r.local_date}</title>
-<style>body{{font-family:system-ui,'Noto Sans Arabic',sans-serif;max-width:820px;margin:24px auto;line-height:1.7}}h2{{margin-top:22px}}
-@media print{{button{{display:none}}}}</style><button onclick="print()">طباعة أو حفظ PDF</button>
-<h1>{title} · {escape(r.local_date)}</h1><p>{c['items']} مادة جديدة · {c['claims']['new_count']} ادّعاء · {len(c['claims']['verdicts'])} حكم معتمد ·
-{c['edited_or_deleted']} مادة عُدّلت أو حُذفت</p>
-<h2>القصص الصاعدة</h2><ul>{li(c['rising_stories'], lambda s: f"{escape(s['title'])} — {s['outlets']} مصادر")}</ul>
-<h2>شائعات عادت</h2><ul>{li(c['claims']['returns'], lambda x: escape(x['text']))}</ul>
-<h2>أحكام معتمدة</h2><ul>{li(c['claims']['verdicts'], lambda v: f"{escape(v['label'])} ({escape(v['grade'])}): {escape(v['text'])}")}</ul>
-<h2>ادّعاءات جديدة</h2><ul>{li(c['claims']['new'], lambda x: escape(x['text']))}</ul>
-<h2>المصادر</h2><p>{c['sources']['ok']} تعمل · {c['sources']['error']} متوقفة</p><ul>{li(c['sources']['broken'], lambda s: f"{escape(s['title'])}: {escape(s['error'])}")}</ul>
-</html>"""
+    cl = c["claims"]
+    src = c["sources"]
+    blocks: list[tuple] = []
+    cmp_ = c.get("compare")
+    if cmp_:
+        n, b = cmp_["now"], cmp_["before"]
+        blocks += [("h", "ملخص للمدير: هذه الفترة مقارنة بالسابقة"),
+                   ("kv", [("ادّعاءات جديدة", f"{n['new_claims']} — {_arrow(n['new_claims'], b['new_claims'])}"),
+                           ("أحكام معتمدة", f"{n['verdicts']} — {_arrow(n['verdicts'], b['verdicts'])}"),
+                           ("شائعات عادت", f"{n['returns']} — {_arrow(n['returns'], b['returns'])}")])]
+    pend = live_pending(db, user) if db is not None and user is not None else c.get("pending")
+    if pend:
+        blocks += [("h", f"يحتاج قرارك ({len(pend)})"),
+                   ("list", [f"«{p['text']}» — حكم مقترح: {p['label']} ({p['grade']})" for p in pend])]
+    blocks.append(("stats", [(c["items"], "مادة جديدة"), (cl["new_count"], "ادّعاء جديد"), (len(cl["verdicts"]), "حكم معتمد"),
+                             (c["edited_or_deleted"], "مادة عُدّلت أو حُذفت")]))
+    blocks += [("h", "القصص الصاعدة"), ("list", [f"{s['title']} — {s['outlets']} مصادر" for s in c["rising_stories"]])]
+    blocks += [("h", "شائعات عادت"), ("list", [f"{x['text']} (عادت {x['times']} مرة)" for x in cl["returns"]])]
+    blocks += [("h", "أحكام معتمدة"),
+               ("list", [f"{v['label']} ({v['grade']}){' — حكم مصحَّح' if v.get('corrected') else ''}: {v['text']}" for v in cl["verdicts"]])]
+    blocks += [("h", "ادّعاءات جديدة"), ("list", [x["text"] for x in cl["new"]])]
+    if c["top_outlets"]:
+        blocks += [("h", "أكثر الجهات نشرًا"), ("table", Table("أكثر الجهات نشرًا", [("name", "الجهة"), ("items", "عدد المواد")], c["top_outlets"]))]
+    blocks += [("h", "المصادر"), ("p", sources_line(src))]
+    if src.get("broken"):
+        blocks.append(("list", [f"{s['title']}: {s['error']}" for s in src["broken"]]))
+    if c.get("alerts"):
+        blocks += [("h", "تنبيهات عاجلة"), ("list", [a["text"] for a in c["alerts"]])]
+    if c.get("engine_cost_usd") is not None and "engines.manage" in perms:
+        blocks += [("h", "كلفة محركات الذكاء الاصطناعي"),
+                   ("p", f"أُنفق على محركات الذكاء الاصطناعي في هذه الفترة {c['engine_cost_usd']:.2f} دولار أمريكي.")]
+    start, end = datetime.fromisoformat(c["period"]["start"]), datetime.fromisoformat(c["period"]["end"])
+    return Doc(f"{report_title(r)} · {report_when(r, tz)}", blocks,
+               {"subtitle": f"الفترة من {fmt_dt(start, tz)} إلى {fmt_dt(end, tz)} بتوقيت {tz.key}"})
 
 
-def save_file(r: Report) -> str | None:
+def sources_line(src: dict) -> str:
+    total = src.get("total", 0)
+    paused = src.get("paused", 0)
+    new = src.get("new", total - src.get("ok", 0) - src.get("error", 0) - paused)
+    parts = [f"{src.get('ok', 0)} تعمل", f"{src.get('error', 0)} متوقفة", f"{new} بانتظار أول فحص"]
+    if paused:
+        parts.append(f"{paused} موقوفة يدويًا")
+    return f"من {total} مصدرًا مفعّلًا: " + " · ".join(parts)
+
+
+def live_pending(db: Session, user: User) -> list[dict] | None:
+    """«يحتاج قرارك» تُحسب لحظة العرض لمن يعتمد الأحكام؛ وغيره لا يراها."""
+    from marsad.rbac.service import effective_permissions
+
+    if "verdicts.approve" not in effective_permissions(user):
+        return None
+    return pending_verdicts(db)
+
+
+def report_html(r: Report, db: Session | None = None, user: User | None = None, autoprint: bool = False) -> str:
+    """صفحة التقرير كاملة للطباعة وللحفظ ملفًا في «التقارير»، بخدمة التصدير الموحّدة."""
+    from marsad.core import exports
+
+    ctx = exports.context(db) if db is not None else exports.Ctx(tz=_tz(None))
+    return exports.to_print(report_doc(db, r, user), ctx, autoprint).decode("utf-8")
+
+
+def save_file(r: Report, db: Session | None = None) -> str | None:
     """يحفظ التقرير ملفًا في مجلد «التقارير». تعذّر الكتابة لا يوقف توليد التقرير."""
     from marsad.core import naming
 
     try:
-        return naming.save_copy("reports", name=report_filename(r), raw=report_html(r).encode("utf-8"))
+        return naming.save_copy("reports", name=report_filename(r, _tz(db)), raw=report_html(r, db).encode("utf-8"))
     except Exception:  # noqa: BLE001
         return None
 
