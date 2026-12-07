@@ -91,6 +91,18 @@ def create_claim(body: ClaimIn, user: User = Depends(create), db: Session = Depe
     return claim_row(c)
 
 
+@router.get("/claims/similar")
+def similar_claims(text: str = "", _: User = Depends(viewer), db: Session = Depends(get_db)):
+    """قبل التسجيل: النص كما سيُحفظ، وما فُهم منه (روابط، أرقام، تواريخ، ترويسة واتساب)، وادّعاءات مشابهة موجودة."""
+    from marsad.claims.parse import parse
+
+    info = parse(text[:20000])
+    fs = info.pop("first_seen")
+    info.pop("original")
+    return {**info, "first_seen": fs.isoformat() if fs else None, "length": len(" ".join(info["clean"].split())),
+            "similar": core.similar_claims(db, text[:20000])}
+
+
 @router.get("/claims/{cid}")
 def claim(cid: int, request: Request, _: User = Depends(viewer), db: Session = Depends(get_db)):
     c = db.get(Claim, cid) or _404()

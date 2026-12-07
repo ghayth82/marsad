@@ -1,0 +1,178 @@
+"""قراءة نص الادّعاء كما يُلصق من واتساب وتيليغرام: ما فيه من روابط وأرقام وتواريخ، ومن أرسله ومتى،
+ونص نظيف يُحفظ في البطاقة دون «تمت إعادة التوجيه عدة مرات» و«<الصورة مستبعدة>» وزحمة الرموز التعبيرية.
+النص الأصلي يبقى كما هو في claim.meta["intake"]["original"]."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
+
+DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+LOCAL_TZ = ZoneInfo("Asia/Amman")  # وقت واتساب يُكتب بتوقيت هاتف المرسل؛ نفترض توقيت الأردن
+_MARKS = re.compile(r"[‎‏‪-‮⁦-⁩؜﻿]")
+
+# أسطر وعبارات يضيفها التطبيق لا المرسل
+NOISE = [
+    (re.compile(r"\*?\s*(forwarded many times|forwarded)\s*\*?", re.I), "علامة إعادة التوجيه"),
+    (re.compile(r"\*?\s*(تمت|تم)\s+(إعادة|اعادة)\s+(التوجيه|توجيهها|توجيهه|توجيه\s+هذه\s+الرسالة)(\s+(عدة|عده)\s+مرات|\s+كثيرًا|\s+كثيرا)?\s*\*?"), "علامة إعادة التوجيه"),
+    (re.compile(r"\*?\s*(معاد توجيهها|معاد توجيهه|أعيد توجيهها)(\s+(عدة|عده)\s+مرات|\s+كثيرًا|\s+كثيرا)?\s*\*?"), "علامة إعادة التوجيه"),
+    (re.compile(r"<\s*(media omitted|image omitted|video omitted|audio omitted|sticker omitted|gif omitted|document omitted)\s*>", re.I), "إشارة وسائط محذوفة"),
+    (re.compile(r"<\s*(الصورة|الفيديو|الصوت|الوسائط|الملصق|المستند|ملف الصوت|الرسالة الصوتية)\s+(مستبعدة|مستبعد|غير مضمنة|غير مضمّنة|محذوفة|محذوف)\s*>"), "إشارة وسائط محذوفة"),
+    (re.compile(r"\b(image|video|audio|sticker|GIF|document) omitted\b", re.I), "إشارة وسائط محذوفة"),
+    (re.compile(r"<\s*attached:[^>]*>", re.I), "إشارة مرفق"),
+    (re.compile(r"(this message was deleted|تم حذف هذه الرسالة|حُذفت هذه الرسالة)", re.I), "رسالة محذوفة"),
+    (re.compile(r"<\s*(this message was edited|تم تعديل هذه الرسالة)\s*>", re.I), "إشارة تعديل"),
+]
+# رموز تعبيرية وزخارف: تُحذف من النص المحفوظ (الأصل محفوظ)
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF⬀-⯿️‍⃣←-⇿⌀-⏿■-◿]+")
+_URL = re.compile(r"(?:https?://|www\.)[^\s<>\"'«»()\[\]]+|(?<![@\w.])(?:[a-z0-9-]+\.)+(?:com|net|org|jo|news|info|tv|me|sa|ae|eg|ly|io|co)(?:/[^\s<>\"'«»()]*)?", re.I)
+
+# ترويسة واتساب: [12/11/2026, 9:41:05 PM] الاسم: …  |  12/11/2026, 21:41 - الاسم: …  |  [9:41 PM, 12/11/2026] الاسم: …
+_D = r"(\d{1,4})[/.\-](\d{1,2})[/.\-](\d{1,4})"
+_T = r"(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AaPp]\.?\s?[Mm]\.?|ص|م)?"
+WA_HEADERS = [
+    re.compile(rf"^\s*\[\s*{_D}\s*[,،]?\s*{_T}\s*\]\s*([^:\n]{{1,60}}?)\s*:\s?", re.M),
+    re.compile(rf"^\s*{_D}\s*[,،]?\s*{_T}\s*[-–]\s*([^:\n]{{1,60}}?)\s*:\s?", re.M),
+    re.compile(rf"^\s*\[\s*{_T}\s*[,،]\s*{_D}\s*\]\s*([^:\n]{{1,60}}?)\s*:\s?", re.M),
+]
+
+_PHONE = re.compile(r"(?<![\d/.:])(?:\+|00)?(?:962[\s-]?)?\(?0?7[789]\)?[\s-]?\d{3}[\s-]?\d{4}(?!\d)"
+                    r"|(?<![\d/.:])(?:\+|00)?962[\s-]?0?[2-6][\s-]?\d{3}[\s-]?\d{4}(?!\d)"
+                    r"|(?<![\d/.:])0[2-6][\s-]?\d{3}[\s-]?\d{4}(?!\d)"
+                    r"|(?<![\d/.:])(?:\+|00)[1-9]\d{0,2}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}(?!\d)")
+MONTHS = {"كانون الثاني": 1, "شباط": 2, "آذار": 3, "اذار": 3, "نيسان": 4, "أيار": 5, "ايار": 5, "حزيران": 6, "تموز": 7, "آب": 8,
+          "اب": 8, "أيلول": 9, "ايلول": 9, "تشرين الأول": 10, "تشرين الاول": 10, "تشرين الثاني": 11, "كانون الأول": 12,
+          "كانون الاول": 12, "يناير": 1, "فبراير": 2, "مارس": 3, "أبريل": 4, "ابريل": 4, "مايو": 5, "يونيو": 6, "يوليو": 7,
+          "أغسطس": 8, "اغسطس": 8, "سبتمبر": 9, "أكتوبر": 10, "اكتوبر": 10, "نوفمبر": 11, "ديسمبر": 12}
+_MONTH_RX = "|".join(sorted(map(re.escape, MONTHS), key=len, reverse=True))
+_DATE_NUM = re.compile(r"(?<![\d:])(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})(?![\d:])|(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
+_DATE_TXT = re.compile(rf"(?<!\d)(\d{{1,2}})\s+({_MONTH_RX})(?:\s+(?:عام\s+|سنة\s+)?(\d{{4}}))?")
+
+
+def _ymd(a: int, b: int, c: int) -> tuple[int, int, int] | None:
+    """يوم/شهر/سنة (عادة المنطقة)، أو شهر/يوم حين يستحيل الأول، أو سنة-شهر-يوم."""
+    if a > 31:
+        y, m, d = a, b, c
+    else:
+        y = c + 2000 if c < 100 else c
+        d, m = (a, b) if b <= 12 else (b, a)
+    if not (1 <= m <= 12 and 1 <= d <= 31 and 1990 <= y <= 2100):
+        return None
+    return y, m, d
+
+
+def _wa_time(g: tuple, order: str) -> datetime | None:
+    if order == "dt":
+        a, b, c, hh, mm, ss, ampm = g[:7]
+    else:
+        hh, mm, ss, ampm, a, b, c = g[:7]
+    ymd = _ymd(int(a), int(b), int(c))
+    if not ymd:
+        return None
+    h = int(hh)
+    if ampm:
+        pm = ampm.lower().startswith("p") or ampm == "م"
+        h = (h % 12) + (12 if pm else 0)
+    try:
+        local = datetime(*ymd, h, int(mm), int(ss or 0), tzinfo=LOCAL_TZ)
+    except ValueError:
+        return None
+    return local.astimezone(timezone.utc)
+
+
+def whatsapp_messages(text: str) -> list[dict]:
+    """رسائل منسوخة من واتساب: [{sender، time (UTC)، body}] بترتيبها. قائمة فارغة إن لم يكن النص كذلك."""
+    raw = _MARKS.sub("", text)
+    t = raw.translate(DIGITS)  # الأرقام العربية الهندية ← لاتينية للمطابقة فقط؛ النص يُقطع من الأصل بالمواضع نفسها
+    for i, rx in enumerate(WA_HEADERS):
+        heads = list(rx.finditer(t))
+        if not heads:
+            continue
+        out = []
+        for n, m in enumerate(heads):
+            end = heads[n + 1].start() if n + 1 < len(heads) else len(t)
+            g = m.groups()
+            sender = g[7].strip()
+            out.append({"sender": sender, "time": _wa_time(g, "td" if i == 2 else "dt"), "body": raw[m.end():end].strip()})
+        return out
+    return []
+
+
+def extract_links(text: str) -> list[str]:
+    out = []
+    for m in _URL.finditer(text):
+        u = m.group(0).rstrip(".,،؛;:!?)»")
+        if u not in out:
+            out.append(u)
+    return out
+
+
+def extract_phones(text: str) -> list[str]:
+    t = text.translate(DIGITS)
+    out = []
+    for m in _PHONE.finditer(t):
+        p = re.sub(r"[\s\-()]", "", m.group(0))
+        if p.startswith("00"):
+            p = "+" + p[2:]
+        if len(re.sub(r"\D", "", p)) < 8 or p in out:
+            continue
+        out.append(p)
+    return out
+
+
+def extract_dates(text: str) -> list[str]:
+    t = text.translate(DIGITS)
+    out = []
+    for m in _DATE_NUM.finditer(t):
+        ymd = _ymd(int(m.group(1)), int(m.group(2)), int(m.group(3))) if m.group(1) else _ymd(int(m.group(4)), int(m.group(5)), int(m.group(6)))
+        if ymd:
+            s = "%04d-%02d-%02d" % ymd
+            if s not in out:
+                out.append(s)
+    for m in _DATE_TXT.finditer(t):
+        d, mon, y = int(m.group(1)), MONTHS[m.group(2)], m.group(3)
+        if 1 <= d <= 31:
+            s = f"{int(y):04d}-{mon:02d}-{d:02d}" if y else f"{mon:02d}-{d:02d}"
+            if s not in out:
+                out.append(s)
+    return out
+
+
+def clean_text(text: str) -> tuple[str, list[str]]:
+    """النص دون ما يضيفه التطبيق ودون الرموز التعبيرية. يُرجع (النص، ما أُزيل)."""
+    removed: list[str] = []
+    t = _MARKS.sub("", text)
+    for rx, label in NOISE:
+        t, n = rx.subn(" ", t)
+        if n and label not in removed:
+            removed.append(label)
+    t, n = _EMOJI.subn(" ", t)
+    if n:
+        removed.append("رموز تعبيرية")
+    t = re.sub(r"([!؟?.…])\1{2,}", r"\1", t)  # «!!!!!» ← «!»
+    t = re.sub(r"[*_~]{1,3}([^*_~\n]+)[*_~]{1,3}", r"\1", t)  # تنسيق واتساب *عريض* _مائل_
+    lines = [" ".join(ln.split()) for ln in t.split("\n")]
+    t = "\n".join(ln for ln in lines if ln and not re.fullmatch(r"[\W_]+", ln))
+    return t.strip(), removed
+
+
+def parse(text: str) -> dict:
+    """كل ما نفهمه من النص الملصوق. clean هو ما يُحفظ نصًا للادّعاء."""
+    original = text or ""
+    msgs = whatsapp_messages(original)
+    body = "\n".join(m["body"] for m in msgs) if msgs else original
+    clean, removed = clean_text(body)
+    wa = None
+    if msgs:
+        first = next((m for m in msgs if m["time"]), msgs[0])
+        wa = {"sender": first["sender"], "time": first["time"].isoformat() if first["time"] else None,
+              "messages": len(msgs), "senders": list(dict.fromkeys(m["sender"] for m in msgs))[:10]}
+        removed.insert(0, "ترويسة واتساب (الوقت والمرسل)")
+    return {"original": original, "clean": clean, "links": extract_links(clean), "phones": extract_phones(clean),
+            "dates": extract_dates(clean), "whatsapp": wa, "removed": removed,
+            "first_seen": next((m["time"] for m in msgs if m["time"]), None)}
+
+
+def looks_like_whatsapp(text: str) -> bool:
+    return bool(whatsapp_messages(text)) or any(rx.search(text) for rx, _ in NOISE[:3])

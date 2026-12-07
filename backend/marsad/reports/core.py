@@ -307,9 +307,11 @@ def dashboard(db: Session, user: User) -> dict:
         out["sources_status"] = _sources(db)
         last = db.scalars(select(Report).where(Report.kind == "morning").order_by(Report.id.desc())).first()
         out["daily_brief"] = {"id": last.id, "created_at": last.created_at.isoformat(), "text": summary_text(last.content)} if last else None
-    out["alerts"] = [{"id": n.id, "kind": n.kind, "text": n.text[:240], "at": n.created_at.isoformat(), "read": n.read_at is not None}
-                     for n in db.scalars(select(Notification).where((Notification.user_id == user.id) | (Notification.user_id.is_(None)))
-                                         .order_by(Notification.id.desc()).limit(8))]
+    from marsad import notifications
+
+    # ما يراه هذا المستخدم فقط: الموجّه إليه، والعام الذي تخصه صلاحياته (تعطّل مصدر لمن يدير المصادر…)
+    out["alerts"] = [{**a, "text": a["text"][:240], "at": a["created_at"]}
+                     for a in notifications.listing(db, user, limit=8)["items"]]
     out["my_cases"] = [{"id": c.id, "title": c.title, "link": f"/cases/{c.id}"} for c in db.scalars(
         select(Case).join(CaseMember, CaseMember.case_id == Case.id).where(CaseMember.user_id == user.id).order_by(Case.updated_at.desc()).limit(5))]
     pend = []

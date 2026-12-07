@@ -49,13 +49,20 @@ def current_verdict(c: Claim, approved_only: bool = False) -> Verdict | None:
 
 def create_claim(db: Session, user: User | None, text: str, item: Item | None = None, speaker: str = "",
                  origin: str = "manual", tags: list[str] | None = None) -> Claim:
-    text = " ".join(text.split())
+    from marsad.claims.parse import parse
+
+    info = parse(text or "") if origin != "auto" else None  # المرصود آليًا نصه من الخبر نفسه
+    raw = " ".join((text or "").split())
+    text = " ".join(info["clean"].split()) if info and info["clean"] else raw
     if len(text) < 10:
-        raise ClaimError("نص الادّعاء قصير جدًا")
+        raise ClaimError("نص الادّعاء قصير جدًا: اكتب جملة كاملة (10 أحرف على الأقل)")
+    seen = (item.published_at or item.captured_at) if item else (info and info["first_seen"]) or utcnow()
+    meta = {}
+    if info and (text != raw or info["links"] or info["phones"] or info["dates"] or info["whatsapp"]):
+        meta["intake"] = {k: info[k] for k in ("original", "links", "phones", "dates", "whatsapp", "removed")}
     c = Claim(text=text, norm=normalize_ar(text), speaker=speaker, origin=origin, tags=tags or [],
               created_by=user.id if user else None, first_item_id=item.id if item else None,
-              first_seen_at=(item.published_at or item.captured_at) if item else utcnow(),
-              story_id=item.story_id if item else None)
+              first_seen_at=seen, story_id=item.story_id if item else None, meta=meta)
     db.add(c)
     db.flush()
     claim_sig(c)
@@ -64,6 +71,29 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
     record(db, user, "claim.create", "claim", str(c.id), None, {"text": text, "origin": origin})
     db.flush()
     return c
+
+
+def similar_claims(db: Session, text: str, limit: int = 3, threshold: float = 0.55, scan: int = 3000) -> list[dict]:
+    """ادّعاءات قريبة من النص (قبل تسجيله): تشابه الحروف بعد التوحيد، أو تطابق الكلمات."""
+    from marsad.claims.parse import clean_text
+
+    t = normalize_ar(clean_text(text)[0])
+    if len(t) < 10:
+        return []
+    words = set(t.split())
+    out = []
+    for c in db.scalars(select(Claim).where(Claim.status != "archived").order_by(Claim.id.desc()).limit(scan)):
+        n = c.norm or normalize_ar(c.text)
+        cw = set(n.split())
+        jac = len(words & cw) / len(words | cw) if words and cw else 0.0
+        if jac < 0.2 and not (t in n or n in t):
+            continue
+        score = max(similar(t, n), jac, 0.9 if (t in n or n in t) and min(len(t), len(n)) >= 15 else 0.0)
+        if score >= threshold:
+            v = current_verdict(c)
+            out.append({"id": c.id, "text": c.text, "score": round(score, 2), "status": c.status,
+                        "verdict": v.label if v else None, "link": f"/claims/{c.id}"})
+    return sorted(out, key=lambda x: -x["score"])[:limit]
 
 
 def add_appearance(db: Session, c: Claim, item: Item, score: float, kind: str = "appearance") -> ClaimItem | None:

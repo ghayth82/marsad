@@ -1,0 +1,274 @@
+"""الإدخال الذكي في الرئيسية: خانة واحدة يُلصق فيها رابط أو نص أو يُسحب إليها ملف.
+
+POST /api/intake/detect يتعرّف على ما وصل ويقول بكلمات بسيطة ما هو («رابط موقع إخباري»، «تسجيل صوتي من واتساب»…)،
+ويقترح ما يمكن فعله به مما يملك المستخدم صلاحيته فقط. لا يحفظ شيئًا: الواجهة تنفّذ الاختيار عبر المسارات القائمة.
+"""
+
+from __future__ import annotations
+
+import io
+import re
+import zipfile
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy.orm import Session
+
+from marsad.api.deps import current_user
+from marsad.claims import parse as claim_parse
+from marsad.db import get_db
+from marsad.models import User
+from marsad.monitor import source_import
+from marsad.monitor.discover import canonical_url, clean_url, guess_kind, looks_like_url
+from marsad.rbac.service import effective_permissions
+
+router = APIRouter(prefix="/api/intake", tags=["intake"])
+SAMPLE = 6 * 1024 * 1024  # يكفي لمعرفة النوع ولقراءة جدول أو نص؛ الصور والفيديو يرفعها المتصفح كاملة إلى المختبر
+
+ACTIONS = {
+    "follow": ("تابع هذا الموقع", "يُضاف إلى المصادر ويبدأ رصده الآن", ("sources.manage",)),
+    "claim": ("تحقق من هذا الخبر", "يُفتح ادّعاء جديد فيه الرابط", ("claims.create",)),
+    "snapshot": ("احفظ الصفحة الآن", "نسخة مؤرشفة ببصمة قبل أن تُحذف أو تُعدَّل", ("monitor.view", "claims.create", "cases.create")),
+    "add_all": ("أضفها كلها مصادر", "كل رابط يُضاف مصدرًا، ويظهر لكل رابط ما جرى له", ("sources.manage",)),
+    "media_lab": ("افحصه في مختبر الصور والفيديو", "بيانات الملف، العلامات، البحث العكسي", ("labs.use",)),
+    "audio_lab": ("افحصه في مختبر الصوت", "مدة التسجيل وبصمته ومقارنته بتسجيلات أخرى", ("labs.use",)),
+    "media_url": ("افحص الملف من رابطه", "يُنزَّل الملف من الرابط ويُفحص في المختبر", ("labs.use",)),
+    "case": ("أضفه إلى تحقيق", "يُرفع إلى ملفات التحقيق الذي تختاره ويُقرأ نصه", ("cases.create", "stories.write")),
+    "import_sources": ("استورد مصادر", "معاينة الجدول قبل إضافة ما فيه من روابط", ("sources.manage",)),
+    "rumor": ("سجّله شائعة للتحقق", "يُحفظ نصًا نظيفًا، والأصل محفوظ معه", ("claims.create",)),
+}
+
+
+def _actions(user: User, ids: list[str]) -> list[dict]:
+    perms = effective_permissions(user)
+    return [{"id": i, "label": ACTIONS[i][0], "hint": ACTIONS[i][1]} for i in ids if any(p in perms for p in ACTIONS[i][2])]
+
+
+def _hidden(user: User, ids: list[str]) -> list[str]:
+    """ما لم يُعرض لنقص الصلاحية: تقوله الواجهة («إضافة المصادر يقوم بها المحرّر»)."""
+    perms = effective_permissions(user)
+    return [ACTIONS[i][0] for i in ids if not any(p in perms for p in ACTIONS[i][2])]
+
+
+# ---------- الملفات ----------
+
+def sniff_file(raw: bytes, name: str) -> dict:
+    """{kind، label، fmt}. kind: image | video | audio | pdf | word | excel | table | text | unknown."""
+    n = name.lower()
+    ext = Path(n).suffix.lstrip(".")
+    h = raw[:64]
+    wa_name = bool(re.search(r"(^ptt-|whatsapp|-wa\d{4}|^aud-\d{8}-wa)", n))
+    if h[:3] == b"\xff\xd8\xff":
+        return {"kind": "image", "fmt": "JPEG", "label": "صورة (JPEG)" + (" من واتساب" if "whatsapp" in n or "-wa" in n else "")}
+    if h[:8] == b"\x89PNG\r\n\x1a\n":
+        return {"kind": "image", "fmt": "PNG", "label": "صورة (PNG)" + (" قد تكون لقطة شاشة" if "screenshot" in n or "لقطة" in n else "")}
+    if h[:4] == b"GIF8":
+        return {"kind": "image", "fmt": "GIF", "label": "صورة متحركة (GIF)"}
+    if h[:4] == b"RIFF" and h[8:12] == b"WEBP":
+        return {"kind": "image", "fmt": "WEBP", "label": "صورة (WEBP)"}
+    if h[:4] == b"RIFF" and h[8:12] == b"WAVE":
+        return {"kind": "audio", "fmt": "WAV", "label": "تسجيل صوتي (WAV)"}
+    if h[4:8] == b"ftyp":
+        brand = h[8:12]
+        if brand in (b"heic", b"heix", b"mif1", b"msf1", b"heim", b"hevc"):
+            return {"kind": "image", "fmt": "HEIC", "label": "صورة من هاتف آيفون (HEIC)"}
+        if brand in (b"M4A ", b"M4B ") or ext in ("m4a", "aac"):
+            return {"kind": "audio", "fmt": "M4A", "label": "تسجيل صوتي (m4a)" + (" من واتساب" if wa_name else "")}
+        if brand == b"qt  " or ext == "mov":
+            return {"kind": "video", "fmt": "MOV", "label": "فيديو من هاتف آيفون (MOV)"}
+        return {"kind": "video", "fmt": "MP4", "label": "فيديو (MP4)" + (" من واتساب" if "whatsapp" in n or "-wa" in n else "")}
+    if h[:4] == b"OggS":
+        if b"OpusHead" in raw[:200]:
+            return {"kind": "audio", "fmt": "OPUS", "label": "تسجيل صوتي من واتساب (رسالة صوتية)" if wa_name or ext in ("opus", "ogg")
+                    else "تسجيل صوتي (Opus)"}
+        if b"theora" in raw[:200]:
+            return {"kind": "video", "fmt": "OGV", "label": "فيديو (OGG)"}
+        return {"kind": "audio", "fmt": "OGG", "label": "تسجيل صوتي (OGG)"}
+    if h[:3] == b"ID3" or (len(h) > 1 and h[0] == 0xFF and (h[1] & 0xE0) == 0xE0 and ext in ("mp3", "")):
+        return {"kind": "audio", "fmt": "MP3", "label": "تسجيل صوتي (MP3)"}
+    if h[:4] == b"\x1a\x45\xdf\xa3":
+        return {"kind": "video", "fmt": "WEBM", "label": "فيديو (WEBM/MKV)"}
+    if h[:4] == b"%PDF":
+        return {"kind": "pdf", "fmt": "PDF", "label": "مستند PDF"}
+    if h[:2] == b"PK":
+        try:
+            names = zipfile.ZipFile(io.BytesIO(raw)).namelist()
+        except zipfile.BadZipFile:
+            names = []
+        if any(x.startswith("word/") for x in names) or ext == "docx":
+            return {"kind": "word", "fmt": "DOCX", "label": "مستند Word"}
+        if any(x.startswith("xl/") for x in names) or ext in ("xlsx", "xlsm"):
+            return {"kind": "excel", "fmt": "XLSX", "label": "جدول Excel"}
+        if any(x.startswith("ppt/") for x in names):
+            return {"kind": "unknown", "fmt": "PPTX", "label": "عرض PowerPoint"}
+        return {"kind": "unknown", "fmt": "ZIP", "label": "ملف مضغوط (ZIP)"}
+    if h[:4] == b"\xd0\xcf\x11\xe0":
+        return {"kind": "word" if ext == "doc" else "excel" if ext == "xls" else "unknown", "fmt": ext.upper() or "OLE",
+                "label": {"doc": "مستند Word قديم (‎.doc)", "xls": "جدول Excel قديم (‎.xls)"}.get(ext, "ملف Office قديم")}
+    if ext in ("mp4", "mov", "avi", "mkv", "3gp"):
+        return {"kind": "video", "fmt": ext.upper(), "label": f"فيديو ({ext.upper()})"}
+    if ext in ("mp3", "m4a", "ogg", "opus", "wav", "aac", "amr"):
+        return {"kind": "audio", "fmt": ext.upper(), "label": "تسجيل صوتي" + (" من واتساب" if wa_name or ext == "opus" else f" ({ext})")}
+    if ext in ("jpg", "jpeg", "png", "webp", "heic"):
+        return {"kind": "image", "fmt": ext.upper(), "label": "صورة"}
+    if b"\x00" in raw[:2000] and not raw.startswith((b"\xff\xfe", b"\xfe\xff")) and raw[:4000].count(b"\x00") < len(raw[:4000]) // 4:
+        return {"kind": "unknown", "fmt": ext.upper(), "label": "ملف لا نعرف نوعه"}
+    if ext in ("csv", "tsv") or ext == "txt" or not ext or ext in ("text", "md"):
+        return {"kind": "table" if ext in ("csv", "tsv") else "text", "fmt": (ext or "txt").upper(),
+                "label": "جدول (CSV)" if ext in ("csv", "tsv") else "ملف نصي"}
+    return {"kind": "unknown", "fmt": ext.upper(), "label": "ملف لا نعرف نوعه"}
+
+
+def _table_links(raw: bytes, name: str) -> dict | None:
+    """إن كان الملف جدولًا فيه عمود روابط: عدد الروابط ووصف الأعمدة."""
+    try:
+        table, info = source_import.read_table(raw, name)
+        recs, cols = source_import.to_records(table)
+    except (source_import.ImportProblem, ValueError, UnicodeError, KeyError):
+        return None
+    n = sum(1 for r in recs if r.get("url"))
+    return {"links": n, "rows": len(recs), "columns": cols["columns"], **info} if n else None
+
+
+def _detect_file(user: User, raw: bytes, name: str, size: int) -> dict:
+    f = sniff_file(raw, name)
+    k = f["kind"]
+    out = {"kind": k, "label": f["label"], "filename": name, "size": size, "details": []}
+    if k in ("image", "video"):
+        out["actions"] = _actions(user, ["media_lab"])
+        out["hidden"] = _hidden(user, ["media_lab"])
+        return out
+    if k == "audio":
+        out["actions"] = _actions(user, ["audio_lab"])
+        out["hidden"] = _hidden(user, ["audio_lab"])
+        return out
+    ids = ["case"]
+    if k in ("excel", "table", "text"):
+        tl = _table_links(raw, name)
+        if tl:
+            out["kind"] = "sources_table" if k != "text" or tl["links"] > 1 else k
+            out["label"] = f"{f['label']} فيه {tl['links']} رابط" if tl["links"] <= 2 else f"{f['label']} فيه روابط ({tl['links']})"
+            out["table"] = tl
+            out["details"].append("الأعمدة: " + "، ".join(f"{k2} ← {v}" for k2, v in tl["columns"].items()))
+            ids = ["import_sources", "case"]
+        if k == "text":
+            text, _ = source_import.decode(raw)
+            if claim_parse.looks_like_whatsapp(text):
+                out["kind"] = "text"
+                out["label"] = "محادثة منسوخة من واتساب"
+                out["parsed"] = _parsed(text)
+                out["text"] = text[:20000]
+                ids = ["rumor", "case"]
+    out["actions"] = _actions(user, ids)
+    out["hidden"] = _hidden(user, ids)
+    if k == "unknown":
+        out["details"].append("يمكن حفظه في ملفات تحقيق، لكن لا نستطيع قراءة محتواه.")
+    return out
+
+
+# ---------- النص والروابط ----------
+
+def _parsed(text: str) -> dict:
+    p = claim_parse.parse(text)
+    fs = p.pop("first_seen")
+    p.pop("original")
+    return {**p, "first_seen": fs.isoformat() if fs else None}
+
+
+def split_links(text: str) -> list[str] | None:
+    """إن كان النص كله روابط (أو حسابات @ أو نطاقات) يُرجعها، وإلا None."""
+    parts = [p for p in re.split(r"[\s,،;؛|]+", text.strip()) if p.strip()]
+    if not parts:
+        return None
+    # «تيليغرام @name» كلمتان لرابط واحد
+    merged, i = [], 0
+    while i < len(parts):
+        if i + 1 < len(parts) and parts[i + 1].startswith("@") and not looks_like_url(parts[i]):
+            merged.append(parts[i] + " " + parts[i + 1])
+            i += 2
+            continue
+        merged.append(parts[i])
+        i += 1
+    out = []
+    for p in merged:
+        if not looks_like_url(p.split(" ")[-1]):
+            return None
+        try:
+            out.append(clean_url(p))
+        except ValueError:
+            return None
+    return out
+
+
+def _detect_text(user: User, text: str) -> dict:
+    t = text.strip()
+    if not t:
+        return {"kind": "empty", "label": "لا شيء بعد", "details": [], "actions": [], "hidden": []}
+    links = split_links(t)
+    if links and len(links) == 1:
+        url = links[0]
+        g = guess_kind(url)
+        ids = ["follow", "claim", "snapshot"]
+        if g["what"] == "post":
+            ids = ["claim", "snapshot", "follow"]
+        if g["what"] in ("image", "video", "audio"):
+            ids = ["media_url", "claim", "snapshot"]
+        if g["what"] == "document":
+            ids = ["claim", "snapshot"]
+        out = {"kind": "url", "label": g["label"], "url": url, "canonical": canonical_url(url), "platform": g["platform"],
+               "what": g["what"], "details": [] if url == t else [f"قرأناه هكذا: {url}"]}
+        if g["what"] == "post":
+            out["details"].append("هذا منشور واحد؛ لمتابعة الصفحة كلها اختر «تابع هذا الموقع».")
+        return {**out, "actions": _actions(user, ids), "hidden": _hidden(user, ids)}
+    if links:
+        uniq = list(dict.fromkeys(links))
+        dups = len(links) - len(uniq)
+        kinds: dict[str, int] = {}
+        for u in uniq:
+            lbl = guess_kind(u)["label"]
+            kinds[lbl] = kinds.get(lbl, 0) + 1
+        return {"kind": "urls", "label": f"قائمة روابط ({len(uniq)})", "urls": uniq,
+                "details": [f"{lbl}: {n}" for lbl, n in kinds.items()] + ([f"مكرر في القائمة: {dups}"] if dups else []),
+                "actions": _actions(user, ["add_all"]), "hidden": _hidden(user, ["add_all"])}
+    p = _parsed(t)
+    wa = p["whatsapp"]
+    label = "رسالة منسوخة من واتساب" if wa else "نص"
+    if not wa and any(lbl == "علامة إعادة التوجيه" for lbl in p["removed"]):
+        label = "رسالة معاد توجيهها"
+    details = []
+    if wa:
+        details.append(f"المرسل: {wa['sender']}" + (f" · عدد الرسائل: {wa['messages']}" if wa["messages"] > 1 else ""))
+    if p["links"]:
+        details.append(f"روابط فيه: {len(p['links'])}")
+    if p["phones"]:
+        details.append("أرقام هواتف: " + "، ".join(p["phones"][:3]))
+    if p["dates"]:
+        details.append("تواريخ مذكورة: " + "، ".join(p["dates"][:3]))
+    if p["removed"]:
+        details.append("سيُحذف من النص المحفوظ: " + "، ".join(p["removed"]))
+    ids = ["rumor"]
+    out = {"kind": "text", "label": label, "text": t[:20000], "parsed": p, "details": details,
+           "actions": _actions(user, ids), "hidden": _hidden(user, ids)}
+    if len(" ".join(p["clean"].split())) < 10:
+        out["actions"] = []
+        out["details"].append("النص قصير جدًا ليُسجَّل ادّعاءً: اكتب جملة كاملة (10 أحرف على الأقل).")
+    return out
+
+
+@router.post("/detect")
+async def detect(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """نص (JSON {"text"} أو حقل text) أو ملف (multipart: file، وsize للحجم الحقيقي إن أُرسل جزء منه)."""
+    ctype = request.headers.get("content-type", "")
+    if ctype.startswith("multipart/form-data"):
+        form = await request.form()
+        f = form.get("file")
+        if f is not None and hasattr(f, "read"):
+            raw = await f.read(SAMPLE)
+            size = int(form.get("size") or 0) or len(raw)
+            return _detect_file(user, raw, getattr(f, "filename", "") or "", size)
+        return _detect_text(user, str(form.get("text") or ""))
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(422, "أرسل نصًا أو ملفًا") from None
+    return _detect_text(user, str((body or {}).get("text") or ""))

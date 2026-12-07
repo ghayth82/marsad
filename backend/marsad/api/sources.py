@@ -11,8 +11,8 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from fastapi.responses import Response
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -25,7 +25,8 @@ from marsad.db import get_db, utcnow
 from marsad.models import User
 from marsad.models.monitoring import Item, ItemVersion, Outlet, Source
 from marsad.monitor import service as mon
-from marsad.monitor.discover import discover, normalize_url
+from marsad.monitor import source_import
+from marsad.monitor.discover import canonical_url, discover, explain_error, guess_kind, host_of, normalize_url
 from marsad.monitor.fetch import FetchError
 
 router = APIRouter(prefix="/api", tags=["sources"])
@@ -145,12 +146,24 @@ class UrlIn(BaseModel):
     url: str
 
 
+def human_error(e: Exception, url: str = "") -> JSONResponse:
+    """422 برسالة مفهومة في detail (تقرؤها كل الواجهات)، والنص التقني وإمكان «أضِفه رغم ذلك» حقولًا إضافية."""
+    x = explain_error(e)
+    guess = guess_kind(url) if url and x["can_force"] else {}
+    return JSONResponse({"detail": x["message"], "code": x["code"], "details": x["details"], "can_force": x["can_force"],
+                         "url": url, "kind_guess": guess.get("kind", "")}, status_code=422)
+
+
 @router.post("/sources/discover")
 def discover_source(body: UrlIn, _: User = Depends(manage_sources)):
     try:
         return discover(body.url)
     except (ValueError, FetchError) as e:
-        raise HTTPException(422, f"تعذّر فحص الرابط: {e}") from None
+        try:
+            url = normalize_url(body.url)
+        except ValueError:
+            url = ""
+        return human_error(e, url)
 
 
 class SourceIn(BaseModel):
@@ -168,16 +181,48 @@ class SourceIn(BaseModel):
     also: list[str] = []  # روابط المنصات المكتشفة لإضافتها لنفس الجهة
 
 
+SHARED_HOSTS = {"t.me", "x.com", "youtube.com", "youtu.be", "facebook.com", "instagram.com", "tiktok.com", "fb.com"}
+
+
+def existing_canonicals(db: Session) -> dict[str, int]:
+    """الصيغة الموحّدة لكل رابط مصدر محفوظ ← رقمه (لكشف التكرار: www. و/ الأخيرة ومتغيرات التتبع لا تصنع مصدرًا جديدًا)."""
+    return {canonical_url(u): i for i, u in db.execute(select(Source.id, Source.url))}
+
+
+def duplicate_of(db: Session, url: str) -> Source | None:
+    sid = existing_canonicals(db).get(canonical_url(url))
+    return db.get(Source, sid) if sid else None
+
+
+def outlet_for_host(db: Session, url: str) -> Outlet | None:
+    """جهة موجودة للموقع نفسه (قسم آخر أو خلاصة أخرى من النطاق نفسه). لا يُطبَّق على المنصات المشتركة."""
+    h = host_of(url)
+    if not h or h in SHARED_HOSTS or h.startswith("gdelt"):
+        return None
+    for o in db.scalars(select(Outlet).where(Outlet.website != "")):
+        if host_of(o.website) == h:
+            return o
+    for src in db.scalars(select(Source).where(Source.kind.in_(("rss", "sitemap", "page")))):
+        if host_of(src.url) == h:
+            return src.outlet
+    return None
+
+
 def _add_source(db: Session, actor: User, body: SourceIn) -> Source:
     url = normalize_url(body.url)
     found = body.kind is None
+    if duplicate_of(db, url):
+        raise HTTPException(409, "هذا المصدر مضاف مسبقًا")
     info = discover(url) if found else {"url": url, "kind": body.kind, "read_url": body.read_url or url,
                                         "title": body.title or url, "outlet_name": body.outlet_name or url,
                                         "logo_url": "", "meta": body.meta}
-    if db.scalar(select(Source).where(Source.url == info["url"])):
+    if duplicate_of(db, info["url"]):
         raise HTTPException(409, "هذا المصدر مضاف مسبقًا")
+    same_host = None if body.outlet_id or body.outlet_name else outlet_for_host(db, info["url"])
     if body.outlet_id:
         outlet = db.get(Outlet, body.outlet_id) or _404()
+    elif same_host is not None:
+        outlet = same_host
     else:
         outlet = mon.find_or_create_outlet(db, (body.outlet_name or info["outlet_name"]).strip(),
                                            website=info["url"] if info["kind"] not in ("telegram", "youtube", "social") else "",
@@ -209,11 +254,40 @@ def create_source(body: SourceIn, bg: BackgroundTasks, actor: User = Depends(man
             except (ValueError, FetchError) as e:
                 skipped.append({"url": u, "reason": str(e)})
     except (ValueError, FetchError) as e:
-        raise HTTPException(422, f"تعذّر إضافة المصدر: {e}") from None
+        db.rollback()
+        try:
+            url = normalize_url(body.url)
+        except ValueError:
+            url = ""
+        return human_error(e, url)
     db.commit()
     for x in [s, *extra]:
         bg.add_task(check_now_bg, x.id)  # يبدأ الرصد فورًا
     return {"source": source_out(s), "also": [source_out(x) for x in extra], "skipped": skipped}
+
+
+class ForceIn(BaseModel):
+    url: str
+    outlet_name: str | None = None
+    country: str = ""
+    tags: list[str] = []
+
+
+@router.post("/sources/force")
+def force_source(body: ForceIn, bg: BackgroundTasks, actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
+    """«أضِفه رغم ذلك»: يُحفظ المصدر دون فحص بنوع مخمَّن، ويكتشف الرصد طريقة قراءته حين يصل إلى الموقع."""
+    try:
+        url = normalize_url(body.url)
+    except ValueError as e:
+        return human_error(e)
+    g = guess_kind(url)
+    kind = g["kind"] if g["kind"] in ("rss", "sitemap", "page", "gdelt") else "page"
+    s = _add_source(db, actor, SourceIn(url=url, kind=kind, read_url=url, title=body.outlet_name or host_of(url),
+                                        outlet_name=body.outlet_name or host_of(url), country=body.country, tags=body.tags,
+                                        meta={"auto_discover": True, "unchecked": True}))
+    db.commit()
+    bg.add_task(check_now_bg, s.id)
+    return {"source": source_out(s)}
 
 
 def _claim(source_id: int) -> bool:
@@ -312,37 +386,123 @@ class ImportIn(BaseModel):
     discover: bool = False  # True: يفحص كل رابط ليكتشف نوعه (أبطأ)
 
 
-@router.post("/sources/import")
-def import_sources(body: ImportIn, bg: BackgroundTasks, actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
-    rows = body.rows or list(csv.DictReader(io.StringIO((body.csv or "").lstrip("﻿"))))
-    added, skipped, errors = [], 0, []
-    for r in rows:
-        url = (r.get("url") or "").strip()
+def _records_from_text(text: str) -> list[dict]:
+    table, _ = source_import.read_text_table(text)
+    recs, _ = source_import.to_records(table)
+    return recs
+
+
+def _minutes(v) -> int:
+    try:
+        return min(1440, max(5, int(float(str(v)))))
+    except (TypeError, ValueError):
+        return 15
+
+
+def _import_rows(db: Session, actor: User, rows: list[dict], do_discover: bool = False) -> dict:
+    """يضيف السجلات واحدًا واحدًا. لكل سطر نتيجته: أُضيف، أو موجود، أو لم يُضف وسببه."""
+    added, skipped, errors, results = [], 0, [], []
+    for n, r in enumerate(rows, start=1):
+        line = r.get("line", n)
+        url = str(r.get("url") or "").strip()
         if not url:
+            if r.get("outlet") or r.get("name"):
+                errors.append({"url": "", "line": line, "error": "لا رابط في هذا السطر"})
+                results.append({"line": line, "url": "", "status": "error", "reason": "لا رابط في هذا السطر"})
             continue
         try:
             norm = normalize_url(url)
-            if db.scalar(select(Source.id).where(Source.url == norm)):
+            if duplicate_of(db, norm):
                 skipped += 1
+                results.append({"line": line, "url": norm, "status": "duplicate", "reason": "مضاف مسبقًا"})
                 continue
-            kind = None if body.discover else (r.get("kind") or ("gdelt" if norm.startswith("gdelt:") else "page"))
+            given = source_import.kind_value(str(r.get("kind") or "")) or (r.get("kind") if r.get("kind") in KINDS_AR else None)
+            guessed = guess_kind(norm)["kind"]
+            kind = None if do_discover else (given or ("gdelt" if norm.startswith("gdelt:") else
+                                                       guessed if guessed in ("rss", "sitemap", "page") else "page"))
+            if kind in ("telegram", "youtube", "social") and not do_discover:
+                kind = None  # القنوات والمنصات تُكتشف من الرابط نفسه دون زيارة الموقع
             meta = {"query": norm[6:]} if norm.startswith("gdelt:") else {}
-            read = r.get("read_url") or (None if kind != "gdelt" else None)
+            if kind == "page" and not given:
+                meta["auto_discover"] = True  # يُصحَّح النوع عند أول فحص
+            read = r.get("read_url") or None
             if kind == "gdelt":
                 from marsad.monitor.readers import gdelt_url
 
                 read = gdelt_url(norm[6:])
-            s = _add_source(db, actor, SourceIn(
-                url=norm, outlet_name=r.get("outlet") or r.get("name"), outlet_kind=r.get("outlet_kind") or r.get("kind_outlet") or "news",
-                country=r.get("country", ""), kind=kind, read_url=read, title=r.get("title") or r.get("name"),
-                check_minutes=int(r.get("check_minutes") or 15),
-                tags=[t for t in (r.get("tags") if isinstance(r.get("tags"), list) else str(r.get("tags") or "").split("|")) if t],
-                meta=meta))
+            with db.begin_nested():
+                s = _add_source(db, actor, SourceIn(
+                    url=norm, outlet_name=r.get("outlet") or r.get("name") or None,
+                    outlet_kind=r.get("outlet_kind") or r.get("kind_outlet") or "news",
+                    country=r.get("country", "") or "", kind=kind, read_url=read, title=r.get("title") or r.get("name"),
+                    check_minutes=_minutes(r.get("check_minutes")), tags=source_import.tags_value(r.get("tags")), meta=meta))
             added.append(s.id)
-        except (HTTPException, ValueError, FetchError) as e:
-            errors.append({"url": url, "error": getattr(e, "detail", str(e))})
+            results.append({"line": line, "url": norm, "status": "added", "reason": "", "source_id": s.id})
+        except HTTPException as e:
+            if e.status_code == 409:
+                skipped += 1
+                results.append({"line": line, "url": url, "status": "duplicate", "reason": "مضاف مسبقًا"})
+                continue
+            errors.append({"url": url, "line": line, "error": str(e.detail)})
+            results.append({"line": line, "url": url, "status": "error", "reason": str(e.detail)})
+        except (ValueError, FetchError) as e:
+            msg = explain_error(e)["message"]
+            errors.append({"url": url, "line": line, "error": msg})
+            results.append({"line": line, "url": url, "status": "error", "reason": msg})
+    return {"added": len(added), "skipped": skipped, "errors": errors, "results": results, "ids": added}
+
+
+@router.post("/sources/import")
+def import_sources(body: ImportIn, bg: BackgroundTasks, actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
+    if body.rows is not None:
+        rows = body.rows
+    else:
+        try:
+            rows = _records_from_text(body.csv or "")
+        except source_import.ImportProblem as e:
+            raise HTTPException(422, str(e)) from None
+    out = _import_rows(db, actor, rows, body.discover)
+    out.pop("ids")
+    db.commit()  # الفحص الأول يجري في دورة الرصد التالية (القائمة قد تكون طويلة)
+    return out
+
+
+async def _upload_records(file: UploadFile | None, text: str) -> tuple[list[dict], dict]:
+    try:
+        if file is not None:
+            raw = await file.read(5 * 1024 * 1024 + 1)
+            if len(raw) > 5 * 1024 * 1024:
+                raise source_import.ImportProblem("الملف أكبر من 5 ميغابايت. قسّم القائمة إلى ملفات أصغر.")
+            table, info = source_import.read_table(raw, file.filename or "")
+        elif text.strip():
+            table, info = source_import.read_text_table(text)
+        else:
+            raise source_import.ImportProblem("اختر ملفًا أو الصق قائمة الروابط.")
+        recs, cols = source_import.to_records(table)
+    except source_import.ImportProblem as e:
+        raise HTTPException(422, str(e)) from None
+    return recs, {**info, **cols}
+
+
+@router.post("/sources/import/preview")
+async def import_preview(file: UploadFile | None = File(None), text: str = Form(""), _: User = Depends(manage_sources),
+                         db: Session = Depends(get_db)):
+    """معاينة قبل الإضافة: ما فهمناه من كل سطر (الجهة، الرابط، النوع، مكرر؟، الخطأ)، ولا يُحفظ شيء."""
+    recs, info = await _upload_records(file, text)
+    rows = source_import.preview(recs, set(existing_canonicals(db)))
+    return {"rows": rows, "info": info, "total": len(rows),
+            "new": sum(1 for r in rows if not r["error"] and not r["duplicate"]),
+            "duplicates": sum(1 for r in rows if r["duplicate"]), "errors": sum(1 for r in rows if r["error"])}
+
+
+@router.post("/sources/import/file")
+async def import_file(bg: BackgroundTasks, file: UploadFile | None = File(None), text: str = Form(""),
+                      actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
+    recs, _ = await _upload_records(file, text)
+    out = _import_rows(db, actor, recs)
+    out.pop("ids")
     db.commit()
-    return {"added": len(added), "skipped": skipped, "errors": errors}
+    return out
 
 
 @router.post("/sources/seed")

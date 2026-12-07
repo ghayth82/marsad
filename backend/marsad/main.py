@@ -154,6 +154,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import search_all
 
     app.include_router(search_all.router)
+    from marsad.api import intake as intake_api; app.include_router(intake_api.router)  # noqa: E702
 
     if static_dir is None:
         from marsad.core.paths import app_home

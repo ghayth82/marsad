@@ -10,16 +10,171 @@ from lxml import html as lxml_html
 from marsad.monitor import fetch, readers
 
 
-def normalize_url(url: str) -> str:
-    url = url.strip()
+# ---------- قراءة الروابط كما يكتبها الناس ----------
+# الرابط يُقبل بأشكاله الشائعة: «alghad.com»، «www.x.com/name»، «@channel»، «تيليغرام @name»، نطاق عربي،
+# رابط فيه مسافات، رابط بين أقواس أو علامات تنصيص. ويُحفظ كما كُتب للجلب، وله «صيغة موحّدة» لكشف التكرار فقط.
+
+HANDLE_HOSTS = {"telegram": "t.me", "x": "x.com", "youtube": "www.youtube.com", "instagram": "www.instagram.com",
+                "tiktok": "www.tiktok.com", "facebook": "www.facebook.com"}
+_PLATFORM_WORDS = [
+    (re.compile(r"(تيليغرام|تيلغرام|تلغرام|تليجرام|تلجرام|telegram|tg)\b", re.I), "telegram"),
+    (re.compile(r"(تويتر|إكس|اكس|twitter|\bx\b)", re.I), "x"),
+    (re.compile(r"(يوتيوب|يوتوب|youtube|yt)\b", re.I), "youtube"),
+    (re.compile(r"(انستغرام|إنستغرام|انستجرام|instagram|insta)\b", re.I), "instagram"),
+    (re.compile(r"(تيك ?توك|tiktok)\b", re.I), "tiktok"),
+    (re.compile(r"(فيسبوك|فيس بوك|facebook|fb)\b", re.I), "facebook"),
+]
+_HANDLE = re.compile(r"^@([A-Za-z0-9_.\-]{2,64})$")
+_TRIM = " \t\r\n\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ufeff\"'«»“”‘’<>()[]{}،,;؛"
+_TRACKING = re.compile(r"^(utm_[a-z]+|fbclid|gclid|igshid|mc_cid|mc_eid|ref_src|si|feature)$", re.I)
+_DOMAIN = re.compile(r"^[^\s/@:]+\.[^\s/@:.]{2,}(:\d+)?(/.*)?$")
+
+
+def handle_url(text: str) -> str | None:
+    """«@name» أو «تيليغرام @name» أو «x: @name» ← رابط الحساب. «@name» وحده يُقرأ قناة تيليغرام (الأكثر رصدًا)."""
+    t = text.strip(_TRIM.replace("@", ""))
+    platform = "telegram"
+    for rx, k in _PLATFORM_WORDS:
+        if rx.search(t):
+            platform = k
+            t = rx.sub(" ", t)
+            break
+    t = t.strip(" :：-–—\t" + _TRIM.replace("@", ""))
+    m = _HANDLE.match(t)
+    if not m:
+        return None
+    name = m.group(1)
+    host = HANDLE_HOSTS[platform]
+    if platform in ("youtube", "tiktok"):
+        return f"https://{host}/@{name}"
+    return f"https://{host}/{name}"
+
+
+def clean_url(raw: str) -> str:
+    """يُصلح الرابط كما كُتب: يُزيل الزوائد، يضيف https، يحوّل النطاق العربي (IDN)، ويرمّز المسافات."""
+    from urllib.parse import quote, urlsplit, urlunsplit
+
+    url = (raw or "").strip(_TRIM)
     if url.startswith("gdelt:"):
         return url
+    if "@" in url and "://" not in url and "/" not in url:
+        h = handle_url(raw)
+        if h:
+            return h
+    url = re.sub(r"^(https?):/+", lambda m: m.group(1).lower() + "://", url, flags=re.I)
+    url = url.rstrip(".،")
     if not re.match(r"^https?://", url, re.I):
-        url = "https://" + url
-    p = urlparse(url)
-    if not p.netloc or "." not in p.netloc:
+        url = "https://" + url.lstrip("/")
+    p = urlsplit(url)
+    host = p.hostname or ""
+    if not host or "." not in host.strip(".") or " " in host:
         raise ValueError("الرابط غير صحيح")
-    return url
+    try:
+        ascii_host = host.encode("idna").decode("ascii") if not host.isascii() else host.lower()
+    except UnicodeError:
+        raise ValueError("اسم الموقع في الرابط غير صحيح") from None
+    netloc = ascii_host + (f":{p.port}" if p.port else "")
+    path = quote(p.path, safe="/%:@!$&'()*+,;=-._~")
+    query = quote(p.query, safe="=&%:@!$'()*+,;/?-._~")
+    return urlunsplit((p.scheme.lower(), netloc, path, query, p.fragment))
+
+
+def normalize_url(url: str) -> str:
+    return clean_url(url)
+
+
+def canonical_url(url: str) -> str:
+    """الصيغة الموحّدة لكشف التكرار: نطاق بحروف صغيرة دون www. وm.، دون / الأخيرة ولا متغيرات التتبع ولا #."""
+    from urllib.parse import parse_qsl, urlencode, urlsplit
+
+    try:
+        u = clean_url(url)
+    except ValueError:
+        return (url or "").strip().lower()
+    if u.startswith("gdelt:"):
+        return "gdelt:" + " ".join(u[6:].split()).lower()
+    p = urlsplit(u)
+    host = (p.hostname or "").lower()
+    for pre in ("www.", "m.", "mobile."):
+        host = host.removeprefix(pre)
+    if host in ("telegram.me", "telegram.dog"):
+        host = "t.me"
+    if host == "twitter.com":
+        host = "x.com"
+    path = re.sub(r"/+$", "", p.path)
+    if host == "t.me" and path.startswith("/s/"):
+        path = path[2:]
+    if host in ("t.me", "x.com", "instagram.com", "tiktok.com", "facebook.com", "youtube.com"):
+        path = path.lower()  # أسماء الحسابات لا تفرّق بين الحروف
+    q = urlencode([(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not _TRACKING.match(k)])
+    return f"{host}{path}" + (f"?{q}" if q else "")
+
+
+def host_of(url: str) -> str:
+    c = canonical_url(url)
+    return c.split("/", 1)[0].split("?", 1)[0]
+
+
+def looks_like_url(token: str) -> bool:
+    t = (token or "").strip(_TRIM)
+    if not t:
+        return False
+    if re.match(r"^https?://", t, re.I) or t.startswith("gdelt:"):
+        return True
+    if _HANDLE.match(t):
+        return True
+    return bool(_DOMAIN.match(t)) and not re.match(r"^[\d.]+$", t.split("/")[0]) and not t.split("/")[0].endswith(".")
+
+
+_FEED_PATH = re.compile(r"(/feed/?$|/feeds?/|/rss|\.rss$|\.xml$|/atom|format=rss|/sitemap)", re.I)
+_MEDIA_EXT = {"jpg": "image", "jpeg": "image", "png": "image", "webp": "image", "gif": "image", "heic": "image",
+              "mp4": "video", "mov": "video", "webm": "video", "mkv": "video",
+              "mp3": "audio", "m4a": "audio", "ogg": "audio", "opus": "audio", "wav": "audio", "aac": "audio",
+              "pdf": "document", "doc": "document", "docx": "document", "xls": "document", "xlsx": "document"}
+
+
+def guess_kind(url: str) -> dict:
+    """تخمين نوع الرابط دون اتصال: {kind (للمصدر)، what (للعرض)، label بالعربية، platform}."""
+    try:
+        u = clean_url(url)
+    except ValueError:
+        return {"kind": "", "what": "invalid", "label": "نص لا يبدو رابطًا", "platform": ""}
+    if u.startswith("gdelt:"):
+        return {"kind": "gdelt", "what": "gdelt", "label": "استعلام GDELT", "platform": ""}
+    p = urlparse(u)
+    path = p.path or "/"
+    ext = path.rsplit(".", 1)[-1].lower() if "." in path.rsplit("/", 1)[-1] else ""
+    sk = readers.social_kind(u)
+    names = {"telegram": "تيليغرام", "youtube": "يوتيوب", "x": "X (تويتر)", "facebook": "فيسبوك",
+             "instagram": "إنستغرام", "tiktok": "تيك توك"}
+    if sk:
+        prof = profile_url(u)
+        if sk == "telegram":
+            post = re.match(r"^/(?:s/)?[^/]+/\d+", path)
+            return {"kind": "telegram", "what": "post" if post else "channel", "platform": sk,
+                    "label": "منشور في قناة تيليغرام" if post else "قناة تيليغرام"}
+        if sk == "youtube":
+            if prof:
+                return {"kind": "youtube", "what": "channel", "platform": sk, "label": "قناة يوتيوب"}
+            return {"kind": "youtube", "what": "post", "platform": sk, "label": "فيديو على يوتيوب"}
+        if prof:
+            return {"kind": "social", "what": "channel", "platform": sk, "label": f"صفحة على {names[sk]}"}
+        return {"kind": "social", "what": "post", "platform": sk, "label": f"منشور على {names[sk]}"}
+    if ext in _MEDIA_EXT:
+        lbl = {"image": "رابط صورة", "video": "رابط فيديو", "audio": "رابط تسجيل صوتي", "document": "رابط ملف"}[_MEDIA_EXT[ext]]
+        return {"kind": "page", "what": _MEDIA_EXT[ext], "platform": "", "label": lbl}
+    if _FEED_PATH.search(path + ("?" + p.query if p.query else "")):
+        return {"kind": "sitemap" if "sitemap" in path.lower() else "rss", "what": "feed", "platform": "",
+                "label": "خريطة موقع" if "sitemap" in path.lower() else "خلاصة أخبار (RSS)"}
+    article = bool(re.search(r"/\d{3,}|/20\d\d/|\.html?$|/article|/news/.+|/story/|-\d+$", path)) and len(path) > 12
+    if article:
+        return {"kind": "page", "what": "article", "platform": "", "label": "رابط خبر في موقع إخباري"}
+    return {"kind": "page", "what": "site", "platform": "", "label": "رابط موقع إخباري"}
+
+
+def outlet_name_from_host(url: str) -> str:
+    h = host_of(url)
+    return h or url
 
 
 # روابط ليست صفحة جهة: فيديو منفرد، مشاركة، تضمين، منشور واحد
@@ -151,3 +306,40 @@ def discover(url: str) -> dict:
         kind, read = "page", base
     return {"url": base, "kind": kind, "read_url": read, "title": name, "outlet_name": name, "logo_url": logo,
             "feeds": feeds, "sitemap": sitemap, "social": social[:12], "meta": {}}
+
+
+# ---------- أخطاء مفهومة ----------
+
+def explain_error(err: Exception) -> dict:
+    """خطأ الجلب أو الرابط ← رسالة عربية بسيطة مع الخطوة التالية، والنص التقني منفصلًا لزر «تفاصيل».
+
+    code: invalid | proxy | dns | timeout | robots | forbidden | not_found | server | too_big | unknown
+    can_force: هل يُعرض «أضِفه رغم ذلك» (يُحفظ دون فحص ويُعاد فحصه في الرصد)."""
+    tech = str(err) or err.__class__.__name__
+    status = getattr(err, "status", None)
+    if isinstance(err, ValueError):
+        return {"code": "invalid", "message": "هذا لا يبدو رابطًا صحيحًا. انسخ الرابط كاملًا من شريط العنوان في المتصفح، "
+                "مثل: alghad.com أو https://t.me/اسم_القناة", "details": tech, "can_force": False}
+    low = tech.lower()
+    if "robots" in low:
+        code, msg = "robots", ("هذا الموقع يطلب من برامج الرصد عدم قراءة هذه الصفحة، ونحن نحترم طلبه. "
+                               "جرّب رابط خلاصة الأخبار (RSS) للموقع إن وُجد، أو تابعه يدويًا.")
+    elif "proxy" in low:
+        code, msg = "proxy", ("لم نستطع الخروج إلى الإنترنت من هذا الجهاز (إعدادات الشبكة أو الوكيل تمنع الاتصال). "
+                              "تأكد من اتصال الإنترنت أو اطلب المساعدة من مسؤول الشبكة، ثم حاول ثانية.")
+    elif "مهلة" in tech or "timeout" in low:
+        code, msg = "timeout", "الموقع لم يردّ في الوقت المعتاد؛ قد يكون بطيئًا أو متوقفًا الآن. حاول ثانية بعد قليل."
+    elif status == 404:
+        code, msg = "not_found", "الموقع يقول إن هذه الصفحة غير موجودة. تأكد من الرابط، أو جرّب رابط الصفحة الرئيسية للموقع."
+    elif status in (401, 403, 429):
+        code, msg = "forbidden", ("الموقع رفض طلبنا (يحجب برامج الرصد أحيانًا). يمكنك إضافته رغم ذلك، "
+                                  "وسيحاول الرصد ثانية بانتظام.")
+    elif status and status >= 500:
+        code, msg = "server", "الموقع نفسه فيه عطل الآن. حاول ثانية بعد قليل، أو أضِفه رغم ذلك ليحاول الرصد لاحقًا."
+    elif "أكبر" in tech:
+        code, msg = "too_big", "الصفحة أكبر من أن تُقرأ. جرّب رابط الصفحة الرئيسية للموقع أو خلاصة أخباره."
+    elif "connect" in low or "اتصال" in tech or "name" in low or "dns" in low:
+        code, msg = "dns", "لم نستطع الوصول إلى الموقع. تأكد من الرابط ومن اتصال الإنترنت، ثم حاول ثانية."
+    else:
+        code, msg = "unknown", "تعذّرت قراءة هذا الرابط. تأكد منه ثم حاول ثانية، أو أضِفه رغم ذلك ليحاول الرصد لاحقًا."
+    return {"code": code, "message": msg, "details": tech, "can_force": True}
