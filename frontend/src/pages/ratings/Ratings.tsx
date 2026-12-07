@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
+import { ExportMenu } from "../../components/ExportMenu";
 
 type Ind = { key?: string; ar: string; how?: string; value: number | null; ci: [number, number] | null; sample: number; min_sample: number;
   enough: boolean; good: number; bad: number; examples_bad?: Ex[]; examples_good?: Ex[]; anonymous?: number; anonymous_share?: number | null;
@@ -47,6 +48,7 @@ function Ranking() {
           <h2 style={{ flex: 1 }}>الترتيب · آخر {d.period_days} يومًا</h2>
           <Link className="btn sm" to="methodology">المنهجية (الإصدار {d.methodology_version})</Link>
           <Link className="btn sm" to="review">المراجعة البشرية</Link>
+          <ExportMenu dataset="ratings" title="تقييم المواقع (داخلي فقط)" />
         </div>
         <p className="mu" style={{ fontSize: 13 }}>كل رقم يمكن تتبّعه إلى الأخبار التي حُسب منها. «—» يعني أن العيّنة أقل من الحد الأدنى فلا يُعرض رقم.</p>
         {!d.rows.length && <span className="mu">لا جهات لها مواد في الفترة بعد.</span>}

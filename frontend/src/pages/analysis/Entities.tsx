@@ -3,6 +3,7 @@ import { Link, Route, Routes, useParams } from "react-router-dom";
 import { useReader } from "../../components/Reader";
 import { api } from "../../api";
 import { useCan } from "../../session";
+import { ExportMenu } from "../../components/ExportMenu";
 
 type E = { id: number; name: string; kind: string; mentions: number; aliases: string[] };
 type St = { id: number; quote: string; said_at: string | null; is_promise: boolean; item_id: number; item_title: string; url: string };
@@ -36,6 +37,7 @@ function List() {
         <select className="inp" style={{ width: 160 }} value={kind} onChange={(e) => setKind(e.target.value)} aria-label="النوع">
           <option value="">كل الأنواع</option>{Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
         </select>
+        <ExportMenu dataset="entities" params={{ q }} status={kind} small={false} />
       </div>
       {rows.map((e) => (
         <div key={e.id} className="row"><span className="f"><Link to={`/entities/${e.id}`}>{e.name}</Link> <span className="mu">· {KIND[e.kind]}</span></span>

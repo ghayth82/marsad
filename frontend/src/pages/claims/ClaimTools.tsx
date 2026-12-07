@@ -2,6 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
+import { ExportMenu } from "../../components/ExportMenu";
+import "../../styles/export.css";
 
 export type FactCheck = { checked_at: string; configured: boolean; error: string; note?: string;
   global: { claim: string; claimant: string; publisher: string; rating: string; date: string; url: string; title: string }[];
@@ -87,6 +89,25 @@ export function ArchivePanel({ cid, onDone }: { cid: number; onDone: () => void 
 
 type CardData = { claim: string; label: string; grade: string; explanation: string; date: string; org: string };
 
+/** لون الحكم بمعناه، ثابت في كل الأنماط: الكاذب أحمر، الصحيح أخضر، وما بينهما كهرماني. */
+export function verdictColor(label: string): { bg: string; fg: string; tone: "bad" | "ok" | "mid" } {
+  const l = label.replace(/[\u064B-\u0652]/g, "");
+  if (/مفبرك|كاذب|مضلل|زائف|ملفق/.test(l)) return { bg: l.includes("مضلل") ? "#C2410C" : "#B42318", fg: "#FFFFFF", tone: "bad" };
+  if (/جزئي|غير مثبت|غير مؤكد|ناقص|يحتاج سياق/.test(l)) return { bg: "#B45309", fg: "#FFFFFF", tone: "mid" };
+  if (/صحيح/.test(l)) return { bg: "#15803D", fg: "#FFFFFF", tone: "ok" };
+  return { bg: "#475569", fg: "#FFFFFF", tone: "mid" };
+}
+
+/** نص قصير جاهز لواتساب: الحكم أولًا، ثم الادّعاء والشرح والتاريخ. */
+export function shareText(d: CardData, link: string): string {
+  const mark = { bad: "🔴", ok: "🟢", mid: "🟠" }[verdictColor(d.label).tone];
+  const lines = [`${mark} *نتيجة التحقق: ${d.label}*`, `«${d.claim.length > 240 ? `${d.claim.slice(0, 237)}…` : d.claim}»`];
+  if (d.explanation) lines.push(d.explanation);
+  lines.push(`درجة الدليل: ${d.grade}`, `${d.org} · ${d.date}`);
+  if (link) lines.push(link);
+  return lines.join("\n");
+}
+
 function wrap(ctx: CanvasRenderingContext2D, text: string, max: number): string[] {
   const out: string[] = [];
   let line = "";
@@ -104,10 +125,11 @@ function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean) {
   const ctx = cv.getContext("2d")!;
   const css = getComputedStyle(document.querySelector(".app") || document.body);
   const v = (k: string, f: string) => css.getPropertyValue(k).trim() || f;
-  const bg = v("--sf", "#ffffff"), tx = v("--tx", "#18202a"), mu = v("--mu", "#5b6673"), ac = v("--ac", "#0f766e"), onac = v("--onac", "#ffffff");
+  const bg = v("--sf", "#ffffff"), tx = v("--tx", "#18202a"), mu = v("--mu", "#5b6673");
   const font = (w: number, s: number) => `${w} ${s}px "Noto Sans Arabic", "IBM Plex Sans Arabic", sans-serif`;
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = ac; ctx.fillRect(0, 0, W, 18);
+  const vc = verdictColor(d.label);
+  ctx.fillStyle = vc.bg; ctx.fillRect(0, 0, W, 18);
   ctx.direction = "rtl"; ctx.textAlign = "right";
   const R = W - 80;
   let y = tall ? 260 : 150;
@@ -119,9 +141,9 @@ function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean) {
   y += tall ? 190 : 150;
   ctx.font = font(700, 76);
   const lw = ctx.measureText(d.label).width + 90;
-  ctx.fillStyle = ac;
+  ctx.fillStyle = vc.bg;
   ctx.beginPath(); ctx.roundRect(R - lw, y - 82, lw, 116, 58); ctx.fill();
-  ctx.fillStyle = onac; ctx.fillText(d.label, R - 45, y + 4);
+  ctx.fillStyle = vc.fg; ctx.fillText(d.label, R - 45, y + 4);
   if (d.explanation) {
     y += 120; ctx.fillStyle = mu; ctx.font = font(400, 38);
     for (const l of wrap(ctx, d.explanation, W - 160).slice(0, tall ? 6 : 3)) { y += 56; ctx.fillText(l, R, y); }
@@ -135,6 +157,7 @@ export function ResultCard({ cid }: { cid: number }) {
   const [d, setD] = useState<CardData | null>(null);
   const [tall, setTall] = useState(false);
   const [link, setLink] = useState("");
+  const [copied, setCopied] = useState<"" | "ok" | "manual">("");
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => { api<CardData>(`/api/claims/${cid}/card`).then(setD).catch(() => setD(null)); }, [cid]);
   useEffect(() => {
@@ -145,7 +168,10 @@ export function ResultCard({ cid }: { cid: number }) {
   if (!d) return null;
   return (
     <section className="card">
-      <h2>بطاقة النتيجة للنشر</h2>
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <h2 style={{ flex: 1 }}>بطاقة النتيجة للنشر</h2>
+        <ClaimReport cid={cid} />
+      </div>
       <div className="seg" role="group" aria-label="المقاس">
         <button className={!tall ? "on" : ""} onClick={() => setTall(false)}>مربعة</button>
         <button className={tall ? "on" : ""} onClick={() => setTall(true)}>عمودية</button>
@@ -153,9 +179,19 @@ export function ResultCard({ cid }: { cid: number }) {
       <input className="inp" dir="ltr" placeholder="رابط مختصر لمادتك المنشورة (اختياري)" value={link} onChange={(e) => setLink(e.target.value.slice(0, 40))} aria-label="الرابط على البطاقة" />
       <canvas ref={ref} role="img" aria-label={`بطاقة: ${d.label}`} style={{ width: "100%", maxWidth: tall ? 240 : 360, border: "1px solid var(--bd)", borderRadius: 8, alignSelf: "center" }} />
       <button className="btn sm pri" onClick={() => { const a = document.createElement("a"); a.download = `marsad-${cid}-${tall ? "story" : "square"}.png`; a.href = ref.current!.toDataURL("image/png"); a.click(); }}>تنزيل الصورة</button>
-      <span className="mu">بألوان نمطك الحالي. لأحكام الادّعاءات المعتمدة فقط.</span>
+      <button className="btn sm" onClick={async () => {
+        try { await navigator.clipboard.writeText(shareText(d, link)); setCopied("ok"); } catch { setCopied("manual"); }
+      }}>انسخ النص للمشاركة</button>
+      {copied === "ok" && <div className="msg ok" role="status">نُسخ النص. الصقه في واتساب أو أي محادثة.</div>}
+      {copied === "manual" && <div className="share-text" aria-label="نص المشاركة">{shareText(d, link)}</div>}
+      <span className="mu">لون الحكم بمعناه: الأحمر للمفبرك والمضلل، الأخضر للصحيح، والكهرماني لما بينهما. لأحكام الادّعاءات المعتمدة فقط.</span>
     </section>
   );
+}
+
+/** «تقرير الادّعاء»: النص وأول ظهور والظهورات والأدلة بدرجاتها وروابطها والحكم وشرحه، بصيغة Word أو PDF. */
+export function ClaimReport({ cid, label = "تقرير الادّعاء" }: { cid: number; label?: string }) {
+  return <ExportMenu href={`/api/export/claim/${cid}`} title="تقرير الادّعاء" label={label} formats={["docx", "print", "text"]} />;
 }
 
 // ---------- سير العمل التحريري (البند 14) ----------

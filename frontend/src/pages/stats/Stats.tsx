@@ -4,6 +4,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { Bars, Heatmap, Kpi, Timeline, type Drill, type Metric } from "../../components/Charts";
 import { useCan } from "../../session";
+import { ExportMenu } from "../../components/ExportMenu";
 
 type Stat = { median: number | null; mean: number | null; count: number };
 type Spread = { claim_id: number; text?: string; bucket: string; verdict_at: string | null;
@@ -72,6 +73,8 @@ export function Stats() {
           <select className="inp" value={platform} onChange={(e) => set("platform", e.target.value)}>
             <option value="">كل المنصات</option>{opts?.platforms.map((t) => <option key={t}>{t}</option>)}
           </select></label>
+        <span style={{ flex: 1 }} />
+        <ExportMenu dataset="claims" title="الادعاءات والأحكام" from={start} to={end} />
       </section>
       <nav className="tabs" aria-label="اللوحات">
         {tabs.map(([k, ar]) => <a key={k} href={`?${new URLSearchParams({ ...Object.fromEntries(sp), tab: k })}`} className={tab === k ? "on" : ""}
@@ -218,14 +221,17 @@ function Team({ d, pick }: P) {
   );
 }
 
+/** يوم/شهر/سنة بتوقيت الجهاز، لا بتوقيت غرينتش. */
+const dmy = (isoStr: string) => { const x = new Date(isoStr); return `${x.getDate()}/${x.getMonth() + 1}/${x.getFullYear()}`; };
+
 function Impact({ d, open, qs, canExport }: { d: Data; open: (t: string, m: Metric) => (() => void) | undefined; qs: string; canExport: boolean }) {
   const i = d.impact;
   return (
     <>
       <section className="card" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 8 }}>
-        <h2 style={{ flex: 1 }}>تقرير الأثر · {d.period.start.slice(0, 10)} — {d.period.end.slice(0, 10)}</h2>
-        <a className="btn sm" href={`/api/stats/impact/print?${qs}`} target="_blank" rel="noreferrer">طباعة أو PDF</a>
-        {canExport && <a className="btn sm" href={`/api/stats/impact.csv?${qs}`}>تصدير CSV</a>}
+        <h2 style={{ flex: 1 }}>تقرير الأثر · {dmy(d.period.start)} — {dmy(d.period.end)}</h2>
+        <ExportMenu href="/api/stats/impact/export" title="تقرير الأثر" params={Object.fromEntries(new URLSearchParams(qs))}
+          formats={canExport ? ["xlsx", "docx", "print", "csv", "text"] : ["print", "text"]} />
       </section>
       <div className="g4">
         <Kpi label="تحقق معتمد" value={i.verified.n} onClick={open("تحققات معتمدة", i.verified)} />

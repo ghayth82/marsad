@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import sys
 from pathlib import Path
@@ -49,6 +50,28 @@ def main() -> int:
         page.screenshot(path=SHOTS / "101-stats-impact.png", full_page=True)
         r = ctx.request.get(f"{BASE}/api/stats/impact/print?days=7")
         assert r.ok and "تقرير الأثر" in r.text()
+        # قائمة التصدير: تقرير الأثر CSV، وجدول الادّعاءات Excel من اليمين بعناوين عربية
+        page.get_by_role("button", name="تصدير").last.click()
+        dlg = page.get_by_role("dialog", name="تصدير: تقرير الأثر")
+        dlg.get_by_text("CSV", exact=True).click()
+        with page.expect_download() as dl:
+            dlg.get_by_role("link", name="نزّل ملف CSV").click()
+        body = Path(dl.value.path()).read_text(encoding="utf-8")
+        assert body.startswith("\ufeffالمؤشر,القيمة") and dl.value.suggested_filename.endswith(".csv")
+        page.keyboard.press("Escape")
+        page.get_by_role("button", name="تصدير").first.click()
+        dlg = page.get_by_role("dialog", name="تصدير: الادعاءات والأحكام")
+        expect(dlg.get_by_label("من تاريخ")).to_be_visible()
+        dlg.get_by_role("button", name="آخر 7 أيام").click()
+        page.screenshot(path=SHOTS / "102-stats-export.png")
+        with page.expect_download() as dl:
+            dlg.get_by_role("link", name="نزّل ملف Excel").click()
+        from openpyxl import load_workbook
+
+        ws = load_workbook(io.BytesIO(Path(dl.value.path()).read_bytes())).active
+        assert ws.sheet_view.rightToLeft and ws["A3"].value == "الرقم" and ws["B3"].value == "الادّعاء"
+        assert any(c.value == text for c in ws["B"]), "الادّعاء الجديد في الملف"
+        page.keyboard.press("Escape")
         assert not errors, errors
         browser.close()
     print("E2E الإحصاءات: كل الخطوات نجحت")

@@ -4,6 +4,7 @@ import { fmtPublished } from "../../lib/time";
 import { useReader } from "../../components/Reader";
 import { api } from "../../api";
 import { useCan } from "../../session";
+import { ExportMenu } from "../../components/ExportMenu";
 
 type S = { id: number; title: string; item_count: number; source_count: number; updated_at: string };
 type TL = { item_id: number; title: string; outlet: string; url: string; time: string; basis: string; published_at: string | null; published_date_only?: boolean; captured_at: string; published_tz?: string; published_tz_label?: string; published_tz_assumed?: boolean; archive_sha256: string; status: string };
@@ -34,6 +35,7 @@ function List() {
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
         <h2 style={{ flex: 1 }}>القصص</h2>
         <label className="chk"><input type="checkbox" checked={multi} onChange={(e) => setMulti(e.target.checked)} />التي نشرها أكثر من مصدر فقط</label>
+        <ExportMenu dataset="stories" />
       </div>
       {!rows.length && <span className="mu">{multi ? "لا قصة نشرتها جهتان أو أكثر بعد. أزل علامة «أكثر من مصدر» لترى كل القصص، ومنها قصص المصدر الواحد." : "لا قصص بعد. تتكوّن تلقائيًا من المواد المرصودة."}</span>}
       {rows.map((s) => (
@@ -75,7 +77,11 @@ function StoryPage() {
     <div className="cols">
       <div className="grow">
         <section className="card">
-          <h2>{v.story.title}</h2>
+          <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
+            <h2 style={{ flex: 1 }}>{v.story.title}</h2>
+            <ExportMenu href={`/api/export/story/${id}`} title="الخط الزمني للقصة"
+              formats={can("data.export") ? ["xlsx", "print", "csv", "text"] : ["print", "text"]} />
+          </div>
           <div className="tabs"><span className="pill p-ac">{v.story.item_count} مادة</span><span className="pill p-n">{v.story.source_count} مصدر</span>
             {v.story.locked && <span className="pill p-warn">عدّلها صحفي يدويًا</span>}</div>
           {v.first && (

@@ -439,8 +439,10 @@ def to_docx(obj: Table | Doc, ctx: Ctx) -> bytes:
     if isinstance(obj, Table):
         _docx_table(d, obj, ctx)
     else:
+        prev = ""
         for b in obj.blocks:
             kind, val = b[0], b[1]
+            after_h, prev = prev == "h", kind
             if kind == "h":
                 rtl(d.add_heading(val, level=2))
             elif kind == "p":
@@ -461,7 +463,8 @@ def to_docx(obj: Table | Doc, ctx: Ctx) -> bytes:
                     text, url = (x if isinstance(x, tuple) else (x, ""))
                     rtl(d.add_paragraph(f"{text}" + (f" — {url}" if url.startswith("http") else ""), style="List Bullet"))
             elif kind == "table":
-                rtl(d.add_heading(val.title, level=3))
+                if not after_h:
+                    rtl(d.add_heading(val.title, level=3))
                 _docx_table(d, val, ctx)
     buf = io.BytesIO()
     d.save(buf)
@@ -551,8 +554,10 @@ def to_print(obj: Table | Doc, ctx: Ctx, autoprint: bool = False) -> bytes:
         parts.append(f'<p class="more">{len(obj.rows):,} صف</p>' if obj.rows else "")
         parts.append(_table_html(obj, ctx))
     else:
+        prev = ""
         for b in obj.blocks:
             kind, val = b[0], b[1]
+            after_h, prev = prev == "h", kind
             if kind == "h":
                 parts.append(f"<h2>{escape(val)}</h2>")
             elif kind == "p":
@@ -570,7 +575,7 @@ def to_print(obj: Table | Doc, ctx: Ctx, autoprint: bool = False) -> bytes:
                     lis.append(f'<li><a href="{escape(url)}">{escape(text)}</a></li>' if url.startswith("http") else f"<li>{escape(text)}</li>")
                 parts.append("<ul>" + ("".join(lis) or "<li>لا شيء</li>") + "</ul>")
             elif kind == "table":
-                parts.append(f"<h3>{escape(val.title)}</h3>{_table_html(val, ctx)}")
+                parts.append(("" if after_h else f"<h3>{escape(val.title)}</h3>") + _table_html(val, ctx))
     meta = "".join(f"<div>{escape(x)}</div>" for x in _head_lines(obj, ctx))
     notice = f'<div class="notice">{escape(obj.meta["notice"])}</div>' if obj.meta.get("notice") else ""
     auto = ("<script>window.addEventListener('load',function(){(document.fonts?document.fonts.ready:Promise.resolve())"

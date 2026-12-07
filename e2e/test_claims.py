@@ -51,6 +51,42 @@ def main() -> int:
         expect(page.get_by_text("حكم معتمد")).to_be_visible()
         expect(page.locator("summary", has_text="ClaimReview")).to_be_visible()
         page.screenshot(path=SHOTS / "30-claim-card.png", full_page=True)
+        # بطاقة النتيجة بلون الحكم: «مضلل» أحمر لا أخضر
+        canvas = page.get_by_role("img", name="بطاقة: مضلل")
+        expect(canvas).to_be_visible()
+        page.wait_for_timeout(500)
+        r, g, b = page.evaluate("""() => { const c = document.querySelector('canvas[aria-label="بطاقة: مضلل"]');
+            return Array.from(c.getContext('2d').getImageData(540, 6, 1, 1).data).slice(0, 3); }""")
+        assert r > 150 and g < 120 and b < 80, (r, g, b)
+        ctx.grant_permissions(["clipboard-read", "clipboard-write"])
+        page.get_by_role("button", name="انسخ النص للمشاركة").click()
+        expect(page.get_by_text("نُسخ النص.", exact=False).or_(page.get_by_label("نص المشاركة"))).to_be_visible()
+        # تقرير الادّعاء: Word ثم صفحة الطباعة
+        page.get_by_role("button", name="تقرير الادّعاء").click()
+        dlg = page.get_by_role("dialog", name="تصدير: تقرير الادّعاء")
+        expect(dlg).to_be_visible()
+        page.screenshot(path=SHOTS / "31-claim-export-dialog.png")
+        with page.expect_download() as dl:
+            dlg.get_by_role("link", name="نزّل ملف Word").click()
+        d = dl.value
+        assert d.suggested_filename.startswith("تقرير ادعاء - ") and d.suggested_filename.endswith(".docx"), d.suggested_filename
+        import docx
+        from docx.oxml.ns import qn
+
+        doc = docx.Document(d.path())
+        paras = [x for x in doc.paragraphs if x.text.strip()]
+        assert any("مضلل" in x.text for x in paras) and all(x._p.pPr.find(qn("w:bidi")) is not None for x in paras)
+        dlg.get_by_text("PDF", exact=True).click()
+        with page.expect_popup() as pop:
+            dlg.get_by_role("link", name="افتح للطباعة أو PDF").click()
+        pv = pop.value
+        pv.wait_for_load_state()
+        expect(pv.get_by_role("heading", name="تقرير الادّعاء")).to_be_visible()
+        expect(pv.get_by_role("button", name="اطبع أو احفظ PDF")).to_be_visible()
+        pv.screenshot(path=SHOTS / "32-claim-print.png", full_page=True)
+        pv.close()
+        dlg.get_by_role("button", name="إغلاق").last.click()
+        expect(dlg).to_be_hidden()
         browser.close()
     print("E2E الادّعاء: كل الخطوات نجحت")
     return 0

@@ -329,7 +329,7 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
                                     "outlet": outlets.get(items[a.item_id].outlet_id, "") if a.item_id in items else "",
                                     "title": items[a.item_id].title if a.item_id in items else "",
                                     "url": items[a.item_id].url if a.item_id in items else ""} for a in apps])))
-    return Doc("تقرير الادّعاء", blocks, {"subtitle": c.text[:140]})
+    return Doc("تقرير الادّعاء", blocks, {"name": c.text[:60]})
 
 
 # ---------- ملف التحقيق ----------
@@ -406,7 +406,7 @@ def case_doc(db: Session, c) -> Doc:
     tl = timeline_table(db, c)
     blocks += [("h", f"الخط الزمني ({len(tl.rows)})"), ("table", tl)]
     detail, summ = money_table(db, c)
-    blocks += [("h", f"تدفقات المال ({len(detail.rows)})"), ("table", summ), ("table", detail)]
+    blocks += [("h", f"تدفقات المال ({len(detail.rows)})"), ("table", detail), ("table", summ)]
     agg: dict[str, dict] = {}
     for d in docs:
         for en in (core.dec(c, d.meta_enc, {}) or {}).get("entities", []):
@@ -421,7 +421,7 @@ def case_doc(db: Session, c) -> Doc:
     return Doc(f"ملف التحقيق: {c.title}", blocks)
 
 
-def _case_out(db: Session, c, user: User, obj, fmt: str, label: str, detail: str):
+def _case_out(db: Session, c, user: User, obj, fmt: str, label: str, detail: str, auto: bool = False):
     """تصدير من تحقيق: يُسجَّل في سلسلة الحفظ، ولا تُحفظ نسخة غير مشفّرة إن كان تشفير الملفات مفعّلًا."""
     from marsad.cases import core
 
@@ -429,47 +429,47 @@ def _case_out(db: Session, c, user: User, obj, fmt: str, label: str, detail: str
     core.custody(db, c, user, "export", detail=f"{detail} ({fmt})")
     db.commit()
     return ex.respond(obj, fmt, ctx, key="cases", label=label, title=c.title, folders=(core.case_folder(db, c),),
-                      save=not core.encrypt_files(db), autoprint=fmt == "print")
+                      save=not core.encrypt_files(db), autoprint=auto)
 
 
 # ---------- المسارات ----------
 
 @router.get("/claim/{cid}")
-def export_claim(cid: int, request: Request, fmt: str = "docx", user: User = Depends(current_user), db: Session = Depends(get_db)):
+def export_claim(cid: int, request: Request, fmt: str = "docx", auto: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not (CLAIM_VIEW & effective_permissions(user)):
         raise HTTPException(403, "لا تملك صلاحية لهذه الصفحة. اطلبها من المدير.")
     _fmt(fmt, ("docx", "print", "json", "text", "xlsx"))
     d = claim_doc(db, request, cid)
-    return ex.respond(d, fmt, ex.context(db), key="claims", label="تقرير ادعاء", title=d.meta["subtitle"][:60], autoprint=fmt == "print")
+    return ex.respond(d, fmt, ex.context(db), key="claims", label="تقرير ادعاء", title=d.meta["name"], autoprint=auto)
 
 
 @router.get("/case/{cid}")
-def export_case(cid: int, fmt: str = "docx", user: User = Depends(current_user), db: Session = Depends(get_db)):
+def export_case(cid: int, fmt: str = "docx", auto: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = _case(db, cid, user)
     _fmt(fmt, ("docx", "print", "xlsx", "json"))
-    return _case_out(db, c, user, case_doc(db, c), fmt, "ملف تحقيق", "تصدير ملف التحقيق")
+    return _case_out(db, c, user, case_doc(db, c), fmt, "ملف تحقيق", "تصدير ملف التحقيق", auto)
 
 
 @router.get("/case/{cid}/money")
-def export_money(cid: int, fmt: str = "xlsx", user: User = Depends(current_user), db: Session = Depends(get_db)):
+def export_money(cid: int, fmt: str = "xlsx", auto: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = _case(db, cid, user)
     _fmt(fmt)
     detail, summary = money_table(db, c)
     obj = detail if fmt == "csv" else Doc(f"تدفقات المال: {c.title}", [("table", summary), ("table", detail)])
-    return _case_out(db, c, user, obj, fmt, "تدفقات المال", "تصدير تدفقات المال")
+    return _case_out(db, c, user, obj, fmt, "تدفقات المال", "تصدير تدفقات المال", auto)
 
 
 @router.get("/case/{cid}/timeline")
-def export_timeline(cid: int, fmt: str = "xlsx", user: User = Depends(current_user), db: Session = Depends(get_db)):
+def export_timeline(cid: int, fmt: str = "xlsx", auto: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = _case(db, cid, user)
     _fmt(fmt)
     t = timeline_table(db, c)
     t.title = f"الخط الزمني: {c.title}"
-    return _case_out(db, c, user, t, fmt, "الخط الزمني", "تصدير الخط الزمني")
+    return _case_out(db, c, user, t, fmt, "الخط الزمني", "تصدير الخط الزمني", auto)
 
 
 @router.get("/story/{sid}")
-def export_story(sid: int, request: Request, fmt: str = "xlsx", user: User = Depends(current_user), db: Session = Depends(get_db)):
+def export_story(sid: int, request: Request, fmt: str = "xlsx", auto: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
     from marsad.analysis import core
     from marsad.models.analysis import Story
 
@@ -487,11 +487,11 @@ def export_story(sid: int, request: Request, fmt: str = "xlsx", user: User = Dep
              "status": ITEM_STATUS.get(x["status"], x["status"]), "url": x["url"]} for n, x in enumerate(v["timeline"])]
     t = Table(f"القصة: {st.title}", [("time", "الوقت"), ("outlet", "الجهة"), ("title", "العنوان"), ("relation", "العلاقة بما قبله"),
                                     ("status", "الحالة"), ("url", "الرابط", "url")], rows)
-    return ex.respond(t, fmt, ex.context(db), key="monitor", label="قصة", title=st.title, autoprint=fmt == "print")
+    return ex.respond(t, fmt, ex.context(db), key="monitor", label="قصة", title=st.title, autoprint=auto)
 
 
 @router.get("/report/{rid}")
-def export_report(rid: int, fmt: str = "docx", user: User = Depends(current_user), db: Session = Depends(get_db)):
+def export_report(rid: int, fmt: str = "docx", auto: bool = False, user: User = Depends(current_user), db: Session = Depends(get_db)):
     from marsad.models.reports import Report
     from marsad.reports import core
 
@@ -504,12 +504,14 @@ def export_report(rid: int, fmt: str = "docx", user: User = Depends(current_user
         raise HTTPException(404, "غير موجود")
     ctx = ex.context(db)
     d = core.report_doc(db, r, user)
-    return ex.respond(d, fmt, ctx, key="reports", label=core.report_title(r), title=core.report_when(r, ctx.tz), autoprint=fmt == "print")
+    stem = core.report_filename(r, ctx.tz).removesuffix(".html").split(" - ", 1)[1]  # «2026-12-08 الساعة 07-00»
+    name_title = (stem.replace(r.local_date, "").strip() if r.kind == "morning" else stem) or "تقرير"
+    return ex.respond(d, fmt, ctx, key="reports", label=core.report_title(r), title=name_title, autoprint=auto)
 
 
 @router.get("/{dataset}")
 def export_dataset(dataset: str, request: Request, fmt: str = "xlsx", start: str | None = Query(None, alias="from"),
-                   end: str | None = Query(None, alias="to"), q: str = "", status: str | None = None, cols: str | None = None,
+                   end: str | None = Query(None, alias="to"), q: str = "", status: str | None = None, cols: str | None = None, auto: bool = False,
                    user: User = Depends(current_user), db: Session = Depends(get_db)):
     spec = DATASETS.get(dataset)
     if spec is None:
@@ -533,4 +535,4 @@ def export_dataset(dataset: str, request: Request, fmt: str = "xlsx", start: str
         filt.append(f"«{q}»")
     if filt:
         t.meta["filters"] = "، ".join(filt)
-    return ex.respond(t, fmt, ctx, key=spec["key"], label="تصدير", title=spec["title"], autoprint=fmt == "print")
+    return ex.respond(t, fmt, ctx, key=spec["key"], label="تصدير", title=spec["title"], autoprint=auto)

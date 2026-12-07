@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import os
 import sys
 from pathlib import Path
@@ -31,7 +32,39 @@ def main() -> int:
         page.get_by_role("link", name="الموجز الصباحي", exact=False).first.click()
         expect(page.get_by_role("heading", name="القصص الصاعدة")).to_be_visible()
         expect(page.get_by_text("مادة جديدة", exact=True)).to_be_visible()
+        expect(page.get_by_role("heading", name="ملخص للمدير", exact=False)).to_be_visible()
+        expect(page.get_by_role("heading", name="يحتاج قرارك", exact=False)).to_be_visible()
+        expect(page.get_by_text("كلفة المحركات")).to_have_count(0)
         page.screenshot(path=SHOTS / "80-report.png", full_page=True)
+        # التصدير: Word، Excel، ثم صفحة الطباعة
+        page.get_by_role("button", name="تصدير").click()
+        dlg = page.get_by_role("dialog", name="تصدير", exact=False)
+        expect(dlg).to_be_visible()
+        page.screenshot(path=SHOTS / "83-report-export-dialog.png")
+        with page.expect_download() as dl:
+            dlg.get_by_role("link", name="نزّل ملف Word").click()
+        assert dl.value.suggested_filename.startswith("الموجز الصباحي - ") and dl.value.suggested_filename.endswith(".docx")
+        dlg.get_by_text("Excel", exact=True).click()
+        with page.expect_download() as dl:
+            dlg.get_by_role("link", name="نزّل ملف Excel").click()
+        from openpyxl import load_workbook
+
+        wb = load_workbook(io.BytesIO(Path(dl.value.path()).read_bytes()))
+        assert wb.sheetnames[0] == "ملخص" and wb.active.sheet_view.rightToLeft
+        dlg.get_by_text("PDF", exact=True).click()
+        with page.expect_popup() as pop:
+            dlg.get_by_role("link", name="افتح للطباعة أو PDF").click()
+        pv = pop.value
+        pv.wait_for_load_state()
+        expect(pv.get_by_role("heading", name="القصص الصاعدة")).to_be_visible()
+        pv.screenshot(path=SHOTS / "84-report-print.png", full_page=True)
+        pv.close()
+        page.keyboard.press("Escape")
+        expect(dlg).to_be_hidden()
+        # تقرير لفترة مختارة
+        page.goto(f"{BASE}/reports")
+        page.get_by_role("button", name="أنشئ تقرير الفترة").click()
+        expect(page.get_by_role("heading", name="تقرير لفترة مختارة", exact=False)).to_be_visible()
 
         page.goto(f"{BASE}/")
         expect(page.locator("[data-card='daily_brief']")).to_contain_text("الموجز كاملًا")
