@@ -2,6 +2,14 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
+import { ExportMenu } from "../../components/ExportMenu";
+import { countAr, fmtDateAr } from "../../lib/i18n";
+import "../../styles/intake.css";
+
+type Sim = { clean: string; length: number; removed: string[]; whatsapp: { sender: string; time: string | null } | null; links: string[]; phones: string[];
+  similar: { id: number; text: string; score: number; verdict: string | null; link: string }[] };
+const APPEAR = { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا" };
+const TIMES = { one: "مرة", two: "مرتين", few: "مرات", many: "مرة", fem: true };
 
 export type ClaimRow = { id: number; text: string; status: string; origin: string; first_seen_at: string | null; appearances: number; returns: number;
   verdict: { label: string; evidence_grade: string; status: string } | null };
@@ -22,6 +30,8 @@ export function Rumors() {
   const [q, setQ] = useState("");
   const [text, setText] = useState("");
   const [err, setErr] = useState("");
+  const [sim, setSim] = useState<{ text: string; r: Sim } | null>(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => {
     api<Radar[]>("/api/rumors/radar").then(setRadar).catch(() => {});
     api<Alert[]>("/api/rumors/alerts").then(setAlerts).catch(() => {});
@@ -30,10 +40,18 @@ export function Rumors() {
     const t = setTimeout(() => api<ClaimRow[]>(`/api/claims?${new URLSearchParams({ q, ...(status ? { status } : {}) })}`).then(setClaims), 250);
     return () => clearTimeout(t);
   }, [q, status]);
-  const add = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr("");
+  // قبل التسجيل: كيف سيُحفظ النص (دون زوائد واتساب)، وهل في السجل ادّعاء مشابه
+  useEffect(() => {
+    if (text.trim().length < 10) { setSim(null); return; }
+    const t = setTimeout(() => api<Sim>(`/api/claims/similar?${new URLSearchParams({ text })}`).then((r) => setSim({ text, r })).catch(() => {}), 400);
+    return () => clearTimeout(t);
+  }, [text]);
+  const cur = sim && sim.text === text ? sim.r : null;
+  const tooShort = text.trim().length < 10 || (cur !== null && cur.length < 10);
+  const add = async (e?: React.FormEvent) => {
+    e?.preventDefault(); setErr(""); setBusy(true);
     try { const c = await api<ClaimRow>("/api/claims", { method: "POST", body: { text } }); nav(`/claims/${c.id}`); }
-    catch (x) { setErr((x as Error).message); }
+    catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
   return (
     <div className="cols">
@@ -50,6 +68,7 @@ export function Rumors() {
         <section className="card">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <h2 style={{ flex: 1 }}>سجل الادّعاءات</h2>
+            <ExportMenu dataset="claims" params={{ q }} status={status} />
             <input className="inp" style={{ width: 220, height: 36 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="بحث" aria-label="بحث في الادّعاءات" />
             <select className="inp" style={{ width: 150, height: 36 }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="الحالة">
               <option value="">كل الحالات</option>{Object.entries(STATUS).map(([k, [, l]]) => <option key={k} value={k}>{l}</option>)}
@@ -59,7 +78,7 @@ export function Rumors() {
           {claims.map((c) => (
             <div key={c.id} className="row">
               <span className="f"><Link to={`/claims/${c.id}`}>{c.text}</Link><br />
-                <span className="mu">{c.appearances} ظهور{c.returns ? ` · عاد ${c.returns} مرة` : ""}{c.origin === "auto" ? " · رُصد تلقائيًا" : ""}</span></span>
+                <span className="mu">{countAr(c.appearances, { ...APPEAR, zero: "لم يظهر في الأخبار بعد" })}{c.returns ? ` · عاد ${countAr(c.returns, TIMES)}` : ""}{c.origin === "auto" ? " · رُصد تلقائيًا" : ""}{c.first_seen_at ? ` · أول ظهور ${fmtDateAr(c.first_seen_at)}` : ""}</span></span>
               {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{c.verdict.label}</span>}
               <span className={`pill ${STATUS[c.status]?.[0] ?? "p-n"}`}>{STATUS[c.status]?.[1] ?? c.status}</span>
             </div>
@@ -71,9 +90,24 @@ export function Rumors() {
         {can("claims.create") && (
           <form className="card" onSubmit={add}>
             <h2>ادّعاء جديد</h2>
-            <textarea className="inp" rows={3} style={{ height: "auto", padding: 10 }} value={text} onChange={(e) => setText(e.target.value)} placeholder="الجملة القابلة للتحقق كما وردت" aria-label="نص الادّعاء" />
+            <textarea className="inp" rows={4} style={{ height: "auto", padding: 10 }} value={text} onChange={(e) => setText(e.target.value)}
+              placeholder="الجملة القابلة للتحقق كما وردت، أو الصق رسالة واتساب كما هي" aria-label="نص الادّعاء" />
+            {cur && (cur.removed.length > 0 || cur.whatsapp) && cur.clean && <>
+              <span className="mu">سيُحفظ هكذا (والأصل محفوظ معه){cur.whatsapp ? `، وأول ظهور وقت رسالة ${cur.whatsapp.sender}` : ""}:</span>
+              <p className="smart-clean">{cur.clean}</p>
+            </>}
+            {cur && cur.similar.length > 0 && (
+              <div className="msg warn similar-warn" role="alert">
+                <b>ادّعاء مشابه موجود: «{cur.similar[0].text}»{cur.similar[0].verdict ? ` (الحكم: ${cur.similar[0].verdict})` : ""}</b>
+                <div className="smart-actions">
+                  <Link className="btn sm pri" to={cur.similar[0].link}>افتحه</Link>
+                  <button type="button" className="btn sm" disabled={busy || tooShort} onClick={() => add()}>سجّله رغم ذلك</button>
+                </div>
+              </div>
+            )}
             {err && <div className="msg err">{err}</div>}
-            <button className="btn pri" disabled={text.trim().length < 10}>تسجيل وفتح البطاقة</button>
+            {!(cur && cur.similar.length > 0) && <button className="btn pri" disabled={tooShort || busy}>تسجيل وفتح البطاقة</button>}
+            {tooShort && <span className="why-disabled" role="note">اكتب جملة كاملة: 10 أحرف على الأقل{cur && text.trim().length >= 10 ? " (بعد حذف الرموز وزوائد واتساب)" : ""}.</span>}
           </form>
         )}
         <section className="card">
@@ -86,7 +120,6 @@ export function Rumors() {
           ))}
         </section>
         <a className="btn" href="/api/claims/export/claimreview">تصدير ClaimReview</a>
-        <a className="btn" href="/api/claims/export/csv">تصدير CSV</a>
       </div>
     </div>
   );

@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { useCan } from "../../session";
+import { ExportMenu } from "../../components/ExportMenu";
+import { apiDetail, ErrorBox, ResultList, SourceImportPreview, type DetailError, type ImportResult } from "../../components/SmartInput";
+import { countAr, fmtDateTimeAr, W } from "../../lib/i18n";
 
 type Src = { id: number; url: string; kind: string; kind_ar: string; read_url: string; title: string; tags: string[]; check_minutes: number;
   active: boolean; status: "new" | "ok" | "error" | "paused"; last_checked_at: string | null; last_item_at: string | null; last_error: string; silent: boolean; checking?: boolean };
@@ -15,6 +18,7 @@ type Disc = { url: string; kind: string; read_url: string; title: string; outlet
 
 const STATUS: Record<Src["status"], [string, string]> = { ok: ["p-ok", "يعمل"], error: ["p-bad", "خطأ"], paused: ["p-n", "متوقف"], new: ["p-warn", "بانتظار أول فحص"] };
 const PLATFORM: Record<string, string> = { facebook: "فيسبوك", instagram: "إنستغرام", x: "X", tiktok: "تيك توك", telegram: "تيليغرام", youtube: "يوتيوب" };
+const OUTLETS = { one: "جهة", two: "جهتان", few: "جهات", many: "جهة", fem: true };
 const ago = (iso: string | null) => {
   if (!iso) return "—";
   const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
@@ -46,11 +50,13 @@ export function Sources() {
   return (
     <div className="cols">
       <div className="grow">
-        {manage && <PasteLink onAdded={(t) => { load(); setMsg({ kind: "ok", text: t }); }} />}
+        {manage ? <PasteLink onAdded={(t) => { load(); setMsg({ kind: "ok", text: t }); }} />
+          : <div className="msg warn" role="note">إضافة المصادر يقوم بها المحرّر؛ اطلبها منه.</div>}
         {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
         <section className="card">
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-            <h2 style={{ flex: 1 }}>الجهات ومصادرها ({outlets.length} جهة · {all.length} مصدر)</h2>
+            <h2 style={{ flex: 1 }}>الجهات ومصادرها ({countAr(outlets.length, { ...OUTLETS, zero: "لا جهات" })} · {countAr(all.length, { ...W.source, zero: "لا مصادر" })})</h2>
+            <ExportMenu dataset="sources" />
             <input className="inp" style={{ width: 220, height: 36 }} placeholder="تصفية بالاسم أو الوسم" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="تصفية" />
           </div>
           {!outlets.length && <span className="mu">لا توجد مصادر بعد. الصق رابطًا أعلاه، أو أضف القائمة المقترحة.</span>}
@@ -60,7 +66,7 @@ export function Sources() {
                 <b>{o.name}</b>
                 {o.country ? <span className="mu">{o.country}</span> : <span className="pill p-warn" title="يُفترض توقيت الأردن لوقت النشر">البلد غير محدد</span>}
                 {o.tags.map((t) => <span key={t} className="pill p-n">{t}</span>)}
-                <span className="mu">· {o.items} مادة</span>
+                <span className="mu">· {countAr(o.items, { ...W.item, zero: "لا مواد بعد" })}</span>
                 {o.sources.map((s) => <span key={s.id} className={`pill ${STATUS[s.status][0]}`} title={s.kind_ar}>{s.kind_ar}</span>)}
               </summary>
               {manage && (
@@ -80,9 +86,9 @@ export function Sources() {
                       <td>{s.kind_ar}<br /><a href={s.url} target="_blank" rel="noreferrer noopener" dir="ltr" className="mu">{s.url.length > 60 ? s.url.slice(0, 60) + "…" : s.url}</a></td>
                       <td>{s.checking ? <span className="pill p-warn">جارٍ الفحص…</span> : <span className={`pill ${STATUS[s.status][0]}`}>{STATUS[s.status][1]}</span>}
                         {s.silent && <><br /><span className="pill p-warn">لا مواد جديدة منذ مدة</span></>}
-                        {s.last_error && <><br /><span className="mu" style={{ color: "var(--bad)" }}>{s.last_error}</span></>}</td>
-                      <td>{ago(s.last_checked_at)}</td>
-                      <td>{ago(s.last_item_at)}</td>
+                        {s.last_error && <details className="mu" style={{ color: "var(--bad)", fontSize: 13 }}><summary>{s.status === "error" ? "لماذا توقف؟" : "آخر فحص لم ينجح"}</summary>{s.last_error}</details>}</td>
+                      <td title={fmtDateTimeAr(s.last_checked_at)}>{ago(s.last_checked_at)}</td>
+                      <td title={fmtDateTimeAr(s.last_item_at)}>{ago(s.last_item_at)}</td>
                       <td>{manage ? (
                         <select className="inp" style={{ height: 30, width: 110 }} value={s.check_minutes} aria-label="تواتر الفحص"
                           onChange={(e) => run(() => api(`/api/sources/${s.id}`, { method: "PUT", body: { check_minutes: Number(e.target.value) } }), "حُفظ التواتر.")}>
@@ -125,33 +131,42 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
   const [tags, setTags] = useState("");
   const [also, setAlso] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState("");
+  const [err, setErr] = useState<DetailError | null>(null);
+  const tagList = () => tags.split(/[،,]/).map((t) => t.trim()).filter(Boolean);
   const check = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr(""); setD(null); setBusy(true);
+    e.preventDefault(); setErr(null); setD(null); setBusy(true);
     try {
-      const x = await api<Disc>("/api/sources/discover", { method: "POST", body: { url } });
+      const x = await apiDetail<Disc>("/api/sources/discover", { method: "POST", body: { url } });
       setD(x); setName(x.outlet_name); setCountry(COUNTRY_BY_TLD[new URL(x.url).hostname.split(".").pop() ?? ""] ?? "الأردن"); setAlso(x.social.filter((s) => s.platform === "telegram" || s.platform === "youtube").map((s) => s.url));
-    } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+    } catch (x) { setErr(x as DetailError); } finally { setBusy(false); }
+  };
+  const force = async () => {
+    setBusy(true);
+    try {
+      const r = await apiDetail<{ source: { title: string } }>("/api/sources/force", { method: "POST", body: { url: err?.data?.url || url, tags: tagList() } });
+      setErr(null); setUrl("");
+      onAdded(`أُضيف «${r.source.title}» دون فحص. سيحاول الرصد قراءته بانتظام، وتظهر حالته في الجدول.`);
+    } catch (x) { setErr(x as DetailError); } finally { setBusy(false); }
   };
   const add = async () => {
     if (!d) return;
-    setErr(""); setBusy(true);
+    setErr(null); setBusy(true);
     try {
-      const r = await api<{ also: unknown[]; skipped?: { url: string; reason: string }[] }>("/api/sources", { method: "POST", body: { url: d.url, outlet_name: name, country, tags: tags.split(/[،,]/).map((t) => t.trim()).filter(Boolean), also } });
+      const r = await apiDetail<{ also: unknown[]; skipped?: { url: string; reason: string }[] }>("/api/sources", { method: "POST", body: { url: d.url, outlet_name: name, country, tags: tagList(), also } });
       setD(null); setUrl(""); setTags("");
-      onAdded(`أُضيف المصدر${r.also.length ? ` و${r.also.length} من صفحاته` : ""}، وبدأ رصده الآن.` +
+      onAdded(`أُضيف المصدر${r.also.length ? ` و${countAr(r.also.length, { one: "صفحة", two: "صفحتان", few: "صفحات", many: "صفحة", fem: true })} من صفحاته` : ""}، وبدأ رصده الآن.` +
         (r.skipped?.length ? ` لم تُضف ${r.skipped.length} صفحة: ${r.skipped.map((x) => `${x.url} (${x.reason})`).join("، ")}` : ""));
-    } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+    } catch (x) { setErr(x as DetailError); } finally { setBusy(false); }
   };
   return (
     <section className="card">
       <h2>الصق الرابط</h2>
       <form onSubmit={check} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <input className="inp" style={{ flex: "1 1 320px" }} dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="رابط المصدر"
-          placeholder="الصق هنا رابط موقع إخباري أو قناة تيليغرام أو يوتيوب" />
+          placeholder="رابط موقع، أو قناة تيليغرام، أو يوتيوب، أو حساب على X أو فيسبوك أو إنستغرام أو تيك توك (@اسم يكفي)" />
         <button className="btn pri" disabled={!url.trim() || busy}>{busy && !d ? "جارٍ الفحص…" : "افحص الرابط"}</button>
       </form>
-      {err && <div className="msg err">{err}</div>}
+      <ErrorBox err={err} onForce={force} />
       {d && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="row">
@@ -186,25 +201,43 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
 function ImportExport({ onDone }: { onDone: (t: string) => void }) {
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const go = async (fn: () => Promise<{ added: number; skipped: number; errors: unknown[] }>) => {
-    setErr(""); setBusy(true);
-    try { const r = await fn(); onDone(`أُضيف ${r.added}، وتُخطّي ${r.skipped} موجود${r.errors.length ? `، و${r.errors.length} لم يُضف` : ""}.`); }
+  const [file, setFile] = useState<File | null>(null);
+  const [paste, setPaste] = useState("");
+  const [pasted, setPasted] = useState("");
+  const [seedRes, setSeedRes] = useState<ImportResult | null>(null);
+  const seed = async () => {
+    setErr(""); setBusy(true); setSeedRes(null);
+    try { const r = await api<ImportResult>("/api/sources/seed", { method: "POST" }); setSeedRes(r); onDone(`أُضيف ${countAr(r.added, W.source)}.`); }
     catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
+  const finished = (r: ImportResult) => onDone(r.added ? `أُضيف ${countAr(r.added, W.source)} من القائمة.` : "لم يُضف أي مصدر من القائمة.");
   return (
     <section className="card">
       <h2>استيراد وتصدير</h2>
-      <button className="btn" disabled={busy} onClick={() => go(() => api("/api/sources/seed", { method: "POST" }))}>إضافة القائمة المقترحة (50 مصدرًا)</button>
+      <button className="btn" disabled={busy} onClick={seed}>إضافة القائمة المقترحة (50 مصدرًا)</button>
       <span className="mu">أردنية وعربية ودولية ومنصات تحقق وGDELT. تعدّلها أو توقف ما لا تريده.</span>
-      <label className="btn" style={{ cursor: "pointer" }}>استيراد ملف CSV
-        <input type="file" accept=".csv,text/csv" className="sr" onChange={async (e) => {
-          const f = e.target.files?.[0]; if (!f) return;
-          const text = await f.text();
-          go(() => api("/api/sources/import", { method: "POST", body: { csv: text, discover: false } }));
-        }} />
+      {seedRes && <ResultList r={seedRes} />}
+      <label className="btn" style={{ cursor: "pointer" }}>استيراد قائمة (Excel أو CSV أو نص)
+        <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,text/csv,text/plain" className="sr" aria-label="ملف قائمة المصادر"
+          onChange={(e) => { setPasted(""); setFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
       </label>
-      <a className="btn" href="/api/sources/export">تصدير القائمة CSV</a>
-      <span className="mu">أعمدة CSV: outlet، url، kind، tags (الوسوم مفصولة بـ |).</span>
+      <span className="mu">أي جدول فيه عمود للروابط: «الرابط» أو url، ومعه إن شئت «الجهة» و«النوع» و«الوسوم». أو رابط واحد في كل سطر.</span>
+      <details>
+        <summary className="mu" style={{ cursor: "pointer" }}>أو الصق قائمة روابط</summary>
+        <textarea className="inp" rows={4} style={{ height: "auto", padding: 8, marginTop: 6 }} dir="ltr" value={paste} onChange={(e) => setPaste(e.target.value)} aria-label="قائمة روابط" placeholder={"alghad.com\nhttps://t.me/channel\n@name"} />
+        <button className="btn sm" style={{ marginTop: 6 }} disabled={!paste.trim()} onClick={() => { setFile(null); setPasted(paste); }}>عاين القائمة</button>
+      </details>
+      {(file || pasted) && (
+        <div className="dialog-back" onClick={(e) => { if (e.target === e.currentTarget) { setFile(null); setPasted(""); } }}
+          onKeyDown={(e) => { if (e.key === "Escape") { setFile(null); setPasted(""); } }}>
+          <div className="dialog import-dialog" role="dialog" aria-modal="true" aria-label="استيراد المصادر">
+            <h2>استيراد المصادر{file ? `: ${file.name}` : ""}</h2>
+            <SourceImportPreview file={file} text={pasted} onDone={finished} />
+            <div className="dialog-actions"><button type="button" className="btn" onClick={() => { setFile(null); setPasted(""); }}>إغلاق</button></div>
+          </div>
+        </div>
+      )}
+      <a className="btn" href="/api/sources/export">تصدير للنقل إلى جهاز آخر (CSV)</a>
       {err && <div className="msg err">{err}</div>}
     </section>
   );

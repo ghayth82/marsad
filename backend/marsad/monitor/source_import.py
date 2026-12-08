@@ -199,7 +199,7 @@ def preview(recs: list[dict], existing: set[str]) -> list[dict]:
         try:
             url = clean_url(raw)
         except ValueError as e:
-            row["error"] = f"الرابط غير صحيح: {e}"
+            row["error"] = str(e) if "رابط" in str(e) else f"الرابط غير صحيح: {e}"
             out.append(row)
             continue
         g = guess_kind(url)

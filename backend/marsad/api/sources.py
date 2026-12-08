@@ -214,7 +214,8 @@ def _add_source(db: Session, actor: User, body: SourceIn) -> Source:
     if duplicate_of(db, url):
         raise HTTPException(409, "هذا المصدر مضاف مسبقًا")
     info = discover(url) if found else {"url": url, "kind": body.kind, "read_url": body.read_url or url,
-                                        "title": body.title or url, "outlet_name": body.outlet_name or url,
+                                        "title": body.title or body.outlet_name or host_of(url) or url,
+                                        "outlet_name": body.outlet_name or host_of(url) or url,
                                         "logo_url": "", "meta": body.meta}
     if duplicate_of(db, info["url"]):
         raise HTTPException(409, "هذا المصدر مضاف مسبقًا")

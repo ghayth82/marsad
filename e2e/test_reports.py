@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -68,7 +69,7 @@ def main() -> int:
 
         page.goto(f"{BASE}/")
         expect(page.locator("[data-card='daily_brief']")).to_contain_text("الموجز كاملًا")
-        expect(page.locator("[data-card='sources_status']")).to_contain_text("مصدرًا")
+        expect(page.locator("[data-card='sources_status']")).to_contain_text(re.compile("مصدر|مصادر"))  # العدد بمعدوده الصحيح
         page.screenshot(path=SHOTS / "81-dashboard.png", full_page=True)
 
         page.goto(f"{BASE}/training")

@@ -221,7 +221,10 @@ def _detect_text(user: User, text: str) -> dict:
             out["details"].append("هذا منشور واحد؛ لمتابعة الصفحة كلها اختر «تابع هذا الموقع».")
         return {**out, "actions": _actions(user, ids), "hidden": _hidden(user, ids)}
     if links:
-        uniq = list(dict.fromkeys(links))
+        by_canon: dict[str, str] = {}
+        for u in links:  # «alghad.com» و«https://www.alghad.com/» رابط واحد
+            by_canon.setdefault(canonical_url(u), u)
+        uniq = list(by_canon.values())
         dups = len(links) - len(uniq)
         kinds: dict[str, int] = {}
         for u in uniq:

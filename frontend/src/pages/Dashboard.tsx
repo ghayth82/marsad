@@ -3,6 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useSession } from "../session";
 import { GetStarted, Goals } from "../components/GetStarted";
+import { SmartInput } from "../components/SmartInput";
+import { countAr, fmtDateTimeAr, W } from "../lib/i18n";
 
 type Task = { id: number; text: string; priority: string; priority_ar: string; overdue: boolean; due_at: string | null };
 
@@ -22,7 +24,7 @@ export const DASHBOARD_CARDS: Record<string, string> = {
 type Dash = {
   rising_stories?: { id: number; title: string; outlets: number; new_items: number; link: string }[];
   new_rumors?: { items: { id: number; text: string; link: string }[]; count: number; returns: { id: number; text: string; link: string }[] };
-  alerts?: { id: number; kind: string; text: string; at: string; read: boolean }[];
+  alerts?: { id: number; kind: string; text: string; at: string; read: boolean; link?: string; external?: boolean }[];
   sources_status?: { ok: number; error: number; new: number; paused: number; total: number; broken: { id: number; title: string; error: string }[] };
   daily_brief?: { id: number; created_at: string; text: string } | null;
   my_cases?: { id: number; title: string; link: string }[];
@@ -33,7 +35,6 @@ type Dash = {
 };
 
 const Empty = ({ t }: { t: string }) => <span className="mu">{t}</span>;
-const linkify = (t: string) => { const m = t.match(/\/(claims|reports|stories)\/\d+/); return m ? m[0] : null; };
 
 // اللوحة تعرض البطاقات التي اختارها المستخدم وبترتيبه، ببيانات حقيقية؛ والبطاقة الفارغة تقول ذلك صراحة.
 export function Dashboard() {
@@ -52,20 +53,23 @@ export function Dashboard() {
     if (!d) return <Empty t="يجري التحميل…" />;
     switch (k) {
       case "rising_stories":
-        return d.rising_stories?.length ? d.rising_stories.map((s) => <div key={s.id} className="row"><Link className="f" to={s.link}>{s.title}</Link><span className="pill p-ac">{s.outlets} مصادر</span></div>)
+        return d.rising_stories?.length ? d.rising_stories.map((s) => <div key={s.id} className="row"><Link className="f" to={s.link}>{s.title}</Link><span className="pill p-ac">{countAr(s.outlets, W.source)}</span></div>)
           : <Empty t="لا قصص صاعدة في آخر 6 ساعات. تظهر هنا حين تنشر عدة مصادر عن الحدث نفسه." />;
       case "new_rumors":
         return d.new_rumors ? (<>
-          <b>{d.new_rumors.count} ادّعاء في 24 ساعة</b>
+          <b>{countAr(d.new_rumors.count, { ...W.claim, zero: "لا ادّعاءات" })} في 24 ساعة</b>
           {d.new_rumors.returns.map((r) => <div key={r.id} className="row"><span className="pill p-bad">عادت</span><Link className="f" to={r.link}>{r.text}</Link></div>)}
           {d.new_rumors.items.map((r) => <div key={r.id} className="row"><Link className="f" to={r.link}>{r.text}</Link></div>)}
         </>) : <Empty t="لا صلاحية رصد." />;
       case "alerts":
-        return d.alerts?.length ? d.alerts.map((a) => { const l = linkify(a.text); return <div key={a.id} className="row"><span className="f" style={{ fontSize: 13 }}>{l ? <Link to={l}>{a.text.replace(l, "")}</Link> : a.text}</span></div>; })
+        return d.alerts?.length ? d.alerts.map((a) => (
+          <div key={a.id} className="row"><span className="f" style={{ fontSize: 13 }}>
+            {a.link ? (a.external ? <a href={a.link} target="_blank" rel="noreferrer noopener">{a.text}</a> : <Link to={a.link}>{a.text}</Link>) : a.text}
+            <span className="mu" style={{ fontSize: 12 }}>{fmtDateTimeAr(a.at)}</span></span></div>))
           : <Empty t="لا تنبيهات. يصلك هنا توقف مصدر أو عودة شائعة أو مهمة جديدة." />;
       case "sources_status":
         return d.sources_status ? (<>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><span className="pill p-ok">{d.sources_status.ok} تعمل</span>{d.sources_status.error > 0 && <span className="pill p-bad">{d.sources_status.error} متوقفة</span>}<span className="pill p-n">{d.sources_status.total} مصدرًا</span></div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><span className="pill p-ok">{d.sources_status.ok} تعمل</span>{d.sources_status.error > 0 && <span className="pill p-bad">{d.sources_status.error} متوقفة</span>}<span className="pill p-n">{countAr(d.sources_status.total, { ...W.source, zero: "لا مصادر" })}</span></div>
           {d.sources_status.broken.map((s) => <div key={s.id} className="row"><span className="f mu" style={{ fontSize: 12 }}>{s.title}: {s.error}</span></div>)}
           {!d.sources_status.total && <Link to="/sources">أضف مصادر</Link>}
         </>) : <Empty t="لا صلاحية رصد." />;
@@ -93,6 +97,7 @@ export function Dashboard() {
   };
   return (
     <>
+      <SmartInput />
       <GetStarted onTour={() => nav("/?tour=1")} />
       <Goals />
       {cards.length === 0 && <div className="card"><span className="mu">لوحتك فارغة. أضف بطاقات من «تفضيلاتي».</span></div>}
