@@ -6,6 +6,7 @@ import { api } from "../../api";
 import { ClaimPicker, type PickedClaim } from "../../components/ClaimPicker";
 import { COMPASS, compassAr, dialAngle, isShortMapLink, osmLink, parseLocation } from "../../lib/visual";
 import { useCan } from "../../session";
+import { DateField } from "../../ui/DateField";
 import "../../styles/visual.css";
 
 type Win = { start: string; end: string; best: string; start_ar: string; end_ar: string; best_ar: string; sun: { elevation: number; azimuth: number } };
@@ -85,8 +86,7 @@ export function PlaceTime({ gps, taken, mediaId }: { gps: Gps; taken: string | n
       </div>
       {locOk && <a href={osmLink(lat, lon)} target="_blank" rel="noreferrer noopener" style={{ fontSize: 13 }}>افتح المكان في OpenStreetMap</a>}
       <div className="two">
-        <label className="fld">تاريخ الصورة
-          <input className="inp" type="date" value={day} onChange={(e) => { setDay(e.target.value); setR(null); }} aria-label="تاريخ الصورة" /></label>
+        <DateField label="تاريخ الصورة" value={day} onChange={(v) => { setDay(v); setR(null); }} />
         <label className="fld" data-hint="توقيت البلد الذي التُقطت فيه الصورة، لتظهر الساعات بتوقيته المحلي.">توقيت البلد
           <select className="inp" value={tz} onChange={(e) => { setTz(e.target.value); setR(null); }} aria-label="توقيت البلد">
             {ZONES.map(([k, v]) => <option key={k} value={k}>{v}</option>)}
