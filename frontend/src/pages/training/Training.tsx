@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
+import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 
 type Ex = { id: number; title: string; level: string; instructions: string; material: { text?: string; url?: string }; labels: string[]; grades: string[];
   answer?: { label: string; grade: string; key_points: string[]; explanation: string }; submissions: Sub[] };
@@ -11,19 +12,22 @@ type Sub = { id: number; attempt: number; response: { label: string; grade: stri
 
 export function Training() {
   const { id } = useParams();
+  if (id && !/^\d+$/.test(id)) return <NotFound what="التمرين" back="/training" backLabel="كل التمارين" />;
   return id ? <Exercise id={Number(id)} /> : <List />;
 }
 
 function List() {
   const can = useCan();
   const nav = useNavigate();
-  const [rows, setRows] = useState<{ id: number; title: string; level: string; published: boolean; my_score: number | null }[]>([]);
-  useEffect(() => { api<typeof rows>("/api/training").then(setRows).catch(() => {}); }, []);
+  const l = useLoad(() => api<{ id: number; title: string; level: string; published: boolean; my_score: number | null }[]>("/api/training"), []);
+  const rows = l.data ?? [];
   return (
     <div className="cols">
       <section className="card grow">
         <h2>تمارين التحقق</h2>
         <span className="mu" style={{ fontSize: 13 }}>اقرأ المادة، احكم عليها، واختر درجة الدليل، واكتب تعليلك. يُصحَّح التمرين فورًا ويظهر الحل النموذجي بعد إجابتك.</span>
+        <LoadState l={l} what="التمارين" />
+        {l.data && !rows.length && <span className="mu">لا تمارين بعد.{can("training.manage") ? " أنشئ أول تمرين من «تمرين جديد»." : " يضيفها المدرّب."}</span>}
         {rows.map((e) => (
           <div key={e.id} className="row">
             <span className="f"><Link to={`/training/${e.id}`}><b>{e.title}</b></Link><br /><span className="mu" style={{ fontSize: 12 }}>{e.level}{!e.published ? " · غير منشور" : ""}</span></span>
@@ -38,13 +42,21 @@ function List() {
 
 function Exercise({ id }: { id: number }) {
   const can = useCan();
-  const [e, setE] = useState<Ex | null>(null);
+  const l = useLoad(() => api<Ex>(`/api/training/${id}`), [id], { notFound: true });
+  const e = l.data;
   const [f, setF] = useState({ label: "", grade: "", reasoning: "" });
-  const [res, setRes] = useState<Sub | null>(null);
-  const load = () => api<Ex>(`/api/training/${id}`).then((x) => { setE(x); setRes(x.submissions[x.submissions.length - 1] ?? null); });
-  useEffect(() => { load(); }, [id]);
-  if (!e) return null;
-  const submit = async (ev: React.FormEvent) => { ev.preventDefault(); await api(`/api/training/${id}/submit`, { method: "POST", body: f }); await load(); };
+  const [busy, guard] = useSubmit();
+  const [err, setErr] = useState("");
+  const res = e ? e.submissions[e.submissions.length - 1] ?? null : null;
+  if (l.notFound) return <NotFound what="التمرين" back="/training" backLabel="كل التمارين" />;
+  if (!e) return <LoadState l={l} what="التمرين" />;
+  const submit = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    return guard(async () => {
+      setErr("");
+      try { await api(`/api/training/${id}/submit`, { method: "POST", body: f }); await l.reload(); } catch (x) { setErr((x as Error).message); }
+    });
+  };
   return (
     <div className="cols">
       <div className="grow">
@@ -60,7 +72,8 @@ function Exercise({ id }: { id: number }) {
           <label className="fld">الحكم<select className="inp" value={f.label} onChange={(x) => setF({ ...f, label: x.target.value })}><option value="">اختر…</option>{e.labels.map((l) => <option key={l}>{l}</option>)}</select></label>
           <label className="fld">درجة الدليل<select className="inp" value={f.grade} onChange={(x) => setF({ ...f, grade: x.target.value })}><option value="">اختر…</option>{e.grades.map((l) => <option key={l}>{l}</option>)}</select></label>
           <label className="fld">التعليل<textarea className="inp" rows={4} value={f.reasoning} onChange={(x) => setF({ ...f, reasoning: x.target.value })} /></label>
-          <button className="btn pri" disabled={!f.label || !f.grade}>تسليم</button>
+          {err && <div className="msg err" role="alert">{err}</div>}
+          <button className="btn pri" disabled={busy || !f.label || !f.grade}>{busy ? "يُسلَّم…" : "تسليم"}</button>
         </form>
       </div>
       <div className="side">
@@ -117,14 +130,15 @@ function Regrade({ s, onDone }: { s: Sub; onDone: () => void }) {
 function NewExercise({ onDone }: { onDone: (id: number) => void }) {
   const [f, setF] = useState({ title: "", level: "مبتدئ", instructions: "", text: "", label: "", grade: "", key_points: "", explanation: "" });
   const [err, setErr] = useState("");
-  const go = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr("");
+  const [busy, guard] = useSubmit();
+  const go = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
+    setErr("");
     try {
       const r = await api<{ id: number }>("/api/training", { method: "POST", body: { title: f.title, level: f.level, instructions: f.instructions, material: { text: f.text },
         answer: { label: f.label, grade: f.grade, key_points: f.key_points.split("\n"), explanation: f.explanation } } });
       onDone(r.id);
     } catch (x) { setErr((x as Error).message); }
-  };
+  }); };
   const L = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"], G = ["قاطع", "مؤشر قوي", "لا يكفي"];
   return (
     <form className="card side" onSubmit={go} style={{ display: "flex", flexDirection: "column", gap: 6 }} aria-label="تمرين جديد">
@@ -138,7 +152,7 @@ function NewExercise({ onDone }: { onDone: (id: number) => void }) {
       <label className="fld">النقاط الأساسية في التعليل (سطر لكل نقطة، والبدائل بـ |)<textarea className="inp" rows={3} value={f.key_points} onChange={(e) => setF({ ...f, key_points: e.target.value })} /></label>
       <label className="fld">الحل النموذجي<textarea className="inp" rows={3} value={f.explanation} onChange={(e) => setF({ ...f, explanation: e.target.value })} /></label>
       {err && <div className="msg err">{err}</div>}
-      <button className="btn pri" disabled={!f.title || !f.label || !f.grade}>إنشاء</button>
+      <button className="btn pri" disabled={busy || !f.title || !f.label || !f.grade}>إنشاء</button>
     </form>
   );
 }

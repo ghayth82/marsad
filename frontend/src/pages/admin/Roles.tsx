@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { useSubmit } from "../../ui/LoadState";
 import { ROLE_WORDS, type Perm, type Role } from "./Users";
 import { countAr } from "../../lib/i18n";
 import "../../styles/assistant.css";
@@ -16,10 +17,11 @@ export function Roles() {
     setRoles(r); setPerms(p);
   };
   useEffect(() => { load().catch((e) => setMsg({ kind: "err", text: e.message })); }, []);
-  const run = async (fn: () => Promise<unknown>, ok: string) => {
+  const [busy, guard] = useSubmit();
+  const run = (fn: () => Promise<unknown>, ok: string) => guard(async () => {
     setMsg(null);
     try { await fn(); await load(); setMsg({ kind: "ok", text: ok }); } catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
-  };
+  });
   const startEdit = (r: Role | null) => { setEdit(r); setDraft(new Set(r?.permissions ?? [])); };
   const groups = [...new Set(perms.map((p) => p.group))];
   const isNew = edit === null;  // الصلاحيات ظاهرة فورًا في «دور جديد»؛ المفتاح الداخلي يولّده البرنامج من الاسم
@@ -80,7 +82,7 @@ export function Roles() {
           <label className="fld">الاسم<input className="inp" placeholder="مدقق صور" value={nf.name_ar} onChange={(e) => { setNf({ ...nf, name_ar: e.target.value }); if (edit) startEdit(null); }} /></label>
           <label className="fld">الوصف<input className="inp" value={nf.description} onChange={(e) => setNf({ ...nf, description: e.target.value })} /></label>
           {isNew ? <PermBoxes /> : <button className="btn sm" onClick={() => startEdit(null)}>أغلق «{edit?.name_ar}» وابدأ دورًا جديدًا</button>}
-          <button className="btn pri" disabled={!nf.name_ar.trim() || !draft.size || !isNew}
+          <button className="btn pri" disabled={busy || !nf.name_ar.trim() || !draft.size || !isNew}
             data-why={!nf.name_ar.trim() ? "اكتب اسم الدور" : !draft.size ? "اختر صلاحية واحدة على الأقل" : ""}
             onClick={() => run(async () => { await api("/api/admin/roles", { method: "POST", body: { ...nf, permissions: [...draft] } }); setNf({ name_ar: "", description: "" }); setDraft(new Set()); }, "أُنشئ الدور.")}>إنشاء الدور</button>
           {isNew && (!nf.name_ar.trim() || !draft.size) && <span className="mu" style={{ fontSize: 12 }}>{!nf.name_ar.trim() ? "اكتب اسم الدور" : "اختر صلاحية واحدة على الأقل"} ليتفعّل الزر.</span>}

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { LoadState, NotFound, useLoad, wait } from "../../ui/LoadState";
 import { Link, Route, Routes, useParams } from "react-router-dom";
 import { useReader } from "../../components/Reader";
 import { api } from "../../api";
@@ -26,11 +27,13 @@ export function Entities() {
 function List() {
   const [q, setQ] = useState("");
   const [kind, setKind] = useState("");
-  const [rows, setRows] = useState<E[]>([]);
-  useEffect(() => {
-    const t = setTimeout(() => api<E[]>(`/api/entities?${new URLSearchParams({ q, ...(kind ? { kind } : {}) })}`).then(setRows), 250);
-    return () => clearTimeout(t);
-  }, [q, kind]);
+  const first = useRef(true);
+  const l = useLoad(async () => {
+    if (!first.current) await wait(250);
+    first.current = false;
+    return api<E[]>(`/api/entities?${new URLSearchParams({ q, ...(kind ? { kind } : {}) })}`);
+  }, [q, kind], { keep: true });
+  const rows = l.data ?? [];
   return (
     <section className="card">
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -44,7 +47,9 @@ function List() {
         <div key={e.id} className="row"><span className="f"><Link to={`/entities/${e.id}`}>{e.name}</Link> <span className="mu">· {KIND[e.kind]}</span></span>
           <span className="pill p-n">{countAr(e.mentions, W.item)}</span></div>
       ))}
-      {!rows.length && <div className="empty"><span>لا أسماء بعد. يستخرج البرنامج أسماء الأشخاص والجهات تلقائيًا من الأخبار المرصودة.</span><Link className="btn pri" to="/sources">أضف مصدرًا</Link></div>}
+      <LoadState l={l} what="الأسماء" />
+      {l.data && !rows.length && (q || kind) && <span className="mu">لا أسماء تطابق البحث.</span>}
+      {l.data && !rows.length && !q && !kind && <div className="empty"><span>لا أسماء بعد. يستخرج البرنامج أسماء الأشخاص والجهات تلقائيًا من الأخبار المرصودة.</span><Link className="btn pri" to="/sources">أضف مصدرًا</Link></div>}
     </section>
   );
 }
@@ -54,18 +59,18 @@ const toneCls = (x: number) => (x > 0.2 ? "p-ok" : x < -0.2 ? "p-bad" : "p-n");
 
 function EntityPage() {
   const { id } = useParams();
-  const [e, setE] = useState<Full | null>(null);
+  const l = useLoad(() => api<Full>(`/api/entities/${id}`), [id], { notFound: true });
+  const e = l.data;
   const [alias, setAlias] = useState("");
   const [tracked, setTracked] = useState<{ id: number; text: string; status_ar: string; due_at: string | null; overdue: boolean; statement_id: number | null }[]>([]);
   const [track, setTrack] = useState<{ sid: number; due: string } | null>(null);
   const can = useCan();
   const reader = useReader();
-  const load = () => {
-    api<Full>(`/api/entities/${id}`).then(setE);
-    api<{ promises: typeof tracked }>(`/api/promises?entity_id=${id}`).then((r) => setTracked(r.promises)).catch(() => setTracked([]));
-  };
-  useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!e) return null;
+  const loadTracked = () => api<{ promises: typeof tracked }>(`/api/promises?entity_id=${id}`).then((r) => setTracked(r.promises)).catch(() => setTracked([]));
+  const load = () => { l.reload(); loadTracked(); };
+  useEffect(() => { loadTracked(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (l.notFound || !/^\d+$/.test(id ?? "")) return <NotFound what="الاسم" back="/entities" backLabel="الأشخاص والجهات" />;
+  if (!e) return <LoadState l={l} what="الصفحة" />;
   return (
     <div className="cols">
       <div className="grow">

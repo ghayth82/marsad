@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { api, apiForm } from "../../api";
+import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
 import { useCan } from "../../session";
 import { countAr, fmtDateTimeAr } from "../../lib/i18n";
 import "../../styles/assistant.css";
@@ -56,13 +57,14 @@ const TIP_ST: Record<string, string> = { new: "جديد", claim: "صار ادّ�
 function Tips() {
   const nav = useNavigate();
   const [st, setSt] = useState("new");
-  const [d, setD] = useState<{ tips: Tip[]; counts: Record<string, number>; bot: { configured: boolean; username: string | null } } | null>(null);
+  type D = { tips: Tip[]; counts: Record<string, number>; bot: { configured: boolean; username: string | null } };
+  const l = useLoad(() => api<D>(`/api/tips?status=${st}`), [st], { keep: true });
+  const d = l.data;
   const [m, setM] = useState<{ k: string; t: string } | null>(null);
   const [open, setOpen] = useState<number | null>(null);
   const [form, setForm] = useState({ text: "", reply: true, note: "", reply_text: "" });
-  const load = () => api<typeof d>(`/api/tips?status=${st}`).then(setD);
-  useEffect(() => { load(); }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return null;
+  const load = l.reload;
+  if (!d) return <LoadState l={l} what="البلاغات" />;
   return (
     <div className="cols">
       <section className="card grow">
@@ -116,6 +118,7 @@ function Tips() {
 type Fig = { id: number; indicator: string; value: number; unit: string; as_of: string; agency: string; url: string; keywords: string[]; note: string };
 
 function Figures() {
+  const [, guard] = useSubmit();
   const can = useCan();
   const [rows, setRows] = useState<Fig[]>([]);
   const [f, setF] = useState({ indicator: "", value: "", unit: "", as_of: "", agency: "", url: "", keywords: "" });
@@ -143,11 +146,11 @@ function Figures() {
         {manage && (
           <section className="card">
             <h2>إضافة رقم</h2>
-            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (e) => {
-              e.preventDefault(); setM(null);
+            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => { e.preventDefault(); guard(async () => {
+              setM(null);
               try { await api("/api/figures", { method: "POST", body: f }); setF({ indicator: "", value: "", unit: "", as_of: "", agency: "", url: "", keywords: "" }); load(); setM({ k: "ok", t: "أُضيف." }); }
               catch (x) { setM({ k: "err", t: (x as Error).message }); }
-            }}>
+            }); }}>
               <label className="fld">المؤشر<input className="inp" required value={f.indicator} onChange={(e) => setF({ ...f, indicator: e.target.value })} placeholder="معدل البطالة" /></label>
               <div style={{ display: "flex", gap: 6 }}>
                 <label className="fld" style={{ flex: 1 }}>القيمة<input className="inp" required value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} /></label>
@@ -187,15 +190,16 @@ type Prom = { id: number; entity_id: number; entity: string; text: string; said_
   status: string; status_ar: string; evidence_url: string; evidence_note: string; overdue: boolean; history: { at: string; status: string; note: string; url?: string }[] };
 
 function Promises() {
+  const [, guard] = useSubmit();
   const can = useCan();
-  const [d, setD] = useState<{ promises: Prom[]; statuses: Record<string, string> } | null>(null);
   const [st, setSt] = useState("");
+  const l = useLoad(() => api<{ promises: Prom[]; statuses: Record<string, string> }>(`/api/promises${st ? `?status=${st}` : ""}`), [st], { keep: true });
+  const d = l.data;
   const [f, setF] = useState({ entity_name: "", text: "", said_at: "", due_at: "", source_url: "" });
   const [m, setM] = useState<{ k: string; t: string } | null>(null);
   const [upd, setUpd] = useState<{ id: number; status: string; evidence_url: string; evidence_note: string } | null>(null);
-  const load = () => api<typeof d>(`/api/promises${st ? `?status=${st}` : ""}`).then(setD);
-  useEffect(() => { load(); }, [st]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!d) return null;
+  const load = l.reload;
+  if (!d) return <LoadState l={l} what="الوعود" />;
   return (
     <div className="cols">
       <section className="card grow">
@@ -231,11 +235,11 @@ function Promises() {
       {can("claims.create") && (
         <section className="card side">
           <h2>تتبّع وعد</h2>
-          <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (e) => {
-            e.preventDefault(); setM(null);
+          <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => { e.preventDefault(); guard(async () => {
+            setM(null);
             try { await api("/api/promises", { method: "POST", body: { ...f, said_at: f.said_at || null, due_at: f.due_at || null } }); setF({ entity_name: "", text: "", said_at: "", due_at: "", source_url: "" }); load(); setM({ k: "ok", t: "بدأت المتابعة. سيصلك تذكير حين يحين الموعد." }); }
             catch (x) { setM({ k: "err", t: (x as Error).message }); }
-          }}>
+          }); }}>
             <label className="fld">صاحب الوعد<input className="inp" required value={f.entity_name} onChange={(e) => setF({ ...f, entity_name: e.target.value })} placeholder="وزير الأشغال" /></label>
             <label className="fld">نص الوعد<textarea className="inp" required rows={2} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} /></label>
             <label className="fld">تاريخ التصريح<input className="inp" type="date" value={f.said_at} onChange={(e) => setF({ ...f, said_at: e.target.value })} /></label>
@@ -408,10 +412,10 @@ type Corr = { id: number; claim_id: number; claim: string; before: { label: stri
 
 function Corrections() {
   const can = useCan();
-  const [d, setD] = useState<{ corrections: Corr[]; public: boolean } | null>(null);
-  const load = () => api<NonNullable<typeof d>>("/api/corrections").then(setD);
-  useEffect(() => { load(); }, []);
-  if (!d) return null;
+  const l = useLoad(() => api<{ corrections: Corr[]; public: boolean }>("/api/corrections"), []);
+  const d = l.data;
+  const load = l.reload;
+  if (!d) return <LoadState l={l} what="سجل التصحيحات" />;
   return (
     <div className="cols">
       <section className="card grow">

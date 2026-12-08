@@ -8,6 +8,23 @@ import { dataChanged } from "../lib/events";
 import { tooBig } from "./DropZone";
 import "../styles/intake.css";
 
+// ---------- حدود النص الملصوق ----------
+
+/** أقصى ما يُعالَج من نص ملصوق في المتصفح؛ ما زاد يُطلب حفظه ملفًا. */
+export const TEXT_LIMIT = 200 * 1024;
+/** أقصى ما تعرضه المعاينة من النص المنظَّف. */
+export const PREVIEW_MAX = 5000;
+
+/** حجم النص بالبايت (UTF-8). */
+export function textBytes(t: string): number {
+  return t ? new TextEncoder().encode(t).length : 0;
+}
+
+/** أول PREVIEW_MAX حرفًا ثم «…»، فلا يثقل عرض نص ضخم الصفحة. */
+export function previewText(t: string, max = PREVIEW_MAX): { text: string; cut: boolean } {
+  return t.length > max ? { text: t.slice(0, max) + "…", cut: true } : { text: t, cut: false };
+}
+
 // ---------- خطأ مفهوم ----------
 
 export class DetailError extends Error {
@@ -173,6 +190,12 @@ export function SmartInput() {
     const n = ++seq.current;
     reset(true);
     if (!file && !text.trim()) { setDet(null); return; }
+    if (!file && text.length * 2 > TEXT_LIMIT && textBytes(text) > TEXT_LIMIT) {
+      // نص ضخم: لا يُرسل ولا يُعالج في المتصفح فلا تتجمد الصفحة
+      setDet(null);
+      setErr(new DetailError(`النص طويل جدًا (${sizeAr(textBytes(text))}). الحد ${sizeAr(TEXT_LIMIT)}: الصق الجزء الذي تريد التحقق منه، أو احفظ النص في ملف (TXT أو Word) واسحبه إلى هنا.`, 413));
+      return;
+    }
     const run = async () => {
       setDetecting(true);
       try {
@@ -191,7 +214,11 @@ export function SmartInput() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, file]);
 
-  const takeFile = (f: File | undefined | null) => { if (f) { setFile(f); setText(""); } };
+  const takeFile = (f: File | undefined | null) => {
+    if (!f) return;
+    if (f.size === 0) { setErr(new DetailError(`الملف «${f.name}» فارغ (0 بايت)، فلا شيء فيه نتعرّف عليه. تأكد أنه حُفظ كاملًا ثم اختره من جديد.`, 422)); return; }
+    setFile(f); setText("");
+  };
 
   const run = async (label: string, fn: () => Promise<void>) => {
     setBusy(label); setErr(null); setForce(null); setDone(null); setResult(null);
@@ -321,7 +348,8 @@ export function SmartInput() {
           {det.kind === "url" && det.url && <bdi className="mu" dir="ltr">{det.url}</bdi>}
           {det.parsed && det.parsed.clean && det.kind === "text" && <>
             <span className="mu">سيُحفظ نص الادّعاء هكذا (والأصل محفوظ معه):</span>
-            <p className="smart-clean">{det.parsed.clean}</p>
+            <p className="smart-clean">{previewText(det.parsed.clean).text}</p>
+            {previewText(det.parsed.clean).cut && <span className="mu" style={{ fontSize: 12 }}>تُعرض أول {PREVIEW_MAX.toLocaleString("en-US")} حرف فقط؛ النص كاملًا يُحفظ.</span>}
           </>}
           {det.details.length > 0 && <ul>{det.details.map((d, i) => <li key={i}>{d}</li>)}</ul>}
           {det.actions.length > 0 ? (

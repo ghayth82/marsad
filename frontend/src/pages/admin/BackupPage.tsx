@@ -1,6 +1,7 @@
 // النسخ الاحتياطي: باقات يختار فيها المدير ما يُنسخ ومكانه وموعده، واسترداد ما يختاره من أي نسخة.
 import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { useSubmit } from "../../ui/LoadState";
 import { W, countAr, fmtDateTimeAr, sizeAr } from "../../lib/i18n";
 import { Backups, tauri } from "./System";
 
@@ -39,7 +40,8 @@ export function BackupPage() {
   }, [pkgs]);
 
   const label = (id: string) => [...(cat?.db ?? []), ...(cat?.files ?? [])].find((x) => x.id === id)?.label ?? id;
-  const run = async (p: Pkg) => { setMsg(""); await api(`/api/admin/backup/packages/${p.id}/run`, { method: "POST" }); load(); };
+  const [, guard] = useSubmit();
+  const run = (p: Pkg) => guard(async () => { setMsg(""); try { await api(`/api/admin/backup/packages/${p.id}/run`, { method: "POST" }); } catch (x) { setMsg((x as Error).message); } load(); });
   const del = async (p: Pkg) => {
     if (!window.confirm(`حذف الباقة «${p.name}» من القائمة؟ النسخ التي أُخذت تبقى في مكانها على القرص.`)) return;
     await api(`/api/admin/backup/packages/${p.id}`, { method: "DELETE" }); load();

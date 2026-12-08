@@ -6,6 +6,8 @@ import { GetStarted, Goals } from "../components/GetStarted";
 import { SmartInput } from "../components/SmartInput";
 import { countAr, fmtDateTimeAr, W } from "../lib/i18n";
 import { DATA_CHANGED } from "../lib/events";
+import { NeedsDecision } from "../components/NeedsDecision";
+import { LoadError } from "../ui/LoadState";
 
 type Task = { id: number; text: string; priority: string; priority_ar: string; overdue: boolean; due_at: string | null };
 
@@ -42,17 +44,18 @@ export function Dashboard() {
   const { me } = useSession();
   const nav = useNavigate();
   const [d, setD] = useState<Dash | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => api<Dash>("/api/dashboard").then((x) => { setD(x); setErr(""); }).catch((e) => setErr((e as Error).message));
   useEffect(() => {
-    const load = () => api<Dash>("/api/dashboard").then(setD).catch(() => {});
     load();
     const t = setInterval(load, 60000);
     addEventListener(DATA_CHANGED, load); // ما يُضاف من «ابدأ بما لديك» يظهر في البطاقات فورًا
     return () => { clearInterval(t); removeEventListener(DATA_CHANGED, load); };
-  }, []);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   if (!me) return null;
   const cards = me.preferences.dashboard;
   const body = (k: string) => {
-    if (!d) return <Empty t="يجري التحميل…" />;
+    if (!d) return <Empty t={err ? "تعذّر التحميل." : "جارٍ التحميل…"} />;
     switch (k) {
       case "rising_stories":
         return d.rising_stories?.length ? d.rising_stories.map((s) => <div key={s.id} className="row"><Link className="f" to={s.link}>{s.title}</Link><span className="pill p-ac">{countAr(s.outlets, W.source)}</span></div>)
@@ -100,6 +103,8 @@ export function Dashboard() {
   return (
     <>
       <SmartInput />
+      {err && <LoadError text={`تعذّر تحديث بطاقات الرئيسية. ${err}`} onRetry={load} />}
+      <NeedsDecision />
       <GetStarted onTour={() => nav("/?tour=1")} />
       <Goals />
       {cards.length === 0 && <div className="card"><span className="mu">لوحتك فارغة. أضف بطاقات من «تفضيلاتي».</span></div>}

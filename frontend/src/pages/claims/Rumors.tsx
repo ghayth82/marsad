@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
@@ -7,6 +7,7 @@ import { countAr, durationAr, fmtDateAr, W } from "../../lib/i18n";
 
 const ACCOUNTS = { one: "حساب", two: "حسابان", few: "حسابات", many: "حسابًا" };
 import "../../styles/intake.css";
+import { LoadState, useLoad, useSubmit, wait } from "../../ui/LoadState";
 
 type Sim = { clean: string; length: number; removed: string[]; whatsapp: { sender: string; time: string | null } | null; links: string[]; phones: string[];
   similar: { id: number; text: string; score: number; verdict: string | null; link: string }[] };
@@ -27,33 +28,38 @@ export function Rumors() {
   const nav = useNavigate();
   const [radar, setRadar] = useState<Radar[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
-  const [claims, setClaims] = useState<ClaimRow[]>([]);
   const [status, setStatus] = useState("");
   const [q, setQ] = useState("");
+  const first = useRef(true);
+  const l = useLoad(async () => {
+    if (!first.current) await wait(250);  // بحث أثناء الكتابة: طلب واحد بعد أن يتوقف المستخدم
+    first.current = false;
+    return api<ClaimRow[]>(`/api/claims?${new URLSearchParams({ q, ...(status ? { status } : {}) })}`);
+  }, [q, status], { keep: true });
+  const claims = l.data ?? [];
   const [text, setText] = useState("");
   const [err, setErr] = useState("");
   const [sim, setSim] = useState<{ text: string; r: Sim } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, guard] = useSubmit();
   useEffect(() => {
     api<Radar[]>("/api/rumors/radar").then(setRadar).catch(() => {});
     api<Alert[]>("/api/rumors/alerts").then(setAlerts).catch(() => {});
   }, []);
-  useEffect(() => {
-    const t = setTimeout(() => api<ClaimRow[]>(`/api/claims?${new URLSearchParams({ q, ...(status ? { status } : {}) })}`).then(setClaims), 250);
-    return () => clearTimeout(t);
-  }, [q, status]);
   // قبل التسجيل: كيف سيُحفظ النص (دون زوائد واتساب)، وهل في السجل ادّعاء مشابه
   useEffect(() => {
     if (text.trim().length < 10) { setSim(null); return; }
-    const t = setTimeout(() => api<Sim>(`/api/claims/similar?${new URLSearchParams({ text })}`).then((r) => setSim({ text, r })).catch(() => {}), 400);
+    const t = setTimeout(() => api<Sim>(`/api/claims/similar?${new URLSearchParams({ text: text.slice(0, 20000) })}`).then((r) => setSim({ text, r })).catch(() => {}), 400);
     return () => clearTimeout(t);
   }, [text]);
   const cur = sim && sim.text === text ? sim.r : null;
   const tooShort = text.trim().length < 10 || (cur !== null && cur.length < 10);
-  const add = async (e?: React.FormEvent) => {
-    e?.preventDefault(); setErr(""); setBusy(true);
-    try { const c = await api<ClaimRow>("/api/claims", { method: "POST", body: { text } }); nav(`/claims/${c.id}`); }
-    catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  const add = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    return guard(async () => {
+      setErr("");
+      try { const c = await api<ClaimRow>("/api/claims", { method: "POST", body: { text } }); nav(`/claims/${c.id}`); }
+      catch (x) { setErr((x as Error).message); }
+    });
   };
   return (
     <div className="cols">
@@ -76,7 +82,9 @@ export function Rumors() {
               <option value="">كل الحالات</option>{Object.entries(STATUS).map(([k, [, l]]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </div>
-          {!claims.length && <span className="mu">لا ادّعاءات بعد. اكتب أول جملة تريد التحقق منها في بطاقة «ادّعاء جديد». وتُسجَّل ادّعاءات تلقائيًا من الأخبار المرصودة.</span>}
+          <LoadState l={l} what="الادّعاءات" />
+          {l.data && !claims.length && (q || status) && <span className="mu">لا ادّعاءات تطابق البحث أو الحالة المختارة.</span>}
+          {l.data && !claims.length && !q && !status && <span className="mu">لا ادّعاءات بعد. اكتب أول جملة تريد التحقق منها في بطاقة «ادّعاء جديد». وتُسجَّل ادّعاءات تلقائيًا من الأخبار المرصودة.</span>}
           {claims.map((c) => (
             <div key={c.id} className="row">
               <span className="f"><Link to={`/claims/${c.id}`}>{c.text}</Link><br />
@@ -96,7 +104,7 @@ export function Rumors() {
               placeholder="الجملة القابلة للتحقق كما وردت، أو الصق رسالة واتساب كما هي" aria-label="نص الادّعاء" />
             {cur && (cur.removed.length > 0 || cur.whatsapp) && cur.clean && <>
               <span className="mu">سيُحفظ هكذا (والأصل محفوظ معه){cur.whatsapp ? `، وأول ظهور وقت رسالة ${cur.whatsapp.sender}` : ""}:</span>
-              <p className="smart-clean">{cur.clean}</p>
+              <p className="smart-clean">{cur.clean.length > 5000 ? cur.clean.slice(0, 5000) + "…" : cur.clean}</p>
             </>}
             {cur && cur.similar.length > 0 && (
               <div className="msg warn similar-warn" role="alert">

@@ -1,6 +1,7 @@
 // البند 14: الواجهة البرمجية — رموز الوصول بصلاحيات وتاريخ انتهاء، إشعارات Webhook موقّعة، وتوثيق المسارات.
 import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { useSubmit } from "../../ui/LoadState";
 import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 
 type Token = { id: number; name: string; prefix: string; scopes: string[]; expires_at: string | null; revoked: boolean; expired: boolean; last_used_at: string | null; uses: number };
@@ -17,6 +18,7 @@ export function ApiAccess() {
   const [hk, setHk] = useState({ url: "", events: ["verdict.approved", "verdict.corrected"] as string[] });
   const [shown, setShown] = useState<{ title: string; value: string } | null>(null);
   const [err, setErr] = useState("");
+  const [busy, guard] = useSubmit();
   const load = () => api<Data>("/api/api-access").then(setD);
   useEffect(() => { load(); api<Spec>("/api/api-access/openapi.json").then(setSpec); }, []);
   if (!d) return null;
@@ -81,27 +83,27 @@ export function ApiAccess() {
       <div className="side">
         <section className="card">
           <h2>رمز جديد</h2>
-          <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (e) => {
-            e.preventDefault(); setErr("");
+          <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => { e.preventDefault(); guard(async () => {
+            setErr("");
             try { const r = await api<{ token: string; name: string }>("/api/api-access/tokens", { method: "POST", body: tk }); setShown({ title: `الرمز «${r.name}»`, value: r.token }); setTk({ ...tk, name: "" }); load(); }
             catch (x) { setErr((x as Error).message); }
-          }}>
+          }); }}>
             <label className="fld">الاسم<input className="inp" required value={tk.name} onChange={(e) => setTk({ ...tk, name: e.target.value })} placeholder="نظام النشر" /></label>
             {Object.entries(d.scopes).map(([k, ar]) => <label key={k} className="chk"><input type="checkbox" checked={tk.scopes.includes(k)} onChange={() => setTk({ ...tk, scopes: toggle(tk.scopes, k) })} />{ar}</label>)}
             <label className="fld">ينتهي بعد (يوم)<input className="inp" type="number" min={1} max={3650} value={tk.expires_days} onChange={(e) => setTk({ ...tk, expires_days: Number(e.target.value) })} /></label>
-            <button className="btn sm pri">إنشاء</button>
+            <button className="btn sm pri" disabled={busy}>إنشاء</button>
           </form>
         </section>
         <section className="card">
           <h2>Webhook جديد</h2>
-          <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (e) => {
-            e.preventDefault(); setErr("");
+          <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => { e.preventDefault(); guard(async () => {
+            setErr("");
             try { const r = await api<{ secret: string }>("/api/api-access/webhooks", { method: "POST", body: hk }); setShown({ title: "سر التوقيع", value: r.secret }); setHk({ ...hk, url: "" }); load(); }
             catch (x) { setErr((x as Error).message); }
-          }}>
+          }); }}>
             <label className="fld">الرابط<input className="inp" dir="ltr" required value={hk.url} onChange={(e) => setHk({ ...hk, url: e.target.value })} placeholder="https://cms.example.com/hooks/marsad" /></label>
             {Object.entries(d.events).map(([k, ar]) => <label key={k} className="chk"><input type="checkbox" checked={hk.events.includes(k)} onChange={() => setHk({ ...hk, events: toggle(hk.events, k) })} />{ar}</label>)}
-            <button className="btn sm pri">إضافة</button>
+            <button className="btn sm pri" disabled={busy}>إضافة</button>
           </form>
         </section>
       </div>

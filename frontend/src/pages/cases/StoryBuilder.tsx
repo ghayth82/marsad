@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
+import { LoadState, NotFound, isNotFound, useLoad } from "../../ui/LoadState";
 import { Presence } from "../../components/Presence";
 import { useCan } from "../../session";
 import "../../styles/evidence.css";
@@ -12,16 +13,18 @@ type Draft = { id: number; case_id: number; case_title: string; title: string; s
 
 export function StoryBuilder() {
   const { id } = useParams();
+  if (id && !/^\d+$/.test(id)) return <NotFound what="المسودة" back="/story-builder" backLabel="كل المسودات" />;
   return id ? <Builder id={Number(id)} /> : <DraftList />;
 }
 
 function DraftList() {
-  const [rows, setRows] = useState<{ id: number; title: string; status: string; case_id: number; case_title: string; updated_at: string }[]>([]);
-  useEffect(() => { api<typeof rows>("/api/drafts").then(setRows).catch(() => {}); }, []);
+  const l = useLoad(() => api<{ id: number; title: string; status: string; case_id: number; case_title: string; updated_at: string }[]>("/api/drafts"), []);
+  const rows = l.data ?? [];
   return (
     <section className="card">
       <h2>المسودات</h2>
-      {!rows.length && <div className="empty"><span>لا مسودات بعد. المسودة تبدأ من تحقيق: افتح تحقيقًا ثم اضغط «ابنِ القصة من الأدلة».</span><Link className="btn pri" to="/cases">افتح التحقيقات</Link></div>}
+      <LoadState l={l} what="المسودات" />
+      {l.data && !rows.length && <div className="empty"><span>لا مسودات بعد. المسودة تبدأ من تحقيق: افتح تحقيقًا ثم اضغط «ابنِ القصة من الأدلة».</span><Link className="btn pri" to="/cases">افتح التحقيقات</Link></div>}
       {rows.map((d) => (
         <div key={d.id} className="row"><span className="f"><Link to={`/story-builder/${d.id}`}><b>{d.title}</b></Link><br /><span className="mu" style={{ fontSize: 12 }}>تحقيق #{d.case_id}: {d.case_title}</span></span>
           <span className={`pill ${d.status === "approved" ? "p-ok" : "p-n"}`}>{d.status === "approved" ? "معتمدة" : "مسودة"}</span></div>
@@ -39,8 +42,11 @@ function Builder({ id }: { id: number }) {
   const [dirty, setDirty] = useState(false);
   const body = useRef<HTMLTextAreaElement>(null);
   const take = (x: Draft) => { setD(x); setF({ title: x.title, angle: x.angle ?? "", body: x.body ?? "", questions: (x.questions ?? []).join("\n") }); setDirty(false); };
-  useEffect(() => { api<Draft>(`/api/drafts/${id}`).then(take).catch((x) => setMsg({ text: (x as Error).message, err: true })); }, [id]);
-  if (!d) return msg ? <div className="msg err">{msg.text}</div> : null;
+  const [missing, setMissing] = useState(false);
+  const first = () => api<Draft>(`/api/drafts/${id}`).then((x) => { setMsg(null); take(x); }).catch((x) => { if (isNotFound(x)) setMissing(true); else setMsg({ text: (x as Error).message, err: true }); });
+  useEffect(() => { setMissing(false); first(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (missing) return <NotFound what="المسودة" back="/story-builder" backLabel="كل المسودات" />;
+  if (!d) return <LoadState l={{ data: null, error: msg?.err ? msg.text : null, loading: !msg, reload: first }} what="المسودة" />;
   const run = async (fn: () => Promise<Draft>, ok: string) => { setMsg(null); try { take(await fn()); setMsg({ text: ok }); } catch (x) { setMsg({ text: (x as Error).message, err: true }); } };
   const save = () => run(() => api<Draft>(`/api/drafts/${id}`, { method: "PUT", body: { title: f.title, angle: f.angle, body: f.body, questions: f.questions.split("\n").filter((q) => q.trim()), version: d.version } }), "حُفظت المسودة.");
   const editable = can("stories.write");

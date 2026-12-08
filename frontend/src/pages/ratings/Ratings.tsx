@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
+import { LoadState, NotFound, useLoad } from "../../ui/LoadState";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
 import { countAr, fmtDateAr, W } from "../../lib/i18n";
@@ -38,10 +39,10 @@ export function Ratings() {
 }
 
 function Ranking() {
-  const [d, setD] = useState<{ rows: Row[]; indicators: Record<string, string>; period_days: number; methodology_version: number } | null>(null);
+  const l = useLoad(() => api<{ rows: Row[]; indicators: Record<string, string>; period_days: number; methodology_version: number }>("/api/ratings"), []);
+  const d = l.data;
   const nav = useNavigate();
-  useEffect(() => { api<typeof d>("/api/ratings").then(setD).catch(() => {}); }, []);
-  if (!d) return <p className="mu">يجري الحساب…</p>;
+  if (!d) return <LoadState l={l} what="الترتيب" />;
   return (
     <div className="cols">
       <section className="card grow">
@@ -76,15 +77,16 @@ function Ranking() {
 function OutletCard() {
   const { id } = useParams();
   const can = useCan();
-  const [c, setC] = useState<Card | null>(null);
+  const l = useLoad(() => api<Card>(`/api/ratings/outlets/${id}`), [id], { notFound: true });
+  const c = l.data;
   const [open, setOpen] = useState<string | null>(null);
   const [full, setFull] = useState<Ind | null>(null);
   const [reply, setReply] = useState({ item_id: "", indicator: "", text: "", channel: "" });
   const [msg, setMsg] = useState("");
-  const load = () => api<Card>(`/api/ratings/outlets/${id}`).then(setC).catch(() => {});
-  useEffect(() => { load(); }, [id]);
+  const load = l.reload;
   useEffect(() => { setFull(null); if (open) api<Ind>(`/api/ratings/outlets/${id}/indicators/${open}`).then(setFull).catch(() => {}); }, [open, id]);
-  if (!c) return <p className="mu">يجري الحساب…</p>;
+  if (l.notFound || !/^\d+$/.test(id ?? "")) return <NotFound what="الموقع" back="/ratings" backLabel="ترتيب المواقع" />;
+  if (!c) return <LoadState l={l} what="بطاقة الموقع" />;
   const run = async (f: () => Promise<unknown>, ok: string) => { setMsg(""); try { await f(); setMsg(ok); load(); } catch (x) { setMsg((x as Error).message); } };
   const max = Math.max(1, ...c.evolution.map((e) => e.composite ?? 0));
   return (

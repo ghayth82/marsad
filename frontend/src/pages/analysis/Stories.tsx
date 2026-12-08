@@ -3,6 +3,7 @@ import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { fmtPublished } from "../../lib/time";
 import { useReader } from "../../components/Reader";
 import { api } from "../../api";
+import { LoadState, NotFound, useLoad } from "../../ui/LoadState";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
 import { countAr, W, fmtDateTimeAr } from "../../lib/i18n";
@@ -28,9 +29,9 @@ export function Stories() {
 }
 
 function List() {
-  const [rows, setRows] = useState<S[]>([]);
   const [multi, setMulti] = useState(true);
-  useEffect(() => { api<S[]>(`/api/stories?min_sources=${multi ? 2 : 1}`).then(setRows); }, [multi]);
+  const l = useLoad(() => api<S[]>(`/api/stories?min_sources=${multi ? 2 : 1}`), [multi], { keep: true });
+  const rows = l.data ?? [];
   return (
     <section className="card">
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
@@ -38,7 +39,8 @@ function List() {
         <label className="chk"><input type="checkbox" checked={multi} onChange={(e) => setMulti(e.target.checked)} />التي نشرها أكثر من مصدر فقط</label>
         <ExportMenu dataset="stories" />
       </div>
-      {!rows.length && <span className="mu">{multi ? "لا قصة نشرتها جهتان أو أكثر بعد. أزل علامة «أكثر من مصدر» لترى كل القصص، ومنها قصص المصدر الواحد." : "لا قصص بعد. تتكوّن تلقائيًا من المواد المرصودة."}</span>}
+      <LoadState l={l} what="القصص" />
+      {l.data && !rows.length && <span className="mu">{multi ? "لا قصة نشرتها جهتان أو أكثر بعد. أزل علامة «أكثر من مصدر» لترى كل القصص، ومنها قصص المصدر الواحد." : "لا قصص بعد. تتكوّن تلقائيًا من المواد المرصودة."}</span>}
       {rows.map((s) => (
         <div key={s.id} className="row">
           <span className="f"><Link to={`/stories/${s.id}`}>{s.title}</Link><br /><span className="mu">آخر تحديث {fmt(s.updated_at)}</span></span>
@@ -53,15 +55,16 @@ function StoryPage() {
   const { id } = useParams();
   const can = useCan();
   const nav = useNavigate();
-  const [v, setV] = useState<View | null>(null);
+  const l = useLoad(() => api<View>(`/api/stories/${id}`), [id], { notFound: true });
+  const v = l.data;
   const [msg, setMsg] = useState("");
   const [undo, setUndo] = useState<(() => Promise<unknown>) | null>(null);
   const [picker, setPicker] = useState<{ mode: "merge" } | { mode: "move"; itemId: number } | null>(null);
   const reader = useReader();
-  const load = () => api<View>(`/api/stories/${id}`).then(setV);
+  const load = l.reload;
   const done = (text: string, back: (() => Promise<unknown>) | null) => { setMsg(text); setUndo(() => back); setPicker(null); load(); };
-  useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!v) return null;
+  if (l.notFound || !/^\d+$/.test(id ?? "")) return <NotFound what="القصة" back="/stories" backLabel="كل القصص" />;
+  if (!v) return <LoadState l={l} what="القصة" />;
   const rel = Object.fromEntries(v.relations.map((r) => [r.item_id, r]));
   const moveItem = async (itemId: number, to: number | null, label: string) => {
     const r = await api<{ story_id: number; from_story_id: number | null }>(`/api/items/${itemId}/story`, { method: "PUT", body: { story_id: to } });

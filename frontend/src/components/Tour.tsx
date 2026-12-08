@@ -5,6 +5,7 @@ import { useNavigate } from "react-router-dom";
 import type { Prefs } from "../api";
 import { useCan, useSession } from "../session";
 import { countAr } from "../lib/i18n";
+import { useDialog } from "../ui/useDialog";
 
 type Stop = { title: string; text: string; to?: string; go?: string };
 type Can = (p: string) => boolean;
@@ -44,14 +45,15 @@ export function Tour({ onClose }: { onClose: () => void }) {
   const can = useCan();
   const nav = useNavigate();
   const [i, setI] = useState(0);
+  const finish = () => { savePrefs({ tour_done: true } as Partial<Prefs>); onClose(); };
+  const box = useDialog<HTMLDivElement>(finish);  // Esc يغلق الجولة (كـ«تخطَّ»)، والتركيز يبقى داخلها ثم يعود
   if (!me) return null;
   const stops = tourStops(can);
   const s = stops[Math.min(i, stops.length - 1)];
   const last = i >= stops.length - 1;
-  const finish = () => { savePrefs({ tour_done: true } as Partial<Prefs>); onClose(); };
   return (
     <div className="tour-back" role="dialog" aria-modal="true" aria-labelledby="tour-h">
-      <div className="tour-card">
+      <div className="tour-card" ref={box} tabIndex={-1}>
         <span className="mu">الخطوة {i + 1} من {stops.length}</span>
         <h2 id="tour-h" style={{ margin: 0 }}>{s.title}</h2>
         <p style={{ margin: 0, lineHeight: 1.9 }}>{s.text}</p>

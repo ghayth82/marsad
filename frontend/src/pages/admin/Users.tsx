@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Access } from "../../api";
+import { useSubmit } from "../../ui/LoadState";
 import { useSession } from "../../session";
 import { countAr } from "../../lib/i18n";
 
@@ -103,14 +104,15 @@ function NewUser({ roles, onCreated }: { roles: Role[]; onCreated: () => Promise
   const [sel, setSel] = useState<Record<string, string | null>>({ journalist: null });
   const [link, setLink] = useState("");
   const [err, setErr] = useState("");
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr(""); setLink("");
+  const [busy, guard] = useSubmit();
+  const submit = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
+    setErr(""); setLink("");
     try {
       const r = await api<{ invite_token: string }>("/api/admin/users", { method: "POST", body: { ...f, roles: Object.entries(sel).map(([key, expires_at]) => ({ key, expires_at })) } });
       setLink(inviteLink(r.invite_token)); setF({ email: "", full_name: "" });
       await onCreated();
     } catch (x) { setErr((x as Error).message); }
-  };
+  }); };
   return (
     <section className="card">
       <h2>إضافة مستخدم</h2>
@@ -121,7 +123,7 @@ function NewUser({ roles, onCreated }: { roles: Role[]; onCreated: () => Promise
           <RolePicker roles={roles} value={sel} onChange={setSel} />
         </fieldset>
         {err && <div className="msg err">{err}</div>}
-        <button className="btn pri" disabled={!Object.keys(sel).length}>إنشاء ودعوة</button>
+        <button className="btn pri" disabled={busy || !Object.keys(sel).length}>{busy ? "يُنشأ…" : "إنشاء ودعوة"}</button>
       </form>
       {link && <InviteBox link={link} />}
     </section>

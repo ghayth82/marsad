@@ -1,11 +1,12 @@
 // الشاشة 14 (جزء): الموجزات والتقارير، وملخص للمدير، وتصدير Word وPDF.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
 import { countAr, tzAr, W } from "../../lib/i18n";
 import { ExportMenu } from "../../components/ExportMenu";
 import "../../styles/export.css";
+import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 
 type Row = { id: number; kind: string; local_date: string; created_at: string; auto: boolean; summary: string; title?: string };
 type Counts = { new_claims: number; verdicts: number; returns: number };
@@ -27,27 +28,28 @@ const titleOf = (r: Row) => r.title ?? `${KIND[r.kind] ?? "تقرير"} · ${r.l
 
 export function Reports() {
   const { id } = useParams();
+  if (id && !/^\d+$/.test(id)) return <NotFound what="التقرير" back="/reports" backLabel="كل التقارير" />;
   return id ? <ReportView id={Number(id)} /> : <ReportList />;
 }
 
 function ReportList() {
   const can = useCan();
   const nav = useNavigate();
-  const [d, setD] = useState<{ schedule: { morning: string; weekly: string; weekly_day: number; tz: string; tz_label?: string }; rows: Row[] } | null>(null);
-  const [busy, setBusy] = useState(false);
+  const l = useLoad(() => api<{ schedule: { morning: string; weekly: string; weekly_day: number; tz: string; tz_label?: string }; rows: Row[] }>("/api/reports"), []);
+  const d = l.data;
+  const [busy, guard] = useSubmit();
   const [err, setErr] = useState("");
   const week = new Date(); week.setDate(week.getDate() - 6);
   const [from, setFrom] = useState(iso(week));
   const [to, setTo] = useState(iso(new Date()));
-  const load = () => api<typeof d>("/api/reports").then(setD);
-  useEffect(() => { load(); }, []);
-  const gen = async (k: string) => { setBusy(true); setErr(""); try { await api(`/api/reports/${k}`, { method: "POST" }); await load(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); } };
-  const custom = async () => {
-    setBusy(true); setErr("");
+  const gen = (k: string) => guard(async () => { setErr(""); try { await api(`/api/reports/${k}`, { method: "POST" }); await l.reload(); } catch (e) { setErr((e as Error).message); } });
+  const custom = () => guard(async () => {
+    setErr("");
     try { const r = await api<Row>("/api/reports/custom", { method: "POST", body: { start: from, end: to } }); nav(`/reports/${r.id}`); }
-    catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
-  };
-  if (!d) return null;
+    catch (e) { setErr((e as Error).message); }
+  });
+  const reversed = !!from && !!to && to < from;
+  if (!d) return <LoadState l={l} what="التقارير" />;
   return (
     <div className="cols">
       <section className="card grow">
@@ -68,10 +70,12 @@ function ReportList() {
           <button className="btn" disabled={busy} onClick={() => gen("weekly")}>تقرير آخر 7 أيام</button>
           <h3>تقرير لفترة تختارها</h3>
           <div style={{ display: "flex", gap: 6 }}>
-            <label className="fld" style={{ flex: 1 }}>من<input className="inp" type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></label>
-            <label className="fld" style={{ flex: 1 }}>إلى<input className="inp" type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
+            <label className="fld" style={{ flex: 1 }}>من<input className="inp" type="date" value={from} max={to} aria-invalid={reversed} aria-describedby={reversed ? "range-err" : undefined} onChange={(e) => setFrom(e.target.value)} /></label>
+            <label className="fld" style={{ flex: 1 }}>إلى<input className="inp" type="date" value={to} min={from} aria-invalid={reversed} aria-describedby={reversed ? "range-err" : undefined} onChange={(e) => setTo(e.target.value)} /></label>
           </div>
-          <button className="btn pri" disabled={busy || !from || !to || to < from} onClick={custom}>أنشئ تقرير الفترة</button>
+          {reversed && <div id="range-err" className="msg warn" role="alert">تاريخ «إلى» قبل تاريخ «من». اجعل «من» أقدم التاريخين، ثم أنشئ التقرير.</div>}
+          {(!from || !to) && <span className="mu" style={{ fontSize: 12 }}>اختر التاريخين ليُنشأ التقرير.</span>}
+          <button className="btn pri" disabled={busy || !from || !to || reversed} onClick={custom}>أنشئ تقرير الفترة</button>
           {err && <div className="msg err">{err}</div>}
         </section>
       )}
@@ -88,9 +92,10 @@ function Trend({ label, now, before }: { label: string; now: number; before: num
 
 function ReportView({ id }: { id: number }) {
   const can = useCan();
-  const [r, setR] = useState<(Row & { content: Content }) | null>(null);
-  useEffect(() => { api<typeof r>(`/api/reports/${id}`).then(setR); }, [id]);
-  if (!r) return null;
+  const l = useLoad(() => api<Row & { content: Content }>(`/api/reports/${id}`), [id], { notFound: true });
+  const r = l.data;
+  if (l.notFound) return <NotFound what="التقرير" back="/reports" backLabel="كل التقارير" />;
+  if (!r) return <LoadState l={l} what="التقرير" />;
   const c = r.content;
   const list = (rows: { link: string; text: string }[], empty: string) => rows.length ? rows.map((x, i) => <div key={i} className="row"><Link className="f" to={x.link}>{x.text}</Link></div>) : <span className="mu">{empty}</span>;
   const src = c.sources;

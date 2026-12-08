@@ -357,6 +357,7 @@ type Draft = { id?: number; name: string; provider: string; model: string; base_
 const emptyDraft: Draft = { name: "", provider: "anthropic", model: "", base_url: "", api_key: "", price_in: "", price_out: "", monthly_limit_usd: "", enabled: true };
 
 function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Promise<void> }) {
+  const money_ok = useCan()("engines.manage");  // الكلفة والإنفاق لمن يدير المحركات فقط
   const [params] = useSearchParams();
   const [info, setInfo] = useState<Record<string, ProviderInfo>>({});
   useEffect(() => { api<{ providers: Record<string, ProviderInfo> }>("/api/engines/catalog").then((c) => setInfo(c.providers)).catch(() => {}); }, []);
@@ -425,14 +426,14 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
         <section className="card">
           <h2>المحركات</h2>
           <div className="tw"><table>
-            <thead><tr><th>المحرك</th><th>النوع</th><th>الحالة</th><th>الإنفاق هذا الشهر</th><th>اتفاقه مع قراراتكم</th><th>دوره</th><th></th></tr></thead>
+            <thead><tr><th>المحرك</th><th>النوع</th><th>الحالة</th>{money_ok && <th>الإنفاق هذا الشهر</th>}<th>اتفاقه مع قراراتكم</th><th>دوره</th><th></th></tr></thead>
             <tbody>{data.engines.map((e) => (
               <tr key={e.id}>
                 <td><b>{e.name}</b><br /><span className="mu" dir="ltr">{e.model}</span></td>
                 <td>{e.local ? "على الجهاز · مجاني" : "سحابي"}</td>
                 <td>{!e.enabled ? <span className="pill p-n">متوقف</span> : !e.local && !e.has_key ? <span className="pill p-warn">ينقصه المفتاح</span> : <span className="pill p-ok">جاهز</span>}
                   {tests[e.id] && <><br /><span className="mu">{tests[e.id]}</span></>}</td>
-                <td>{e.local ? "مجاني" : `${money(e.spent_usd)} من ${money(e.effective_limit_usd)}`}</td>
+                {money_ok && <td>{e.local ? "مجاني" : `${money(e.spent_usd)} من ${money(e.effective_limit_usd)}`}</td>}
                 <td>{pct(e.agreement)}{e.decisions ? <span className="mu"> ({e.decisions})</span> : null}</td>
                 <td>{role(e)}</td>
                 <td style={{ whiteSpace: "nowrap" }}>

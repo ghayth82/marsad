@@ -8,6 +8,7 @@ import { Presence } from "../../components/Presence";
 import { countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 import "../../styles/evidence.css";
+import { LoadState, NotFound, isNotFound, useLoad, useSubmit } from "../../ui/LoadState";
 
 type TableReport = { rows: number; used: number; skipped: { sheet: number; row: number; reason: string; partial?: boolean }[]; duplicates?: number; duplicate_rows?: number[] };
 type Doc = { id: number; number: number; filename: string; kind: string; size: number; sha256: string; status: string; method: string;
@@ -58,14 +59,20 @@ export function Cases() {
 function CaseList() {
   const can = useCan();
   const nav = useNavigate();
-  const [rows, setRows] = useState<{ id: number; title: string; status: string; access: string; documents: number; updated_at: string; private: boolean }[]>([]);
+  const l = useLoad(() => api<{ id: number; title: string; status: string; access: string; documents: number; updated_at: string; private: boolean }[]>("/api/cases"), []);
+  const rows = l.data ?? [];
   const [f, setF] = useState({ title: "", summary: "" });
   const [err, setErr] = useState("");
+  const [busy, guard] = useSubmit();
   const [info, setInfo] = useState<{ encrypt_files: boolean; can_change: boolean } | null>(null);
-  useEffect(() => { api<typeof rows>("/api/cases").then(setRows).catch(() => {}); api<NonNullable<typeof info>>("/api/cases-info").then(setInfo).catch(() => {}); }, []);
-  const create = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr("");
-    try { const r = await api<{ id: number }>("/api/cases", { method: "POST", body: f }); nav(`/cases/${r.id}`); } catch (x) { setErr((x as Error).message); }
+  useEffect(() => { api<NonNullable<typeof info>>("/api/cases-info").then(setInfo).catch(() => {}); }, []);
+  // النقر المزدوج أو Enter المتكرر لا يُنشئ تحقيقين
+  const create = (e: React.FormEvent) => {
+    e.preventDefault();
+    return guard(async () => {
+      setErr("");
+      try { const r = await api<{ id: number }>("/api/cases", { method: "POST", body: f }); nav(`/cases/${r.id}`); } catch (x) { setErr((x as Error).message); }
+    });
   };
   return (
     <div className="cols">
@@ -74,7 +81,8 @@ function CaseList() {
         <span className="mu" style={{ fontSize: 12 }}>ترى التحقيقات التي أنت عضو فيها فقط، ولو كان غيرك مديرًا للبرنامج. {info && (info.encrypt_files
           ? "ملفات الوثائق مشفّرة على القرص بمفتاح خاص بكل تحقيق."
           : <>ملفات الوثائق محفوظة على القرص دون تشفير، فتُفتح من مجلد البيانات مباشرة.{info.can_change ? <> <Link to="/admin/settings">فعّل تشفيرها من الإعدادات</Link>.</> : " يستطيع المدير تفعيل تشفيرها."}</>)}</span>
-        {!rows.length && <span className="mu">لا تحقيقات بعد. اكتب عنوان تحقيقك في «تحقيق جديد» لتفتح أول ملف.</span>}
+        <LoadState l={l} what="التحقيقات" />
+        {l.data && !rows.length && <span className="mu">لا تحقيقات بعد. اكتب عنوان تحقيقك في «تحقيق جديد» لتفتح أول ملف.</span>}
         {rows.map((c) => (
           <div key={c.id} className="row">
             <span className="f"><Link to={`/cases/${c.id}`}><b>تحقيق #{c.id}: {c.title}</b></Link><br />
@@ -89,7 +97,7 @@ function CaseList() {
           <label className="fld">العنوان<input className="inp" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
           <label className="fld">الملخص<textarea className="inp" rows={3} value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} /></label>
           {err && <div className="msg err">{err}</div>}
-          <button className="btn pri" disabled={!f.title.trim()}>إنشاء</button>
+          <button className="btn pri" disabled={busy || !f.title.trim()}>{busy ? "يُنشأ…" : "إنشاء"}</button>
         </form>
       )}
     </div>
@@ -100,23 +108,25 @@ const TABS: [string, string][] = [["", "خريطة العلاقات"], ["docs", 
   ["notes", "الملاحظات"], ["sanctions", "العقوبات"], ["team", "الفريق"], ["custody", "سلسلة الحفظ"]];
 
 function Room() {
+  const [, guardDraft] = useSubmit();
   const { id } = useParams();
   const nav = useNavigate();
   const loc = useLocation();
   const can = useCan();
   const [o, setO] = useState<Overview | null>(null);
   const [err, setErr] = useState("");
-  const load = () => api<Overview>(`/api/cases/${id}`).then(setO).catch((x) => setErr((x as Error).message));
-  useEffect(() => { load(); }, [id]);
+  const [missing, setMissing] = useState(false);
+  const load = () => api<Overview>(`/api/cases/${id}`).then((x) => { setO(x); setErr(""); }).catch((x) => { if (isNotFound(x)) setMissing(true); else setErr((x as Error).message); });
+  useEffect(() => { setO(null); setMissing(false); load(); }, [id]);
   useEffect(() => { // الوثائق قيد الاستخراج: تحديث تلقائي
     if (!o?.documents.some((d) => d.status === "processing")) return;
     const t = setTimeout(load, 2500); return () => clearTimeout(t);
   }, [o]);
-  if (err) return <div className="msg err">{err}</div>;
-  if (!o) return null;
+  if (missing || !/^\d+$/.test(id ?? "")) return <NotFound what="التحقيق" back="/cases" backLabel="كل التحقيقات" />;
+  if (!o) return <LoadState l={{ data: o, error: err || null, loading: !err, reload: load }} what="التحقيق" />;
   const tab = loc.pathname.split("/")[3] ?? "";
   const edit = o.access !== "view";
-  const newDraft = async () => { const d = await api<{ id: number }>(`/api/cases/${o.id}/drafts`, { method: "POST", body: {} }); nav(`/story-builder/${d.id}`); };
+  const newDraft = () => guardDraft(async () => { const d = await api<{ id: number }>(`/api/cases/${o.id}/drafts`, { method: "POST", body: {} }); nav(`/story-builder/${d.id}`); });
   return (
     <>
       <div className="case-head" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
@@ -164,6 +174,7 @@ function useRecords(caseId: number, kind: string) {
 }
 
 function MapTab({ o, edit }: { o: Overview; edit: boolean }) {
+  const [, guard] = useSubmit();
   const [g, setG] = useState<Graph | null>(null);
   const [sel, setSel] = useState<number | null>(null);
   const [f, setF] = useState({ a: "", b: "", relation: "" });
@@ -179,7 +190,7 @@ function MapTab({ o, edit }: { o: Overview; edit: boolean }) {
   const edge = g.edges.find((e) => e.id === sel);
   const name = (id: string) => g.nodes.find((n) => n.id === id)?.name ?? id;
   const decide = async (status: string) => { await api(`/api/cases/${o.id}/records/${sel}`, { method: "PATCH", body: { kind: "link", status } }); setSel(null); load(); };
-  const add = async (e: React.FormEvent) => { e.preventDefault(); await api(`/api/cases/${o.id}/records`, { method: "POST", body: { kind: "link", data: f } }); setF({ a: "", b: "", relation: "" }); load(); };
+  const add = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => { await api(`/api/cases/${o.id}/records`, { method: "POST", body: { kind: "link", data: f } }); setF({ a: "", b: "", relation: "" }); load(); }); };
   const color = (k: string) => (k === "person" ? "var(--ac)" : k === "org" ? "var(--warn)" : "var(--mu)");
   return (
     <div className="cols">
@@ -294,12 +305,15 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
 }
 
 function RecordsTab({ o, kind, edit }: { o: Overview; kind: "event" | "task" | "note"; edit: boolean }) {
+  const [, guard] = useSubmit();
   const { rows, load, patch } = useRecords(o.id, kind);
   const [f, setF] = useState({ title: "", date: "", text: "" });
-  const add = async (e: React.FormEvent) => {
+  const add = (e: React.FormEvent) => {
     e.preventDefault();
-    await api(`/api/cases/${o.id}/records`, { method: "POST", body: { kind, date: f.date || null, data: kind === "note" ? { text: f.text } : { title: f.title } } });
-    setF({ title: "", date: "", text: "" }); load();
+    return guard(async () => {
+      await api(`/api/cases/${o.id}/records`, { method: "POST", body: { kind, date: f.date || null, data: kind === "note" ? { text: f.text } : { title: f.title } } });
+      setF({ title: "", date: "", text: "" }); load();
+    });
   };
   const title = kind === "event" ? "الخط الزمني" : kind === "task" ? "المهام" : "الملاحظات";
   const shown = kind === "event" ? rows.filter((r) => r.status !== "rejected") : rows;
@@ -334,6 +348,7 @@ function RecordsTab({ o, kind, edit }: { o: Overview; kind: "event" | "task" | "
 }
 
 function MoneyTab({ o, edit }: { o: Overview; edit: boolean }) {
+  const [, guard] = useSubmit();
   const [d, setD] = useState<{ rows: Rec[]; flows: { from: string; to: string; currency: string; total: number; count: number; docs: number[] }[] } | null>(null);
   const [f, setF] = useState({ from: "", to: "", amount: "", currency: "د.أ", date: "", doc: "" });
   const [err, setErr] = useState("");
@@ -342,14 +357,13 @@ function MoneyTab({ o, edit }: { o: Overview; edit: boolean }) {
   const load = () => api<typeof d>(`/api/cases/${o.id}/money`).then(setD);
   useEffect(() => { load(); }, [o.id, o.documents.length]);
   const patch = async (r: Rec, status: string) => { await api(`/api/cases/${o.id}/records/${r.id}`, { method: "PATCH", body: { kind: "money", status } }); load(); };
-  const add = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const add = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
     setErr("");
     try {
       await api(`/api/cases/${o.id}/records`, { method: "POST", body: { kind: "money", amount: f.amount, date: f.date || null, doc: f.doc ? Number(f.doc) : null, data: { from: f.from, to: f.to, currency: f.currency } } });
       setF({ ...f, from: "", to: "", amount: "", doc: "" }); load();
     } catch (x) { setErr((x as Error).message); }
-  };
+  }); };
   if (!d) return null;
   const shown = d.rows.filter((r) => r.status !== "rejected");
   return (
@@ -424,17 +438,18 @@ function SanctionsTab({ o }: { o: Overview }) {
 }
 
 function TeamTab({ o, reload }: { o: Overview; reload: () => void }) {
+  const [, guard] = useSubmit();
   const [f, setF] = useState({ user_id: "", access: "edit" });
   const [people, setPeople] = useState<{ id: number; name: string; email: string }[]>([]);
   const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
   const owner = o.access === "owner";
   const loadPeople = () => { if (owner) api<{ people: typeof people }>(`/api/cases/${o.id}/people`).then((r) => setPeople(r.people)).catch(() => setPeople([])); };
   useEffect(loadPeople, [o.id, owner, o.members.length]);  // eslint-disable-line react-hooks/exhaustive-deps
-  const set = async (body: { user_id?: number; email?: string; access: string | null }, ok: string) => {
+  const set = (body: { user_id?: number; email?: string; access: string | null }, ok: string) => guard(async () => {
     setMsg(null);
     try { await api(`/api/cases/${o.id}/members`, { method: "POST", body }); reload(); setF({ user_id: "", access: "edit" }); setMsg({ t: ok }); }
     catch (x) { setMsg({ t: (x as Error).message, err: true }); }
-  };
+  });
   const remove = (m: Overview["members"][number]) => {
     if (window.confirm(`إزالة ${m.name || m.email} من التحقيق؟ لن يرى التحقيق ولا وثائقه بعد الآن، ويبقى ما أضافه في السجل.`))
       set({ user_id: m.user_id, access: null }, `أُزيل ${m.name || m.email}.`);
