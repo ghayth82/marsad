@@ -65,8 +65,8 @@ def meta(_: User = Depends(use)):
 
 
 @router.get("/contacts")
-def listing(q: str = "", field: str = "", min_reliability: int = 0, scope: str = "all", user: User = Depends(use),
-            db: Session = Depends(get_db)):
+def listing(response: Response, q: str = "", field: str = "", min_reliability: int = 0, scope: str = "all",
+            limit: int = 500, offset: int = 0, user: User = Depends(use), db: Session = Depends(get_db)):
     out, fields = [], set()
     for c in svc.visible(db, user):
         d = svc.data_of(c)
@@ -80,8 +80,11 @@ def listing(q: str = "", field: str = "", min_reliability: int = 0, scope: str =
             continue
         if q and not svc.matches(d, q):
             continue
-        out.append(svc.view(db, user, c))
-    return {"contacts": out, "fields": sorted(fields)}
+        out.append(c)
+    total = len(out)
+    limit, offset = max(1, min(limit, 2000)), max(0, offset)
+    response.headers["X-Total-Count"] = str(total)
+    return {"contacts": svc.view_many(db, user, out[offset:offset + limit]), "total": total, "fields": sorted(fields)}
 
 
 @router.post("/contacts")
@@ -241,6 +244,8 @@ def add_link(cid: int, body: LinkIn, user: User = Depends(use), db: Session = De
     if body.kind == "entity":
         from marsad.models.analysis import Entity
 
+        if "monitor.view" not in perms:
+            raise HTTPException(403, "ربط المصدر بشخص أو جهة يحتاج صلاحية «عرض المرصد». اطلبها من المدير.")
         if db.get(Entity, body.target_id) is None:
             raise HTTPException(404, "هذا الشخص أو الجهة غير موجود.")
     elif body.kind == "claim":

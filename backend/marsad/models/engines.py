@@ -44,6 +44,10 @@ class EngineBatch(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     finished_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # النطاق: طلب خاص (ترجمة، تجربة يدوية) يراه صاحبه وحده؛ طلب من دليل قضية يراه أعضاؤها وحدهم.
+    # مدير المحركات يرى الكلفة والحالة دون المحتوى.
+    case_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    private: Mapped[bool] = mapped_column(Boolean, default=False)
 
     runs: Mapped[list["EngineRun"]] = relationship(back_populates="batch", order_by="EngineRun.id", lazy="selectin")
     merges: Mapped[list["MergeRun"]] = relationship(back_populates="batch", order_by="MergeRun.id", lazy="selectin")

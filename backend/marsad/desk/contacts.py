@@ -128,14 +128,18 @@ def names(db: Session, ids) -> dict[int, str]:
     return {u.id: u.full_name or u.email.split("@")[0] for u in db.scalars(select(User).where(User.id.in_(ids)))}
 
 
-def view(db: Session, user: User, c: Contact, full: bool = False) -> dict:
+def view(db: Session, user: User, c: Contact, full: bool = False,
+         shares: list | None = None, who: dict[int, str] | None = None) -> dict:
+    """shares/who: محمّلة مسبقًا للقائمة كلها (استعلامان بدل استعلامين لكل مصدر)."""
     d = data_of(c)
-    shares = list(db.scalars(select(ContactShare).where(ContactShare.contact_id == c.id)))
+    if shares is None:
+        shares = list(db.scalars(select(ContactShare).where(ContactShare.contact_id == c.id)))
     out = {"id": c.id, **d, "reliability_ar": RELIABILITY.get(d.get("reliability") or 0, ""),
            "mine": c.owner_id == user.id, "owner": "", "shared_with": [],
            "last_contacted_at": c.last_contacted_at.isoformat() if c.last_contacted_at else None,
            "created_at": c.created_at.isoformat(), "updated_at": c.updated_at.isoformat()}
-    who = names(db, [c.owner_id] + [s.user_id for s in shares])
+    if who is None:
+        who = names(db, [c.owner_id] + [s.user_id for s in shares])
     if c.owner_id != user.id:
         out["owner"] = who.get(c.owner_id, "")
     else:  # صاحب المصدر وحده يعرف مع من شاركه
@@ -147,6 +151,16 @@ def view(db: Session, user: User, c: Contact, full: bool = False) -> dict:
         out["log"] = [{"id": x.id, "at": x.at.isoformat(), "method": x.method, "method_ar": LOG_METHODS.get(x.method, x.method),
                        "note": dec(x.note_enc, ""), "by": lw.get(x.user_id, "")} for x in logs]
     return out
+
+
+def view_many(db: Session, user: User, contacts: list[Contact]) -> list[dict]:
+    ids = [c.id for c in contacts]
+    by: dict[int, list] = {i: [] for i in ids}
+    for k in range(0, len(ids), 500):
+        for s in db.scalars(select(ContactShare).where(ContactShare.contact_id.in_(ids[k:k + 500]))):
+            by[s.contact_id].append(s)
+    who = names(db, [c.owner_id for c in contacts] + [s.user_id for v in by.values() for s in v])
+    return [view(db, user, c, shares=by[c.id], who=who) for c in contacts]
 
 
 def links_view(db: Session, c: Contact) -> list[dict]:

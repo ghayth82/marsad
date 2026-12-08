@@ -1,0 +1,279 @@
+"""اختبارات انحدار لملاحظات المراجعة الأمنية (الفريق ف4)."""
+
+from tests.conftest import invite_user
+
+
+def _db():
+    from marsad.db import get_db
+
+    return next(get_db())
+
+
+def _case_evidence(owner_client, owner_id, title="The informant John Doe met the minister on Friday"):
+    from marsad.models.claims import Evidence
+
+    case_id = owner_client.post("/api/cases", json={"title": "قضية سرية"}).json()["id"]
+    db = _db()
+    e = Evidence(case_id=case_id, kind="note", title=title, note="confidential", added_by=owner_id)
+    db.add(e)
+    db.commit()
+    eid = e.id
+    db.close()
+    return case_id, eid
+
+
+# ---------- 1) طلبات المحركات لا تكشف أدلة القضايا ----------
+
+def test_engine_batches_do_not_leak_case_evidence(admin, make_client):
+    from tests.test_engines import add_engine
+
+    e1 = add_engine(admin, "fake", output={"translation": "ترجمة", "source_lang": "en"})
+    admin.put("/api/engines/settings/current", json={"default_engine_id": e1, "mode": "single"})
+    j1, u1 = invite_user(admin, make_client, "j1@example.com", ["journalist"])
+    j2, _ = invite_user(admin, make_client, "j2@example.com", ["journalist"])
+    case_id, eid = _case_evidence(j1, u1)
+    assert j2.get(f"/api/translate/evidence/{eid}").status_code == 404
+    r = j1.post(f"/api/translate/evidence/{eid}", json={"target": "ar"})
+    assert r.status_code == 200, r.text
+
+    # الزميل خارج القضية لا يرى الطلب في القائمة ولا بالرقم
+    assert j2.get("/api/engines/batches").json() == []
+    mine = j1.get("/api/engines/batches").json()
+    assert len(mine) == 1 and "informant" in mine[0]["preview"]
+    bid = mine[0]["id"]
+    assert j2.get(f"/api/engines/batches/{bid}").status_code == 404
+    assert j2.post(f"/api/engines/batches/{bid}/decision", json={"output": {"translation": "x"}}).status_code == 404
+    assert "informant" in j1.get(f"/api/engines/batches/{bid}").json()["input"]["text"]
+
+    from marsad.models.engines import EngineBatch
+
+    db = _db()
+    b = db.get(EngineBatch, bid)
+    assert b.case_id == case_id and b.private and b.created_by == u1
+    db.close()
+
+    # مدير المحركات (ليس عضوًا في القضية) يرى الحالة دون المحتوى
+    lst = admin.get("/api/engines/batches").json()
+    assert lst[0]["hidden"] and "informant" not in lst[0]["preview"]
+    d = admin.get(f"/api/engines/batches/{bid}").json()
+    assert d["input"] == {} and d["hidden"] and all(r["output"] is None for r in d["runs"])
+    assert "informant" not in str(d)
+    assert admin.post(f"/api/engines/batches/{bid}/decision", json={"output": {"translation": "x"}}).status_code == 404
+
+    # عضو أُضيف إلى القضية يراه
+    j3, u3 = invite_user(admin, make_client, "j3@example.com", ["journalist"])
+    assert j3.get(f"/api/engines/batches/{bid}").status_code == 404
+    r = j1.post(f"/api/cases/{case_id}/members", json={"user_id": u3, "access": "view"})
+    assert r.status_code == 200, r.text
+    assert j3.get(f"/api/engines/batches/{bid}").status_code == 200
+    assert any(b["id"] == bid for b in j3.get("/api/engines/batches").json())
+
+
+def test_engine_lab_runs_are_private_but_claim_batches_shared(admin, make_client):
+    from tests.test_engines import add_engine
+
+    e1 = add_engine(admin, "fake", output={"translation": "ترجمة", "source_lang": "en"})
+    admin.put("/api/engines/settings/current", json={"default_engine_id": e1, "mode": "single"})
+    j1, _ = invite_user(admin, make_client, "j1@example.com", ["journalist"])
+    j2, _ = invite_user(admin, make_client, "j2@example.com", ["journalist"])
+    r = j1.post("/api/engines/runs", json={"task": "translate", "input": {"text": "secret lab text", "target": "العربية"}})
+    assert r.status_code == 200, r.text
+    bid = r.json()["batch_id"]
+    assert j2.get(f"/api/engines/batches/{bid}").status_code == 404
+    assert all(b["id"] != bid for b in j2.get("/api/engines/batches").json())
+    assert j1.get(f"/api/engines/batches/{bid}").status_code == 200
+
+
+# ---------- 5) الترجمة: الصلاحية وعدم التكرار ----------
+
+def test_translate_choose_needs_permission_and_no_duplicate_batch(admin, make_client, monkeypatch):
+    from tests.test_engines import add_engine
+    from tests.test_journalist_desk import _item
+
+    e1 = add_engine(admin, "fake", output={"translation": "ترجمة", "source_lang": "en"})
+    admin.put("/api/engines/settings/current", json={"default_engine_id": e1, "mode": "single"})
+    iid = _item()
+
+    # طلب جارٍ: الضغط مرة ثانية لا يبدأ طلبًا جديدًا
+    from marsad.engines import service as engines
+
+    monkeypatch.setattr(engines, "execute_batch", lambda bid: None)
+    a = admin.post(f"/api/translate/item/{iid}", json={})
+    b = admin.post(f"/api/translate/item/{iid}", json={})
+    assert a.status_code == b.status_code == 200
+    assert a.json()["id"] == b.json()["id"] and b.json()["status"] == "pending"
+    from marsad.models.engines import EngineBatch
+    from sqlalchemy import func, select
+
+    db = _db()
+    assert db.scalar(select(func.count()).select_from(EngineBatch)) == 1
+    db.close()
+
+
+def test_translate_choose_forbidden_without_engine_or_claim_permission(admin, make_client):
+    from tests.test_engines import add_engine
+    from tests.test_journalist_desk import _item
+
+    e1 = add_engine(admin, "fake", output={"translation": "ترجمة", "source_lang": "en"})
+    admin.put("/api/engines/settings/current", json={"default_engine_id": e1, "mode": "single"})
+    iid = _item()
+    assert admin.post(f"/api/translate/item/{iid}", json={}).status_code == 200
+    assert admin.get(f"/api/translate/item/{iid}").json()["translation"]["status"] == "ready"
+    # دور يرى المرصد دون محركات ولا ادعاءات
+    from marsad.rbac.service import effective_permissions  # noqa: F401
+
+    r = admin.post("/api/admin/roles", json={"key": "reader_only", "name_ar": "قارئ فقط", "permissions": ["monitor.view"]})
+    assert r.status_code == 200, r.text
+    reader, _ = invite_user(admin, make_client, "reader@example.com", ["reader_only"])
+    assert reader.get(f"/api/translate/item/{iid}").status_code == 200
+    assert reader.post(f"/api/translate/item/{iid}/choose", json={"text": "تعديل"}).status_code == 403
+
+
+# ---------- 6) محرك تعذّر بين عدة محركات ----------
+
+def test_translate_view_lists_failed_engines(admin):
+    from tests.test_engines import add_engine
+    from tests.test_journalist_desk import _item
+
+    e1 = add_engine(admin, "جيد", output={"translation": "ترجمة", "source_lang": "en"})
+    e2 = add_engine(admin, "معطل", fail="انقطع الاتصال")
+    admin.put("/api/engines/settings/current", json={"default_engine_id": e1, "mode": "multi", "multi_engine_ids": [e1, e2]})
+    iid = _item()
+    r = admin.post(f"/api/translate/item/{iid}", json={})
+    assert r.status_code == 200, r.text
+    t = admin.get(f"/api/translate/item/{iid}").json()["translation"]
+    assert t["status"] == "ready", t
+    assert [f["engine"] for f in t["failed_engines"]] == ["معطل"]
+
+
+# ---------- 2) ملف النقل يعيد تشفير دفتر المصادر وأسرار الروابط ----------
+
+def test_transfer_rekeys_contacts_and_webhooks(admin, make_client, tmp_path, monkeypatch):
+    import os
+
+    from sqlalchemy import create_engine, text
+
+    from marsad import crypto, transfer
+    from marsad.db import get_engine
+    from tests.conftest import ADMIN, Client
+
+    pw = "user-password-1"
+    j, jid = invite_user(admin, make_client, "src@example.com", ["journalist"], password=pw)
+    cid = j.post("/api/contacts", json={"name": "مصدر سري للنقل", "notes": "ملاحظة خاصة"}).json()["id"]
+    claim = admin.post("/api/claims", json={"text": "ادّعاء مرتبط بمصدر للنقل بين الأجهزة"}).json()["id"]
+    assert j.post(f"/api/contacts/{cid}/log", json={"method": "call", "note": "مكالمة سرية"}).status_code == 200
+    r = j.post(f"/api/contacts/{cid}/links", json={"kind": "claim", "target_id": claim, "note": "ربط سري"})
+    assert r.status_code == 200, r.text
+    from marsad.db import get_db
+    from marsad.models.org import Webhook
+
+    db = next(get_db())
+    db.add(Webhook(url="https://hooks.example/x", secret_enc=crypto.encrypt("hook-secret"), events=[], created_by=None))
+    db.commit()
+    db.close()
+
+    bundle = tmp_path / "نقل.marsad"
+    transfer.export_bundle(get_engine(), bundle, "عبارة-مرور-طويلة-2026")
+    get_engine().dispose()
+    url = os.environ.get("MARSAD_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'server.db'}"
+    if url.startswith("postgresql"):
+        eng = create_engine(url)
+        with eng.begin() as conn:
+            conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
+        eng.dispose()
+    monkeypatch.setenv("MARSAD_HOME", str(tmp_path / "server"))
+    monkeypatch.setenv("MARSAD_DATABASE_URL", url)
+    monkeypatch.setenv("MARSAD_SECRET_KEY", "another-master-key-for-the-server")
+    from marsad.config import get_settings
+
+    get_settings.cache_clear()
+    from marsad.db import init_engine, migrate
+
+    eng = init_engine(url)
+    migrate()
+    transfer.import_bundle(eng, bundle, "عبارة-مرور-طويلة-2026")
+
+    from marsad.main import create_app
+
+    c = Client(create_app())
+    c.__enter__()
+    try:
+        assert c.post("/api/auth/login", json={"email": "src@example.com", "password": pw}).status_code == 200
+        d = c.get(f"/api/contacts/{cid}").json()
+        assert d["name"] == "مصدر سري للنقل"
+        assert "مكالمة سرية" in str(d) and "ربط سري" in str(d)
+        assert c.get("/api/contacts").json()["contacts"][0]["name"] == "مصدر سري للنقل"
+        db = next(get_db())
+        assert crypto.decrypt(db.query(Webhook).one().secret_enc) == "hook-secret"
+        db.close()
+    finally:
+        c.__exit__(None, None, None)
+
+
+def test_contact_entity_link_needs_monitor_view(admin, make_client):
+    from marsad.models.analysis import Entity
+
+    r = admin.post("/api/admin/roles", json={"key": "contacts_only", "name_ar": "دفتر فقط", "permissions": ["contacts.use"]})
+    assert r.status_code == 200, r.text
+    u, _ = invite_user(admin, make_client, "co@example.com", ["contacts_only"])
+    db = _db()
+    e = Entity(name="وزير", norm="وزير", kind="person")
+    db.add(e)
+    db.commit()
+    eid = e.id
+    db.close()
+    cid = u.post("/api/contacts", json={"name": "مصدر"}).json()["id"]
+    assert u.post(f"/api/contacts/{cid}/links", json={"kind": "entity", "target_id": eid}).status_code == 403
+
+
+# ---------- 3) طلب معلومات مشترك: الزميل يحدّث الحالة فقط ----------
+
+def test_foi_shared_request_cannot_be_taken_over(admin, make_client):
+    j1, u1 = invite_user(admin, make_client, "j1@example.com", ["journalist"])
+    j2, _ = invite_user(admin, make_client, "j2@example.com", ["journalist"])
+    r = j1.post("/api/foi", json={"authority": "وزارة", "subject": "موضوع سري", "shared": True})
+    assert r.status_code == 200, r.text
+    rid = r.json()["id"]
+    assert r.json()["mine"] is True
+    assert j2.get(f"/api/foi/{rid}").json()["mine"] is False
+    r = j2.put(f"/api/foi/{rid}", json={"authority": "x", "subject": "hijacked", "shared": False, "deadline_days": 365})
+    assert r.status_code == 403 and "صاحبه" in r.json()["detail"]
+    assert j2.delete(f"/api/foi/{rid}").status_code == 403
+    got = j1.get(f"/api/foi/{rid}").json()
+    assert got["subject"] == "موضوع سري" and got["shared"] is True and got["deadline_days"] == 30
+    # الزميل يحدّث الحالة والرد والمرفقات
+    assert j2.post(f"/api/foi/{rid}/status", json={"status": "answered", "reply_text": "رد الجهة"}).status_code == 200
+    a = j2.post(f"/api/foi/{rid}/attachments", files={"file": ("رد.html", b"<script>alert(1)</script>", "text/html")})
+    assert a.status_code == 200, a.text
+    d = j1.get(f"/api/foi/{rid}/attachments/0")
+    assert d.status_code == 200 and d.headers["x-content-type-options"] == "nosniff"
+    assert "attachment" in d.headers["content-disposition"]
+
+
+def test_foi_case_link_requires_case_membership(admin, make_client):
+    j1, u1 = invite_user(admin, make_client, "j1@example.com", ["journalist"])
+    j2, _ = invite_user(admin, make_client, "j2@example.com", ["journalist"])
+    case_id = j1.post("/api/cases", json={"title": "قضية j1"}).json()["id"]
+    assert j2.post("/api/foi", json={"authority": "وزارة", "subject": "س", "case_id": case_id}).status_code == 404
+    assert j2.post("/api/foi", json={"authority": "وزارة", "subject": "س", "case_id": 9999}).status_code == 404
+    r = j1.post("/api/foi", json={"authority": "وزارة", "subject": "س", "case_id": case_id})
+    assert r.status_code == 200 and r.json()["case_id"] == case_id
+    rid = r.json()["id"]
+    # التعديل دون حقل القضية لا يفك الربط
+    r = j1.put(f"/api/foi/{rid}", json={"authority": "وزارة المالية", "subject": "س"})
+    assert r.status_code == 200 and r.json()["case_id"] == case_id
+    other = j2.post("/api/cases", json={"title": "قضية j2"}).json()["id"]
+    assert j1.put(f"/api/foi/{rid}", json={"authority": "و", "subject": "س", "case_id": other}).status_code == 404
+
+
+def test_foi_and_contacts_lists_are_paged(admin, make_client):
+    j1, _ = invite_user(admin, make_client, "j1@example.com", ["journalist"])
+    for i in range(3):
+        j1.post("/api/foi", json={"authority": f"جهة {i}", "subject": f"موضوع {i}"})
+        j1.post("/api/contacts", json={"name": f"مصدر {i}"})
+    r = j1.get("/api/foi", params={"limit": 2})
+    assert r.headers["x-total-count"] == "3" and len(r.json()["requests"]) == 2 and r.json()["total"] == 3
+    assert len(j1.get("/api/foi", params={"limit": 2, "offset": 2}).json()["requests"]) == 1
+    r = j1.get("/api/contacts", params={"limit": 2})
+    assert r.headers["x-total-count"] == "3" and len(r.json()["contacts"]) == 2
+    assert len(j1.get("/api/contacts", params={"limit": 2, "offset": 2}).json()["contacts"]) == 1

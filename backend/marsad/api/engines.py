@@ -384,7 +384,8 @@ def estimate(body: RunIn, _: User = Depends(use), db: Session = Depends(get_db))
 @router.post("/runs")
 def run(body: RunIn, bg: BackgroundTasks, user: User = Depends(use), db: Session = Depends(get_db)):
     try:
-        b = svc.create_batch(db, user, body.task, body.input, body.mode, body.engine_ids, body.merge_engine_id)
+        # تجربة يدوية من صفحة المحركات: نصها قد يكون سريًا، فيراها صاحبها وحده
+        b = svc.create_batch(db, user, body.task, body.input, body.mode, body.engine_ids, body.merge_engine_id, private=True)
     except svc.EngineError as e:
         _fail(e, 422)
     db.commit()
@@ -418,20 +419,76 @@ def batch_out(db: Session, b: EngineBatch, user: User | None = None) -> dict:
     return out
 
 
+def batch_access(db: Session, user: User, b: EngineBatch) -> str | None:
+    """«full»: يرى المحتوى. «meta»: الحالة والكلفة فقط (مدير المحركات). None: لا يراه أصلًا.
+
+    - صاحب الطلب يراه دائمًا.
+    - طلب من دليل قضية: لأعضاء القضية وحدهم (ولو كان المستخدم مديرًا: سرية التحقيقات).
+    - طلب خاص (ترجمة، تجربة يدوية): لصاحبه وحده.
+    - غير ذلك (اقتراح حكم لادّعاء مشترك): لكل من يستخدم المحركات.
+    """
+    if b.created_by is not None and b.created_by == user.id:
+        return "full"
+    if b.case_id:
+        from marsad.cases import core as cases_core
+        from marsad.models.cases import Case
+
+        try:
+            cases_core.require_access(db, db.get(Case, b.case_id), user)
+            return "full"
+        except cases_core.CaseError:
+            pass
+    elif not b.private:
+        return "full"
+    return "meta" if has_permission(user, "engines.manage") else None
+
+
+def _visible(db: Session, user: User, bid: int, need: str = "full") -> EngineBatch:
+    b = db.get(EngineBatch, bid)
+    level = batch_access(db, user, b) if b is not None else None
+    if level is None or (need == "full" and level != "full"):
+        raise HTTPException(404, "غير موجود")  # لا نكشف وجود طلب خاص
+    return b
+
+
+def _meta_only(out: dict) -> dict:
+    """ما يراه مدير المحركات من طلب خاص: الحالة والكلفة والمحركات، دون النص أو المخرجات."""
+    out["input"] = {}
+    out["comparison"] = None
+    out["hidden"] = True
+    for x in out["runs"] + out["merges"]:
+        x["output"] = None
+    if out["decision"] is not None:
+        out["decision"] = {**out["decision"], "output": None, "note": ""}
+    return out
+
+
 @router.get("/batches")
 def batches(limit: int = 30, user: User = Depends(use), db: Session = Depends(get_db)):
-    rows = db.scalars(select(EngineBatch).order_by(EngineBatch.id.desc()).limit(max(1, min(limit, 200))))
-    return [{"id": b.id, "task": b.task, "task_name": prompts.PROMPTS[b.task]["name"], "mode": b.mode,
-             "status": b.status, "created_at": b.created_at.isoformat(),
-             "preview": (b.input.get("claim") or b.input.get("text") or "")[:120]} for b in rows]
+    from sqlalchemy import or_
+
+    q = select(EngineBatch).order_by(EngineBatch.id.desc()).limit(max(1, min(limit, 200)))
+    if not has_permission(user, "engines.manage"):
+        from marsad.models.cases import CaseMember
+
+        mine = select(CaseMember.case_id).where(CaseMember.user_id == user.id)
+        q = q.where(or_(EngineBatch.created_by == user.id,
+                        (EngineBatch.case_id.is_(None)) & (EngineBatch.private.is_(False)),
+                        EngineBatch.case_id.in_(mine)))
+    out = []
+    for b in db.scalars(q):
+        full = batch_access(db, user, b) == "full"
+        out.append({"id": b.id, "task": b.task, "task_name": prompts.PROMPTS[b.task]["name"], "mode": b.mode,
+                    "status": b.status, "created_at": b.created_at.isoformat(), "hidden": not full,
+                    "preview": (b.input.get("claim") or b.input.get("text") or "")[:120] if full else "طلب خاص — محتواه لصاحبه"})
+    return out
 
 
 @router.get("/batches/{bid}")
 def get_batch(bid: int, user: User = Depends(use), db: Session = Depends(get_db)):
-    b = db.get(EngineBatch, bid)
-    if b is None:
-        raise HTTPException(404, "غير موجود")
-    return batch_out(db, b, user)
+    b = _visible(db, user, bid, need="meta")
+    out = batch_out(db, b, user)
+    return out if batch_access(db, user, b) == "full" else _meta_only(out)
 
 
 class MergeIn(BaseModel):
@@ -440,8 +497,8 @@ class MergeIn(BaseModel):
 
 @router.post("/batches/{bid}/merge")
 def remerge(bid: int, body: MergeIn, user: User = Depends(use), db: Session = Depends(get_db)):
-    b = db.get(EngineBatch, bid)
-    if b is None or b.status != "done":
+    b = _visible(db, user, bid)
+    if b.status != "done":
         raise HTTPException(409, "انتظر انتهاء التشغيل")
     if len([r for r in b.runs if r.status == "ok" and r.task == b.task]) < 2:
         raise HTTPException(409, "الدمج يحتاج مخرجين ناجحين على الأقل")
@@ -462,9 +519,7 @@ class DecisionIn(BaseModel):
 
 @router.post("/batches/{bid}/decision")
 def decision(bid: int, body: DecisionIn, user: User = Depends(use), db: Session = Depends(get_db)):
-    b = db.get(EngineBatch, bid)
-    if b is None:
-        raise HTTPException(404, "غير موجود")
+    b = _visible(db, user, bid)
     try:
         svc.decide(db, user, b, body.output, body.source, body.note)
     except svc.EngineError as e:

@@ -62,7 +62,13 @@ def can_view(user: User, r: InfoRequest) -> bool:
 
 
 def can_edit(user: User, r: InfoRequest) -> bool:
+    """تحديث الحالة والرد والمرفقات: صاحب الطلب، أو زميل إن كان الطلب مشتركًا."""
     return r.owner_id == user.id or r.shared
+
+
+def is_owner(user: User, r: InfoRequest) -> bool:
+    """بيانات الطلب نفسها (الجهة والموضوع والتواريخ والمهلة والمشاركة والقضية والحذف): لصاحبه وحده."""
+    return r.owner_id is not None and r.owner_id == user.id
 
 
 def is_overdue(r: InfoRequest, now: datetime | None = None) -> bool:
@@ -79,7 +85,7 @@ def log(r: InfoRequest, user: User | None, what: str) -> None:
     r.history = [*(r.history or []), {"at": utcnow().isoformat(), "by": getattr(user, "id", None), "what": what}][-200:]
 
 
-def view(r: InfoRequest, names: dict[int, str] | None = None, now: datetime | None = None) -> dict:
+def view(r: InfoRequest, names: dict[int, str] | None = None, now: datetime | None = None, viewer_id: int | None = None) -> dict:
     now = now or utcnow()
     names = names or {}
     status = "late" if is_overdue(r, now) else r.status
@@ -91,6 +97,7 @@ def view(r: InfoRequest, names: dict[int, str] | None = None, now: datetime | No
             "attachments": [{"index": i, "name": a.get("name", ""), "size": a.get("size", 0), "sha256": a.get("sha256", ""),
                              "added_at": a.get("added_at")} for i, a in enumerate(r.attachments or [])],
             "case_id": r.case_id, "shared": r.shared, "owner_id": r.owner_id, "owner": names.get(r.owner_id or 0, ""),
+            "mine": viewer_id is not None and r.owner_id == viewer_id,
             "history": [{**h, "by_name": names.get(h.get("by") or 0, "")} for h in (r.history or [])][-50:],
             "created_at": r.created_at.isoformat()}
 

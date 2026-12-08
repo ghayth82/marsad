@@ -7,7 +7,8 @@ import "../styles/desk.css";
 
 type Cand = { run_id: number; engine: string; text: string; source_lang: string; notes: string; merge?: boolean };
 type T = { id: number; status: "pending" | "ready" | "choose" | "failed"; source_lang: string; source_lang_ar: string; target_lang_ar: string;
-  original: string; translated: string; engine: string; error: string; truncated: boolean; chosen: boolean; candidates: Cand[] };
+  original: string; translated: string; engine: string; error: string; truncated: boolean; chosen: boolean; candidates: Cand[];
+  failed_engines?: { engine: string; error: string }[] };
 type State = { source_lang: string; source_lang_ar: string; needs: boolean; translation: T | null;
   assistant: { ready: boolean; can_run: boolean; message: string } };
 
@@ -68,6 +69,10 @@ export function TranslatePanel({ kind, id, compact = false }: { kind: "item" | "
       {msg && <div className="msg warn" role="alert">{msg}</div>}
       {t?.status === "pending" && <div className="mu" role="status" aria-busy="true">يترجم المساعد الذكي… تبقى الصفحة تعمل، وتظهر الترجمة هنا حين تجهز.</div>}
       {t?.status === "failed" && <div className="msg err" role="alert">{t.error} اضغط «أعد الترجمة» للمحاولة مرة أخرى.</div>}
+      {t && t.status !== "failed" && (t.failed_engines ?? []).map((f) => (
+        <span key={f.engine} className="msg warn" role="status" data-failed-engine={f.engine} title={f.error || undefined}>
+          المحرك {f.engine} تعذّر؛ ما تراه من المحركات الأخرى فقط.
+        </span>))}
       {t?.truncated && <span className="mu" style={{ fontSize: 13 }}>النص طويل: تُرجم أوله فقط (12 ألف حرف).</span>}
       {t?.status === "choose" && <>
         <div className="msg warn" role="status"><b>المحركات ترجمت النص بشكل مختلف — القرار لك.</b> اختر الترجمة التي تُحفظ، أو عدّل إحداها.</div>

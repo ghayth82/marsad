@@ -13,7 +13,7 @@ import "../../styles/desk.css";
 export type Req = {
   id: number; authority: string; subject: string; details: string; reference: string; submitted_at: string; deadline_days: number; due_at: string;
   status: string; status_ar: string; overdue: boolean; days_left: number | null; reply_text: string; replied_at: string | null;
-  attachments: { index: number; name: string; size: number; sha256: string; added_at: string }[]; shared: boolean; owner_id: number | null; owner: string;
+  attachments: { index: number; name: string; size: number; sha256: string; added_at: string }[]; shared: boolean; owner_id: number | null; owner: string; mine?: boolean;
   history: { at: string; by_name: string; what: string }[];
 };
 const DAYS = { one: "يوم", two: "يومان", few: "أيام", many: "يومًا" };
@@ -123,10 +123,11 @@ function RequestView({ r, statuses, onChanged, onClose }: { r: Req; statuses: Re
       <div className="desk-head">
         <h2 id="fr-h">{r.subject}</h2>
         <span className={`pill ${PILL[r.status] ?? "p-n"}`}>{r.status_ar}</span>
-        <button className="btn sm" onClick={() => setEditing(!editing)} aria-expanded={editing}>تعديل</button>
+        {r.mine !== false && <button className="btn sm" onClick={() => setEditing(!editing)} aria-expanded={editing}>تعديل</button>}
         <button className="btn sm" onClick={onClose}>✕ إغلاق</button>
       </div>
-      {editing ? <RequestForm initial={r} defaults={r.deadline_days} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); setMsg({ k: "ok", t: "حُفظ الطلب." }); }} /> : (
+      {r.mine === false && <span className="mu" role="note" data-foi-colleague>طلب مشترك من زميلك: تستطيع تحديث الحالة والرد وإضافة المرفقات. أما الجهة والموضوع والتواريخ والمهلة والمشاركة فيعدّلها صاحب الطلب وحده.</span>}
+      {editing && r.mine !== false ? <RequestForm initial={r} defaults={r.deadline_days} onCancel={() => setEditing(false)} onSaved={() => { setEditing(false); onChanged(); setMsg({ k: "ok", t: "حُفظ الطلب." }); }} /> : (
         <dl className="kv">
           <dt>الجهة</dt><dd>{r.authority}</dd>
           <dt>قُدّم في</dt><dd>{fmtDateAr(r.submitted_at)}</dd>

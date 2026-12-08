@@ -39,7 +39,9 @@ SKIP_TABLES = {"session_tokens", "alembic_version"}
 # مفاتيح مجلدات المحتوى (الأسماء على القرص من paths.SUBDIRS)؛ archive يشمل ملفات إصدارات سابقة لم تُرتَّب
 FILE_DIRS = ("archive", "uploads", "reports", "monitor", "media", "audio", "cases", "claims", "stories", "tools")
 # الحقول المشفّرة بالسر الرئيسي: (الجدول، العمود)، وإعدادات النظام بمفاتيحها
-ENCRYPTED_COLUMNS = {("engines", "api_key_enc"), ("cases", "key_wrapped")}
+ENCRYPTED_COLUMNS = {("engines", "api_key_enc"), ("cases", "key_wrapped"),
+                     ("contacts", "data_enc"), ("contact_links", "note_enc"), ("contact_logs", "note_enc"),
+                     ("webhooks", "secret_enc"), ("tips", "chat_ref")}
 
 
 class TransferError(Exception):
@@ -129,6 +131,11 @@ def _rekey_setting(key: str, value, f):
         return {p: {**c, "secret": f(c.get("secret"))} for p, c in value.items()}
     if key == "alerts.telegram" and isinstance(value, dict) and value.get("token"):
         return {**value, "token": f(value["token"])}
+    if key == "factcheck.google" and isinstance(value, dict) and value.get("key"):
+        return {**value, "key": f(value["key"])}
+    if key == "backup.packages" and isinstance(value, list):
+        return [{**p, "passphrase_enc": f(p["passphrase_enc"])} if isinstance(p, dict) and p.get("passphrase_enc") else p
+                for p in value]
     return value
 
 

@@ -166,9 +166,13 @@ def view(db: Session, t: Translation | None) -> dict | None:
            "target_lang": t.target_lang, "target_lang_ar": lang_ar(t.target_lang), "original": t.original,
            "translated": t.translated, "engine": t.engine, "error": t.error, "truncated": t.truncated,
            "chosen": t.chosen_by is not None, "created_at": t.created_at.isoformat(), "updated_at": t.updated_at.isoformat(),
-           "candidates": []}
-    if t.status == "choose" and t.batch_id:
+           "candidates": [], "failed_engines": []}
+    if t.batch_id and t.status != "pending":
         b = db.get(EngineBatch, t.batch_id)
         if b is not None:
-            out["candidates"] = candidates(b)
+            if t.status == "choose":
+                out["candidates"] = candidates(b)
+            # عدة محركات وتعذّر بعضها: يعرف الصحفي أن ما يراه ليس من كل المحركات
+            out["failed_engines"] = [{"engine": r.engine_name, "error": r.error or ""}
+                                     for r in b.runs if r.status != "ok" and r.task == "translate"]
     return out

@@ -143,7 +143,9 @@ def resolve_engines(db: Session, task: str, mode: str | None, engine_ids: list[i
 
 
 def create_batch(db: Session, user: User, task: str, data: dict, mode: str | None = None,
-                 engine_ids: list[int] | None = None, merge_engine_id: int | None = None) -> EngineBatch:
+                 engine_ids: list[int] | None = None, merge_engine_id: int | None = None, *,
+                 case_id: int | None = None, private: bool = False) -> EngineBatch:
+    """case_id: الطلب من مادة قضية (يراه أعضاؤها وحدهم). private: يراه صاحبه وحده."""
     if task not in prompts.PROMPTS:
         raise EngineError("مهمة غير معروفة")
     if not get_engine_settings(db).get("enabled", True):
@@ -158,7 +160,8 @@ def create_batch(db: Session, user: User, task: str, data: dict, mode: str | Non
     disabled = [found[i].name for i in ids if not found[i].enabled]
     if disabled:
         raise EngineError(f"هذا المحرك متوقف: {'، '.join(disabled)}. اختر غيره أو شغّله من «خيارات متقدمة».")
-    b = EngineBatch(task=task, input=data, mode=mode, engine_ids=ids, merge_engine_id=merge, created_by=user.id)
+    b = EngineBatch(task=task, input=data, mode=mode, engine_ids=ids, merge_engine_id=merge, created_by=user.id,
+                    case_id=case_id, private=bool(private or case_id))
     db.add(b)
     db.flush()
     record(db, user, "engines.run", "batch", str(b.id), None, {"task": task, "mode": mode, "engines": ids})

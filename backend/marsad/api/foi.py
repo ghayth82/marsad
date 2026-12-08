@@ -6,7 +6,7 @@ import hashlib
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -76,11 +76,12 @@ def put_settings(body: SettingsIn, user: User = Depends(require("system.manage")
 
 
 @router.get("")
-def listing(status: str = "", q: str = "", user: User = Depends(use), db: Session = Depends(get_db)):
+def listing(response: Response, status: str = "", q: str = "", limit: int = 500, offset: int = 0,
+            user: User = Depends(use), db: Session = Depends(get_db)):
     rows = list(db.scalars(select(InfoRequest).where(svc.visible_clause(user)).order_by(InfoRequest.due_at)))
     now = utcnow()
     names = _names(db, rows)
-    out = [svc.view(r, names, now) for r in rows]
+    out = [svc.view(r, names, now, user.id) for r in rows]
     counts: dict[str, int] = {}
     for v in out:
         counts[v["status"]] = counts.get(v["status"], 0) + 1
@@ -91,7 +92,10 @@ def listing(status: str = "", q: str = "", user: User = Depends(use), db: Sessio
 
         w = normalize_ar(q)
         out = [v for v in out if w in normalize_ar(f"{v['authority']} {v['subject']} {v['reference']} {v['details']}")]
-    return {"requests": out, "counts": counts, "statuses": svc.STATUSES}
+    total = len(out)
+    limit, offset = max(1, min(limit, 2000)), max(0, offset)
+    response.headers["X-Total-Count"] = str(total)
+    return {"requests": out[offset:offset + limit], "total": total, "counts": counts, "statuses": svc.STATUSES}
 
 
 class RequestIn(BaseModel):
@@ -103,6 +107,20 @@ class RequestIn(BaseModel):
     deadline_days: int | None = None
     shared: bool = False
     case_id: int | None = None
+
+
+def _check_case(db: Session, user: User, case_id: int | None) -> None:
+    """ربط الطلب بقضية: لعضو فيها يملك التعديل فقط (القضايا سرية ولا يُكشف وجودها)."""
+    if case_id is None:
+        return
+    from marsad.cases import core as cases_core
+    from marsad.models.cases import Case
+
+    try:
+        cases_core.require_access(db, db.get(Case, case_id), user, "edit")
+    except cases_core.CaseError as e:
+        raise HTTPException(403 if e.status == 403 else 404,
+                            "لا يمكن ربط الطلب بهذه القضية: إما غير موجودة أو لست عضوًا فيها بصلاحية التعديل.") from None
 
 
 def _apply(db: Session, r: InfoRequest, body: RequestIn) -> None:
@@ -119,7 +137,9 @@ def _apply(db: Session, r: InfoRequest, body: RequestIn) -> None:
     except svc.FoiError as e:
         raise HTTPException(422, str(e)) from None
     r.authority, r.subject, r.details, r.reference = authority, subject, body.details.strip()[:10000], body.reference.strip()[:120]
-    r.submitted_at, r.deadline_days, r.shared, r.case_id = sub, days, bool(body.shared), body.case_id
+    r.submitted_at, r.deadline_days, r.shared = sub, days, bool(body.shared)
+    if r.id is None or "case_id" in body.model_fields_set:  # التعديل دون حقل القضية لا يفك الربط
+        r.case_id = body.case_id
     r.due_at = svc.due_from(sub, days)
     if r.status == "late" and svc.aware(r.due_at) > utcnow():
         r.status = "waiting"  # مُدّدت المهلة
@@ -133,13 +153,14 @@ def _apply(db: Session, r: InfoRequest, body: RequestIn) -> None:
 @router.post("")
 def create(body: RequestIn, user: User = Depends(use), db: Session = Depends(get_db)):
     r = InfoRequest(owner_id=user.id, status="submitted", attachments=[], history=[])
+    _check_case(db, user, body.case_id)
     _apply(db, r, body)
     svc.log(r, user, "سُجّل الطلب")
     db.add(r)
     db.flush()
     record(db, user, "foi.create", "foi", r.id)
     db.commit()
-    return svc.view(r, _names(db, [r]))
+    return svc.view(r, _names(db, [r]), viewer_id=user.id)
 
 
 @router.get("/export")
@@ -148,7 +169,8 @@ def export(fmt: str = "xlsx", status: str = "", user: User = Depends(use), db: S
 
     rows = list(db.scalars(select(InfoRequest).where(svc.visible_clause(user)).order_by(InfoRequest.submitted_at)))
     now = utcnow()
-    views = [svc.view(r, _names(db, rows), now) for r in rows]
+    names = _names(db, rows)
+    views = [svc.view(r, names, now) for r in rows]
     if status:
         views = [v for v in views if v["status"] == status]
     t = ex.Table("طلبات الحصول على المعلومات",
@@ -167,14 +189,16 @@ def export(fmt: str = "xlsx", status: str = "", user: User = Depends(use), db: S
 @router.get("/{rid}")
 def get_one(rid: int, user: User = Depends(use), db: Session = Depends(get_db)):
     r = _get(db, user, rid)
-    return svc.view(r, _names(db, [r]))
+    return svc.view(r, _names(db, [r]), viewer_id=user.id)
 
 
 @router.put("/{rid}")
 def update(rid: int, body: RequestIn, user: User = Depends(use), db: Session = Depends(get_db)):
     r = _get(db, user, rid)
-    if not svc.can_edit(user, r):
-        raise HTTPException(403, "يعدّل هذا الطلب صاحبه.")
+    if not svc.is_owner(user, r):
+        raise HTTPException(403, "يعدّل بيانات الطلب ومشاركته وقضيته صاحبه وحده. تستطيع أنت تحديث الحالة والرد وإضافة المرفقات.")
+    if "case_id" in body.model_fields_set and body.case_id != r.case_id:
+        _check_case(db, user, body.case_id)
     before = {"due_at": svc.aware(r.due_at).isoformat(), "deadline_days": r.deadline_days}
     _apply(db, r, body)
     if before["deadline_days"] != r.deadline_days or before["due_at"] != svc.aware(r.due_at).isoformat():
@@ -183,7 +207,7 @@ def update(rid: int, body: RequestIn, user: User = Depends(use), db: Session = D
         svc.log(r, user, "عُدّلت بيانات الطلب")
     record(db, user, "foi.update", "foi", r.id)
     db.commit()
-    return svc.view(r, _names(db, [r]))
+    return svc.view(r, _names(db, [r]), viewer_id=user.id)
 
 
 class StatusIn(BaseModel):
@@ -213,7 +237,7 @@ def set_status(rid: int, body: StatusIn, user: User = Depends(use), db: Session 
     svc.log(r, user, f"الحالة: {svc.STATUSES.get(old, old)} ← {svc.STATUSES[r.status]}")
     record(db, user, "foi.status", "foi", r.id, {"status": old}, {"status": r.status})
     db.commit()
-    return svc.view(r, _names(db, [r]))
+    return svc.view(r, _names(db, [r]), viewer_id=user.id)
 
 
 @router.post("/{rid}/attachments")
@@ -236,7 +260,7 @@ def attach(rid: int, file: UploadFile = File(...), user: User = Depends(use), db
     svc.log(r, user, f"أُرفق ملف: {orig}")
     record(db, user, "foi.attach", "foi", r.id, None, {"sha256": sha})
     db.commit()
-    return svc.view(r, _names(db, [r]))
+    return svc.view(r, _names(db, [r]), viewer_id=user.id)
 
 
 @router.get("/{rid}/attachments/{idx}")
@@ -249,14 +273,14 @@ def download(rid: int, idx: int, user: User = Depends(use), db: Session = Depend
     path = data_file(a["path"])
     if not path.exists():
         raise HTTPException(404, "ملف المرفق غير موجود في مجلد البيانات؛ ربما نُقل أو حُذف من خارج البرنامج.")
-    return FileResponse(path, headers=naming.attachment(a.get("name") or path.name))
+    return FileResponse(path, headers={**naming.attachment(a.get("name") or path.name), "X-Content-Type-Options": "nosniff"})
 
 
 @router.delete("/{rid}")
 def remove(rid: int, user: User = Depends(use), db: Session = Depends(get_db)):
     r = _get(db, user, rid)
-    if r.owner_id != user.id:
-        raise HTTPException(403, "يحذف هذا الطلب صاحبه.")
+    if not svc.is_owner(user, r):
+        raise HTTPException(403, "يحذف هذا الطلب صاحبه وحده.")
     db.delete(r)  # المرفقات تبقى في مجلدها (لا يُحذف ملف من جهاز المستخدم)
     record(db, user, "foi.delete", "foi", rid)
     db.commit()

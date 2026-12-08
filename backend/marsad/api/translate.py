@@ -89,6 +89,12 @@ def run(kind: str, tid: int, body: RunIn, bg: BackgroundTasks, user: User = Depe
     src = svc.source_text(db, kind, tid)
     if src is None:
         raise HTTPException(404, "غير موجود")
+    current = svc.latest(db, kind, tid)
+    if current is not None and current.status == "pending":
+        svc.resolve(db, current)
+        if current.status == "pending":  # ترجمة جارية: لا نبدأ طلبًا مكررًا يدفع كلفته مرتين
+            db.commit()
+            return svc.view(db, current)
     text = src[0].strip()
     if not text:
         raise HTTPException(422, "لا نص محفوظ هنا لترجمته. افتح الرابط الأصلي وانسخ النص إلى دليل.")
@@ -98,8 +104,14 @@ def run(kind: str, tid: int, body: RunIn, bg: BackgroundTasks, user: User = Depe
         raise HTTPException(422, f"هذا النص بـ{svc.lang_ar(lang)} أصلًا؛ لا حاجة لترجمته.")
     truncated = len(text) > svc.MAX_CHARS
     original = text[:svc.MAX_CHARS]
+    case_id = None
+    if kind == "evidence":
+        from marsad.models.claims import Evidence
+
+        case_id = getattr(db.get(Evidence, tid), "case_id", None)
     try:
-        b = engines.create_batch(db, user, "translate", {"text": original, "target": svc.TARGETS[target]})
+        b = engines.create_batch(db, user, "translate", {"text": original, "target": svc.TARGETS[target]},
+                                 case_id=case_id, private=True)
     except engines.EngineError as e:
         raise HTTPException(422, f"تعذّرت الترجمة: {e}") from None
     t = Translation(kind=kind, target_id=tid, source_lang=lang, target_lang=target, original=original, batch_id=b.id,
@@ -121,6 +133,8 @@ class ChooseIn(BaseModel):
 def choose(kind: str, tid: int, body: ChooseIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """الصحفي يختار ترجمة من بين ترجمات المحركات، أو يعدّل الترجمة ويحفظها."""
     _check_view(db, user, kind, tid)
+    if not {"engines.use", "claims.create"} & effective_permissions(user):
+        raise HTTPException(403, "حفظ الترجمة أو تعديلها يحتاج صلاحية «استخدام محركات الذكاء الاصطناعي» أو «إنشاء ادعاء». اطلبها من المدير.")
     t = svc.latest(db, kind, tid)
     if t is None or t.status not in ("choose", "ready"):
         raise HTTPException(409, "لا ترجمة جاهزة للاختيار. اضغط «ترجم» أولًا.")
