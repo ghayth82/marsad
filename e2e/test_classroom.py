@@ -202,6 +202,7 @@ def main() -> int:
         assert editor_ctx.request.post(f"{BASE}/api/claims/{cid}/approve", headers=H, data={}).ok
         e = editor_ctx.new_page()
         e.goto(f"{BASE}/claims/{cid}")
+        e.get_by_role("tab", name="العمل").click()  # «المزيد» في بطاقة الادّعاء
         e.get_by_role("button", name="انسخ إلى التدريب").click()
         expect(e.get_by_text("تنتظر مراجعة المدرّس", exact=False).first).to_be_visible()
         expect(e.get_by_role("button", name="نُسخ إلى التدريب")).to_be_disabled()
@@ -247,7 +248,7 @@ def main() -> int:
         t.goto(f"{BASE}/")
         expect(t.locator("[data-home=training]")).to_be_visible()
         expect(t.get_by_role("heading", name="صفوفي")).to_be_visible()
-        expect(t.locator("nav.nav").get_by_role("link", name="التدريب")).to_be_visible()
+        expect(t.locator("nav.nav").get_by_role("link", name="تعلّم")).to_be_visible()
         t.screenshot(path=SHOTS / "g4-14-teacher-home-1440.png", full_page=True)
 
         # 12) دعوة بالبريد: الرابط يُنسخ، والطالب يكتب اسمه عند التفعيل، والمدرّس يرى الشارة قبل ذلك ورابطًا جديدًا
@@ -258,8 +259,11 @@ def main() -> int:
         t.get_by_role("button", name="أضف إلى الصف").click()
         expect(t.get_by_role("button", name="انسخ الرابط")).to_be_visible()
         expect(t.get_by_text("لم يفعّل حسابه بعد").first).to_be_visible()
+        first_link = t.get_by_label("رابط الدعوة").last.input_value()
         t.get_by_role("button", name="أنشئ رابط دعوة جديدًا").click()
-        link = t.get_by_label("رابط الدعوة").last.input_value()
+        # الرابط الجديد يُبطل السابق: نأخذ الجديد (يظهر في صف الطالب)
+        expect(t.get_by_label("رابط الدعوة")).to_have_count(2)
+        link = next(v for v in (x.input_value() for x in t.get_by_label("رابط الدعوة").all()) if v != first_link)
         assert "/invite?token=" in link
         t.screenshot(path=SHOTS / "g4-15-students-1440.png", full_page=True)
         n = context(390, 844).new_page()
