@@ -131,7 +131,7 @@ def test_place_time_api_and_attach(admin, make_client):
     assert a.json()["grade_text"] == "مؤشر (لا يكفي وحده للحكم)"
     ev = next(e for e in admin.get(f"/api/claims/{cid}").json()["evidence"] if e["id"] == a.json()["evidence_id"])
     assert ev["grade"] == "مؤشر" and ev["is_conclusive"] is False and ev["data"]["place_time"]["steps"]
-    assert ev["data"]["gps"] == {"lat": AMMAN[0], "lon": AMMAN[1]} and "خارج" in ev["note"]
+    assert ev["data"]["place"] == {"lat": AMMAN[0], "lon": AMMAN[1]} and "gps" not in ev["data"] and "خارج" in ev["note"]
     assert admin.post("/api/labs/place-time/attach", json={**body, "claim_id": 999999}).status_code == 404
     log = admin.get("/api/admin/audit", params={"action": "labs.place_time"})
     if log.status_code == 200:

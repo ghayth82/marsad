@@ -8,12 +8,14 @@ import { fmtPublished } from "../lib/time";
 import { fmtDateTimeAr } from "../lib/i18n";
 import { useCan, useSession } from "../session";
 import { useMinWidth } from "../ui/SplitPane";
+import { ItemImages } from "./ItemImages";
 
 /** العرض الذي يُثبَّت فيه القارئ بجانب قائمة الرصد بدل أن يغطيها. */
 export const DOCK_WIDTH = 1200;
 
 type Full = {
   id: number; url: string; title: string; text: string; source_title: string; author: string; status: string;
+  media?: { type?: string; url?: string }[];
   published_at: string | null; published_date_only?: boolean; published_source?: string; captured_at: string; published_tz?: string; published_tz_label?: string; published_tz_assumed?: boolean; story_id: number | null;
   versions: { version: number; change: string; title: string; captured_at: string; archived: boolean; archive_sha256: string }[];
   diffs: { from: number; to: number; title_changed: boolean; title_before: string; title_after: string; text: { op: string; before: string; after: string }[] }[];
@@ -136,6 +138,7 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
         </div>
       ))}
       <div className="reader-text">{it.text || "لا نص محفوظ لهذه المادة؛ افتح الرابط الأصلي."}</div>
+      <ItemImages media={it.media} />
       <section className="reader-versions" aria-labelledby={`v-${it.id}`}>
         <h3 id={`v-${it.id}`}>تعديلات الخبر</h3>
         <span className="mu">يحفظ البرنامج الخبر كما نُشر، وكل تعديل يجريه الموقع عليه لاحقًا، فيبقى الأصل دليلًا حتى لو غُيّر أو حُذف.{!compact && " «النسخة المحفوظة» تفتح الصفحة كما كانت لحظة الرصد."}</span>

@@ -65,7 +65,7 @@ def place_time_attach(body: PlaceTimeAttachIn, user: User = Depends(attach_perm)
     title = f"المكان والوقت (الشمس والظل): {r['summary']}"
     e = Evidence(claim_id=c.id, kind="check", title=title[:400], grade=pt.GRADE, note=body.note.strip() or comp,
                  url="", sha256=m.sha256 if m else "", added_by=user.id, is_conclusive=False,
-                 data={"place_time": r, "grade_text": pt.GRADE_TEXT, "gps": {"lat": body.lat, "lon": body.lon},
+                 data={"place_time": r, "grade_text": pt.GRADE_TEXT, "place": {"lat": body.lat, "lon": body.lon},
                        **({"media_id": m.id, "media_kind": m.kind} if m and m.kind != "keyframe" else {})})
     db.add(e)
     db.flush()

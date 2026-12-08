@@ -8,6 +8,7 @@ import { useCan } from "../../session";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 import { useDialog } from "../../ui/useDialog";
 import "../../styles/evidence.css";
+import { EvidenceExtras } from "../../components/EvidenceExtras";
 import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/common";
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
@@ -303,6 +304,7 @@ function EvidenceRow({ e }: { e: Ev }) {
         {d.gps && <> · <a href={mapUrl(d.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a></>}
         {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>
           : e.note && <><br /><span className="mu">{e.note}</span></>}
+        <EvidenceExtras e={e} />
         {e.sha256 && <Tech><span className="mu" style={{ fontSize: 12 }}>بصمة الملف (تثبت أنه لم يتغيّر): <bdi dir="ltr">{e.sha256.slice(0, 16)}…</bdi></span></Tech>}</span>
       {e.grade && <span className={`pill ${e.grade === "قاطع" ? "p-ok" : e.grade === "مؤشر قوي" ? "p-warn" : e.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{e.grade === "مؤشر" ? gradeText(e.grade) : e.grade}</span>}
     </div>

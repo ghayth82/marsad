@@ -3,7 +3,10 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { fmtDateTimeAr } from "../../lib/i18n";
+import { ReverseSearch } from "../../components/ReverseSearch";
 import { Checks, fileUrl, fmt, gradePill, gradeText, hasText, labPath, mapUrl, mmss, type Media, type Recent, UploadForm, Verdict } from "./common";
+import { Keyframes } from "./Keyframes";
+import { PlaceTime } from "./PlaceTime";
 
 export function MediaLab() {
   const { id } = useParams();
@@ -16,7 +19,7 @@ export function MediaLab() {
   useEffect(() => { api<Recent[]>("/api/labs/media").then((r) => setRecent(r.filter((x) => x.kind !== "audio"))).catch(() => {}); }, [m?.id]);
   useEffect(() => { if (id) api<Media>(`/api/labs/media/${id}`).then(setM).catch(() => setM(null)); else setM(null); }, [id]);
   const check = (k: string) => m?.checks.find((c) => c.check === k);
-  const ela = check("ela"), kf = check("keyframes"), arch = check("archive"), ocr = check("ocr"), exif = check("exif");
+  const ela = check("ela"), arch = check("archive"), ocr = check("ocr"), exif = check("exif");
   const gps: { lat: number; lon: number } | null = exif?.result.gps?.lat != null ? exif.result.gps : null;
   const taken: string | null = exif?.result.taken_at ?? null;
   const tags = Object.entries(exif?.result.tags ?? {});
@@ -61,15 +64,7 @@ export function MediaLab() {
                 <span className="mu" style={{ fontSize: 12 }}>البيانات الوصفية تُعدَّل بسهولة وتحذفها أغلب المنصات: مؤشر لا يكفي وحده للحكم.</span>
               </section>
             )}
-            {(kf?.result.frames?.length ?? 0) > 0 && (
-              <section className="card">
-                <h2>اللقطات المفتاحية</h2>
-                <span className="mu" style={{ fontSize: 12 }}>تُطابق كل لقطة مع الأرشيف بالبصمة الإدراكية.</span>
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                  {kf!.result.frames.map((f: { id: number; t: number }) => <span key={f.id} className="pill p-n">{mmss(f.t)}</span>)}
-                </div>
-              </section>
-            )}
+            {m.kind === "video" && <Keyframes m={m} onChange={setM} />}
             <Checks m={m} />
             {(arch?.result.matches?.length ?? 0) > 0 && (
               <section className="card">
@@ -98,18 +93,20 @@ export function MediaLab() {
       </div>
       <div className="side">
         {m && <Verdict m={m} />}
-        {m && (
-          <section className="card">
-            <h2>بحث عكسي خارجي</h2>
-            {m.reverse_links.length ? m.reverse_links.map((l) => <a key={l.name} className="btn sm" href={l.url} target="_blank" rel="noreferrer noopener">{l.name}</a>)
-              : <span className="mu">للملفات المرفوعة: نزّلها وارفعها يدويًا في محرك البحث العكسي، فلا يُرسل البرنامج ملفاتك لأي جهة.</span>}
-            <a className="btn sm" href="https://deepmind.google/technologies/synthid/" target="_blank" rel="noreferrer noopener">فحص SynthID (خارجي)</a>
+        {m && m.kind === "image" && (
+          <section className="card" aria-label="البحث عن أصل الصورة">
+            <h2>من أين جاءت الصورة؟</h2>
+            <span className="mu">ابحث عنها في المحركات العامة: إن ظهرت منشورة قبل التاريخ المدّعى فهي أقدم مما يُقال.</span>
+            <ReverseSearch url={m.url} sha={m.sha256} name={m.filename || "صورة"} />
+            <a className="btn sm" href="https://deepmind.google/technologies/synthid/" target="_blank" rel="noreferrer noopener" style={{ alignSelf: "flex-start" }}>فحص SynthID (خارجي)</a>
           </section>
         )}
-        <details className="card" open={!!gps}>
-          <summary style={{ cursor: "pointer", fontWeight: 700 }}>خيارات متقدمة: الشمس والظل</summary>
-          <SunCard key={`${m?.id ?? 0}`} gps={gps} taken={taken} />
-        </details>
+        {(!m || m.kind !== "audio") && (
+          <details className="card" open={!!gps} data-place-time>
+            <summary style={{ cursor: "pointer", fontWeight: 700 }}>المكان والوقت (الشمس والظل)</summary>
+            <PlaceTime key={`${m?.id ?? 0}`} gps={gps} taken={taken} mediaId={m?.id} />
+          </details>
+        )}
         <section className="card">
           <h2>آخر الفحوص</h2>
           {!recent.length && <span className="mu">لا فحوص بعد. ارفع ملفًا، أو اضغط «جرّب بمثال» لترى كيف تظهر النتائج.</span>}
@@ -123,51 +120,5 @@ export function MediaLab() {
         </section>
       </div>
     </div>
-  );
-}
-
-type Sun = { sun: { elevation: number; azimuth: number; shadow_azimuth: number; shadow_per_meter: number | null; daylight: boolean }; notes: string[]; consistent: boolean };
-
-function SunCard({ gps, taken }: { gps: { lat: number; lon: number } | null; taken: string | null }) {
-  // من بيانات الصورة إن وُجدت، وإلا فعمّان مثالًا
-  const [f, setF] = useState({ lat: gps ? String(gps.lat) : "31.95", lon: gps ? String(gps.lon) : "35.93", when: taken ? taken.slice(0, 16) : "", az: "", ratio: "" });
-  const [r, setR] = useState<Sun | null>(null);
-  const [err, setErr] = useState("");
-  const go = async (e: React.FormEvent) => {
-    e.preventDefault(); setErr("");
-    try {
-      setR(await api<Sun>("/api/labs/sun", { method: "POST", body: { lat: Number(f.lat), lon: Number(f.lon), when: new Date(f.when).toISOString(),
-        shadow_azimuth: f.az ? Number(f.az) : null, shadow_ratio: f.ratio ? Number(f.ratio) : null } }));
-    } catch (x) { setErr((x as Error).message); }
-  };
-  return (
-    <form onSubmit={go} style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }} aria-label="حاسبة الشمس">
-      <span className="mu">أين يجب أن يقع الظل في هذا المكان والوقت؟ قارن النتيجة بالظل الظاهر في الصورة.</span>
-      {gps ? <span className="msg" role="note">المكان والوقت من بيانات الصورة. غيّرهما إن كان الادّعاء يذكر غيرهما.</span>
-        : <span className="mu" style={{ fontSize: 12 }}>لا موقع في بيانات الصورة؛ المثال المكتوب: عمّان.</span>}
-      <div style={{ display: "flex", gap: 6 }}>
-        <label className="fld" style={{ flex: 1 }} data-hint="خط العرض للمكان. انسخه من خرائط Google: اضغط المكان بالزر الأيمن فيظهر رقمان، الأول خط العرض.">خط العرض
-          <input className="inp" dir="ltr" value={f.lat} onChange={(e) => setF({ ...f, lat: e.target.value })} aria-label="خط العرض" placeholder="31.95" /></label>
-        <label className="fld" style={{ flex: 1 }} data-hint="خط الطول للمكان: الرقم الثاني في خرائط Google.">خط الطول
-          <input className="inp" dir="ltr" value={f.lon} onChange={(e) => setF({ ...f, lon: e.target.value })} aria-label="خط الطول" placeholder="35.93" /></label>
-      </div>
-      <label className="fld" data-hint="اليوم والساعة التي يُقال إن الصورة التُقطت فيها.">وقت الصورة المدّعى
-        <input className="inp" type="datetime-local" value={f.when} onChange={(e) => setF({ ...f, when: e.target.value })} aria-label="وقت الصورة المدّعى" /></label>
-      <div style={{ display: "flex", gap: 6 }}>
-        <label className="fld" style={{ flex: 1 }} data-hint="اختياري. اتجاه الظل في الصورة بالدرجات من الشمال: 0 شمال، 90 شرق، 180 جنوب، 270 غرب.">اتجاه الظل في الصورة (اختياري)
-          <input className="inp" value={f.az} onChange={(e) => setF({ ...f, az: e.target.value })} placeholder="مثال: 90 = شرق" aria-label="اتجاه الظل" /></label>
-        <label className="fld" style={{ flex: 1 }} data-hint="اختياري. طول الظل مقسومًا على طول الشيء. ظل بطول الشخص = 1، وضعف طوله = 2.">طول الظل ÷ طول الشيء (اختياري)
-          <input className="inp" value={f.ratio} onChange={(e) => setF({ ...f, ratio: e.target.value })} placeholder="مثال: 2" aria-label="نسبة الظل" /></label>
-      </div>
-      <button className="btn" disabled={!f.when}>احسب</button>
-      {err && <div className="msg err">{err}</div>}
-      {r && (
-        <div role="status" style={{ fontSize: 13 }}>
-          {r.sun.daylight ? <>ارتفاع الشمس {r.sun.elevation}°، الظل باتجاه {r.sun.shadow_azimuth}° وطوله {r.sun.shadow_per_meter} لكل متر.</> : "الشمس تحت الأفق في هذا الوقت."}
-          {r.notes.map((n) => <div key={n} className="msg err">{n}</div>)}
-          {r.consistent && (f.az || f.ratio) && <div className="msg">الظل يتفق مع الوقت المدّعى.</div>}
-        </div>
-      )}
-    </form>
   );
 }

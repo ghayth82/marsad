@@ -1,0 +1,31 @@
+/* أدوات التحقق البصري (ز1): البحث العكسي، اللقطات، المكان والوقت. الألوان من متغيرات theme.css فقط. */
+.rev{display:flex;flex-direction:column;gap:6px;min-width:0}
+.rev>.btn{align-self:flex-start}
+.rev-panel{border:1px solid var(--bd);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;background:var(--sf2)}
+.rev-engines{display:flex;flex-wrap:wrap;gap:6px}
+.rev-steps{margin:0;padding-inline-start:20px;display:flex;flex-direction:column;gap:6px}
+.rev-steps .msg{display:block;margin-top:4px}
+.rev-engines-list .row{align-items:flex-start}
+.rev-engines-list .row .btn{flex:none;min-width:104px;justify-content:center}
+.rev-panel details summary{cursor:pointer}
+.rev-panel details .btn{margin-top:6px}
+.kf-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.kf{border:1px solid var(--bd);border-radius:10px;padding:8px;display:flex;flex-direction:column;gap:6px;background:var(--sf);min-width:0}
+.kf img{width:100%;aspect-ratio:16/10;object-fit:cover;border-radius:6px;background:var(--sf2)}
+.kf .hd{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}
+.kf .hd b{font-variant-numeric:tabular-nums}
+.kf-tools{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap}
+.pt{display:flex;flex-direction:column;gap:8px}
+.pt .two{display:flex;gap:6px;flex-wrap:wrap}
+.pt .two>.fld{flex:1;min-width:120px}
+.pt-dial{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pt-dial svg{flex:none;touch-action:none;cursor:crosshair;border-radius:50%}
+.pt-dial svg:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+.pt-dial .side{display:flex;flex-direction:column;gap:6px;flex:1;min-width:140px}
+.pt-win{display:flex;flex-direction:column;gap:4px}
+.pt-win .row b{font-variant-numeric:tabular-nums}
+.pt-steps{margin:0;padding-inline-start:20px;font-size:13px;color:var(--mu);display:flex;flex-direction:column;gap:2px}
+.item-imgs{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.item-imgs .row{align-items:flex-start}
+.item-imgs img{width:96px;height:72px;object-fit:cover;border-radius:6px;border:1px solid var(--bd);flex:none;background:var(--sf2)}
+.ev-extra{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin-top:6px}
