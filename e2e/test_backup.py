@@ -65,7 +65,7 @@ def main() -> int:
         expect(form.locator("label.chk", has_text="المصادر والأخبار")).to_contain_text("يُضاف تلقائيًا")
         form.get_by_label("مكان الحفظ").fill(str(dest))
         form.get_by_label("الموعد").select_option("weekly")
-        form.get_by_label("اليوم").select_option("4")
+        form.get_by_label("اليوم", exact=True).select_option("4")
         form.get_by_label("الساعة").fill("03:30")
         expect(form.get_by_label("تشفير النسخ")).to_be_checked()  # الافتراضي للقرص الخارجي
         save.click()
