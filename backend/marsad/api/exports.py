@@ -52,7 +52,7 @@ DATASETS: dict[str, dict] = {
     "sources": {"title": "المصادر", "all": {"sources.view", "data.export"}, "statuses": SOURCE_STATUS, "key": "monitor"},
     "entities": {"title": "الأشخاص والجهات", "all": {"monitor.view", "data.export"}, "statuses": ENTITY_KIND, "key": "monitor"},
     "stories": {"title": "القصص", "all": {"monitor.view", "data.export"}, "period": True, "key": "monitor"},
-    "ratings": {"title": "تقييم المواقع", "all": {"ratings.view"}, "statuses": OUTLET_KIND, "key": "reports"},
+    "ratings": {"title": "تقييم المواقع", "all": {"ratings.view", "data.export"}, "statuses": OUTLET_KIND, "key": "reports"},
     "impact": {"title": "أثر التحقق", "all": {"stats.view", "data.export"}, "period": True, "key": "reports"},
     "cases": {"title": "تحقيقاتي", "any": CASE_VIEW, "key": "cases"},
 }
@@ -441,7 +441,13 @@ def export_claim(cid: int, request: Request, fmt: str = "docx", auto: bool = Fal
         raise HTTPException(403, "لا تملك صلاحية لهذه الصفحة. اطلبها من المدير.")
     _fmt(fmt, ("docx", "print", "json", "text", "xlsx"))
     d = claim_doc(db, request, cid)
-    return ex.respond(d, fmt, ex.context(db), key="claims", label="تقرير ادعاء", title=d.meta["name"], autoprint=auto)
+    # تقرير الادّعاء متاح لمن يرى الادّعاء (قرار للمراجعة)، ويُسجَّل من أخرجه وبأي صيغة
+    from marsad.audit import record
+
+    record(db, user, "claim.report", "claim", str(cid), None, {"fmt": fmt})
+    db.commit()
+    return ex.respond(d, fmt, ex.context(db), key="claims", label="تقرير ادعاء", title=d.meta["name"], autoprint=auto,
+                      save=fmt not in ("print", "text") or "data.export" in effective_permissions(user))
 
 
 @router.get("/case/{cid}")

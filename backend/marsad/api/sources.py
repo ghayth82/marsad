@@ -371,7 +371,7 @@ def check_now(sid: int, bg: BackgroundTasks, wait: bool = False, actor: User = D
 
 
 @router.get("/sources/export")
-def export_sources(_: User = Depends(view_sources), db: Session = Depends(get_db)):
+def export_sources(_: User = Depends(require("sources.view", "data.export")), db: Session = Depends(get_db)):
     """قائمة المصادر بالأعمدة التي يقرؤها الاستيراد (للنقل إلى جهاز آخر). الجدول العربي: /api/export/sources."""
     from marsad.core import exports
 

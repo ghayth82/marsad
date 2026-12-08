@@ -105,7 +105,9 @@ def impact_csv(days: int = 30, start: str | None = None, end: str | None = None,
 def impact_print(days: int = 30, start: str | None = None, end: str | None = None, auto: bool = False,
                  _: User = Depends(view), db: Session = Depends(get_db)):
     s, e = _period(days, start, end)
-    return exports.respond(impact_doc(db, s, e), "print", exports.context(db), key="reports", label="تقرير", title="الأثر", autoprint=auto)
+    # عرض الطباعة لا يترك ملفًا على الجهاز؛ النسخة المحفوظة للتصدير الصريح فقط
+    return exports.respond(impact_doc(db, s, e), "print", exports.context(db), key="reports", label="تقرير", title="الأثر",
+                           autoprint=auto, save=False)
 
 
 @router.get("/impact/export")
@@ -118,4 +120,5 @@ def impact_export(fmt: str = "xlsx", days: int = 30, start: str | None = None, e
         raise HTTPException(403, "لا تملك صلاحية التصدير. اطلبها من المدير.")
     s, e = _period(days, start, end)
     obj = impact_table(db, s, e) if fmt == "csv" else impact_doc(db, s, e)
-    return exports.respond(obj, fmt, exports.context(db), key="reports", label="تقرير", title="الأثر", autoprint=auto)
+    return exports.respond(obj, fmt, exports.context(db), key="reports", label="تقرير", title="الأثر", autoprint=auto,
+                           save=fmt not in ("print", "text") or has_permission(user, "data.export"))

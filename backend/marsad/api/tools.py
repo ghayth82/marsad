@@ -338,6 +338,7 @@ def transcript_claim(mid: int, body: SegClaimIn, user: User = Depends(require("c
 # ---------- الأرشفة الفورية ----------
 
 ARCHIVE = any_of("monitor.view", "claims.create", "cases.create")
+ARCHIVE_WRITE = any_of("claims.create", "cases.create")  # الأرشفة كتابة: «يقرأ فقط» يرى الأرشيف ولا يضيف إليه
 
 
 class SnapIn(BaseModel):
@@ -348,7 +349,7 @@ class SnapIn(BaseModel):
 
 
 @router.post("/snapshots")
-def make_snapshot(body: SnapIn, user: User = Depends(ARCHIVE), db: Session = Depends(get_db)):
+def make_snapshot(body: SnapIn, user: User = Depends(ARCHIVE_WRITE), db: Session = Depends(get_db)):
     if body.case_id:
         from marsad.api.cases import _case
 
