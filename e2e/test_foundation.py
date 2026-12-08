@@ -68,7 +68,7 @@ def main() -> int:
         expect(admin.locator("nav.nav a", has_text="الإعدادات")).to_have_count(1)  # ينتظر اكتمال القائمة
         expect(admin.locator("nav.nav a svg.ic")).to_have_count(len(nav_items(admin)))
         assert nav_items(admin) == ["الرئيسية", "الأخبار", "التحقق", "التحقيقات", "التقارير", "الإعدادات"], nav_items(admin)
-        assert sub_tabs(admin, "/rumors") == ["الشائعات", "الصور والفيديو", "الصوت", "أدوات التحقق"]
+        assert sub_tabs(admin, "/rumors") == ["الشائعات", "الحملات المنسّقة", "الصور والفيديو", "الصوت", "أدوات التحقق"]
         expect(admin.locator("nav.nav a.on")).to_have_text("التحقق")  # بند واحد نشط
         assert sub_tabs(admin, "/live") == ["الرصد", "القصص", "المصادر"]
         assert sub_tabs(admin, "/me") == ["المساعد الذكي", "التدريب", "الإدارة", "تفضيلاتي"]
