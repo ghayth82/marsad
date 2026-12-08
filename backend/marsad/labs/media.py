@@ -435,7 +435,12 @@ def video_keyframes(db: Session, m: MediaFile, limit: int = 12, every: float | N
     _add(db, m, "probe", "مؤشر" if tags.get("creation_time") else "لا يكفي",
          f"المدة {m.duration:.1f} ث، {m.width}×{m.height}" + (f"، تاريخ الإنشاء في الملف {tags['creation_time']}" if tags.get("creation_time") else ""),
          {"tags": {k: str(v)[:200] for k, v in tags.items()}, "codec": vs.get("codec_name")})
-    return keyframes_check(db, m, keyframes.extract(src, m.duration, every, limit), every)
+    try:
+        rows = keyframes.extract(src, m.duration, every, limit)
+    except keyframes.KeyframeError as e:
+        _add(db, m, "keyframes", "لا يكفي", str(e), {"frames": [], "every": every or keyframes.auto_every(m.duration)})
+        return []
+    return keyframes_check(db, m, rows, every)
 
 
 def keyframes_check(db: Session, m: MediaFile, rows: list[dict], every: float | None) -> list[MediaFile]:

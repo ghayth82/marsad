@@ -90,7 +90,11 @@ def refresh_keyframes(mid: int, body: KeyframesIn, user: User = Depends(use), db
         raise HTTPException(422, "ملف الفيديو غير موجود في مكان الحفظ. ارفعه مرة أخرى.")
     from marsad.labs import keyframes
 
-    frames = lab.keyframes_check(db, m, keyframes.extract(lab.abs_path(m), m.duration, body.every), body.every)
+    try:
+        rows = keyframes.extract(lab.abs_path(m), m.duration, body.every)
+    except keyframes.KeyframeError as e:
+        raise HTTPException(422, str(e)) from None
+    frames = lab.keyframes_check(db, m, rows, body.every)
     record(db, user, "labs.keyframes", "media", m.id, after={"frames": len(frames), "every": body.every})
     db.commit()
     db.refresh(m)

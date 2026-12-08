@@ -399,3 +399,67 @@ def test_rumor_map_get_computes_places_in_memory(admin, monkeypatch):
     db = _db()
     assert db.scalar(select(func.count()).select_from(ClaimPlace)) == 2
     db.close()
+
+
+# ---------- 9) اللقطات المفتاحية: تغطية الفيديو كله، والمهلة برسالة واضحة ----------
+
+def test_keyframes_plan_covers_whole_video():
+    from marsad.labs import keyframes
+
+    every, limit = keyframes.plan(120, 0.5)
+    assert every == 0.5 and limit >= 241  # الحد القديم (72 إطارًا) كان يقف عند الثانية 36
+    every, limit = keyframes.plan(3600, 0.5)
+    assert every * limit >= 3600 and limit <= keyframes.MAX_FRAMES
+
+
+def test_keyframes_timeout_is_plain_arabic(admin, tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+
+    import pytest as _pytest
+
+    if not shutil.which("ffmpeg"):
+        _pytest.skip("ffmpeg غير مثبت")
+    from marsad.labs import keyframes
+
+    mov = tmp_path / "short.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=40:size=160x120:rate=5", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "veryfast", str(mov)], check=True)
+    mv = admin.post("/api/labs/media", files={"file": (mov.name, mov.read_bytes())}).json()
+    r = admin.post(f"/api/labs/media/{mv['id']}/keyframes", json={"every": 0.5})
+    assert r.status_code == 200, r.text
+    frames = next(c for c in r.json()["checks"] if c["check"] == "keyframes")["result"]["frames"]
+    assert frames[-1]["t"] > 35  # اللقطات تصل إلى آخر الفيديو
+
+    real = subprocess.run
+
+    def slow(cmd, *a, **k):
+        if cmd and cmd[0] == "ffmpeg":
+            raise subprocess.TimeoutExpired(cmd, k.get("timeout", 1))
+        return real(cmd, *a, **k)
+
+    monkeypatch.setattr(keyframes.subprocess, "run", slow)
+    r = admin.post(f"/api/labs/media/{mv['id']}/keyframes", json={"every": 2})
+    assert r.status_code == 422 and "وقتًا أطول" in r.json()["detail"]
+
+
+# ---------- 10) سجل التدقيق يسمّي المصدر بعنوانه ----------
+
+def test_audit_names_source_by_title(admin):
+    from marsad import audit_view
+    from marsad.models import AuditLog
+    from marsad.models.monitoring import Outlet, Source
+
+    db = _db()
+    o = Outlet(name="جريدة")
+    db.add(o)
+    db.flush()
+    s = Source(outlet_id=o.id, url="https://x.example/rss", kind="rss", title="خلاصة الأخبار المحلية")
+    db.add(s)
+    db.flush()
+    a = AuditLog(action="sources.update", target_type="source", target_id=str(s.id))
+    db.add(a)
+    db.flush()
+    assert audit_view._targets(db, [a])[("source", str(s.id))] == "خلاصة الأخبار المحلية"
+    db.rollback()
+    db.close()

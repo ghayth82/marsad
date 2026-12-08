@@ -188,7 +188,7 @@ def _targets(db: Session, rows: list[AuditLog]) -> dict[tuple[str, str], str]:
         if a.target_id.isdigit():
             want.setdefault(a.target_type, set()).add(int(a.target_id))
     models = {"claim": (Claim, lambda x: f"«{' '.join(x.text.split())[:80]}»"), "user": (User, lambda x: x.full_name or x.email),
-              "source": (Source, lambda x: x.name), "outlet": (Outlet, lambda x: x.name)}
+              "source": (Source, lambda x: x.title or x.url), "outlet": (Outlet, lambda x: x.name)}
     try:
         from marsad.models.engines import Engine
 

@@ -15,6 +15,13 @@ from pathlib import Path
 
 CAP = 12
 SCENE = 0.3  # عتبة تغيّر المشهد في ffmpeg (0–1)
+DENSE = 20  # لقطات زمنية لكل لقطة نهائية على الأكثر قبل التوزيع (فاصل قصير جدًا على فيديو طويل يُوسَّع)
+MAX_FRAMES = 2000
+TIMEOUT = 600
+
+
+class KeyframeError(ValueError):
+    """رسالة عربية للصحفي (مثلًا: الفيديو أطول من أن تُستخرج لقطاته في الوقت المتاح)."""
 
 
 def auto_every(duration: float, cap: int = CAP) -> float:
@@ -30,19 +37,44 @@ def _spread(items: list, cap: int) -> list:
     return [items[i] for i in idx]
 
 
-def extract(src: Path, duration: float, every: float | None = None, cap: int = CAP, width: int = 640) -> list[dict]:
-    """[{t, reason, raw}] — reason: «بداية» أو «تغيّر مشهد» أو «كل N ثانية». فشل ffmpeg يعطي قائمة فارغة."""
+def plan(duration: float, every: float | None, cap: int = CAP) -> tuple[float, int]:
+    """(الفاصل الفعلي، أقصى عدد إطارات لـffmpeg) بحيث تغطي اللقطات الفيديو كله.
+
+    الحد الأقصى يُحسب من المدة والفاصل (لا رقم ثابت يقطع الفيديو بعد ثوانٍ حين يكون الفاصل قصيرًا)،
+    والفاصل القصير جدًا على فيديو طويل يُوسَّع إلى ما يكفي للتوزيع، فاللقطات النهائية cap على أي حال."""
     every = float(every) if every else auto_every(duration, cap)
     every = min(max(every, 0.5), 3600.0)
-    expr = f"isnan(prev_selected_t)+gt(scene\\,{SCENE})+gte(t-prev_selected_t\\,{every:.3f})"
-    with tempfile.TemporaryDirectory() as d:
+    if duration and duration / every > cap * DENSE:
+        every = math.ceil(duration / (cap * DENSE) * 10) / 10
+    expected = math.ceil(duration / every) + 1 if duration else cap * 6
+    return every, int(min(MAX_FRAMES, expected + cap * 10))  # ومتسع لتغيّرات المشهد
+
+
+def _run(src: Path, d: str, expr: str, limit: int, width: int) -> tuple[list[float], list[Path]]:
+    for f in Path(d).glob("k*.jpg"):
+        f.unlink()
+    try:
         r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(src),
                             "-vf", f"select='{expr}',showinfo,scale='min({width},iw)':-2",
-                            "-fps_mode", "vfr", "-frames:v", str(cap * 6), "-q:v", "3", str(Path(d) / "k%04d.jpg")],
-                           capture_output=True, timeout=600)
-        log = r.stderr.decode("utf-8", "replace")
-        times = [float(x) for x in re.findall(r"\bpts_time:\s*([-\d.]+)", log)]
-        files = sorted(Path(d).glob("k*.jpg"))
+                            "-fps_mode", "vfr", "-frames:v", str(limit), "-q:v", "3", str(Path(d) / "k%04d.jpg")],
+                           capture_output=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise KeyframeError("استغرق استخراج اللقطات وقتًا أطول من المسموح (10 دقائق). جرّب فاصلًا أطول، "
+                            "أو قصّ الجزء المهم من الفيديو وارفعه وحده.") from None
+    log = r.stderr.decode("utf-8", "replace")
+    return [float(x) for x in re.findall(r"\bpts_time:\s*([-\d.]+)", log)], sorted(Path(d).glob("k*.jpg"))
+
+
+def extract(src: Path, duration: float, every: float | None = None, cap: int = CAP, width: int = 640) -> list[dict]:
+    """[{t, reason, raw}] — reason: «بداية» أو «تغيّر مشهد» أو «كل N ثانية». فشل ffmpeg يعطي قائمة فارغة،
+    وتجاوز المهلة يرفع KeyframeError برسالة عربية."""
+    every, limit = plan(duration, every, cap)
+    expr = f"isnan(prev_selected_t)+gt(scene\\,{SCENE})+gte(t-prev_selected_t\\,{every:.3f})"
+    with tempfile.TemporaryDirectory() as d:
+        times, files = _run(src, d, expr, limit, width)
+        if duration and len(files) >= limit and times and times[min(len(files), len(times)) - 1] < duration * 0.9:
+            # تغيّرات مشهد كثيرة استنفدت الحد قبل نهاية الفيديو: لقطات بالفاصل وحده على المدة كلها
+            times, files = _run(src, d, f"isnan(prev_selected_t)+gte(t-prev_selected_t\\,{every:.3f})", limit, width)
         rows: list[dict] = []
         last = None
         for n, f in enumerate(files):
@@ -53,9 +85,10 @@ def extract(src: Path, duration: float, every: float | None = None, cap: int = C
                 reason = f"كل {every:g} ثانية"
             else:
                 reason = "تغيّر مشهد"
-            rows.append({"t": round(max(t, 0.0), 2), "reason": reason, "raw": f.read_bytes()})
+            rows.append({"t": round(max(t, 0.0), 2), "reason": reason, "file": f})
             last = t
-    return _spread(rows, cap)
+        out = _spread(rows, cap)  # تُقرأ اللقطات المختارة فقط
+        return [{"t": x["t"], "reason": x["reason"], "raw": x["file"].read_bytes()} for x in out]
 
 
 def save_named(raw: bytes, video_name: str, t: float, when) -> tuple[str, str]:
