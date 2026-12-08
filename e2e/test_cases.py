@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -54,22 +55,40 @@ def main() -> int:
         expect(page.get_by_role("heading", name="غرفة التحقيق: عقود صيانة الطرق")).to_be_visible()
         page.get_by_role("tab", name="الوثائق", exact=False).click()
         page.get_by_label("رفع وثائق").set_input_files([str(f) for f in sorted(tmp.glob("*.pdf"))])
-        page.get_by_role("button", name="رفع", exact=True).click()
-        expect(page.get_by_role("status")).to_contain_text("أُضيفت 3 وثيقة")
+        expect(page.get_by_role("status")).to_contain_text("أُضيفت 3 وثائق")
         expect(page.locator("[data-doc='3']")).to_contain_text("مسح ضوئي · استُخرج النص", timeout=120000)
-        expect(page.locator("[data-doc='1']")).to_contain_text("كيانًا")
+        expect(page.locator("[data-doc='1']")).to_contain_text(re.compile("كيان"))
         page.locator("[data-doc='1'] a").click()
         expect(page.get_by_label("نص الوثيقة")).to_contain_text("وزارة الأشغال العامة")
         page.screenshot(path=SHOTS / "60-case-docs.png", full_page=True)
 
+        # جدول حركات CSV: كل صف حركة مال مؤكدة وحدث في الخط الزمني
+        (tmp / "حركات.csv").write_text("التاريخ,الجهة,المستفيد,المبلغ,العملة,البيان\n"
+                                        "2024-03-20,وزارة الأشغال العامة,شركة الأفق للمقاولات,\"2,400,000\",دينار,الدفعة الأولى\n"
+                                        "2024-04-02,شركة الأفق للمقاولات,شركة النخيل للتجارة,150000,دينار,عمولة\n", encoding="utf-8")
+        page.get_by_label("رفع وثائق").set_input_files(str(tmp / "حركات.csv"))
+        expect(page.get_by_role("status")).to_contain_text("أُضيفت وثيقة واحدة")
+        expect(page.locator("[data-doc='4']")).to_contain_text("نص مباشر", timeout=60000)
+        page.get_by_role("tab", name="تتبّع المال").click()
+        flows = page.locator("[data-flow]")
+        expect(flows.filter(has_text="وزارة الأشغال العامة ← شركة الأفق للمقاولات")).to_contain_text("2,400,000 دينار")
+        expect(flows.filter(has_text="شركة الأفق للمقاولات ← شركة النخيل للتجارة")).to_contain_text("150,000 دينار")
+        expect(page.get_by_label("تتبّع المال")).not_to_contain_text("؟")
+        expect(page.get_by_role("button", name="تصدير المال")).to_be_visible()
+        page.screenshot(path=SHOTS / "64-case-money-csv.png", full_page=True)
+
         page.get_by_role("tab", name="خريطة العلاقات").click()
         expect(page.get_by_role("img", name="خريطة العلاقات")).to_contain_text("شركة الأفق للمقاولات")
+        expect(page.get_by_role("img", name="خريطة العلاقات")).to_contain_text("تحويل مالي")
+        expect(page.get_by_label("مفتاح الخريطة")).to_contain_text("صلة مقترحة")
         page.locator("svg[aria-label='خريطة العلاقات'] line").first.click()
         expect(page.get_by_label("الصلة المختارة")).to_contain_text("وثيقة")
         page.get_by_role("button", name="تأكيد الصلة").click()
         page.screenshot(path=SHOTS / "61-case-map.png", full_page=True)
 
         page.get_by_role("tab", name="الخط الزمني").click()
+        expect(page.get_by_text("20/3/2024")).to_be_visible()
+        expect(page.get_by_role("button", name="تصدير الخط الزمني")).to_be_visible()
         page.get_by_role("button", name="تأكيد").first.click()
         expect(page.get_by_text("مؤكد").first).to_be_visible()
         page.get_by_role("tab", name="المهام", exact=False).click()
@@ -79,8 +98,15 @@ def main() -> int:
 
         page.get_by_role("button", name="ابنِ القصة من الأدلة").click()
         expect(page.get_by_label("نص المسودة")).to_contain_text("[وثيقة")
-        page.get_by_label("الزاوية").fill("عقد بالملايين بعد شراكة حديثة")
+        expect(page.get_by_label("نص المسودة")).to_contain_text("دفعت وزارة الأشغال العامة مبلغ 2,400,000 دينار إلى شركة الأفق للمقاولات (الدفعة الأولى) [وثيقة 4].")
+        # «إدراج مصدر» يضع الإحالة حيث المؤشر
         body = page.get_by_label("نص المسودة")
+        body.evaluate("el => { el.focus(); el.setSelectionRange(0, 0); }")
+        page.get_by_label("الوثيقة", exact=True).select_option("2")
+        page.get_by_role("button", name="إدراج مصدر").click()
+        assert body.input_value().startswith(" [وثيقة 2]"), body.input_value()[:40]
+        body.fill(body.input_value()[len(" [وثيقة 2]"):])
+        page.get_by_label("الزاوية").fill("عقد بالملايين بعد شراكة حديثة")
         body.fill(body.input_value() + "\nوقال مسؤول إن العقد أُحيل دون مناقصة.")
         page.get_by_role("button", name="حفظ وفحص المصادر").click()
         expect(page.locator("[data-unsourced]")).to_contain_text("دون مناقصة")

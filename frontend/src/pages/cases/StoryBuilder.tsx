@@ -1,9 +1,10 @@
 // الشاشة 11: بناء القصة.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { Presence } from "../../components/Presence";
 import { useCan } from "../../session";
+import "../../styles/evidence.css";
 
 type Draft = { id: number; case_id: number; case_title: string; title: string; status: string; version: number; angle?: string; body?: string; questions?: string[];
   check: { sentences: { text: string; sourced: boolean; needs_source: boolean }[]; unsourced: string[]; broken_refs: string[]; all_sourced: boolean };
@@ -20,9 +21,9 @@ function DraftList() {
   return (
     <section className="card">
       <h2>المسودات</h2>
-      {!rows.length && <div className="empty"><span>لا مسودات بعد. المسودة تبدأ من قضية: افتح قضية ثم اضغط «ابنِ القصة من الأدلة».</span><Link className="btn pri" to="/cases">افتح التحقيقات</Link></div>}
+      {!rows.length && <div className="empty"><span>لا مسودات بعد. المسودة تبدأ من تحقيق: افتح تحقيقًا ثم اضغط «ابنِ القصة من الأدلة».</span><Link className="btn pri" to="/cases">افتح التحقيقات</Link></div>}
       {rows.map((d) => (
-        <div key={d.id} className="row"><span className="f"><Link to={`/story-builder/${d.id}`}><b>{d.title}</b></Link><br /><span className="mu" style={{ fontSize: 12 }}>قضية #{d.case_id}: {d.case_title}</span></span>
+        <div key={d.id} className="row"><span className="f"><Link to={`/story-builder/${d.id}`}><b>{d.title}</b></Link><br /><span className="mu" style={{ fontSize: 12 }}>تحقيق #{d.case_id}: {d.case_title}</span></span>
           <span className={`pill ${d.status === "approved" ? "p-ok" : "p-n"}`}>{d.status === "approved" ? "معتمدة" : "مسودة"}</span></div>
       ))}
     </section>
@@ -36,6 +37,7 @@ function Builder({ id }: { id: number }) {
   const [f, setF] = useState({ title: "", angle: "", body: "", questions: "" });
   const [msg, setMsg] = useState<{ text: string; err?: boolean } | null>(null);
   const [dirty, setDirty] = useState(false);
+  const body = useRef<HTMLTextAreaElement>(null);
   const take = (x: Draft) => { setD(x); setF({ title: x.title, angle: x.angle ?? "", body: x.body ?? "", questions: (x.questions ?? []).join("\n") }); setDirty(false); };
   useEffect(() => { api<Draft>(`/api/drafts/${id}`).then(take).catch((x) => setMsg({ text: (x as Error).message, err: true })); }, [id]);
   if (!d) return msg ? <div className="msg err">{msg.text}</div> : null;
@@ -45,15 +47,21 @@ function Builder({ id }: { id: number }) {
   return (
     <div className="cols">
       <div className="grow">
-        <span className="mu"><Link to="/cases">القضايا</Link> › <Link to={`/cases/${d.case_id}`}>قضية #{d.case_id}</Link> › المسودة</span>
+        <span className="mu"><Link to="/cases">التحقيقات</Link> › <Link to={`/cases/${d.case_id}`}>تحقيق #{d.case_id}</Link> › المسودة</span>
         <Presence path={`/story-builder/${d.id}`} editing={dirty} />
         <section className="card">
           <label className="fld">العنوان<input className="inp" value={f.title} disabled={!editable} onChange={(e) => { setF({ ...f, title: e.target.value }); setDirty(true); }} /></label>
           <label className="fld">الزاوية<input className="inp" value={f.angle} disabled={!editable} onChange={(e) => { setF({ ...f, angle: e.target.value }); setDirty(true); }} /></label>
           <label className="fld">المسودة
-            <textarea className="inp" rows={12} aria-label="نص المسودة" value={f.body} disabled={!editable} onChange={(e) => { setF({ ...f, body: e.target.value }); setDirty(true); }} style={{ lineHeight: 1.9 }} />
+            <textarea ref={body} className="inp" rows={12} aria-label="نص المسودة" value={f.body} disabled={!editable} onChange={(e) => { setF({ ...f, body: e.target.value }); setDirty(true); }} style={{ lineHeight: 1.9 }} />
           </label>
-          <span className="mu" style={{ fontSize: 12 }}>اربط كل معلومة بدليلها: [وثيقة 3] أو [وثيقة 3 ص 2]، أو [مادة 120] لخبر مرصود، أو [دليل 7] لدليل في بطاقة ادّعاء.</span>
+          {editable && <CitePicker caseId={d.case_id} insert={(t) => {
+            const el = body.current; const at = el ? el.selectionStart ?? f.body.length : f.body.length; const end = el ? el.selectionEnd ?? at : at;
+            const next = f.body.slice(0, at) + t + f.body.slice(end);
+            setF({ ...f, body: next }); setDirty(true);
+            requestAnimationFrame(() => { if (el) { el.focus(); el.setSelectionRange(at + t.length, at + t.length); } });
+          }} />}
+          <span className="mu" style={{ fontSize: 12 }}>اربط كل معلومة بدليلها: [وثيقة 3] أو [وثيقة 3 ص 2]، أو [مادة 120] لخبر مرصود، أو [دليل 7] لدليل في بطاقة ادّعاء. ضع المؤشر حيث تريد ثم اختر من «إدراج مصدر».</span>
           <label className="fld">أسئلة مفتوحة (سطر لكل سؤال)<textarea className="inp" rows={3} value={f.questions} disabled={!editable} onChange={(e) => { setF({ ...f, questions: e.target.value }); setDirty(true); }} /></label>
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
             {editable && <button className="btn pri" disabled={!dirty} onClick={save}>حفظ وفحص المصادر</button>}
@@ -91,9 +99,45 @@ function Builder({ id }: { id: number }) {
           ))}
           {can("stories.approve") && d.status !== "approved" && <button className="btn pri" onClick={() => run(() => api<Draft>(`/api/drafts/${id}/approve`, { method: "POST" }), "اعتُمدت المسودة.")}>اعتماد</button>}
           {d.status === "approved" && <span className="pill p-ok">معتمدة · الإصدار {d.version}</span>}
-          <button className="btn sm" onClick={() => nav(`/cases/${d.case_id}`)}>العودة إلى القضية</button>
+          <button className="btn sm" onClick={() => nav(`/cases/${d.case_id}`)}>العودة إلى التحقيق</button>
         </section>
       </div>
+    </div>
+  );
+}
+
+type Overview = { documents: { number: number; filename: string; pages: number }[] };
+
+/** «إدراج مصدر»: يضع الإحالة حيث المؤشر في المسودة، أو جملة مُسندة من الحقائق المؤكدة. */
+function CitePicker({ caseId, insert }: { caseId: number; insert: (t: string) => void }) {
+  const [docs, setDocs] = useState<Overview["documents"]>([]);
+  const [facts, setFacts] = useState<string[]>([]);
+  const [doc, setDoc] = useState("");
+  const [page, setPage] = useState("");
+  useEffect(() => {
+    api<Overview>(`/api/cases/${caseId}`).then((o) => setDocs(o.documents)).catch(() => {});
+    api<{ facts?: string[] }>(`/api/cases/${caseId}/skeleton`).then((k) => setFacts(k.facts ?? [])).catch(() => {});
+  }, [caseId]);
+  const cur = docs.find((x) => String(x.number) === doc);
+  return (
+    <div className="cite-pick" aria-label="إدراج مصدر">
+      <select className="inp" value={doc} onChange={(e) => { setDoc(e.target.value); setPage(""); }} aria-label="الوثيقة">
+        <option value="">إدراج مصدر: اختر الوثيقة…</option>
+        {docs.map((x) => <option key={x.number} value={x.number}>وثيقة {x.number}: {x.filename}</option>)}
+      </select>
+      {cur && cur.pages > 1 && (
+        <select className="inp" style={{ width: 110 }} value={page} onChange={(e) => setPage(e.target.value)} aria-label="الصفحة">
+          <option value="">كل الوثيقة</option>
+          {Array.from({ length: cur.pages }, (_, i) => <option key={i} value={i + 1}>ص {i + 1}</option>)}
+        </select>
+      )}
+      <button type="button" className="btn sm" disabled={!doc} onClick={() => insert(` [وثيقة ${doc}${page ? ` ص ${page}` : ""}]`)}>إدراج مصدر</button>
+      {facts.length > 0 && (
+        <select className="inp" value="" onChange={(e) => { if (e.target.value) insert((e.target.value.startsWith("\n") ? "" : "\n") + e.target.value); }} aria-label="أدرج حقيقة مؤكدة">
+          <option value="">أدرج حقيقة مؤكدة بمصدرها…</option>
+          {facts.map((x) => <option key={x} value={x}>{x.length > 90 ? x.slice(0, 90) + "…" : x}</option>)}
+        </select>
+      )}
     </div>
   );
 }

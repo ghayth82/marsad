@@ -1,9 +1,13 @@
 // الشاشة 10: غرفة التحقيق.
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, apiForm } from "../../api";
+import { DropZone } from "../../components/DropZone";
+import { ExportMenu } from "../../components/ExportMenu";
 import { Presence } from "../../components/Presence";
+import { countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
+import "../../styles/evidence.css";
 
 type Doc = { id: number; number: number; filename: string; kind: string; size: number; sha256: string; status: string; method: string;
   pages: number; error: string; added_at: string; entities: { name: string; kind: string; count: number }[]; entity_count: number; text?: string[] };
@@ -15,7 +19,14 @@ type Graph = { nodes: { id: string; name: string; kind: string; degree: number }
 
 const KIND_AR: Record<string, string> = { pdf: "PDF", docx: "Word", xlsx: "Excel", image: "صورة", audio: "تسجيل", text: "نص" };
 const METHOD_AR: Record<string, string> = { text: "نص مباشر", ocr: "مسح ضوئي · استُخرج النص", mixed: "نص ومسح ضوئي", sawti: "تفريغ «صوتي»" };
-const fmtD = (s: string) => new Date(s).toLocaleDateString("ar");
+const fmtD = (s: string | null | undefined) => fmtDateAr(s);
+const DOC = { one: "وثيقة", two: "وثيقتان", few: "وثائق", many: "وثيقة", fem: true };
+const ENT = { one: "كيان", two: "كيانان", few: "كيانات", many: "كيانًا" };
+const MOVE = { one: "حركة", two: "حركتان", few: "حركات", many: "حركة", fem: true };
+const PAGE = { one: "صفحة", two: "صفحتان", few: "صفحات", many: "صفحة", fem: true };
+const money = (n: number | null | undefined) => (n == null ? "" : n.toLocaleString("en-US", { maximumFractionDigits: 2 }));
+/** الطرف غير المذكور في الوثيقة يُقال كذلك، لا «؟». */
+const party = (x: string | undefined) => (x && x.trim() ? x : "جهة غير مذكورة");
 
 export function Cases() {
   return (
@@ -40,20 +51,20 @@ function CaseList() {
   return (
     <div className="cols">
       <section className="card grow">
-        <h2>القضايا</h2>
-        <span className="mu" style={{ fontSize: 12 }}>ترى القضايا التي أنت عضو فيها فقط. محتوى كل قضية مشفّر بمفتاح خاص بها.</span>
-        {!rows.length && <span className="mu">لا قضايا بعد. اكتب عنوان تحقيقك في «قضية جديدة» لتفتح أول ملف.</span>}
+        <h2>التحقيقات</h2>
+        <span className="mu" style={{ fontSize: 12 }}>ترى التحقيقات التي أنت عضو فيها فقط. محتوى كل تحقيق محفوظ بمفتاح خاص به.</span>
+        {!rows.length && <span className="mu">لا تحقيقات بعد. اكتب عنوان تحقيقك في «تحقيق جديد» لتفتح أول ملف.</span>}
         {rows.map((c) => (
           <div key={c.id} className="row">
-            <span className="f"><Link to={`/cases/${c.id}`}><b>قضية #{c.id}: {c.title}</b></Link><br />
-              <span className="mu" style={{ fontSize: 12 }}>{c.documents} وثيقة · {c.private ? "خاصة بك" : "فريق"} · {c.access === "owner" ? "مالك" : c.access === "edit" ? "تعديل" : "قراءة"} · {fmtD(c.updated_at)}</span></span>
-            <span className={`pill ${c.status === "open" ? "p-ac" : "p-n"}`}>{c.status === "open" ? "مفتوحة" : "مغلقة"}</span>
+            <span className="f"><Link to={`/cases/${c.id}`}><b>تحقيق #{c.id}: {c.title}</b></Link><br />
+              <span className="mu" style={{ fontSize: 12 }}>{countAr(c.documents, { ...DOC, zero: "لا وثائق" })} · {c.private ? "خاصة بك" : "فريق"} · {c.access === "owner" ? "مالك" : c.access === "edit" ? "تعديل" : "قراءة"} · {fmtD(c.updated_at)}</span></span>
+            <span className={`pill ${c.status === "open" ? "p-ac" : "p-n"}`}>{c.status === "open" ? "مفتوح" : "مغلق"}</span>
           </div>
         ))}
       </section>
       {can("cases.create") && (
         <form className="card side" onSubmit={create} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-          <h2>قضية جديدة</h2>
+          <h2>تحقيق جديد</h2>
           <label className="fld">العنوان<input className="inp" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
           <label className="fld">الملخص<textarea className="inp" rows={3} value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} /></label>
           {err && <div className="msg err">{err}</div>}
@@ -88,8 +99,9 @@ function Room() {
   return (
     <>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
-        <span className="mu"><Link to="/cases">القضايا</Link> › قضية #{o.id} · {o.members.length === 1 ? "خاصة بك" : `${o.members.length} أعضاء`}</span>
+        <span className="mu"><Link to="/cases">التحقيقات</Link> › تحقيق #{o.id} · {o.members.length === 1 ? "خاص بك" : countAr(o.members.length, { one: "عضو", two: "عضوان", few: "أعضاء", many: "عضوًا" })}</span>
         <h2 style={{ flex: 1, margin: 0 }}>غرفة التحقيق: {o.title}</h2>
+        <ExportMenu href={`/api/export/case/${o.id}`} title="ملف التحقيق" formats={["docx", "print", "xlsx"]} />
         <span className={`pill ${o.custody.ok ? "p-ok" : "p-bad"}`} title={o.custody.note}>{o.custody.ok ? "سلسلة الحفظ سليمة" : "سلسلة الحفظ مكسورة"}</span>
         {can("stories.write") && edit && <button className="btn pri" onClick={newDraft}>ابنِ القصة من الأدلة</button>}
       </div>
@@ -97,7 +109,7 @@ function Room() {
       <nav className="tabs" role="tablist" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
         {TABS.map(([k, label]) => (
           <Link key={k} role="tab" aria-selected={tab === k} className={`btn sm ${tab === k ? "pri" : ""}`} to={`/cases/${o.id}${k ? "/" + k : ""}`}>
-            {label}{k === "docs" ? ` (${o.documents.length})` : k === "tasks" ? ` (${o.open_tasks})` : ""}
+            {label}{k === "docs" ? ` (${o.documents.length.toLocaleString("en-US")})` : k === "tasks" ? ` (${o.open_tasks.toLocaleString("en-US")})` : ""}
           </Link>
         ))}
       </nav>
@@ -154,21 +166,37 @@ function MapTab({ o, edit }: { o: Overview; edit: boolean }) {
         <h2>خريطة العلاقات</h2>
         {!g.nodes.length && <span className="mu">تظهر الكيانات والصلات بعد رفع الوثائق، أو أضف صلة يدويًا.</span>}
         {g.nodes.length > 0 && (
-          <svg viewBox="0 0 660 480" style={{ width: "100%", maxHeight: 520 }} role="img" aria-label="خريطة العلاقات">
+          <div className="map-wrap">
+          <svg viewBox="0 0 660 480" style={{ width: "100%", minWidth: 520, maxHeight: 520 }} role="img" aria-label="خريطة العلاقات">
             {g.edges.map((e) => (
-              <line key={e.id} x1={pos[e.a][0]} y1={pos[e.a][1]} x2={pos[e.b][0]} y2={pos[e.b][1]} onClick={() => setSel(e.id)} style={{ cursor: "pointer" }}
-                    stroke={e.id === sel ? "var(--act)" : e.status === "confirmed" ? "var(--tx)" : "var(--mu)"} strokeWidth={e.id === sel ? 4 : e.status === "confirmed" ? 2 : 1.2}
-                    strokeDasharray={e.status === "suggested" ? "5 4" : undefined} />
+              <g key={e.id} onClick={() => setSel(e.id)} style={{ cursor: "pointer" }}>
+                <line x1={pos[e.a][0]} y1={pos[e.a][1]} x2={pos[e.b][0]} y2={pos[e.b][1]} stroke="transparent" strokeWidth={14} />
+                <line x1={pos[e.a][0]} y1={pos[e.a][1]} x2={pos[e.b][0]} y2={pos[e.b][1]}
+                      stroke={e.id === sel ? "var(--act)" : e.status === "confirmed" ? "var(--tx)" : "var(--mu)"} strokeWidth={e.id === sel ? 4 : e.status === "confirmed" ? 2 : 1.2}
+                      strokeDasharray={e.status === "suggested" ? "5 4" : undefined} pointerEvents="none" />
+                {(g.edges.length <= 24 || e.id === sel || e.status === "confirmed") && e.relation && (
+                  <text x={(pos[e.a][0] + pos[e.b][0]) / 2} y={(pos[e.a][1] + pos[e.b][1]) / 2 - 4} textAnchor="middle" fontSize="10.5"
+                        fill={e.status === "confirmed" ? "var(--tx)" : "var(--mu)"} stroke="var(--sf)" strokeWidth={3} paintOrder="stroke" pointerEvents="none">{e.relation}</text>
+                )}
+              </g>
             ))}
             {g.nodes.map((n) => (
               <g key={n.id}>
                 <circle cx={pos[n.id][0]} cy={pos[n.id][1]} r={7 + Math.min(n.degree, 8)} fill={color(n.kind)} />
-                <text x={pos[n.id][0]} y={pos[n.id][1] - 14 - Math.min(n.degree, 8)} textAnchor="middle" fontSize="12" fill="var(--tx)">{n.name}</text>
+                <text x={pos[n.id][0]} y={pos[n.id][1] - 14 - Math.min(n.degree, 8)} textAnchor="middle" fontSize="12" fill="var(--tx)" pointerEvents="none">{n.name}</text>
               </g>
             ))}
           </svg>
+          </div>
         )}
-        <span className="mu" style={{ fontSize: 12 }}>الخط المتقطع: صلة مقترحة من الوثائق تحتاج تأكيدك. انقر الخط لرؤية مصدره.</span>
+        <div className="legend" aria-label="مفتاح الخريطة">
+          <span><i className="dot" style={{ background: "var(--ac)" }} />شخص</span>
+          <span><i className="dot" style={{ background: "var(--warn)" }} />جهة (شركة، وزارة…)</span>
+          <span><i className="dot" style={{ background: "var(--mu)" }} />مكان أو غيره</span>
+          <span><i className="ln" />صلة مؤكدة</span>
+          <span><i className="ln sug" />صلة مقترحة من الوثائق تحتاج تأكيدك</span>
+        </div>
+        <span className="mu" style={{ fontSize: 12 }}>على كل خط نوع الصلة. «ذُكرا معًا» تعني أن الاسمين وردا في الجملة نفسها فقط. انقر الخط لرؤية مصدره.</span>
       </section>
       <div className="side">
         {edge && (
@@ -198,36 +226,33 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
   const { num } = useParams();
   const nav = useNavigate();
   const [doc, setDoc] = useState<Doc | null>(null);
-  const [msg, setMsg] = useState("");
-  const input = useRef<HTMLInputElement>(null);
+  const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
   useEffect(() => { setDoc(null); if (num) api<Doc>(`/api/cases/${o.id}/documents/${num}`).then(setDoc).catch(() => {}); }, [num, o.id]);
-  const up = async () => {
-    const files = input.current?.files; if (!files?.length) return;
-    const f = new FormData(); Array.from(files).forEach((x) => f.append("files", x));
-    setMsg("يجري الرفع…");
+  const up = async (files: File[]) => {
+    const f = new FormData(); files.forEach((x) => f.append("files", x));
+    setMsg({ t: "يجري الرفع…" }); setBusy(true);
     try { const r = await apiForm<{ added: unknown[]; errors: { file: string; error: string }[] }>(`/api/cases/${o.id}/documents`, f);
-      setMsg(`أُضيفت ${r.added.length} وثيقة${r.errors.length ? ` · ${r.errors.map((e) => `${e.file}: ${e.error}`).join("، ")}` : ""}`); input.current!.value = ""; reload(); }
-    catch (x) { setMsg((x as Error).message); }
+      setMsg({ t: `أُضيفت ${countAr(r.added.length, { ...DOC, zero: "0 وثائق" })}${r.errors.length ? ` · ${r.errors.map((e) => `${e.file}: ${e.error}`).join("، ")}` : ""}`, err: !r.added.length }); reload(); }
+    catch (x) { setMsg({ t: (x as Error).message, err: true }); } finally { setBusy(false); }
   };
   return (
     <div className="cols">
       <section className="card grow">
-        <h2>الوثائق ({o.documents.length})</h2>
+        <h2>الوثائق ({o.documents.length.toLocaleString("en-US")})</h2>
         {o.documents.map((d) => (
           <div key={d.id} className="row" data-doc={d.number}>
             <span className="f"><Link to={`/cases/${o.id}/docs/${d.number}`}><b>وثيقة {d.number}: {d.filename}</b></Link><br />
-              <span className="mu" style={{ fontSize: 12 }}>{KIND_AR[d.kind]} · {d.status === "processing" ? "يجري استخراج النص…" : d.status === "failed" ? d.error : `${METHOD_AR[d.method] ?? ""} · ${d.pages} صفحة`} · <span dir="ltr">{d.sha256.slice(0, 8)}…</span></span></span>
-            {d.status === "ready" && <span className="pill p-n">{d.entity_count} كيانًا</span>}
+              <span className="mu" style={{ fontSize: 12 }}>{KIND_AR[d.kind]} · {d.status === "processing" ? "يجري استخراج النص…" : d.status === "failed" ? d.error : `${METHOD_AR[d.method] ?? ""} · ${countAr(d.pages, PAGE)}`} · <span dir="ltr">{d.sha256.slice(0, 8)}…</span></span></span>
+            {d.status === "ready" && <span className="pill p-n">{countAr(d.entity_count, { ...ENT, zero: "لا كيانات" })}</span>}
           </div>
         ))}
         {edit && (
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 8 }}>
-            <input ref={input} type="file" multiple accept=".pdf,.docx,.xlsx,.txt,.csv,image/*,audio/*" aria-label="رفع وثائق" />
-            <button className="btn" onClick={up}>رفع</button>
-          </div>
+          <DropZone accept=".pdf,.docx,.xlsx,.xlsm,.txt,.csv,image/*,audio/*" multiple busy={busy} inputLabel="رفع وثائق" title="اسحب الوثائق إلى هنا"
+                    limits="PDF، Word، Excel، CSV، صور، تسجيلات · حتى 200 ميغابايت للملف" onFiles={up} />
         )}
-        {msg && <div className="msg" role="status">{msg}</div>}
-        <span className="mu" style={{ fontSize: 12 }}>PDF (ونص الممسوح ضوئيًا)، Word، Excel، صور، تسجيلات عبر «صوتي». كل ملف يُشفّر ويُحفظ ببصمته، وكل فتح وتنزيل يُسجَّل.</span>
+        {msg && <div className={`msg ${msg.err ? "err" : ""}`} role="status">{msg.t}</div>}
+        <span className="mu" style={{ fontSize: 12 }}>جدول حركات (Excel أو CSV) بأعمدة مثل التاريخ، الجهة، المستفيد، المبلغ، العملة: كل صف يصير حركة مال وحدثًا في الخط الزمني، بإحالة إلى الوثيقة. نص الممسوح ضوئيًا يُستخرج. كل ملف يُحفظ ببصمته، وكل فتح وتنزيل يُسجَّل.</span>
       </section>
       {doc && (
         <section className="card side" style={{ maxWidth: 560 }} aria-label="نص الوثيقة">
@@ -257,15 +282,18 @@ function RecordsTab({ o, kind, edit }: { o: Overview; kind: "event" | "task" | "
   const shown = kind === "event" ? rows.filter((r) => r.status !== "rejected") : rows;
   return (
     <section className="card">
-      <h2>{title}</h2>
-      {kind === "event" && <span className="mu" style={{ fontSize: 12 }}>التواريخ المستخرجة من الوثائق مقترحة؛ أكّد ما يخص القضية ليدخل هيكل القصة.</span>}
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <h2 style={{ flex: 1 }}>{title}</h2>
+        {kind === "event" && <ExportMenu href={`/api/export/case/${o.id}/timeline`} title="الخط الزمني" label="تصدير الخط الزمني" formats={["xlsx", "csv", "print", "docx"]} />}
+      </div>
+      {kind === "event" && <span className="mu" style={{ fontSize: 12 }}>التواريخ المستخرجة من نص الوثائق مقترحة؛ أكّد ما يخص التحقيق ليدخل القصة. صفوف جداول الحركات تدخل مؤكدة.</span>}
       {!shown.length && <span className="mu">لا شيء بعد.</span>}
       {shown.map((r) => (
         <div key={r.id} className="row">
-          {kind === "event" && <b style={{ width: 96 }} dir="ltr">{r.date}</b>}
+          {kind === "event" && <b style={{ width: 96 }}>{fmtD(r.date)}</b>}
           {kind === "task" && <input type="checkbox" checked={r.status === "done"} disabled={!edit} aria-label={r.title} onChange={(e) => patch(r, { status: e.target.checked ? "done" : "open" })} />}
           <span className="f">{kind === "note" ? <span style={{ whiteSpace: "pre-wrap" }}>{r.text}</span> : r.title}
-            {r.doc && <span className="mu" style={{ fontSize: 12 }}> · <Link to={`/cases/${o.id}/docs/${r.doc}`}>وثيقة {r.doc}</Link>{r.page ? ` ص ${r.page}` : ""}</span>}</span>
+            {r.doc && <span className="mu" style={{ fontSize: 12 }}> · <Link to={`/cases/${o.id}/docs/${r.doc}`}>وثيقة {r.doc}</Link>{r.source === "table" ? ` صف ${r.row}` : r.page ? ` ص ${r.page}` : ""}</span>}</span>
           {kind === "event" && (r.status === "suggested" ? (edit && <><button className="btn sm" onClick={() => patch(r, { status: "confirmed" })}>تأكيد</button><button className="btn sm" onClick={() => patch(r, { status: "rejected" })}>استبعاد</button></>) : <span className="pill p-ok">مؤكد</span>)}
           {kind === "task" && <span className={`pill ${r.status === "done" ? "p-ok" : "p-warn"}`}>{r.status === "done" ? "منجزة" : "مفتوحة"}</span>}
         </div>
@@ -286,7 +314,7 @@ function MoneyTab({ o, edit }: { o: Overview; edit: boolean }) {
   const [d, setD] = useState<{ rows: Rec[]; flows: { from: string; to: string; currency: string; total: number; count: number; docs: number[] }[] } | null>(null);
   const [f, setF] = useState({ from: "", to: "", amount: "", currency: "دينار", date: "", doc: "" });
   const load = () => api<typeof d>(`/api/cases/${o.id}/money`).then(setD);
-  useEffect(() => { load(); }, [o.id]);
+  useEffect(() => { load(); }, [o.id, o.documents.length]);
   const patch = async (r: Rec, status: string) => { await api(`/api/cases/${o.id}/records/${r.id}`, { method: "PATCH", body: { kind: "money", status } }); load(); };
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -294,32 +322,47 @@ function MoneyTab({ o, edit }: { o: Overview; edit: boolean }) {
     setF({ ...f, from: "", to: "", amount: "", doc: "" }); load();
   };
   if (!d) return null;
+  const shown = d.rows.filter((r) => r.status !== "rejected");
   return (
     <div className="cols">
-      <section className="card grow">
-        <h2>تتبّع المال</h2>
+      <section className="card grow" aria-label="تتبّع المال">
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <h2 style={{ flex: 1 }}>تتبّع المال</h2>
+          <ExportMenu href={`/api/export/case/${o.id}/money`} title="تدفقات المال" label="تصدير المال" formats={["xlsx", "csv", "print", "docx"]} />
+        </div>
         <h3 style={{ fontSize: 14 }}>التدفقات المؤكدة</h3>
-        {!d.flows.length && <span className="mu">أكّد الحركات المقترحة أو أضف حركة.</span>}
-        {d.flows.map((x, i) => <div key={i} className="row"><span className="f"><b>{x.from || "؟"}</b> ← <b>{x.to || "؟"}</b> · {x.count} حركة{x.docs.length ? ` · وثائق ${x.docs.join("، ")}` : ""}</span><b>{x.total.toLocaleString("ar")} {x.currency}</b></div>)}
+        {!d.flows.length && <span className="mu">أكّد الحركات المقترحة، أو أضف حركة، أو ارفع جدول حركات (Excel أو CSV) في «الوثائق».</span>}
+        {d.flows.map((x, i) => (
+          <div key={i} className="row" data-flow={i}>
+            <span className="f"><b>{party(x.from)}</b> ← <b>{party(x.to)}</b> · {countAr(x.count, MOVE)}{x.docs.length ? ` · ${x.docs.length === 1 ? "وثيقة" : "وثائق"} ${x.docs.join("، ")}` : ""}</span>
+            <b>{money(x.total)} {x.currency}</b>
+          </div>
+        ))}
         <h3 style={{ fontSize: 14 }}>كل الحركات</h3>
-        {d.rows.filter((r) => r.status !== "rejected").map((r) => (
+        {shown.map((r) => (
           <div key={r.id} className="row">
-            <span className="f">{r.from || "؟"} ← {r.to || "؟"} · {r.amount?.toLocaleString("ar")} {r.currency}{r.date ? ` · ${r.date}` : ""}{r.doc ? ` · وثيقة ${r.doc}` : ""}<br /><span className="mu" style={{ fontSize: 12 }}>{r.purpose}</span></span>
-            {r.status === "suggested" ? (edit && <><button className="btn sm" onClick={() => patch(r, "confirmed")}>تأكيد</button><button className="btn sm" onClick={() => patch(r, "rejected")}>استبعاد</button></>) : <span className="pill p-ok">مؤكدة</span>}
+            <span className="f">{party(r.from)} ← {party(r.to)} · {money(r.amount)} {r.currency}{r.date ? ` · ${fmtD(r.date)}` : ""}
+              {r.doc ? <> · <Link to={`/cases/${o.id}/docs/${r.doc}`}>وثيقة {r.doc}</Link>{r.source === "table" ? ` صف ${r.row}` : ""}</> : ""}<br />
+              <span className="mu" style={{ fontSize: 12 }}>{r.purpose}{r.note ? ` · ${r.note}` : ""}</span></span>
+            {r.status === "suggested" ? (edit && <><button className="btn sm" onClick={() => patch(r, "confirmed")}>تأكيد</button><button className="btn sm" onClick={() => patch(r, "rejected")}>استبعاد</button></>)
+              : <span className="pill p-ok">{r.source === "table" ? "من جدول" : "مؤكدة"}</span>}
           </div>
         ))}
       </section>
       {edit && (
         <form className="card side" onSubmit={add} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <h2>حركة مال</h2>
-          <input className="inp" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} placeholder="من" aria-label="من" />
-          <input className="inp" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} placeholder="إلى" aria-label="إلى" />
+          <input className="inp" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} placeholder="من (الجهة الدافعة)" aria-label="من" />
+          <input className="inp" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} placeholder="إلى (المستفيد)" aria-label="إلى" />
           <div style={{ display: "flex", gap: 6 }}>
             <input className="inp" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="المبلغ" aria-label="المبلغ" />
             <input className="inp" style={{ width: 90 }} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })} aria-label="العملة" />
           </div>
           <input className="inp" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} aria-label="تاريخ الحركة" />
-          <input className="inp" inputMode="numeric" value={f.doc} onChange={(e) => setF({ ...f, doc: e.target.value })} placeholder="رقم الوثيقة المصدر" aria-label="رقم الوثيقة المصدر" />
+          <select className="inp" value={f.doc} onChange={(e) => setF({ ...f, doc: e.target.value })} aria-label="الوثيقة المصدر">
+            <option value="">الوثيقة المصدر (اختياري)…</option>
+            {o.documents.map((x) => <option key={x.number} value={x.number}>وثيقة {x.number}: {x.filename}</option>)}
+          </select>
           <button className="btn" disabled={!f.amount || isNaN(Number(f.amount))}>إضافة</button>
         </form>
       )}
@@ -335,7 +378,7 @@ function SanctionsTab({ o }: { o: Overview }) {
     <section className="card">
       <h2>مطابقة العقوبات والأشخاص ذوي النفوذ</h2>
       {!d.lists.length ? <p className="mu">لم تُستورد قوائم بعد. يستوردها المدير من «الإدارة» (ملف OpenSanctions أو قائمة CSV).</p>
-        : <p className="mu" style={{ fontSize: 12 }}>فُحص {d.checked} اسمًا مقابل: {d.lists.map((l) => `${l.name} (${l.entries})`).join("، ")}</p>}
+        : <p className="mu" style={{ fontSize: 12 }}>فُحص {countAr(d.checked, { one: "اسم", two: "اسمان", few: "أسماء", many: "اسمًا" })} مقابل: {d.lists.map((l) => `${l.name} (${l.entries})`).join("، ")}</p>}
       <div className="msg" role="note">{d.note}</div>
       {d.matches.map((m, i) => (
         <div key={i} className="row"><span className="f"><b>{m.name}</b> ≈ {m.match} {m.pep && <span className="pill p-warn">شخص ذو نفوذ</span>}<br />
@@ -373,7 +416,7 @@ function TeamTab({ o, reload }: { o: Overview; reload: () => void }) {
         </form>
       )}
       {msg && <div className="msg err">{msg}</div>}
-      <span className="mu" style={{ fontSize: 12 }}>القضية لأعضائها فقط، ولو كان المستخدم مديرًا للنظام.</span>
+      <span className="mu" style={{ fontSize: 12 }}>التحقيق لأعضائه فقط، ولو كان المستخدم مديرًا للنظام.</span>
     </section>
   );
 }
@@ -385,8 +428,8 @@ function CustodyTab({ o }: { o: Overview }) {
   return (
     <section className="card">
       <h2>سلسلة الحفظ</h2>
-      <div className={`msg ${d.verify.ok ? "" : "err"}`} role="status">{d.verify.note} · {d.verify.entries} قيدًا</div>
-      {d.rows.map((r, i) => <div key={i} className="row"><span className="mu" style={{ width: 150, fontSize: 12 }}>{new Date(r.at).toLocaleString("ar")}</span><span className="f">{r.user} · {r.detail || r.action}</span>{r.sha256 && <span className="mu" dir="ltr" style={{ fontSize: 11 }}>{r.sha256.slice(0, 10)}…</span>}</div>)}
+      <div className={`msg ${d.verify.ok ? "" : "err"}`} role="status">{d.verify.note} · {countAr(d.verify.entries, { one: "قيد", two: "قيدان", few: "قيود", many: "قيدًا" })}</div>
+      {d.rows.map((r, i) => <div key={i} className="row"><span className="mu" style={{ width: 150, fontSize: 12 }}>{fmtDateTimeAr(r.at)}</span><span className="f">{r.user} · {r.detail || r.action}</span>{r.sha256 && <span className="mu" dir="ltr" style={{ fontSize: 11 }}>{r.sha256.slice(0, 10)}…</span>}</div>)}
     </section>
   );
 }
