@@ -171,7 +171,7 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="row">
             {d.logo_url && <img src={d.logo_url} alt="" width={40} height={40} style={{ borderRadius: 8, objectFit: "contain", background: "#fff" }} />}
-            <span className="f"><b>{d.title}</b><br /><span className="mu">طريقة القراءة: {d.kind === "rss" ? "خلاصة RSS" : d.kind === "sitemap" ? "خريطة الموقع" : d.kind === "page" ? "الصفحة العامة" : d.kind}</span></span>
+            <span className="f"><b>{d.title}</b><br /><span className="mu">طريقة القراءة: {d.kind === "rss" ? "خلاصة الأخبار (RSS)" : d.kind === "sitemap" ? "خريطة الموقع" : d.kind === "page" ? "الصفحة العامة" : d.kind}</span></span>
           </div>
           {d.note && <div className="msg warn">{d.note}</div>}
           <label className="fld">اسم الجهة<input className="inp" value={name} onChange={(e) => setName(e.target.value)} /></label>
@@ -215,7 +215,7 @@ function ImportExport({ onDone }: { onDone: (t: string) => void }) {
     <section className="card">
       <h2>استيراد وتصدير</h2>
       <button className="btn" disabled={busy} onClick={seed}>إضافة القائمة المقترحة (50 مصدرًا)</button>
-      <span className="mu">أردنية وعربية ودولية ومنصات تحقق وGDELT. تعدّلها أو توقف ما لا تريده.</span>
+      <span className="mu">أردنية وعربية ودولية ومنصات تحقق وتغطية إعلامية عالمية. تعدّلها أو توقف ما لا تريده.</span>
       {seedRes && <ResultList r={seedRes} />}
       <label className="btn" style={{ cursor: "pointer" }}>استيراد قائمة (Excel أو CSV أو نص)
         <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,text/csv,text/plain" className="sr" aria-label="ملف قائمة المصادر"

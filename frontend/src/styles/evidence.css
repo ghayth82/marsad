@@ -29,3 +29,8 @@
 .cite-pick select{flex:1;min-width:180px}
 .map-wrap{overflow-x:auto}
 @media (max-width:640px){.ev-result .hd b{min-width:0}.cite-pick select{min-width:0;width:100%}}
+
+/* «تفاصيل تقنية»: مطوية، بخط أصغر */
+details.tech { font-size: 13px; margin-top: 2px; }
+details.tech > summary { cursor: pointer; font-size: 12.5px; }
+details.tech code.blk { max-height: 240px; overflow: auto; }

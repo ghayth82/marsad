@@ -5,6 +5,7 @@ import { useSession } from "../session";
 import { GetStarted, Goals } from "../components/GetStarted";
 import { SmartInput } from "../components/SmartInput";
 import { countAr, fmtDateTimeAr, W } from "../lib/i18n";
+import { DATA_CHANGED } from "../lib/events";
 
 type Task = { id: number; text: string; priority: string; priority_ar: string; overdue: boolean; due_at: string | null };
 
@@ -45,7 +46,8 @@ export function Dashboard() {
     const load = () => api<Dash>("/api/dashboard").then(setD).catch(() => {});
     load();
     const t = setInterval(load, 60000);
-    return () => clearInterval(t);
+    addEventListener(DATA_CHANGED, load); // ما يُضاف من «ابدأ بما لديك» يظهر في البطاقات فورًا
+    return () => { clearInterval(t); removeEventListener(DATA_CHANGED, load); };
   }, []);
   if (!me) return null;
   const cards = me.preferences.dashboard;
@@ -69,7 +71,7 @@ export function Dashboard() {
           : <Empty t="لا تنبيهات. يصلك هنا توقف مصدر أو عودة شائعة أو مهمة جديدة." />;
       case "sources_status":
         return d.sources_status ? (<>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><span className="pill p-ok">{d.sources_status.ok} تعمل</span>{d.sources_status.error > 0 && <span className="pill p-bad">{d.sources_status.error} متوقفة</span>}<span className="pill p-n">{countAr(d.sources_status.total, { ...W.source, zero: "لا مصادر" })}</span></div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><span className="pill p-n">{countAr(d.sources_status.total, { ...W.source, zero: "لا مصادر بعد" })}</span>{d.sources_status.total > 0 && <span className="pill p-ok">تعمل: {d.sources_status.ok}</span>}{d.sources_status.error > 0 && <span className="pill p-bad">متوقفة: {d.sources_status.error}</span>}{d.sources_status.new > 0 && <span className="pill p-n">بانتظار أول فحص: {d.sources_status.new}</span>}</div>
           {d.sources_status.broken.map((s) => <div key={s.id} className="row"><span className="f mu" style={{ fontSize: 12 }}>{s.title}: {s.error}</span></div>)}
           {!d.sources_status.total && <Link to="/sources">أضف مصادر</Link>}
         </>) : <Empty t="لا صلاحية رصد." />;
@@ -91,7 +93,7 @@ export function Dashboard() {
       case "engine_costs":
         return d.engine_costs ? <b>{d.engine_costs.month_usd.toFixed(2)} $ هذا الشهر</b> : <Empty t="لا صلاحية محركات." />;
       case "training":
-        return d.training ? <><b>{d.training.done} من {d.training.total} تمرينًا</b>{d.training.next && <div><Link to={d.training.next.link}>التالي: {d.training.next.title}</Link></div>}</> : <Empty t="لا تدريب." />;
+        return d.training ? <><b>أنجزت {d.training.done} من {countAr(d.training.total, { one: "تمرين", two: "تمرينين", few: "تمارين", many: "تمرينًا", zero: "لا تمارين" })}</b>{d.training.next && <div><Link to={d.training.next.link}>التالي: {d.training.next.title}</Link></div>}</> : <Empty t="لا تدريب." />;
     }
     return null;
   };

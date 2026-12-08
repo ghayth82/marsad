@@ -18,11 +18,11 @@ from lxml import html as lxml_html
 from marsad.monitor import readers
 
 SOURCE_AR = {
-    "platform": "بيانات المنصة أو الخلاصة",
-    "page_meta": "بيانات صفحة الخبر",
+    "platform": "ما يعلنه الموقع أو المنصة",
+    "page_meta": "صفحة الخبر",
     "page_text": "النص الظاهر في صفحة الخبر",
     "relative": "تقدير من «منذ…» في صفحة الخبر",
-    "sitemap_date": "تاريخ خريطة الموقع (دون ساعة)",
+    "sitemap_date": "فهرس الموقع (دون ساعة)",
     "captured": "وقت رصدنا",
 }
 

@@ -119,7 +119,7 @@ export function Rumors() {
               <span className="pill p-warn">{r.count} مقابل {r.expected}</span></div>
           ))}
         </section>
-        <a className="btn" href="/api/claims/export/claimreview">تصدير ClaimReview</a>
+        <a className="btn" href="/api/claims/export/claimreview">تصدير لمواقع التحقق (ClaimReview)</a>
       </div>
     </div>
   );

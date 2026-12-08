@@ -34,3 +34,7 @@
 }
 .dialog.import-dialog{width:min(920px,100%)}
 .import-dialog .preview-table{max-height:min(420px,50vh)}
+
+/* جملة الادّعاء من رابط: الرابط مصدر، والجملة هي الادّعاء */
+.smart-claim { display: flex; flex-direction: column; gap: 8px; border: 1px solid var(--bd); border-radius: 10px; padding: 12px 14px; }
+.smart-claim textarea { min-height: 64px; resize: vertical; }

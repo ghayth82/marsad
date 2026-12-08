@@ -1,5 +1,5 @@
 // العدد والمعدود بالعربية، والتواريخ يوم/شهر/سنة بتوقيت الجهاز.
-// القاعدة: 1 «مصدر واحد»، 2 «مصدران»، 3–10 «3 مصادر»، 11–99 «11 مصدرًا»، 100 «100 مصدر»، 103 «103 مصادر»، 111 «111 مصدرًا».
+// القاعدة: 0 «لا مصادر»، 1 «مصدر واحد»، 2 «مصدران»، 3–10 «3 مصادر»، 11–99 «11 مصدرًا»، 100 «100 مصدر»، 103 «103 مصادر»، 111 «111 مصدرًا».
 
 export type Forms = {
   /** المفرد المجرد: «مصدر» */
@@ -22,7 +22,7 @@ const num = (n: number) => n.toLocaleString("en-US");
 export function countAr(n: number, f: Forms): string {
   if (!Number.isFinite(n)) return "";
   const a = Math.abs(Math.trunc(n));
-  if (a === 0) return f.zero ?? `0 ${f.few}`;
+  if (a === 0) return f.zero ?? `لا ${f.few}`;
   if (a === 1) return `${f.one} ${f.fem ? "واحدة" : "واحد"}`;
   if (a === 2) return f.two;
   const r = a % 100;
@@ -44,7 +44,48 @@ export const W = {
   day: { one: "يوم", two: "يومان", few: "أيام", many: "يومًا" },
   claim: { one: "ادّعاء", two: "ادّعاءان", few: "ادّعاءات", many: "ادّعاءً" },
   file: { one: "ملف", two: "ملفان", few: "ملفات", many: "ملفًا" },
+  verdict: { one: "حكم", two: "حكمان", few: "أحكام", many: "حكمًا" },
+  post: { one: "منشور", two: "منشوران", few: "منشورات", many: "منشورًا" },
+  row: { one: "صف", two: "صفان", few: "صفوف", many: "صفًا" },
+  hour: { one: "ساعة", two: "ساعتان", few: "ساعات", many: "ساعة", fem: true },
+  minute: { one: "دقيقة", two: "دقيقتان", few: "دقائق", many: "دقيقة", fem: true },
+  appearance: { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا" },
+  time: { one: "مرة", two: "مرتان", few: "مرات", many: "مرة", fem: true },
+  link: { one: "رابط", two: "رابطان", few: "روابط", many: "رابطًا" },
+  story: { one: "قصة", two: "قصتان", few: "قصص", many: "قصة", fem: true },
+  evidence: { one: "دليل", two: "دليلان", few: "أدلة", many: "دليلًا" },
+  user: { one: "مستخدم", two: "مستخدمان", few: "مستخدمين", many: "مستخدمًا" },
 } satisfies Record<string, Forms>;
+
+/** حجم الملف بأسلوب واحد في كل الشاشات: «8 كيلوبايت»، «35 ميغابايت»، «1.2 غيغابايت». */
+export function sizeAr(bytes: number | null | undefined): string {
+  const n = Math.max(0, Number(bytes) || 0);
+  const trim = (x: number) => x.toFixed(1).replace(/\.0$/, "");
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} كيلوبايت`;
+  if (n < 1024 ** 3) { const mb = n / 1024 / 1024; return `${mb < 10 ? trim(mb) : Math.round(mb)} ميغابايت`; }
+  return `${trim(n / 1024 ** 3)} غيغابايت`;
+}
+
+/** مدة بكلمات، دون كسور: «أقل من دقيقة»، «6 دقائق»، «3 ساعات»، «يومان». */
+export function durationAr(hours: number | null | undefined): string {
+  if (hours == null || !Number.isFinite(hours)) return "—";
+  const mins = hours * 60;
+  if (mins < 1) return "أقل من دقيقة";
+  if (mins < 59.5) return countAr(Math.round(mins), W.minute);
+  if (hours < 47.5) return countAr(Math.round(hours), W.hour);
+  return countAr(Math.round(hours / 24), W.day);
+}
+
+const TZ_AR: Record<string, string> = {
+  "Asia/Amman": "عمّان", "Asia/Riyadh": "الرياض", "Asia/Dubai": "دبي", "Asia/Qatar": "الدوحة", "Asia/Kuwait": "الكويت",
+  "Asia/Bahrain": "المنامة", "Asia/Muscat": "مسقط", "Asia/Baghdad": "بغداد", "Asia/Damascus": "دمشق", "Asia/Beirut": "بيروت",
+  "Asia/Jerusalem": "القدس", "Asia/Gaza": "غزة", "Asia/Hebron": "الخليل", "Asia/Aden": "عدن", "Africa/Cairo": "القاهرة",
+  "Africa/Khartoum": "الخرطوم", "Africa/Tripoli": "طرابلس", "Africa/Tunis": "تونس", "Africa/Algiers": "الجزائر",
+  "Africa/Casablanca": "الدار البيضاء", "Europe/Istanbul": "إسطنبول", "Europe/London": "لندن", "UTC": "غرينتش", "Etc/UTC": "غرينتش",
+};
+
+/** «Asia/Amman» ← «عمّان»؛ غير المعروف يبقى باسمه. */
+export const tzAr = (zone: string | null | undefined) => (zone ? TZ_AR[zone] ?? zone : "");
 
 const pad = (x: number) => String(x).padStart(2, "0");
 

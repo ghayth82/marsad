@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countAr, dayStart, fmtDateAr, fmtDateTimeAr, W } from "./i18n";
+import { countAr, dayStart, durationAr, fmtDateAr, fmtDateTimeAr, sizeAr, tzAr, W } from "./i18n";
 
 describe("العدد والمعدود", () => {
   it("المصادر بكل الصيغ", () => {
@@ -15,14 +15,51 @@ describe("العدد والمعدود", () => {
     expect(c(103)).toBe("103 مصادر");
     expect(c(111)).toBe("111 مصدرًا");
     expect(c(1500)).toBe("1,500 مصدر");
-    expect(c(0)).toBe("0 مصادر");
+    expect(c(0)).toBe("لا مصادر");
   });
 
   it("المؤنث والصفر المخصص", () => {
     expect(countAr(1, W.item)).toBe("مادة واحدة");
     expect(countAr(3, W.item)).toBe("3 مواد");
     expect(countAr(7, W.day)).toBe("7 أيام");
-    expect(countAr(0, { ...W.result, zero: "لا نتائج" })).toBe("لا نتائج");
+    expect(countAr(0, { ...W.result, zero: "لم نجد شيئًا" })).toBe("لم نجد شيئًا");
+  });
+
+  it("الصفر و1 و2 و3–10 و11–99 و100+ لكل المعدودات الشائعة", () => {
+    expect(countAr(0, W.item)).toBe("لا مواد");
+    expect(countAr(0, W.post)).toBe("لا منشورات");
+    expect(countAr(1, W.verdict)).toBe("حكم واحد");
+    expect(countAr(2, W.claim)).toBe("ادّعاءان");
+    expect(countAr(3, W.claim)).toBe("3 ادّعاءات");
+    expect(countAr(5, W.item)).toBe("5 مواد");
+    expect(countAr(7, W.day)).toBe("7 أيام");
+    expect(countAr(11, W.post)).toBe("11 منشورًا");
+    expect(countAr(30, W.day)).toBe("30 يومًا");
+    expect(countAr(100, W.item)).toBe("100 مادة");
+    expect(countAr(105, W.row)).toBe("105 صفوف");
+    expect(countAr(250, W.row)).toBe("250 صفًا");
+  });
+});
+
+describe("الحجم والمدة والتوقيت", () => {
+  it("حجم الملف بأسلوب واحد", () => {
+    expect(sizeAr(8 * 1024)).toBe("8 كيلوبايت");
+    expect(sizeAr(100)).toBe("1 كيلوبايت");
+    expect(sizeAr(35 * 1024 * 1024)).toBe("35 ميغابايت");
+    expect(sizeAr(2.5 * 1024 * 1024)).toBe("2.5 ميغابايت");
+    expect(sizeAr(1.2 * 1024 ** 3)).toBe("1.2 غيغابايت");
+  });
+  it("المدة بكلمات", () => {
+    expect(durationAr(0.1)).toBe("6 دقائق");
+    expect(durationAr(0.001)).toBe("أقل من دقيقة");
+    expect(durationAr(3)).toBe("3 ساعات");
+    expect(durationAr(1)).toBe("ساعة واحدة");
+    expect(durationAr(72)).toBe("3 أيام");
+    expect(durationAr(null)).toBe("—");
+  });
+  it("اسم المنطقة الزمنية", () => {
+    expect(tzAr("Asia/Amman")).toBe("عمّان");
+    expect(tzAr("Pacific/Fiji")).toBe("Pacific/Fiji");
   });
 });
 

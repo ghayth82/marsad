@@ -3,7 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, apiForm } from "../api";
-import { countAr, W } from "../lib/i18n";
+import { countAr, sizeAr, W } from "../lib/i18n";
+import { dataChanged } from "../lib/events";
+import { tooBig } from "./DropZone";
 import "../styles/intake.css";
 
 // ---------- خطأ مفهوم ----------
@@ -72,7 +74,7 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
     try {
       const rows = p.rows.filter((r) => !r.error && !r.duplicate).map((r) => ({ line: r.line, outlet: r.outlet, url: r.url, kind: r.kind, tags: r.tags, country: r.country }));
       const r = await api<ImportResult>("/api/sources/import", { method: "POST", body: { rows } });
-      setRes(r); onDone(r);
+      setRes(r); onDone(r); if (r.added) dataChanged();
     } catch (x) { setErr(x); } finally { setBusy(false); }
   };
   if (err) return <ErrorBox err={err} />;
@@ -87,7 +89,7 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
         {!p.info.has_header && <span className="pill p-n">بلا سطر عناوين</span>}
       </div>
       {cols.length > 0 && <span className="mu">فهمنا الأعمدة هكذا: {cols.map(([k, v]) => `${k} ← «${v}»`).join("، ")}</span>}
-      <b>{countAr(p.total, W.source)} في الملف: {p.new} جديد{p.duplicates ? `، ${p.duplicates} مكرر` : ""}{p.errors ? `، ${p.errors} فيه خطأ` : ""}.</b>
+      <b>في الملف {countAr(p.total, W.source)}. جديدة: {p.new}{p.duplicates ? ` · مكررة: ${p.duplicates}` : ""}{p.errors ? ` · فيها خطأ: ${p.errors}` : ""}.</b>
       <div className="preview-table">
         <table>
           <thead><tr><th>السطر</th><th>الجهة</th><th>الرابط</th><th>النوع</th><th>الحالة</th></tr></thead>
@@ -102,7 +104,7 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
       {res ? <ResultList r={res} /> : (
         <div className="dialog-actions" style={{ justifyContent: "flex-start" }}>
           <button type="button" className="btn pri" disabled={!p.new || busy} onClick={add}>
-            {busy ? "تجري الإضافة…" : p.new ? `أضف ${countAr(p.new, W.source)}` : "لا مصادر جديدة للإضافة"}</button>
+            {busy ? "تجري الإضافة…" : p.new === 1 ? "أضف المصدر الجديد" : p.new ? `أضف المصادر الجديدة (${p.new})` : "لا مصادر جديدة للإضافة"}</button>
           {onCancel && <button type="button" className="btn" onClick={onCancel}>إلغاء</button>}
         </div>
       )}
@@ -116,8 +118,8 @@ export function ResultList({ r }: { r: ImportResult }) {
     <div className="smart" role="status">
       <div className={`msg ${r.added ? "ok" : "warn"}`}>
         {r.added ? `أُضيف ${countAr(r.added, W.source)}، ويبدأ رصدها في الدورة التالية.` : "لم يُضف أي مصدر."}
-        {r.skipped ? ` ${countAr(r.skipped, W.source)} موجودة من قبل فلم تُكرَّر.` : ""}
-        {r.errors.length ? ` ${r.errors.length} لم يُضف، والسبب بجانب كل واحد:` : ""}
+        {r.skipped ? ` موجودة من قبل فلم تُكرَّر: ${r.skipped}.` : ""}
+        {r.errors.length ? ` لم يُضف منها: ${r.errors.length}، والسبب بجانب كل واحد:` : ""}
       </div>
       {bad.length > 0 && <ul className="smart-results">{bad.map((x, i) => <li key={i}><span className="pill p-bad">لم يُضف</span><bdi>{x.url || `السطر ${x.line}`}</bdi><span>{x.reason}</span></li>)}</ul>}
     </div>
@@ -134,7 +136,6 @@ type Similar = { id: number; text: string; score: number; verdict: string | null
 type Case = { id: number; title: string; access: string };
 
 const SAMPLE = 6 * 1024 * 1024;
-const sizeAr = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} ك.ب` : `${(n / 1024 / 1024).toFixed(1)} م.ب`;
 const ROLE_OF: Record<string, string> = { "تابع هذا الموقع": "المحرّر", "أضفها كلها مصادر": "المحرّر", "استورد مصادر": "المحرّر",
   "احفظ الصفحة الآن": "الصحفي", "تحقق من هذا الخبر": "الصحفي", "سجّله شائعة للتحقق": "الصحفي", "أضفه إلى تحقيق": "الصحفي" };
 
@@ -150,7 +151,12 @@ export function SmartInput() {
   const [force, setForce] = useState<(() => void) | null>(null);
   const [done, setDone] = useState<React.ReactNode>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
-  const [panel, setPanel] = useState<"" | "import" | "case" | "similar">("");
+  const [panel, setPanel] = useState<"" | "import" | "case" | "similar" | "claim">("");
+  const [claimText, setClaimText] = useState("");
+  const [claimItem, setClaimItem] = useState<number | null>(null);
+  const [titleBusy, setTitleBusy] = useState(false);
+  const [newCase, setNewCase] = useState("");
+  const [pendingClaim, setPendingClaim] = useState<{ text: string; url: string; item: number | null } | null>(null);
   const [similar, setSimilar] = useState<Similar[]>([]);
   const [cases, setCases] = useState<Case[] | null>(null);
   const [caseId, setCaseId] = useState("");
@@ -192,22 +198,37 @@ export function SmartInput() {
     try { await fn(); } catch (x) { setErr(x); } finally { setBusy(""); }
   };
 
-  const createClaim = async (body: string, skipSimilar = false) => {
+  /** يسجّل الادّعاء. من رابط: الجملة نص الادّعاء، والرابط يُحفظ رابطَ مصدره (أو تُربط المادة المرصودة نفسها). */
+  const createClaim = async (body: string, skipSimilar = false, src?: { url: string; item: number | null }) => {
     if (!skipSimilar) {
       const s = await api<{ similar: Similar[] }>(`/api/claims/similar?${new URLSearchParams({ text: body })}`);
-      if (s.similar.length) { setSimilar(s.similar); setPanel("similar"); return; }
+      if (s.similar.length) { setSimilar(s.similar); setPendingClaim(src ? { text: body, ...src } : null); setPanel("similar"); return; }
     }
-    const c = await api<{ id: number }>("/api/claims", { method: "POST", body: { text: body } });
+    const c = await api<{ id: number }>("/api/claims", { method: "POST", body: { text: body, ...(src?.item ? { item_id: src.item } : {}) } });
+    if (src?.url && !src.item) {
+      await api(`/api/claims/${c.id}/evidence`, { method: "POST", body: { kind: "link", title: "رابط المصدر الذي ورد فيه الادّعاء", url: src.url } }).catch(() => {});
+    }
+    dataChanged();
     nav(`/claims/${c.id}`);
+  };
+
+  const askClaim = async (url: string) => {
+    setPanel("claim"); setClaimText(""); setClaimItem(null); setTitleBusy(true);
+    try {
+      const t = await api<{ title: string; item_id: number | null }>(`/api/intake/title?${new URLSearchParams({ url })}`);
+      setClaimText((cur) => cur || t.title); setClaimItem(t.item_id);
+    } catch { /* يكتب الصحفي الجملة بنفسه */ } finally { setTitleBusy(false); }
   };
 
   const follow = async (url: string) => {
     try {
       const r = await apiDetail<{ source: { title: string }; also: unknown[] }>("/api/sources", { method: "POST", body: { url } });
+      dataChanged();
       setDone(<>أصبح «{r.source.title}» مصدرًا متابعًا، وبدأ رصده الآن. <Link to="/sources">المصادر</Link></>);
     } catch (x) {
       if ((x as DetailError).data?.can_force) setForce(() => () => run("force", async () => {
         const r = await apiDetail<{ source: { title: string } }>("/api/sources/force", { method: "POST", body: { url } });
+        dataChanged();
         setDone(<>أُضيف «{r.source.title}» دون فحص. سيحاول الرصد قراءته بانتظام، وتظهر حالته في <Link to="/sources">المصادر</Link>.</>);
       }));
       throw x;
@@ -216,6 +237,7 @@ export function SmartInput() {
 
   const toLab = async (lab: "media" | "audio", body: FormData) => {
     const m = await apiForm<{ id: number; kind: string }>("/api/labs/media", body);
+    dataChanged();
     nav(m.kind === "audio" || lab === "audio" ? `/audio-lab/${m.id}` : `/media-lab/${m.id}`);
   };
 
@@ -224,7 +246,7 @@ export function SmartInput() {
     const url = det.url ?? "";
     switch (a.id) {
       case "follow": return run(a.id, () => follow(url));
-      case "claim": return run(a.id, () => createClaim(url, true));
+      case "claim": return void askClaim(url);
       case "snapshot": return run(a.id, async () => {
         const s = await api<{ id: number; status: string; error?: string; sha256?: string }>("/api/snapshots", { method: "POST", body: { url } });
         if (s.status === "ok") setDone(<>حُفظت نسخة من الصفحة ببصمتها. <Link to="/tools/archive">الأرشيف</Link></>);
@@ -233,23 +255,34 @@ export function SmartInput() {
       case "add_all": return run(a.id, async () => {
         const r = await api<ImportResult>("/api/sources/import", { method: "POST", body: { rows: (det.urls ?? []).map((u, i) => ({ url: u, line: i + 1 })) } });
         setResult(r);
+        if (r.added) dataChanged();
       });
       case "media_lab": case "audio_lab": return run(a.id, async () => {
+        const big = tooBig(file as File, "lab");
+        if (big) throw new DetailError(big, 413);
         const f = new FormData(); f.append("file", file as File);
         await toLab(a.id === "audio_lab" ? "audio" : "media", f);
       });
       case "media_url": return run(a.id, async () => { const f = new FormData(); f.append("url", url); await toLab("media", f); });
       case "import_sources": setPanel("import"); return;
-      case "case": setPanel("case"); if (!cases) api<Case[]>("/api/cases").then((c) => { const w = c.filter((x) => x.access !== "view"); setCases(w); setCaseId(w[0] ? String(w[0].id) : ""); }).catch(setErr); return;
+      case "case": case "case_keep": setPanel("case"); if (!cases) api<Case[]>("/api/cases").then((c) => { const w = c.filter((x) => x.access !== "view"); setCases(w); setCaseId(w[0] ? String(w[0].id) : ""); }).catch(setErr); return;
       case "rumor": return run(a.id, () => createClaim(det.text ?? text));
     }
   };
 
-  const toCase = () => run("case", async () => {
+  const toCase = (target?: string) => run("case", async () => {
+    const big = tooBig(file as File, "case");
+    if (big) throw new DetailError(big, 413);
+    let cid = target ?? caseId;
+    if (!cid) {
+      const c = await api<{ id: number }>("/api/cases", { method: "POST", body: { title: newCase.trim() } });
+      cid = String(c.id);
+    }
     const f = new FormData(); f.append("files", file as File);
-    const r = await apiForm<{ added: unknown[]; errors: { error: string }[] }>(`/api/cases/${caseId}/documents`, f);
+    const r = await apiForm<{ added: unknown[]; errors: { error: string }[] }>(`/api/cases/${cid}/documents`, f);
     if (r.errors.length) throw new DetailError(r.errors[0].error, 422);
-    nav(`/cases/${caseId}`);
+    dataChanged();
+    nav(`/cases/${cid}`);
   });
 
   const hiddenRoles = Array.from(new Set((det?.hidden ?? []).map((h) => ROLE_OF[h] ?? "المدير")));
@@ -298,7 +331,7 @@ export function SmartInput() {
                   <span>{busy === a.id ? "لحظة…" : a.label}</span><small>{a.hint}</small>
                 </button>))}
             </div>
-          ) : !det.hidden.length && <span className="mu">لا خطوة متاحة لهذا النوع هنا.</span>}
+          ) : !det.hidden.length && det.kind !== "blocked" && <span className="mu">لا خطوة متاحة لهذا النوع هنا.</span>}
           {det.hidden.length > 0 && <span className="mu">{det.hidden.map((h) => `«${h}»`).join("، ")}: يقوم بها {hiddenRoles.join(" أو ")}؛ اطلبها منه.</span>}
         </div>
       )}
@@ -308,10 +341,29 @@ export function SmartInput() {
           <b>ادّعاء مشابه موجود: «{similar[0]?.text}»{similar[0]?.verdict ? ` (الحكم: ${similar[0].verdict})` : ""}</b>
           <div className="smart-actions">
             <Link className="btn pri" to={similar[0]?.link ?? "/rumors"}>افتحه</Link>
-            <button type="button" className="btn" disabled={!!busy} onClick={() => run("rumor", () => createClaim(det?.text ?? text, true))}>سجّله رغم ذلك</button>
+            <button type="button" className="btn" disabled={!!busy}
+              onClick={() => run("rumor", () => pendingClaim ? createClaim(pendingClaim.text, true, pendingClaim) : createClaim(det?.text ?? text, true))}>سجّله رغم ذلك</button>
           </div>
           {similar.length > 1 && <span className="mu">وغيره: {similar.slice(1).map((s) => <Link key={s.id} to={s.link} style={{ marginInlineEnd: 8 }}>{s.text.slice(0, 60)}</Link>)}</span>}
         </div>
+      )}
+      {panel === "claim" && det?.url && (
+        <form className="smart-claim" aria-label="جملة الادّعاء" onSubmit={(e) => {
+          e.preventDefault();
+          const t = claimText.trim();
+          if (t.length < 10) { setErr(new DetailError("اكتب الادّعاء جملة كاملة (10 أحرف على الأقل)، مثل: «الحكومة ترفع سعر الخبز غدًا».", 422)); return; }
+          run("claim", () => createClaim(t, false, { url: det.url ?? "", item: claimItem }));
+        }}>
+          <label className="fld">ما الادّعاء الذي تريد التحقق منه؟ اكتبه جملة واحدة كما ورد.
+            <textarea className="inp" rows={2} value={claimText} onChange={(e) => setClaimText(e.target.value)} dir="auto"
+              placeholder={titleBusy ? "نقرأ عنوان الخبر…" : "مثال: الحكومة ترفع سعر الخبز غدًا"} autoFocus /></label>
+          <span className="mu">{claimItem ? "الخبر مرصود عندنا؛ سيُربط الادّعاء به." : "الرابط يُحفظ في البطاقة رابطًا لمصدر الادّعاء."}
+            {claimText && !titleBusy ? " اقترحنا عنوان الخبر؛ عدّله ليكون الادّعاء نفسه." : ""}</span>
+          <div className="smart-actions">
+            <button type="submit" className="btn pri" disabled={!!busy || titleBusy}>{busy === "claim" ? "لحظة…" : "سجّل الادّعاء"}</button>
+            <button type="button" className="btn" onClick={() => setPanel("")}>إلغاء</button>
+          </div>
+        </form>
       )}
       {panel === "import" && file && <SourceImportPreview file={file} onDone={() => {}} onCancel={() => setPanel("")} />}
       {panel === "case" && (
@@ -322,9 +374,16 @@ export function SmartInput() {
                 <select className="inp" value={caseId} onChange={(e) => setCaseId(e.target.value)} aria-label="التحقيق">
                   {cases.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
                 </select></label>
-              <button type="button" className="btn pri" disabled={!caseId || !!busy} onClick={toCase}>{busy === "case" ? "يُرفع…" : "ارفعه إلى التحقيق"}</button>
+              <button type="button" className="btn pri" disabled={!caseId || !!busy} onClick={() => toCase()}>{busy === "case" ? "يُرفع…" : "ارفعه إلى التحقيق"}</button>
             </div>
-          ) : <span className="msg warn">لا تحقيقات تستطيع الإضافة إليها. <Link to="/cases">أنشئ تحقيقًا</Link> ثم عد إلى هنا.</span>
+          ) : (
+            <form className="row" style={{ flexWrap: "wrap", gap: 8, alignItems: "end" }} onSubmit={(e) => { e.preventDefault(); if (newCase.trim().length >= 3) toCase(""); }}>
+              <span className="mu" style={{ flexBasis: "100%" }}>لا تحقيق عندك بعد. أنشئ واحدًا الآن ويُرفع الملف إليه مباشرة.</span>
+              <label className="fld" style={{ flex: "1 1 240px" }}>عنوان التحقيق الجديد
+                <input className="inp" value={newCase} onChange={(e) => setNewCase(e.target.value)} placeholder="مثال: عقود صيانة المدارس" /></label>
+              <button type="submit" className="btn pri" disabled={newCase.trim().length < 3 || !!busy}>{busy === "case" ? "يُرفع…" : "أنشئ التحقيق وارفع الملف"}</button>
+            </form>
+          )
       )}
       {result && <ResultList r={result} />}
       {done && <div className="msg ok" role="status">{done}</div>}

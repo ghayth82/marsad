@@ -24,6 +24,22 @@ const GRADES = ["قاطع", "مؤشر قوي", "لا يكفي"];
 const fmt = (iso: string) => fmtDateTimeAr(iso);
 const TIMES = { one: "مرة", two: "مرتين", few: "مرات", many: "مرة", fem: true };
 
+type Where = "title" | "evidence" | "verdict" | "approve" | "official";
+type Msg = { kind: "ok" | "err"; text: string; at: Where };
+
+/** رسالة النتيجة بجانب الزر الذي سببها؛ الخطأ يُعلن لقارئ الشاشة ويُمرَّر إليه على الهاتف. */
+function ActionMsg({ msg, at }: { msg: Msg | null; at: Where }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (msg?.at === at && msg.kind === "err") ref.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); }, [msg, at]);
+  if (!msg || msg.at !== at) return null;
+  return <div ref={ref} className={`msg ${msg.kind}`} role={msg.kind === "err" ? "alert" : "status"} data-msg={at}>{msg.text}</div>;
+}
+
+/** «تفاصيل تقنية»: ما لا يحتاجه الصحفي في عمله اليومي، مطويًا. */
+function Tech({ children }: { children: React.ReactNode }) {
+  return <details className="tech"><summary className="mu">تفاصيل تقنية</summary>{children}</details>;
+}
+
 export function Claims() {
   return (
     <Routes>
@@ -37,15 +53,16 @@ function Card() {
   const { id } = useParams();
   const can = useCan();
   const [c, setC] = useState<Full | null>(null);
-  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const [ev, setEv] = useState({ kind: "official", title: "", url: "", grade: "", note: "", is_conclusive: false });
+  const [msg, setMsg] = useState<Msg | null>(null);
+  const [ev, setEv] = useState({ kind: "note", title: "", url: "", grade: "", note: "", is_conclusive: false });
   const [vf, setVf] = useState({ label: "", evidence_grade: "", explanation: "", correction_reason: "" });
   const [edit, setEdit] = useState<{ text: string; speaker: string } | null>(null);
   const load = () => api<Full>(`/api/claims/${id}`).then(setC);
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const run = async (fn: () => Promise<unknown>, ok: string) => {
+  const run = async (fn: () => Promise<unknown>, ok: string, at: Where) => {
     setMsg(null);
-    try { await fn(); await load(); setMsg({ kind: "ok", text: ok }); } catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
+    try { await fn(); await load(); setMsg({ kind: "ok", text: ok, at }); return true; }
+    catch (e) { setMsg({ kind: "err", text: (e as Error).message, at }); return false; }
   };
   if (!c) return null;
   const cur = c.history.at(-1);
@@ -60,8 +77,8 @@ function Card() {
           {edit ? (
             <form onSubmit={async (e) => {
               e.preventDefault(); setMsg(null);
-              try { await api(`/api/claims/${c.id}`, { method: "PUT", body: { text: edit.text, speaker: edit.speaker, base: { text: c.text, speaker: c.speaker } } }); setEdit(null); await load(); setMsg({ kind: "ok", text: "حُفظ." }); }
-              catch (x) { setMsg({ kind: "err", text: (x as Error).message }); if (x instanceof ApiError && x.status === 409) await load(); }
+              try { await api(`/api/claims/${c.id}`, { method: "PUT", body: { text: edit.text, speaker: edit.speaker, base: { text: c.text, speaker: c.speaker } } }); setEdit(null); await load(); setMsg({ kind: "ok", text: "حُفظ.", at: "title" }); }
+              catch (x) { setMsg({ kind: "err", text: (x as Error).message, at: "title" }); if (x instanceof ApiError && x.status === 409) await load(); }
             }} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <label className="fld">نص الادّعاء<textarea className="inp" rows={2} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} /></label>
               <label className="fld">القائل<input className="inp" value={edit.speaker} onChange={(e) => setEdit({ ...edit, speaker: e.target.value })} /></label>
@@ -70,7 +87,7 @@ function Card() {
           ) : (
             <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
               <h2 style={{ fontSize: 18, flex: 1 }}>«{c.text}»</h2>
-              {!c.history.some((v) => v.status === "approved") && <ClaimReport cid={c.id} />}
+              <ClaimReport cid={c.id} />
               {can("claims.create") && <button className="btn sm" onClick={() => setEdit({ text: c.text, speaker: c.speaker ?? "" })}>تعديل</button>}
             </div>
           )}
@@ -80,7 +97,7 @@ function Card() {
             <span className="pill p-n">{countAr(c.appearances, { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا", zero: "لا ظهور مرصود" })}</span>{c.returns > 0 && <span className="pill p-bad">عاد {countAr(c.returns, TIMES)}</span>}
           </div>
           {c.first_item && <span className="mu">أول ظهور: <a href={c.first_item.url} target="_blank" rel="noreferrer noopener">{c.first_item.outlet}</a>{c.first_seen_at && ` · ${fmt(c.first_seen_at)}`}</span>}
-          {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
+          <ActionMsg msg={msg} at="title" />
         </section>
 
         <section className="card">
@@ -103,21 +120,25 @@ function Card() {
           {!c.evidence.length && <span className="mu">لا أدلة بعد. أرفق صورة أو فيديو أو تسجيلًا، أو رابطًا، أو اكتب الدليل.</span>}
           {c.evidence.map((e) => <EvidenceRow key={e.id} e={e} />)}
           {can("claims.create") && <AddEvidence cid={c.id} canLab={can("labs.use")} onDone={load} manual={
-            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(x) => { x.preventDefault(); run(() => api(`/api/claims/${c.id}/evidence`, { method: "POST", body: ev }), "أُضيف الدليل.").then(() => setEv({ ...ev, title: "", url: "", note: "" })); }}>
-              <div className="g4" style={{ gridTemplateColumns: "140px 1fr" }}>
-                <select className="inp" value={ev.kind} onChange={(x) => setEv({ ...ev, kind: x.target.value, is_conclusive: x.target.value === "check" && ev.is_conclusive })} aria-label="نوع الدليل">
-                  <option value="official">بيان رسمي</option><option value="check">نتيجة فحص</option><option value="link">رابط</option>
-                </select>
-                <input className="inp" value={ev.title} onChange={(x) => setEv({ ...ev, title: x.target.value })} placeholder="ما الذي يثبته الدليل" aria-label="عنوان الدليل" />
-              </div>
-              <input className="inp" dir="ltr" value={ev.url} onChange={(x) => setEv({ ...ev, url: x.target.value })} placeholder="https://… (اختياري)" aria-label="رابط الدليل" />
+            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (x) => { x.preventDefault(); if (await run(() => api(`/api/claims/${c.id}/evidence`, { method: "POST", body: ev }), "أُضيف الدليل.", "evidence")) setEv({ ...ev, title: "", url: "", note: "" }); }}>
+              <label className="fld" htmlFor="ev-kind">نوع الدليل
+                <select id="ev-kind" className="inp" style={{ maxWidth: 220 }} value={ev.kind} onChange={(x) => setEv({ ...ev, kind: x.target.value, is_conclusive: x.target.value === "check" && ev.is_conclusive })}>
+                  <option value="note">ملاحظة</option><option value="official">بيان رسمي</option><option value="check">نتيجة فحص</option><option value="link">رابط</option>
+                </select></label>
+              <label className="fld" htmlFor="ev-title">الدليل: ما الذي وجدته وما الذي يثبته؟
+                <textarea id="ev-title" className="inp" rows={3} style={{ height: "auto", padding: 10 }} value={ev.title} onChange={(x) => setEv({ ...ev, title: x.target.value })}
+                  placeholder="مثال: اتصلت بالناطق باسم الوزارة فنفى صدور أي قرار بهذا الشأن." /></label>
+              <label className="fld" htmlFor="ev-url">رابط (اختياري)
+                <input id="ev-url" className="inp" dir="ltr" value={ev.url} onChange={(x) => setEv({ ...ev, url: x.target.value })} placeholder="https://…" /></label>
               <div className="tabs">
-                <select className="inp" style={{ width: 160 }} value={ev.grade} onChange={(x) => setEv({ ...ev, grade: x.target.value })} aria-label="درجة الدليل">
-                  <option value="">درجة الدليل…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}
-                </select>
-                <label className="chk"><input type="checkbox" checked={ev.is_conclusive} disabled={ev.kind === "link" || ev.kind === "official"} onChange={(x) => setEv({ ...ev, is_conclusive: x.target.checked })} />دليل قاطع (نتيجة فحص)</label>
+                <label className="fld" htmlFor="ev-grade" style={{ width: 180 }}>درجة الدليل
+                  <select id="ev-grade" className="inp" value={ev.grade} onChange={(x) => setEv({ ...ev, grade: x.target.value })}>
+                    <option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}
+                  </select></label>
+                <label className="chk"><input type="checkbox" checked={ev.is_conclusive} disabled={ev.kind !== "check"} onChange={(x) => setEv({ ...ev, is_conclusive: x.target.checked })} />دليل قاطع (نتيجة فحص)</label>
                 <button className="btn" disabled={!ev.title.trim()}>إضافة دليل</button>
               </div>
+              <ActionMsg msg={msg} at="evidence" />
             </form>
           } />}
         </section>
@@ -129,31 +150,34 @@ function Card() {
           <span className="mu">الاقتراحات للاستئناس. الحكم لك، ويعتمده محرّر.</span>
           {can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, evidence_grade: o.evidence, explanation: o.reasoning })} />}
           {can("verdicts.propose") && (
-            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(x) => { x.preventDefault(); run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), "اقتُرح الحكم، وينتظر اعتماد محرّر."); }}>
-              <label className="fld">الحكم<select className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
-              <label className="fld">درجة الدليل<select className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></label>
-              <label className="fld">الشرح<textarea className="inp" rows={4} style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
-              {c.has_approved && <label className="fld">سبب التصحيح (يظهر في سجل التصحيحات)<textarea className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
+            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="اقتراح الحكم" onSubmit={(x) => { x.preventDefault(); run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), "اقتُرح الحكم، وينتظر اعتماد محرّر.", "verdict"); }}>
+              <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
+              <label className="fld" htmlFor="vf-grade">درجة الدليل<select id="vf-grade" className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></label>
+              <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" className="inp" rows={4} style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
+              {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر في سجل التصحيحات)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
               <button className="btn pri" disabled={!vf.label || !vf.evidence_grade || (c.has_approved && vf.correction_reason.trim().length < 5)}>{c.has_approved ? "اقتراح تصحيح" : "اقتراح الحكم"}</button>
+              <ActionMsg msg={msg} at="verdict" />
             </form>
           )}
           {pending && can("verdicts.approve") && (
             <div className="msg warn" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
               <span>بانتظار الاعتماد: <b>{cur!.label}</b> ({cur!.evidence_grade}) — {cur!.explanation}</span>
               <div className="tabs">
-                <button className="btn sm pri" onClick={() => run(() => api(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: true } }), "اعتُمد الحكم وسُجّل اسمك ووقته.")}>اعتماد</button>
-                <button className="btn sm" onClick={() => run(() => api(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: false } }), "رُفض الحكم المقترح.")}>رفض</button>
+                <button className="btn sm pri" onClick={() => run(() => api(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: true } }), "اعتُمد الحكم وسُجّل اسمك ووقته.", "approve")}>اعتماد</button>
+                <button className="btn sm" onClick={() => run(() => api(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: false } }), "رُفض الحكم المقترح.", "approve")}>رفض</button>
               </div>
             </div>
           )}
+          <ActionMsg msg={msg} at="approve" />
         </section>
         <section className="card">
           <h2>البيان الرسمي</h2>
           {c.official_item ? <a href={c.official_item.url} target="_blank" rel="noreferrer noopener">{c.official_item.title}</a> : <span className="mu">لم يُربط بيان.</span>}
           {c.official_suggestions.map((s) => (
             <div key={s.item_id} className="row"><span className="f">{s.title}<br /><span className="mu">{s.outlet}{s.denial ? " · ينفي" : ""}</span></span>
-              {can("claims.create") && <button className="btn sm" onClick={() => run(() => api(`/api/claims/${c.id}`, { method: "PUT", body: { official_item_id: s.item_id } }), "رُبط البيان.")}>ربط</button>}</div>
+              {can("claims.create") && <button className="btn sm" onClick={() => run(() => api(`/api/claims/${c.id}`, { method: "PUT", body: { official_item_id: s.item_id } }), "رُبط البيان.", "official")}>ربط</button>}</div>
           ))}
+          <ActionMsg msg={msg} at="official" />
         </section>
         <WorkflowPanel c={c} onDone={load} />
         <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
@@ -163,7 +187,14 @@ function Card() {
           <h2>سجل الحكم</h2>
           {c.history.map((v) => <div key={v.id} className="row"><span className="f">{v.label} · {v.evidence_grade}<br /><span className="mu">{fmt(v.created_at)}</span></span><span className="pill p-n">{v.status === "approved" ? "معتمد" : v.status === "rejected" ? "مرفوض" : "مقترح"}</span></div>)}
           {!c.history.length && <span className="mu">لا أحكام بعد.</span>}
-          {c.claimreview && <details><summary className="mu">ClaimReview</summary><code className="blk">{JSON.stringify(c.claimreview, null, 1)}</code></details>}
+          {c.claimreview && <>
+            <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => {
+              const a = document.createElement("a");
+              a.href = URL.createObjectURL(new Blob([JSON.stringify(c.claimreview, null, 1)], { type: "application/json" }));
+              a.download = `تصدير لمواقع التحقق - ادعاء ${c.id}.json`; a.click(); URL.revokeObjectURL(a.href);
+            }}>تصدير لمواقع التحقق (ClaimReview)</button>
+            <Tech><code className="blk">{JSON.stringify(c.claimreview, null, 1)}</code></Tech>
+          </>}
         </section>
         <Link className="btn" to="/claims">كل الادّعاءات</Link>
       </div>
@@ -177,7 +208,7 @@ function depthOf(nodes: Node[], n: Node): number {
   return d;
 }
 
-const KIND_AR: Record<string, string> = { link: "رابط", check: "نتيجة فحص", official: "بيان رسمي", item: "مادة مرصودة", file: "ملف" };
+const KIND_AR: Record<string, string> = { note: "ملاحظة", link: "رابط", check: "نتيجة فحص", official: "بيان رسمي", item: "مادة مرصودة", file: "ملف" };
 
 function EvidenceRow({ e }: { e: Ev }) {
   const d = e.data ?? {};
@@ -188,7 +219,7 @@ function EvidenceRow({ e }: { e: Ev }) {
         {d.gps && <> · <a href={mapUrl(d.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a></>}
         {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>
           : e.note && <><br /><span className="mu">{e.note}</span></>}
-        {e.sha256 && <><br /><span className="mu" dir="ltr" style={{ fontSize: 12 }}>SHA-256 {e.sha256.slice(0, 16)}…</span></>}</span>
+        {e.sha256 && <Tech><span className="mu" style={{ fontSize: 12 }}>بصمة الملف (تثبت أنه لم يتغيّر): <bdi dir="ltr">{e.sha256.slice(0, 16)}…</bdi></span></Tech>}</span>
       {e.grade && <span className={`pill ${e.grade === "قاطع" ? "p-ok" : e.grade === "مؤشر قوي" ? "p-warn" : e.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{e.grade === "مؤشر" ? gradeText(e.grade) : e.grade}</span>}
     </div>
   );
@@ -215,7 +246,7 @@ function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boo
     e.preventDefault(); setBusy(true); setErr(""); setLinkMsg("");
     try {
       const s = await api<{ status: string; error: string; sha256: string }>("/api/snapshots", { method: "POST", body: { url: url.trim(), wayback: wb, claim_id: cid } });
-      if (s.status === "ok") { setLinkMsg(`أُرشفت الصفحة وأُرفقت دليلًا. البصمة: ${s.sha256.slice(0, 16)}…`); setUrl(""); await onDone(); }
+      if (s.status === "ok") { setLinkMsg("أُرشفت الصفحة كما هي الآن وأُرفقت دليلًا."); setUrl(""); await onDone(); }
       else setErr(s.error || "تعذّرت أرشفة الصفحة");
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
@@ -227,7 +258,7 @@ function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boo
       </div>
       {mode === "file" && (
         <>
-          <DropZone accept="image/*,video/*,audio/*" busy={busy} pasteAnywhere limits={MEDIA_LIMITS} inputLabel="ملف الدليل"
+          <DropZone accept="image/*,video/*,audio/*" busy={busy} pasteAnywhere limits={MEDIA_LIMITS} sizeCheck="lab" inputLabel="ملف الدليل"
                     title="اسحب الصورة أو الفيديو أو التسجيل إلى هنا" onFiles={upload} />
           <span className="mu" style={{ fontSize: 12 }}>يُفحص الملف في المختبر (الأرشيف، البيانات الوصفية، التوقيع، تحليل الضغط) ويُرفق دليلًا بدرجته كما هي. لا يُرسل إلى أي جهة خارجية.</span>
           {res && <AttachResult m={res.m} a={res.a} />}
@@ -236,7 +267,7 @@ function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boo
       {mode === "link" && (
         <form onSubmit={archive} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <input className="inp" dir="ltr" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="رابط الصفحة" />
-          <label className="chk"><input type="checkbox" checked={wb} onChange={(e) => setWb(e.target.checked)} />اطلب حفظها في Wayback Machine أيضًا (يُرسل الرابط إلى جهة خارجية)</label>
+          <label className="chk"><input type="checkbox" checked={wb} onChange={(e) => setWb(e.target.checked)} />احفظها في «أرشيف الإنترنت» العام أيضًا (يُرسل الرابط إلى جهة خارجية)</label>
           <button className="btn" disabled={busy || !/^https?:\/\/\S+/.test(url.trim())}>{busy ? "يؤرشف…" : "أرشف الصفحة وأرفقها"}</button>
           <span className="mu" style={{ fontSize: 12 }}>تُحفظ نسخة من الصفحة كما هي الآن مع بصمتها، فتبقى دليلًا ولو حُذفت.</span>
           {linkMsg && <div className="msg ok" role="status">{linkMsg}</div>}
@@ -253,11 +284,12 @@ function AttachResult({ m, a }: { m: Media; a: Attached }) {
     <div className="ev-result" role="status" aria-label="نتيجة الفحص">
       <div className="hd">
         {m.kind === "image" && <img className="ev-thumb" src={`/api/labs/files/${m.sha256}`} alt="" />}
-        <b>{a.already ? "الملف مرفق بهذا الادّعاء من قبل" : "فُحص الملف وأُرفق دليلًا"}{m.reused ? " (فُحص الملف نفسه من قبل)" : ""}</b>
+        <b>{a.summary || (a.already ? "الملف مرفق بهذا الادّعاء من قبل." : "فُحص الملف وأُرفق دليلًا.")}</b>
         <span className={`pill ${a.grade === "قاطع" ? "p-ok" : a.grade === "مؤشر قوي" ? "p-warn" : a.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{a.grade_text}</span>
       </div>
-      {a.summary && <span>{a.summary}</span>}
       {a.date_check && <div className={`msg ${a.date_check.older ? "warn" : ""}`}>{a.date_check.text}</div>}
+      <Tech><span className="mu">{a.already ? "الملف مرفق بهذا الادّعاء من قبل" : "فُحص الملف وأُرفق دليلًا"}{m.reused ? "، وفُحص الملف نفسه من قبل" : ""}.
+        بصمة الملف: <bdi dir="ltr">{m.sha256.slice(0, 16)}…</bdi></span></Tech>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {a.gps && <a className="btn sm" href={mapUrl(a.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a>}
         <Link className="btn sm" to={labPath(m)}>التفاصيل في المختبر</Link>

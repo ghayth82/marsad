@@ -121,7 +121,7 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
       <span className="mu">
         {it.source_title}{it.author ? ` · ${it.author}` : ""} · رُصد {fmtDateTimeAr(it.captured_at)}
         {it.published_at ? ` · نُشر ${fmtPublished(it.published_at, it.published_date_only, it)}` : " · وقت النشر غير معلن"}
-        {it.published_source ? <span title="من أين قرأ البرنامج وقت النشر"> (المصدر: {it.published_source})</span> : null} ·{" "}
+        {it.published_source ? <span title="من أين قرأ البرنامج وقت النشر"> (الوقت من: {it.published_source})</span> : null} ·{" "}
         <a href={it.url} target="_blank" rel="noreferrer noopener">الرابط الأصلي</a>
       </span>
       {it.status === "deleted" && <div className="msg err">حذف الموقع هذه المادة. ما تراه آخر نسخة رصدناها قبل الحذف.</div>}

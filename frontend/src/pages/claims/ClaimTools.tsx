@@ -20,7 +20,7 @@ export function FactCheckPanel({ cid, fc, can, onDone }: { cid: number; fc: Fact
         {can && <button className="btn sm" disabled={busy} onClick={go}>{busy ? "يبحث…" : fc ? "ابحث مجددًا" : "ابحث الآن"}</button>}
       </div>
       {err && <div className="msg err">{err}</div>}
-      {!fc ? <span className="mu">يبحث في قواعد التحقق العالمية (Google Fact Check) وفي سجل البرنامج.</span> : (<>
+      {!fc ? <span className="mu">يبحث في قاعدة تحققات Google العالمية وفي سجل البرنامج.</span> : (<>
         {fc.note && <div className="msg warn">{fc.note}</div>}
         {fc.error && <div className="msg err">{fc.error}</div>}
         {fc.configured && !fc.error && !fc.global.length && <span className="mu">لا نتائج في قواعد التحقق العالمية.</span>}
@@ -74,12 +74,12 @@ export function ArchivePanel({ cid, onDone }: { cid: number; onDone: () => void 
         e.preventDefault(); setBusy(true); setMsg(null);
         try {
           const s = await api<{ status: string; error: string; sha256: string }>("/api/snapshots", { method: "POST", body: { url, wayback: wb, claim_id: cid } });
-          setMsg(s.status === "ok" ? { k: "ok", t: `أُرشف وأُضيف دليلًا. البصمة: ${s.sha256.slice(0, 16)}…` } : { k: "err", t: s.error });
+          setMsg(s.status === "ok" ? { k: "ok", t: "أُرشفت الصفحة كما هي الآن وأُضيفت دليلًا." } : { k: "err", t: s.error });
           if (s.status === "ok") { setUrl(""); onDone(); }
         } catch (x) { setMsg({ k: "err", t: (x as Error).message }); } finally { setBusy(false); }
       }}>
         <input className="inp" dir="ltr" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} required aria-label="الرابط" />
-        <label className="chk"><input type="checkbox" checked={wb} onChange={(e) => setWb(e.target.checked)} />اطلب حفظه في Wayback Machine أيضًا (يُرسل الرابط إلى جهة خارجية)</label>
+        <label className="chk"><input type="checkbox" checked={wb} onChange={(e) => setWb(e.target.checked)} />احفظه في «أرشيف الإنترنت» العام أيضًا (يُرسل الرابط إلى جهة خارجية)</label>
         <button className="btn sm" disabled={busy}>{busy ? "يؤرشف…" : "أرشف"}</button>
       </form>
       {msg && <div className={`msg ${msg.k}`}>{msg.t}</div>}
@@ -87,7 +87,7 @@ export function ArchivePanel({ cid, onDone }: { cid: number; onDone: () => void 
   );
 }
 
-type CardData = { claim: string; label: string; grade: string; explanation: string; date: string; org: string };
+type CardData = { claim: string; label: string; grade: string; explanation: string; date: string; org: string; files?: { square: string; story: string } };
 
 /** لون الحكم بمعناه، ثابت في كل الأنماط: الكاذب أحمر، الصحيح أخضر، وما بينهما كهرماني. */
 export function verdictColor(label: string): { bg: string; fg: string; tone: "bad" | "ok" | "mid" } {
@@ -170,7 +170,6 @@ export function ResultCard({ cid }: { cid: number }) {
     <section className="card">
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <h2 style={{ flex: 1 }}>بطاقة النتيجة للنشر</h2>
-        <ClaimReport cid={cid} />
       </div>
       <div className="seg" role="group" aria-label="المقاس">
         <button className={!tall ? "on" : ""} onClick={() => setTall(false)}>مربعة</button>
@@ -178,7 +177,7 @@ export function ResultCard({ cid }: { cid: number }) {
       </div>
       <input className="inp" dir="ltr" placeholder="رابط مختصر لمادتك المنشورة (اختياري)" value={link} onChange={(e) => setLink(e.target.value.slice(0, 40))} aria-label="الرابط على البطاقة" />
       <canvas ref={ref} role="img" aria-label={`بطاقة: ${d.label}`} style={{ width: "100%", maxWidth: tall ? 240 : 360, border: "1px solid var(--bd)", borderRadius: 8, alignSelf: "center" }} />
-      <button className="btn sm pri" onClick={() => { const a = document.createElement("a"); a.download = `marsad-${cid}-${tall ? "story" : "square"}.png`; a.href = ref.current!.toDataURL("image/png"); a.click(); }}>تنزيل الصورة</button>
+      <button className="btn sm pri" onClick={() => { const a = document.createElement("a"); a.download = (tall ? d.files?.story : d.files?.square) ?? `بطاقة نتيجة ${tall ? "عمودية" : "مربعة"} - ادعاء ${cid}.png`; a.href = ref.current!.toDataURL("image/png"); a.click(); }}>تنزيل الصورة</button>
       <button className="btn sm" onClick={async () => {
         try { await navigator.clipboard.writeText(shareText(d, link)); setCopied("ok"); } catch { setCopied("manual"); }
       }}>انسخ النص للمشاركة</button>

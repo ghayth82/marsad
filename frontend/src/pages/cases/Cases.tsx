@@ -248,7 +248,7 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
           </div>
         ))}
         {edit && (
-          <DropZone accept=".pdf,.docx,.xlsx,.xlsm,.txt,.csv,image/*,audio/*" multiple busy={busy} inputLabel="رفع وثائق" title="اسحب الوثائق إلى هنا"
+          <DropZone accept=".pdf,.docx,.xlsx,.xlsm,.txt,.csv,image/*,audio/*" multiple busy={busy} sizeCheck="case" inputLabel="رفع وثائق" title="اسحب الوثائق إلى هنا"
                     limits="PDF، Word، Excel، CSV، صور، تسجيلات · حتى 200 ميغابايت للملف" onFiles={up} />
         )}
         {msg && <div className={`msg ${msg.err ? "err" : ""}`} role="status">{msg.t}</div>}

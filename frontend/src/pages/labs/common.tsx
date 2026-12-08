@@ -45,7 +45,7 @@ export function UploadForm({ accept, onDone, label, sample }: { accept: string; 
   return (
     <form className="card" onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <h2>{label}</h2>
-      <DropZone accept={accept} busy={busy} pasteAnywhere limits={MEDIA_LIMITS} title="اسحب الصورة أو الفيديو أو التسجيل إلى هنا"
+      <DropZone accept={accept} busy={busy} pasteAnywhere limits={MEDIA_LIMITS} sizeCheck="lab" title="اسحب الصورة أو الفيديو أو التسجيل إلى هنا"
                 chosen={file ? `${file.name} · ${sizeMb(file.size)}` : undefined} onFiles={(fs) => { setFile(fs[0]); setUrl(""); }} />
       <label className="fld">أو رابط مباشر للملف<input className="inp" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" aria-label="رابط الملف" /></label>
       <label className="fld">التاريخ المدّعى (اختياري)<input className="inp" type="datetime-local" value={claimed} onChange={(e) => setClaimed(e.target.value)} aria-label="التاريخ المدّعى" />

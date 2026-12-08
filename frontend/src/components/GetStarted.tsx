@@ -1,6 +1,7 @@
 // «ابدأ من هنا»: خطوات للمستخدم الجديد تُشطب حين يُنجزها هو نفسه (لا حين يُنجزها زميله)، و«ماذا تريد أن تفعل؟» يوصلك إلى الشاشة الصحيحة.
 import { Icon } from "./Icon";
 import { useEffect, useState } from "react";
+import { DATA_CHANGED } from "../lib/events";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useCan, useSession } from "../session";
@@ -14,7 +15,12 @@ export function GetStarted({ onTour }: { onTour: () => void }) {
   const key = `${KEY}.${me?.id ?? 0}`;  // لكل مستخدم على الجهاز نفسه
   const [g, setG] = useState<G | null>(null);
   const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(key) === "1"; } catch { return false; } });
-  useEffect(() => { api<G>("/api/me/getting-started").then(setG).catch(() => {}); }, []);
+  useEffect(() => {
+    const load = () => api<G>("/api/me/getting-started").then(setG).catch(() => {});
+    load();
+    addEventListener(DATA_CHANGED, load);
+    return () => removeEventListener(DATA_CHANGED, load);
+  }, []);
   if (!g || hidden) return null;
   const steps = [
     can("sources.manage") && { done: g.sources > 0, text: "أضف أول مصدر تتابعه", to: "/sources", go: "أضف مصدرًا" },
