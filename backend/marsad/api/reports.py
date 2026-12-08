@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from marsad.core.arabic import tz_ar
 from marsad.api.deps import current_user, require
 from marsad.audit import record
 from marsad.db import get_db
@@ -117,7 +118,8 @@ def _report(r: Report, db: Session, user: User, full: bool = False) -> dict:
 
 @router.get("/reports")
 def reports(user: User = Depends(require("monitor.view")), db: Session = Depends(get_db)):
-    return {"schedule": core.schedule(db),
+    sc = core.schedule(db)
+    return {"schedule": {**sc, "tz_label": tz_ar(sc.get("tz"))},
             "rows": [_report(r, db, user) for r in db.scalars(select(Report).order_by(Report.id.desc()).limit(60))]}
 
 

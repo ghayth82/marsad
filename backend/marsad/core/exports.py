@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from marsad.core.arabic import count_ar
+
 FORMATS = ("xlsx", "csv", "docx", "json", "print", "text")
 MEDIA = {"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "csv": "text/csv; charset=utf-8",
          "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "json": "application/json",
@@ -432,7 +434,7 @@ def _docx_table(d, t: Table, ctx: Ctx) -> None:
             run.font.size = Pt(10)
             rtl(p)
     if len(t.rows) > len(rows):
-        rtl(d.add_paragraph(f"عُرض أول {len(rows):,} صف من {len(t.rows):,}. الجدول كاملًا في ملف Excel."))
+        rtl(d.add_paragraph(f"عُرض أول {count_ar(len(rows), 'row')} من أصل {len(t.rows):,}. الجدول كاملًا في ملف Excel."))
 
 
 def to_docx(obj: Table | Doc, ctx: Ctx) -> bytes:
@@ -469,7 +471,7 @@ def to_docx(obj: Table | Doc, ctx: Ctx) -> bytes:
                     p.add_run(_plain(v, ctx.tz))
                     rtl(p)
             elif kind == "stats":
-                rtl(d.add_paragraph(" · ".join(f"{_plain(n, ctx.tz)} {label}" for n, label in val)))
+                rtl(d.add_paragraph(" · ".join(f"{label}: {_plain(n, ctx.tz)}" for n, label in val)))
             elif kind == "list":
                 for x in val or ["لا شيء"]:
                     text, url = (x if isinstance(x, tuple) else (x, ""))
@@ -556,14 +558,15 @@ def _table_html(t: Table, ctx: Ctx) -> str:
     body = "".join("<tr>" + "".join(f"<td>{_cell_html(r.get(k), kind, ctx.tz)}</td>" for k, _l, kind in cols) + "</tr>" for r in rows)
     if not rows:
         body = f'<tr><td colspan="{len(cols)}">لا صفوف.</td></tr>'
-    more = f'<p class="more">عُرض أول {len(rows):,} صف من {len(t.rows):,}. الجدول كاملًا في ملف Excel.</p>' if len(t.rows) > len(rows) else ""
+    more = (f'<p class="more">عُرض أول {count_ar(len(rows), "row")} من أصل {len(t.rows):,}. الجدول كاملًا في ملف Excel.</p>'
+            if len(t.rows) > len(rows) else "")
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{more}"
 
 
 def to_print(obj: Table | Doc, ctx: Ctx, autoprint: bool = False) -> bytes:
     parts = []
     if isinstance(obj, Table):
-        parts.append(f'<p class="more">{len(obj.rows):,} صف</p>' if obj.rows else "")
+        parts.append(f'<p class="more">عدد الصفوف: {len(obj.rows):,}</p>' if obj.rows else "")
         parts.append(_table_html(obj, ctx))
     else:
         prev = ""
@@ -618,7 +621,7 @@ def to_text(obj: Table | Doc, ctx: Ctx) -> bytes:
             if vals:
                 out.append("• " + vals[0][1] + "".join(f" · {label}: {v}" for label, v in vals[1:4]))
         if len(t.rows) > TEXT_MAX_ROWS:
-            out.append(f"… و{len(t.rows) - TEXT_MAX_ROWS:,} صفًا آخر في ملف Excel.")
+            out.append(f"… وبقية الصفوف ({len(t.rows) - TEXT_MAX_ROWS:,}) في ملف Excel.")
         return out or ["لا صفوف."]
 
     if isinstance(obj, Table):
@@ -633,7 +636,7 @@ def to_text(obj: Table | Doc, ctx: Ctx) -> bytes:
             elif kind == "kv":
                 lines += [f"{k}: {_plain(v, ctx.tz)}" for k, v in val]
             elif kind == "stats":
-                lines.append(" · ".join(f"{_plain(n, ctx.tz)} {label}" for n, label in val))
+                lines.append(" · ".join(f"{label}: {_plain(n, ctx.tz)}" for n, label in val))
             elif kind == "list":
                 lines += [f"• {x[0] if isinstance(x, tuple) else x}" for x in val] or ["لا شيء"]
             elif kind == "table":

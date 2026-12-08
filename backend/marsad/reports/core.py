@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from marsad.core.arabic import count_ar, tz_ar
 from marsad.db import utcnow
 from marsad.models import User
 from marsad.models.analysis import Story
@@ -125,13 +126,14 @@ def build(db: Session, kind: str, now: datetime | None = None, since: datetime |
 
 def summary_text(c: dict) -> str:
     title = TITLES.get(c.get("kind"), "التقرير")
-    lines = [f"{title} — مرصد التحقق", f"{c['items']} مادة جديدة، {c['claims']['new_count']} ادّعاء جديد، {len(c['claims']['verdicts'])} حكم معتمد."]
+    lines = [f"{title} — مرصد التحقق",
+             f"المواد الجديدة: {c['items']:,} · الادّعاءات الجديدة: {c['claims']['new_count']:,} · الأحكام المعتمدة: {len(c['claims']['verdicts']):,}."]
     if c["claims"]["returns"]:
-        lines.append(f"عادت {len(c['claims']['returns'])} شائعة مكشوفة.")
+        lines.append(f"شائعات مكشوفة عادت: {len(c['claims']['returns']):,}.")
     for s in c["rising_stories"][:3]:
-        lines.append(f"• {s['title'][:90]} ({s['outlets']} مصادر)")
+        lines.append(f"• {s['title'][:90]} ({count_ar(s['outlets'], 'source')})")
     if c["sources"]["error"]:
-        lines.append(f"⚠️ {c['sources']['error']} مصدر متوقف.")
+        lines.append(f"⚠️ مصادر متوقفة: {c['sources']['error']:,}.")
     return "\n".join(lines)
 
 
@@ -209,10 +211,10 @@ def report_doc(db: Session | None, r: Report, user: User | None = None):
     if pend:
         blocks += [("h", f"يحتاج قرارك ({len(pend)})"),
                    ("list", [f"«{p['text']}» — حكم مقترح: {p['label']} ({p['grade']})" for p in pend])]
-    blocks.append(("stats", [(c["items"], "مادة جديدة"), (cl["new_count"], "ادّعاء جديد"), (len(cl["verdicts"]), "حكم معتمد"),
-                             (c["edited_or_deleted"], "مادة عُدّلت أو حُذفت")]))
-    blocks += [("h", "القصص الصاعدة"), ("list", [f"{s['title']} — {s['outlets']} مصادر" for s in c["rising_stories"]])]
-    blocks += [("h", "شائعات عادت"), ("list", [f"{x['text']} (عادت {x['times']} مرة)" for x in cl["returns"]])]
+    blocks.append(("stats", [(c["items"], "مواد جديدة"), (cl["new_count"], "ادّعاءات جديدة"), (len(cl["verdicts"]), "أحكام معتمدة"),
+                             (c["edited_or_deleted"], "مواد عُدّلت أو حُذفت")]))
+    blocks += [("h", "القصص الصاعدة"), ("list", [f"{s['title']} — {count_ar(s['outlets'], 'source')}" for s in c["rising_stories"]])]
+    blocks += [("h", "شائعات عادت"), ("list", [f"{x['text']} (عادت {count_ar(x['times'], 'time')})" for x in cl["returns"]])]
     blocks += [("h", "أحكام معتمدة"),
                ("list", [f"{v['label']} ({v['grade']}){' — حكم مصحَّح' if v.get('corrected') else ''}: {v['text']}" for v in cl["verdicts"]])]
     blocks += [("h", "ادّعاءات جديدة"), ("list", [x["text"] for x in cl["new"]])]
@@ -228,17 +230,19 @@ def report_doc(db: Session | None, r: Report, user: User | None = None):
                    ("p", f"أُنفق على محركات الذكاء الاصطناعي في هذه الفترة {c['engine_cost_usd']:.2f} دولار أمريكي.")]
     start, end = datetime.fromisoformat(c["period"]["start"]), datetime.fromisoformat(c["period"]["end"])
     return Doc(f"{report_title(r)} · {report_when(r, tz)}", blocks,
-               {"subtitle": f"الفترة من {fmt_dt(start, tz)} إلى {fmt_dt(end, tz)} بتوقيت {tz.key}"})
+               {"subtitle": f"الفترة من {fmt_dt(start, tz)} إلى {fmt_dt(end, tz)} بتوقيت {tz_ar(tz.key)}"})
 
 
 def sources_line(src: dict) -> str:
     total = src.get("total", 0)
     paused = src.get("paused", 0)
     new = src.get("new", total - src.get("ok", 0) - src.get("error", 0) - paused)
-    parts = [f"{src.get('ok', 0)} تعمل", f"{src.get('error', 0)} متوقفة", f"{new} بانتظار أول فحص"]
+    parts = [f"تعمل: {src.get('ok', 0):,}", f"متوقفة: {src.get('error', 0):,}", f"بانتظار أول فحص: {new:,}"]
     if paused:
-        parts.append(f"{paused} موقوفة يدويًا")
-    return f"من {total} مصدرًا مفعّلًا: " + " · ".join(parts)
+        parts.append(f"موقوفة يدويًا: {paused:,}")
+    if not total:
+        return "لا مصادر مفعّلة بعد."
+    return f"المصادر المفعّلة {count_ar(total, 'source')}. " + " · ".join(parts)
 
 
 def live_pending(db: Session, user: User) -> list[dict] | None:

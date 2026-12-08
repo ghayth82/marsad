@@ -36,6 +36,9 @@ def dashboards(days: int = 30, start: str | None = None, end: str | None = None,
     s, e = _period(days, start, end)
     out = core.all_dashboards(db, s, e, topic or None, platform or None, has_permission(user, "stats.team"))
     out["can_team"] = has_permission(user, "stats.team")
+    if "team" in out and not has_permission(user, "engines.manage"):
+        out["team"].pop("engine_cost_usd", None)  # كلفة المحركات بالدولار لمن يديرها فقط
+        out["team"].pop("cost_per_verdict_usd", None)
     return out
 
 

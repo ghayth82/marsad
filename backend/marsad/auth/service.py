@@ -16,6 +16,7 @@ from marsad.audit import record
 from marsad.config import get_settings
 from marsad.db import utcnow
 from marsad.models import Invite, SessionToken, User
+from marsad.core.arabic import count_ar
 
 _ph = PasswordHasher()
 MIN_PASSWORD = 10
@@ -56,7 +57,7 @@ def authenticate(db: Session, email: str, password: str, totp_code: str | None =
         mins = max(1, int((user.locked_until - now).total_seconds() // 60) + 1)
         record(db, user, "login.locked", "user", str(user.id), ip=ip)
         db.commit()
-        raise AuthError(f"الحساب مقفل مؤقتًا بسبب محاولات خاطئة. حاول بعد {mins} دقيقة.")
+        raise AuthError(f"الحساب مقفل مؤقتًا بسبب محاولات خاطئة. حاول بعد {count_ar(mins, 'minute')}.")
     if not user.is_active:
         raise generic
     try:

@@ -21,6 +21,7 @@ from marsad.models import User
 from marsad.monitor import source_import
 from marsad.monitor.discover import canonical_url, clean_url, guess_kind, looks_like_url
 from marsad.rbac.service import effective_permissions
+from marsad.core.arabic import LINK, count_ar
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
 SAMPLE = 6 * 1024 * 1024  # يكفي لمعرفة النوع ولقراءة جدول أو نص؛ الصور والفيديو يرفعها المتصفح كاملة إلى المختبر
@@ -147,7 +148,7 @@ def _detect_file(user: User, raw: bytes, name: str, size: int) -> dict:
         tl = _table_links(raw, name)
         if tl:
             out["kind"] = "sources_table" if k != "text" or tl["links"] > 1 else k
-            out["label"] = f"{f['label']} فيه {tl['links']} رابط" if tl["links"] <= 2 else f"{f['label']} فيه روابط ({tl['links']})"
+            out["label"] = f"{f['label']} فيه {count_ar(tl['links'], LINK)}"
             out["table"] = tl
             out["details"].append("الأعمدة: " + "، ".join(f"{k2} ← {v}" for k2, v in tl["columns"].items()))
             ids = ["import_sources", "case"]

@@ -25,6 +25,7 @@ from marsad.db import utcnow
 from marsad.models import User
 from marsad.models.cases import Case, CaseDocument, CaseMember, CaseRecord, CustodyLog, Draft, SanctionEntry
 from marsad.text import normalize_ar, similar
+from marsad.core.arabic import ENTITY, PAGE, count_ar
 
 MAX_DOC = 200 * 1024 * 1024
 LEVEL = {"view": 1, "edit": 2, "owner": 3}
@@ -666,7 +667,7 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
         db.add(CaseRecord(case_id=c.id, kind="event", status="confirmed", doc_id=d.id,
                           at_date=datetime.fromisoformat(x["date"]).replace(tzinfo=timezone.utc),
                           body_enc=enc(c, {"title": x["title"], "detail": x["title"], "page": x["page"], "row": x["row"], "source": "table"})))
-    custody(db, c, None, "extract", d, detail=f"استُخرج النص ({method}، {len(pages)} صفحة، {len(meta['entities'])} كيانًا)")
+    custody(db, c, None, "extract", d, detail=f"استُخرج النص ({method}، {count_ar(len(pages), PAGE)}، {count_ar(len(meta['entities']), ENTITY, zero='دون أسماء')})")
     touch(c)
     return d
 

@@ -33,6 +33,13 @@ W: dict[str, tuple[str, str, str, str, bool]] = {
 }
 
 
+ACCOUNT = ("حساب", "حسابان", "حسابات", "حسابًا", False)
+RECORD = ("سجل", "سجلان", "سجلات", "سجلًا", False)
+LINK = ("رابط", "رابطان", "روابط", "رابطًا", False)
+PAGE = ("صفحة", "صفحتان", "صفحات", "صفحة", True)
+ENTITY = ("اسم", "اسمان", "أسماء", "اسمًا", False)
+
+
 def _num(n: int) -> str:
     return f"{n:,}"
 

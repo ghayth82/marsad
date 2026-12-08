@@ -293,4 +293,9 @@ def test_case59_result_card_only_for_approved_verdicts(admin):
     assert admin.get(f"/api/claims/{cid}/card").status_code == 422
     approve(admin, cid, "مفبرك", "الصورة مولّدة وتحمل توقيع أداة توليد.")
     c = admin.get(f"/api/claims/{cid}/card").json()
-    assert c["label"] == "مفبرك" and c["claim"].startswith("صورة لفيضان") and len(c["date"]) == 10 and c["org"]
+    assert c["label"] == "مفبرك" and c["claim"].startswith("صورة لفيضان") and c["org"]
+    import re
+
+    assert re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", c["date"])  # يوم/شهر/سنة
+    assert re.fullmatch(r"بطاقة نتيجة مربعة - صورة لفيضان.* - [0-9a-f]{8} - \d{4}-\d{2}-\d{2}\.png", c["files"]["square"])
+    assert c["files"]["story"].startswith("بطاقة نتيجة عمودية - ")

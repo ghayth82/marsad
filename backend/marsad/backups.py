@@ -38,6 +38,7 @@ from marsad import crypto
 from marsad.core import naming
 from marsad.core.paths import SUBDIRS, disk_available, ensure_storage, expand_path
 from marsad.transfer import ENCRYPTED_COLUMNS, _de, _rekey, _rekey_setting, _ser
+from marsad.core.arabic import RECORD, count_ar
 
 log = logging.getLogger(__name__)
 
@@ -662,7 +663,7 @@ def run_package(db: Session, pid: str) -> dict:
         pp = crypto.decrypt(pkg["passphrase_enc"]) if pkg.get("encrypt") and pkg.get("passphrase_enc") else None
         r = create_backup(get_engine(), pkg["items"], package_dir(pkg["dest"], pkg["name"]), pkg["name"], pp, keep=pkg.get("keep", 7))
         _set_status(db, pid, last_status="ok", last_run_at=started, last_file=r["file"], last_size=r["size"],
-                    last_message=f"{r['tables']} سجل و{r['files']} ملف")
+                    last_message=f"{count_ar(r['tables'], RECORD)} و{count_ar(r['files'], 'file', zero='لا ملفات')}")
         return {"ok": True, **r}
     except Exception as e:  # noqa: BLE001
         db.rollback()

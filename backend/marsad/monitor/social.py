@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 from marsad import crypto
 from marsad.monitor.fetch import USER_AGENT, FetchError
 from marsad.monitor.readers import _dt
+from marsad.core.arabic import ACCOUNT, count_ar
 
 PLATFORMS = {"facebook": "فيسبوك", "instagram": "إنستغرام", "x": "X (تويتر)", "tiktok": "تيك توك"}
 PROVIDERS = {
@@ -293,4 +294,4 @@ def _cluster(kind: str, group: list, accounts: set, t) -> dict:
     return {"kind": kind, "accounts": sorted(accounts), "count": len(group), "start": t(group[0]).isoformat(),
             "span_minutes": round(span, 1), "score": score, "items": [{"id": x.id, "author": x.author, "url": x.url, "title": x.title[:140],
                                                                       "time": t(x).isoformat()} for x in group[:30]],
-            "note": f"{len(accounts)} حساب خلال {round(span)} دقيقة — مؤشر على تنسيق محتمل، لا حكم"}
+            "note": f"{count_ar(len(accounts), ACCOUNT)} خلال {count_ar(round(span), 'minute')} — مؤشر على تنسيق محتمل، لا حكم"}

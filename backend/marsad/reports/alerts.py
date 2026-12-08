@@ -21,6 +21,7 @@ from marsad.models import User
 from marsad.models.engines import Notification
 from marsad.models.reports import AlertDelivery
 from marsad.rbac.service import effective_permissions, get_setting, set_setting
+from marsad.core.arabic import ACCOUNT, count_ar
 
 URGENT = {"rumor.return", "rumor.spike", "campaign", "follow", "workflow.assigned", "workflow.overdue"}
 AUDIENCE = {"tip": "claims.create", "promise": "monitor.view", "workflow": None, "rumor": "monitor.view", "campaign": "monitor.view", "follow": None, "source": "sources.manage",
@@ -187,13 +188,13 @@ def scan(db: Session, now: datetime | None = None, window_min: int = 60) -> int:
     for cid, outlets in by_claim.items():
         if len(outlets) >= 3:
             c = db.get(Claim, cid)
-            notify("rumor.spike", f"شائعة تنتشر بسرعة: «{c.text[:160]}» في {len(outlets)} مصادر خلال ساعة. البطاقة: /claims/{cid}")
+            notify("rumor.spike", f"شائعة تنتشر بسرعة: «{c.text[:160]}» في {count_ar(len(outlets), 'source')} خلال ساعة. البطاقة: /claims/{cid}")
 
     # مؤشرات الحملات المنسّقة
     items = list(db.scalars(select(Item).join(Source, Source.id == Item.source_id).where(Source.kind.in_(("social", "telegram")),
                                                                                           Item.captured_at >= now - timedelta(hours=3))))
     for c in social.campaigns(items):
-        notify("campaign", f"مؤشر حملة منسّقة ({c['kind']}): {len(c['accounts'])} حساب خلال {round(c['span_minutes'])} دقيقة، بدءًا من «{c['items'][0]['title'][:100]}»")
+        notify("campaign", f"مؤشر حملة منسّقة ({c['kind']}): {count_ar(len(c['accounts']), ACCOUNT)} خلال {count_ar(round(c['span_minutes']), 'minute')}، بدءًا من «{c['items'][0]['title'][:100]}»")
 
     # ما يتابعه كل مستخدم (مواضيع وكيانات)
     new_items = list(db.scalars(select(Item).where(Item.captured_at >= now - timedelta(minutes=5))))

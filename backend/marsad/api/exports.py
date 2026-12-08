@@ -25,6 +25,7 @@ from marsad.core.exports import Doc, Table
 from marsad.db import get_db
 from marsad.models import User
 from marsad.rbac.service import effective_permissions
+from marsad.core.arabic import count_ar
 from marsad.text import search_terms
 
 router = APIRouter(prefix="/api/export", tags=["exports"])
@@ -106,7 +107,6 @@ def _claims(db: Session, request: Request, s, e, q: str, status: str | None) -> 
     from marsad.claims import core
     from marsad.models.claims import Claim
     from marsad.models.monitoring import Item
-    from marsad.text import normalize_ar
 
     stmt = select(Claim).order_by(Claim.created_at.desc())
     if s:
@@ -143,7 +143,6 @@ def _items(db: Session, request: Request, s, e, q: str, status: str | None) -> T
 
     from marsad.monitor.pubtime import tz_info
     from marsad.monitor.service import published_date_only
-    from marsad.text import normalize_ar
 
     stmt = (select(Item, Outlet, Source).join(Outlet, Outlet.id == Item.outlet_id).join(Source, Source.id == Item.source_id)
             .order_by(Item.captured_at.desc()))
@@ -214,7 +213,6 @@ def _entities(db: Session, request: Request, s, e, q: str, status: str | None) -
 
 def _stories(db: Session, request: Request, s, e, q: str, status: str | None) -> Table:
     from marsad.models.analysis import Story
-    from marsad.text import normalize_ar
 
     stmt = select(Story).where(Story.item_count >= 1).order_by(Story.updated_at.desc())
     if s:
@@ -253,7 +251,7 @@ def _ratings(db: Session, request: Request, s, e, q: str, status: str | None) ->
     cols = [("outlet", "الجهة"), ("composite", "المؤشر المركب (من 100)"), ("items", "عدد المواد"),
             *[(k, f"{v['ar']} ٪") for k, v in core.INDICATORS.items()], ("missing", "مؤشرات بلا عينة كافية")]
     return Table("تقييم المواقع", cols, rows, {"notice": INTERNAL,
-                                              "subtitle": f"المنهجية الإصدار {meth.version} · آخر {meth.period_days} يومًا"})
+                                              "subtitle": f"المنهجية الإصدار {meth.version} · آخر {count_ar(meth.period_days, 'day')}"})
 
 
 def _impact(db: Session, request: Request, s, e, q: str, status: str | None) -> Table:

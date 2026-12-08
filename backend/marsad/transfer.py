@@ -32,6 +32,7 @@ from sqlalchemy.orm import Session
 from marsad import crypto
 from marsad.core.paths import ensure_storage
 from marsad.db import Base
+from marsad.core.arabic import RECORD, count_ar
 
 FORMAT = 1
 SKIP_TABLES = {"session_tokens", "alembic_version"}
@@ -261,7 +262,7 @@ def main(argv: list[str] | None = None) -> int:
             print("لا توجد نسخة احتياطية", file=sys.stderr)
             return 1
         r = restore_backup(engine, path)
-        print(f"استُعيدت {sum(r['tables'].values())} سجلًا من {path.name}")
+        print(f"استُعيد {count_ar(sum(r['tables'].values()), RECORD)} من {path.name}")
         return 0
     if len(argv) != 2 or argv[0] not in ("export", "import"):
         print(__doc__)
@@ -272,10 +273,10 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if argv[0] == "export":
             m = export_bundle(engine, Path(argv[1]), passphrase)
-            print(f"صُدّر: {sum(m['tables'].values())} سجلًا و{m['files']} ملفًا ← {argv[1]}")
+            print(f"صُدّر: {count_ar(sum(m['tables'].values()), RECORD)} و{count_ar(m['files'], 'file')} ← {argv[1]}")
         else:
             r = import_bundle(engine, Path(argv[1]), passphrase)
-            print(f"استُورد: {sum(r['tables'].values())} سجلًا و{r['files']} ملفًا (من نسخة {r['from']})")
+            print(f"استُورد: {count_ar(sum(r['tables'].values()), RECORD)} و{count_ar(r['files'], 'file')} (من نسخة {r['from']})")
     except TransferError as e:
         print(f"خطأ: {e}", file=sys.stderr)
         return 1

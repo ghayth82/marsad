@@ -22,6 +22,7 @@ from marsad.models.claims import Claim, ClaimItem, Verdict
 from marsad.models.engines import EngineRun
 from marsad.models.monitoring import Item, ItemVersion, Outlet, Source
 from marsad.text import normalize_ar
+from marsad.core.arabic import count_ar
 
 TZ = "Asia/Amman"
 DRILL_CAP = 1000
@@ -387,7 +388,7 @@ def impact(db: Session, start: datetime, end: datetime) -> dict:
         "spread_measured": m(measured, "claims"),
         "spread_dropped": {**m(dropped, "claims"), "pct": round(100 * len(dropped) / len(measured), 1) if measured else None},
         "method": ("«صحّحه ناشره»: مادة ظهر فيها الادّعاء عُدّلت أو حُذفت بعد اعتماد الحكم. "
-                   f"«هبط انتشارها»: عدد المواد في {EFFECT_HOURS} ساعات بعد الحكم أقل منه في {EFFECT_HOURS} ساعات قبله."),
+                   f"«هبط انتشارها»: عدد المواد في {count_ar(EFFECT_HOURS, 'hour')} بعد الحكم أقل منه في {count_ar(EFFECT_HOURS, 'hour')} قبله."),
     }
 
 

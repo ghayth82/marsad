@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -421,6 +420,16 @@ def claim_card(cid: int, _: User = Depends(CLAIM_WORK), db: Session = Depends(ge
     v = next((v for v in reversed(c.verdicts) if v.status == "approved"), None)
     if v is None:
         raise HTTPException(422, "البطاقة لأحكام الادّعاءات المعتمدة فقط")
-    when = v.approved_at.astimezone(ZoneInfo("Asia/Amman")).date().isoformat() if v.approved_at else ""
+    from marsad.core.arabic import date_ar
+    from marsad.core.exports import context
+
+    when = date_ar(v.approved_at.astimezone(context(db).tz)) if v.approved_at else ""  # يوم/شهر/سنة بتوقيت البرنامج
+    import hashlib
+
+    from marsad.core import naming
+
+    sha = hashlib.sha256(f"{c.id}|{v.id}|{v.label}|{v.explanation or ''}".encode()).hexdigest()
+    names = {k: naming.file_name(f"بطاقة نتيجة {k_ar}", c.text, sha, v.approved_at, ".png")
+             for k, k_ar in (("square", "مربعة"), ("story", "عمودية"))}  # تسمية الملفات الموحّدة (core/naming)
     return {"claim": c.text, "label": v.label, "grade": v.evidence_grade, "explanation": (v.explanation or "")[:280],
-            "date": when, "org": get_setting(db, "org.name", "مرصد التحقق") or "مرصد التحقق"}
+            "date": when, "org": get_setting(db, "org.name", "مرصد التحقق") or "مرصد التحقق", "files": names}
