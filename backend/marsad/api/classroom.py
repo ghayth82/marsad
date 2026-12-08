@@ -729,15 +729,15 @@ def lesson_check(key: str, body: CheckIn, user: User = Depends(participant), db:
 
 CERT_CSS = """@page{size:A4 landscape;margin:0}*{box-sizing:border-box}body{margin:0;font-family:'Marsad','Noto Naskh Arabic','Tahoma',sans-serif;color:#1d2433;background:#f3f1ec}
 .bar{padding:12px 20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:#fff;border-bottom:1px solid #ddd}.bar button,.bar a.b{font:inherit;padding:8px 18px;border-radius:8px;border:0;background:#0f5c4d;color:#fff;cursor:pointer;text-decoration:none}
-.wrap{padding:16px 0;overflow:hidden}.cert{width:277mm;min-height:190mm;margin:0 auto;background:#fff;border:3px double #0f5c4d;padding:16mm 22mm;text-align:center;display:flex;flex-direction:column;gap:5mm;transform-origin:top center}
+.wrap{padding:16px 0;overflow:hidden}.cert{width:277mm;min-height:190mm;margin:0 auto;background:#fff;border:3px double #0f5c4d;padding:16mm 22mm;text-align:center;display:flex;flex-direction:column;gap:5mm}
 .brand{font-size:15pt;color:#0f5c4d;letter-spacing:.5px}h1{font-size:30pt;margin:0}.name{font-size:26pt;font-weight:700;border-bottom:1px solid #c9c2b0;display:inline-block;padding:0 12mm 2mm}
 p{font-size:14pt;line-height:1.9;margin:0}table{margin:0 auto;border-collapse:collapse;font-size:12.5pt}td{padding:1.2mm 6mm;border-bottom:1px solid #eee;text-align:right}td.s{color:#0f5c4d;white-space:nowrap}
 .foot{margin-top:auto;display:flex;justify-content:space-between;font-size:12pt;color:#555}.need{max-width:560px;margin:40px auto;background:#fff;border:1px solid #ddd;border-radius:12px;padding:24px;font-size:17px;line-height:1.9}
-@media screen and (max-width:1100px){.cert{transform:scale(var(--k,1))}}
-@media print{.bar{display:none}body{background:#fff}.wrap{padding:0}.cert{margin:0 auto;border-color:#0f5c4d;transform:none!important}}"""
+@media screen and (max-width:1100px){.cert{zoom:var(--k,1)}}
+@media print{.bar{display:none}body{background:#fff}.wrap{padding:0}.cert{margin:0 auto;border-color:#0f5c4d;zoom:1!important}}"""
 # على الشاشة الصغيرة تُصغَّر الشهادة لتُرى كاملة (الطباعة تبقى A4 بالعرض)
-CERT_FIT = ("<script>(function(){function fit(){var c=document.querySelector('.cert');if(!c)return;var w=c.offsetWidth,"
-            "k=Math.min(1,(window.innerWidth-16)/w);c.style.setProperty('--k',k);c.parentNode.style.height=(c.offsetHeight*k+32)+'px'}"
+CERT_FIT = ("<script>(function(){function fit(){var c=document.querySelector('.cert');if(!c)return;c.style.setProperty('--k',1);"
+            "var k=Math.min(1,(document.documentElement.clientWidth-16)/c.offsetWidth);c.style.setProperty('--k',k)}"
             "window.addEventListener('resize',fit);window.addEventListener('load',fit);fit()})()</script>")
 
 

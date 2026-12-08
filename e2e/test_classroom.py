@@ -114,7 +114,8 @@ def main() -> int:
         # 5) الطالب يرى درجته وملاحظته وحده، ويصله تنبيه التصحيح
         s.goto(f"{BASE}/training/grades")
         expect(s.get_by_text(re.compile(r"\d+(\.\d+)? / 100"))).to_be_visible()
-        expect(s.get_by_text("ملاحظة: تعليل جيد", exact=False).first).to_be_visible()
+        expect(s.get_by_text("ملاحظة على التمرين 1", exact=False).first).to_be_visible()
+        expect(s.get_by_text("لا يراها إلا أنت ومدرّس الصف", exact=False)).to_be_visible()
         notes = s.request.get(f"{BASE}/api/me/notifications").json()["items"]
         assert any("صُحّح واجبك" in n["text"] for n in notes)
         s.screenshot(path=SHOTS / "g4-04-my-grades-390.png", full_page=True)
@@ -157,22 +158,33 @@ def main() -> int:
         s.get_by_role("link", name=re.compile("منهج SIFT")).click()
         expect(s.get_by_role("heading", name=re.compile("مثال محلول"))).to_be_visible()
         quizzes = s.locator("fieldset.quiz")
+        hinted = False
         for i in range(quizzes.count()):
             q = quizzes.nth(i)
+            prev = ""
             for j in range(q.locator("button.choice").count()):
                 q.locator("button.choice").nth(j).click()
                 st = q.get_by_role("status")
                 expect(st).to_be_visible()
-                if st.inner_text().startswith("صحيح"):
+                if prev:
+                    expect(st).not_to_have_text(prev)
+                txt = prev = st.inner_text()
+                if txt.startswith("أصبت") or txt.startswith("الجواب الصحيح"):
                     break
-        expect(s.get_by_text("أتممت هذا الدرس", exact=False)).to_be_visible()
+                assert "ليس هذا" in txt, txt  # الخطأ الأول لا يكشف الجواب
+                hinted = True
+        expect(s.get_by_text("أكملت هذا الدرس", exact=False)).to_be_visible()
         s.screenshot(path=SHOTS / "g4-07-lesson-390.png", full_page=True)
         s.goto(f"{BASE}/training/lessons")
         with s.expect_popup() as pop:
-            s.get_by_role("link", name=re.compile("شهادة الإتمام")).click()
+            s.get_by_role("link", name=re.compile("شهادة مشاركة")).click()
         cert = pop.value
         cert.wait_for_load_state()
-        expect(cert.get_by_role("heading", name="شهادة إتمام")).to_be_visible()
+        expect(cert.get_by_role("heading", name="شهادة مشاركة")).to_be_visible()  # درس واحد من ستة
+        expect(cert.get_by_text("أكمل درسًا واحدًا من أصل 6 دروس", exact=False)).to_be_visible()
+        expect(cert.get_by_text("من أول محاولة", exact=False)).to_be_visible()
+        # على الهاتف تُصغَّر الشهادة لتُرى كاملة دون تمرير أفقي
+        assert cert.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "الشهادة أعرض من الهاتف"
         expect(cert.get_by_text("الطالب سامر")).to_be_visible()
         body = cert.content()
         assert "مرصد التحقق" in body and not re.search("مؤت[ةه]|معهد الإعلام|Mutah|Jordan Media", body)
@@ -191,14 +203,24 @@ def main() -> int:
         e = editor_ctx.new_page()
         e.goto(f"{BASE}/claims/{cid}")
         e.get_by_role("button", name="انسخ إلى التدريب").click()
-        expect(e.get_by_text("تنتظر مراجعة المدرّس", exact=False)).to_be_visible()
+        expect(e.get_by_text("تنتظر مراجعة المدرّس", exact=False).first).to_be_visible()
+        expect(e.get_by_role("button", name="نُسخ إلى التدريب")).to_be_disabled()
+        e.reload()
+        expect(e.get_by_role("button", name="نُسخ إلى التدريب")).to_be_disabled()  # الحالة محفوظة لا في الذاكرة
         e.screenshot(path=SHOTS / "g4-09-copy-to-training.png", full_page=True)
         t.goto(f"{BASE}/training/sandbox")
         t.get_by_role("link", name="راجع").first.click()
         expect(t.get_by_role("heading", name="راجع الحالة قبل نشرها")).to_be_visible()
         text = t.get_by_label("المادة كما يراها الطالب").input_value()
         assert "الفارس" not in text and "0791234567" not in text and "«الشخص (أ)»" in text, text
+        expect(t.get_by_label("النص الأصلي قبل التجهيل")).to_contain_text("الفارس")  # الأصل بجانب المُجهّل
+        # اسم يتركه المدرّس يُبرز قبل النشر
+        t.get_by_label("المادة كما يراها الطالب").fill(text + " وعلّق John Smith وأبو سليم.")
+        expect(t.locator("mark.suspect").filter(has_text="John").first).to_be_visible()
+        t.get_by_label("المادة كما يراها الطالب").fill(text)
+        expect(t.get_by_role("button", name="انشر")).to_be_disabled()  # «راجعتُ التجهيل» أولًا
         t.screenshot(path=SHOTS / "g4-10-sandbox-review.png", full_page=True)
+        t.get_by_label("راجعتُ التجهيل", exact=False).check()
         t.get_by_role("button", name="انشر").click()
         expect(t.get_by_role("heading", name=re.compile("حالات تنتظر مراجعتك \\(0\\)"))).to_be_visible()
 
@@ -210,6 +232,58 @@ def main() -> int:
         s.screenshot(path=SHOTS / "g4-11-training-hub-390.png", full_page=True)
         t.goto(f"{BASE}/training")
         t.screenshot(path=SHOTS / "g4-12-training-hub-1440.png", full_page=True)
+
+        # 11) رئيسية المتدرّب والمدرّس: صفوف وواجبات ودروس، لا بطاقات صحفية ولا صندوق لصق؛ والتدريب وجهة رئيسية
+        bad = []
+        s.on("response", lambda r: bad.append(r.url) if r.status == 403 and "/api/" in r.url else None)
+        s.goto(f"{BASE}/")
+        expect(s.locator("[data-home=training]")).to_be_visible()
+        expect(s.get_by_role("heading", name="دروس التحقق")).to_be_visible()
+        expect(s.get_by_text("مهامي")).to_have_count(0)
+        expect(s.get_by_text("لا صلاحية رصد")).to_have_count(0)
+        s.wait_for_timeout(800)
+        assert not bad, bad  # لا طلبات مرفوضة في الخلفية
+        s.screenshot(path=SHOTS / "g4-13-student-home-390.png", full_page=True)
+        t.goto(f"{BASE}/")
+        expect(t.locator("[data-home=training]")).to_be_visible()
+        expect(t.get_by_role("heading", name="صفوفي")).to_be_visible()
+        expect(t.locator("nav.nav").get_by_role("link", name="التدريب")).to_be_visible()
+        t.screenshot(path=SHOTS / "g4-14-teacher-home-1440.png", full_page=True)
+
+        # 12) دعوة بالبريد: الرابط يُنسخ، والطالب يكتب اسمه عند التفعيل، والمدرّس يرى الشارة قبل ذلك ورابطًا جديدًا
+        t.goto(f"{BASE}/training/classes")
+        t.get_by_role("link", name=f"التحقق الرقمي {RUN}").click()
+        t.get_by_role("tab", name="الطلاب").click()
+        t.get_by_role("textbox", name="البريد").fill(f"new{RUN}@example.com")
+        t.get_by_role("button", name="أضف إلى الصف").click()
+        expect(t.get_by_role("button", name="انسخ الرابط")).to_be_visible()
+        expect(t.get_by_text("لم يفعّل حسابه بعد").first).to_be_visible()
+        t.get_by_role("button", name="أنشئ رابط دعوة جديدًا").click()
+        link = t.get_by_label("رابط الدعوة").last.input_value()
+        assert "/invite?token=" in link
+        t.screenshot(path=SHOTS / "g4-15-students-1440.png", full_page=True)
+        n = context(390, 844).new_page()
+        n.goto(link)
+        n.get_by_label("اسمك الكامل", exact=False).fill("ريم الطالبة")
+        n.get_by_label("كلمة المرور (10 أحرف على الأقل)").fill(PASS)
+        n.get_by_label("تأكيد كلمة المرور").fill(PASS)
+        n.get_by_role("button", name="متابعة").click()
+        n.wait_for_url(re.compile(r"/(\?|$|me)"))
+        assert n.request.get(f"{BASE}/api/me").json()["full_name"] == "ريم الطالبة"
+        t.reload()
+        t.get_by_role("tab", name="الطلاب").click()
+        expect(t.get_by_text("ريم الطالبة")).to_be_visible()
+
+        # 13) إعدادات الصف: الاسم والأرشفة؛ وطالب من خارج الصف يرى «ليس صفك»
+        t.get_by_role("button", name="إعدادات الصف").click()
+        t.get_by_label("اسم الصف").fill(f"التحقق الرقمي {RUN} — الشعبة 1")
+        t.get_by_role("button", name="احفظ الاسم").click()
+        expect(t.get_by_role("heading", name=f"التحقق الرقمي {RUN} — الشعبة 1")).to_be_visible()
+        other = user(f"other{RUN}@example.com", "طالب آخر", "trainee", 390, 844).new_page()
+        other.goto(t.url.split("#")[0])
+        expect(other.get_by_role("heading", name="ليس صفك")).to_be_visible()
+        expect(other.get_by_role("link", name="صفوفي")).to_be_visible()
+        other.screenshot(path=SHOTS / "g4-16-not-your-class-390.png", full_page=True)
         browser.close()
     print("ok: الصفوف والواجبات والدرجات والدروس والتحدي والبيئة التجريبية")
     return 0

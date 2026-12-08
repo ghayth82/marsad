@@ -70,14 +70,15 @@ type Suspect = { start: number; end: number; text: string; why: string };
 export function Highlighted({ text, marks }: { text: string; marks: Suspect[] }) {
   const parts: React.ReactNode[] = [];
   let pos = 0;
-  marks.filter((m) => m.start >= 0 && m.end <= text.length && m.start >= pos).forEach((m, i) => {
+  // مواضع قديمة لا تطابق النص بعد تعديله تُترك حتى يصل الفحص الجديد
+  marks.filter((m) => m.start >= 0 && m.end <= text.length && text.slice(m.start, m.end) === m.text).forEach((m, i) => {
     if (m.start < pos) return;
     parts.push(<Fragment key={`t${i}`}>{text.slice(pos, m.start)}</Fragment>);
     parts.push(<mark key={`m${i}`} className="suspect" title={m.why}>{text.slice(m.start, m.end)}</mark>);
     pos = m.end;
   });
   parts.push(<Fragment key="end">{text.slice(pos)}</Fragment>);
-  return <>{parts}</>;
+  return <span className="hl-text">{parts}</span>;
 }
 
 function useSuspects(texts: string[]) {
