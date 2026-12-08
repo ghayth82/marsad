@@ -608,7 +608,10 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
             for x in rows["money"]:
                 if x["from"] and x["to"]:
                     a, b = sorted([normalize_ar(x["from"]), normalize_ar(x["to"])])
-                    if not any(p["a"] == a and p["b"] == b for p in meta["pairs"]):
+                    same = next((p for p in meta["pairs"] if p["a"] == a and p["b"] == b), None)
+                    if same is not None:
+                        same["relation"] = "تحويل مالي"
+                    else:
                         meta["pairs"].append({"a": a, "b": b, "snippet": x["purpose"] or f"{x['from']} ← {x['to']}", "page": x["page"],
                                               "relation": "تحويل مالي"})
                     for name in (x["from"], x["to"]):
@@ -630,8 +633,14 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
         src = {"doc": d.number, "page": p["page"], "snippet": p["snippet"]}
         if key in existing:
             r, b = existing[key]
+            changed = False
             if all(s["doc"] != d.number for s in b.get("sources", [])):
                 b["sources"].append(src)
+                changed = True
+            if p.get("relation") and b.get("relation") == "ذُكرا معًا":  # جدول الحركات يبيّن نوع الصلة
+                b["relation"] = p["relation"]
+                changed = True
+            if changed:
                 r.body_enc = enc(c, b)
             continue
         body = {"a": names[p["a"]]["name"], "a_norm": p["a"], "a_kind": names[p["a"]]["kind"], "b": names[p["b"]]["name"],
