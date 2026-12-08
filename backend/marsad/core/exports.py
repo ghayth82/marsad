@@ -627,8 +627,10 @@ def to_text(obj: Table | Doc, ctx: Ctx) -> bytes:
     if isinstance(obj, Table):
         lines += table_lines(obj)
     else:
+        prev = ""
         for b in obj.blocks:
             kind, val = b[0], b[1]
+            after_h, prev = prev == "h", kind
             if kind == "h":
                 lines += ["", f"*{val}*"]
             elif kind in ("p", "notice"):
@@ -640,7 +642,7 @@ def to_text(obj: Table | Doc, ctx: Ctx) -> bytes:
             elif kind == "list":
                 lines += [f"• {x[0] if isinstance(x, tuple) else x}" for x in val] or ["لا شيء"]
             elif kind == "table":
-                lines += ["", f"*{val.title}*", *table_lines(val)]
+                lines += ([] if after_h else ["", f"*{val.title}*"]) + table_lines(val)  # العنوان مرة واحدة
     lines += ["", f"مرصد التحقق · {fmt_long(ctx.generated, ctx.tz)}"]
     return "\n".join(lines).encode("utf-8")
 

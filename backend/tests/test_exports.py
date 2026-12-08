@@ -269,3 +269,11 @@ def test_report_latest_verdict_counts_cost_and_custom(admin, make_client, feed):
     r = ed.post("/api/reports/custom", json={"start": (today - timedelta(days=2)).isoformat(), "end": today.isoformat()})
     assert r.status_code == 200 and r.json()["kind"] == "custom" and r.json()["content"]["claims"]["new_count"] == 2
     assert ed.post("/api/reports/custom", json={"start": today.isoformat(), "end": (today - timedelta(days=3)).isoformat()}).status_code == 422
+
+
+def test_claim_report_headings_once(admin):
+    cid = debunk(admin, "صورة قديمة تُنشر على أنها من فيضان اليوم في العاصمة")
+    txt = admin.get(f"/api/export/claim/{cid}", params={"fmt": "text"}).text
+    assert txt.count("*الأدلة") == 1, txt
+    html = admin.get(f"/api/export/claim/{cid}", params={"fmt": "print"}).text
+    assert html.count(">الحكم<") <= 1 and "نتيجة التحقق" in html

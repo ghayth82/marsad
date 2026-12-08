@@ -301,7 +301,7 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
         kv.append(("أول مصدر", f"{o.name if o else ''} — {first.title}"))
     kv.append(("الرابط في البرنامج", f"{base}/claims/{c.id}"))
     blocks.append(("kv", kv))
-    blocks.append(("h", "الحكم"))
+    blocks.append(("h", "نتيجة التحقق"))
     if v:
         blocks.append(("kv", [("الحكم", v.label), ("درجة الدليل", v.evidence_grade), ("تاريخ الاعتماد", v.approved_at)]))
         if v.explanation:
@@ -313,7 +313,7 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
     blocks.append(("h", f"الأدلة ({len(c.evidence)})"))
     kinds = {"note": "ملاحظة", "link": "رابط", "item": "مادة مؤرشفة", "file": "ملف", "check": "نتيجة فحص", "official": "مصدر رسمي"}
     blocks.append(("table", Table("الأدلة", [("n", "#"), ("kind", "النوع"), ("title", "الدليل"), ("grade", "الدرجة"),
-                                            ("conclusive", "قاطع"), ("note", "ملاحظة"), ("url", "الرابط", "url"), ("sha", "البصمة")],
+                                            ("conclusive", "قاطع"), ("note", "ملاحظة"), ("url", "الرابط", "url"), ("sha", "بصمة الملف")],
                                   [{"n": n, "kind": kinds.get(x.kind, x.kind), "title": x.title, "grade": x.grade,
                                     "conclusive": "نعم" if x.is_conclusive else "", "note": x.note, "url": x.url,
                                     "sha": x.sha256[:16]} for n, x in enumerate(c.evidence, 1)])))
