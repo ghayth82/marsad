@@ -7,6 +7,7 @@ import { SmartInput } from "../components/SmartInput";
 import { countAr, fmtDateTimeAr, W } from "../lib/i18n";
 import { DATA_CHANGED } from "../lib/events";
 import { NeedsDecision } from "../components/NeedsDecision";
+import { ExpectedCard } from "./observatory/Seasons";
 import { LoadError } from "../ui/LoadState";
 
 type Task = { id: number; text: string; priority: string; priority_ar: string; overdue: boolean; due_at: string | null };
@@ -105,6 +106,7 @@ export function Dashboard() {
       <SmartInput />
       {err && <LoadError text={`تعذّر تحديث بطاقات الرئيسية. ${err}`} onRetry={load} />}
       <NeedsDecision />
+      <ExpectedCard />
       <GetStarted onTour={() => nav("/?tour=1")} />
       <Goals />
       {cards.length === 0 && <div className="card"><span className="mu">لوحتك فارغة. أضف بطاقات من «تفضيلاتي».</span></div>}

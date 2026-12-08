@@ -30,6 +30,7 @@ import { Reports } from "./pages/reports/Reports";
 import { Stats } from "./pages/stats/Stats";
 import { Tools } from "./pages/tools/Tools";
 import { Training } from "./pages/training/Training";
+import { Observatory } from "./pages/observatory/Observatory";
 import { Contacts } from "./pages/desk/Contacts";
 import { Foi } from "./pages/desk/Foi";
 import { StoryBuilder } from "./pages/cases/StoryBuilder";
@@ -49,7 +50,7 @@ import { PageNotFound } from "./ui/LoadState";
 import { SessionExpired } from "./components/SessionExpired";
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
-const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share", "/contacts", "/foi"]);
+const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share", "/observatory", "/contacts", "/foi"]);
 
 function Routed() {
   const { me, loading, needsSetup, offline } = useSession();
@@ -81,6 +82,7 @@ function Routed() {
         <Route path="reports/:id?" element={allowed.has("/reports") ? <Reports /> : <Forbidden />} />
         <Route path="tools/*" element={allowed.has("/tools") ? <Tools /> : <Forbidden />} />
         <Route path="stats" element={allowed.has("/stats") ? <Stats /> : <Forbidden />} />
+        <Route path="observatory/*" element={allowed.has("/observatory") ? <Observatory /> : <Forbidden />} />
         <Route path="training/:id?" element={allowed.has("/training") ? <Training /> : <Forbidden />} />
         <Route path="contacts/:id?" element={allowed.has("/contacts") ? <Contacts /> : <Forbidden />} />
         <Route path="foi" element={allowed.has("/foi") ? <Foi /> : <Forbidden />} />

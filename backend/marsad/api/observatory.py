@@ -1,0 +1,462 @@
+"""المرصد العام (إضافات 8 ديسمبر، الفريق ز5): النشرة الأسبوعية، خريطة الإشاعات، التحذير الموسمي، «كيف تحققنا».
+
+GET  /api/observatory/bulletins                  النشرات (الأحدث أولًا) وجدول الإنشاء التلقائي
+POST /api/observatory/bulletins                  «أنشئ الآن» (الأيام السبعة الماضية أو فترة محددة)
+GET/PUT /api/observatory/bulletins/{id}          قراءة وتحرير (التحرير يعيدها مسودة)
+POST /api/observatory/bulletins/{id}/approve     اعتماد المحرر أو إعادتها مسودة
+GET  /api/observatory/bulletins/{id}/export      Word / طباعة PDF / نص للمشاركة
+GET  /api/observatory/map                        عدد الادّعاءات لكل محافظة وموضوع (فترة وموضوع)
+GET  /api/observatory/map/export                 الجدول نفسه للتصدير
+GET/PUT /api/claims/{id}/place                   محافظة الادّعاء وموضوعه (اقتراح آلي يغيّره الصحفي)
+GET  /api/observatory/seasons                    القواعد · POST/PUT/DELETE للمحرر
+GET  /api/observatory/seasons/expected           «متوقع هذا الأسبوع»
+GET/PUT /api/claims/{id}/howwe                   «كيف تحققنا» · /approve · /assistant
+GET  /public/bulletins                           صفحة عامة اختيارية (متوقفة افتراضيًا) للنشرات المعتمدة فقط
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, time, timedelta
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from marsad.api.deps import current_user, require
+from marsad.audit import record
+from marsad.core import exports as ex
+from marsad.db import get_db
+from marsad.models import User
+from marsad.models.claims import Claim
+from marsad.models.observatory import Bulletin, ClaimPlace, SeasonRule
+from marsad.observatory import bulletin as bl
+from marsad.observatory import howwe, places, seasons
+from marsad.rbac.service import effective_permissions, set_setting
+
+router = APIRouter(prefix="/api", tags=["observatory"])
+public = APIRouter(tags=["public"])
+
+VIEW = {"monitor.view", "claims.create", "verdicts.propose", "verdicts.approve"}
+WRITE = {"claims.create", "verdicts.propose", "verdicts.approve"}
+NO_PERM = "لا تملك صلاحية لهذه الصفحة. اطلبها من المدير."
+
+
+def viewer(user: User = Depends(current_user)) -> User:
+    if not (VIEW & effective_permissions(user)):
+        raise HTTPException(403, NO_PERM)
+    return user
+
+
+def writer(user: User = Depends(current_user)) -> User:
+    if not (WRITE & effective_permissions(user)):
+        raise HTTPException(403, "تحرير هذا للصحفيين والمحررين. اطلب الصلاحية من المدير.")
+    return user
+
+
+editor = require("verdicts.approve")
+
+
+def _claim(db: Session, cid: int) -> Claim:
+    c = db.get(Claim, cid)
+    if c is None:
+        raise HTTPException(404, "الادّعاء غير موجود")
+    return c
+
+
+def _bulletin(db: Session, bid: int) -> Bulletin:
+    b = db.get(Bulletin, bid)
+    if b is None:
+        raise HTTPException(404, "النشرة غير موجودة")
+    return b
+
+
+def _persist(db: Session, fn):
+    """كتابة صغيرة داخل طلب قراءة (اقتراح مكان، شرح بالقالب): طلبان متزامنان على SQLite قد يتعارضان
+    («database is locked» أو الصف نفسه مرتين)؛ تُلغى المحاولة وتُعاد، والثانية تجد ما كتبته الأولى."""
+    import time as _time
+
+    from sqlalchemy.exc import IntegrityError, OperationalError
+
+    for i in range(5):
+        try:
+            out = fn()
+            db.commit()
+            return out
+        except (OperationalError, IntegrityError) as e:
+            db.rollback()
+            if i == 4 or (isinstance(e, OperationalError) and "locked" not in str(e).lower()):
+                raise
+            _time.sleep(0.15 * (i + 1))
+
+
+def _period(db: Session, start: str | None, end: str | None):
+    from marsad.api.exports import _period as period
+
+    return period(ex.context(db), start, end)
+
+
+# ---------- النشرة الأسبوعية ----------
+
+@router.get("/observatory/bulletins")
+def bulletins(user: User = Depends(viewer), db: Session = Depends(get_db)):
+    rows = db.scalars(select(Bulletin).order_by(Bulletin.id.desc()).limit(100)).all()
+    perms = effective_permissions(user)
+    return {"bulletins": [bl.view(db, b, full=False) for b in rows], "schedule": bl.schedule(db), "days": bl.DAYS_AR,
+            "public": bl.is_public(db), "can_edit": bool(WRITE & perms), "can_approve": "verdicts.approve" in perms,
+            "can_manage": "system.manage" in perms}
+
+
+class NewBulletin(BaseModel):
+    start: str | None = None  # 2026-12-01 (بالتوقيت المحلي)؛ الافتراضي: الأيام السبعة الماضية
+    end: str | None = None
+
+
+@router.post("/observatory/bulletins")
+def new_bulletin(body: NewBulletin, user: User = Depends(writer), db: Session = Depends(get_db)):
+    s, e = _period(db, body.start, body.end)
+    try:
+        b = bl.generate(db, user, s, e)
+    except bl.BulletinError as x:
+        raise HTTPException(422, str(x)) from None
+    db.commit()
+    return bl.view(db, b)
+
+
+@router.get("/observatory/bulletins/{bid}")
+def get_bulletin(bid: int, _: User = Depends(viewer), db: Session = Depends(get_db)):
+    return bl.view(db, _bulletin(db, bid))
+
+
+class BulletinEdit(BaseModel):
+    title: str | None = None
+    sections: list[dict]
+    base_updated_at: str | None = None  # ما رآه المحرِّر؛ إن عدّلها زميل في الأثناء يُرفض الحفظ ولا يُمحى تعديله
+
+
+@router.put("/observatory/bulletins/{bid}")
+def edit_bulletin(bid: int, body: BulletinEdit, user: User = Depends(writer), db: Session = Depends(get_db)):
+    b = _bulletin(db, bid)
+    seen = b.updated_at.isoformat() if b.updated_at else None
+    if body.base_updated_at is not None and body.base_updated_at != (seen or ""):
+        raise HTTPException(409, "عدّل زميل هذه النشرة بعد أن فتحتها. انسخ تعديلك، ثم حدّث الصفحة وأعد إدخاله.")
+    try:
+        bl.update(db, user, b, body.title, body.sections)
+    except bl.BulletinError as x:
+        raise HTTPException(422, str(x)) from None
+    db.commit()
+    return bl.view(db, b)
+
+
+class Approve(BaseModel):
+    approve: bool = True
+
+
+@router.post("/observatory/bulletins/{bid}/approve")
+def approve_bulletin(bid: int, body: Approve, user: User = Depends(editor), db: Session = Depends(get_db)):
+    b = _bulletin(db, bid)
+    bl.approve(db, user, b, body.approve)
+    db.commit()
+    return bl.view(db, b)
+
+
+@router.delete("/observatory/bulletins/{bid}")
+def delete_bulletin(bid: int, user: User = Depends(editor), db: Session = Depends(get_db)):
+    b = _bulletin(db, bid)
+    if b.status == "approved":
+        raise HTTPException(409, "النشرة معتمدة. أعدها مسودة أولًا إن أردت حذفها.")
+    record(db, user, "bulletin.delete", "bulletin", str(b.id), {"title": b.title}, None)
+    db.delete(b)
+    db.commit()
+    return {"ok": True}
+
+
+@router.get("/observatory/bulletins/{bid}/export")
+def export_bulletin(bid: int, fmt: str = "docx", auto: bool = False, user: User = Depends(viewer), db: Session = Depends(get_db)):
+    if fmt not in ("docx", "print", "text"):
+        raise HTTPException(422, "الصيغة غير متاحة هنا. المتاح: docx، print، text")
+    b = _bulletin(db, bid)
+    if fmt == "text":
+        from fastapi.responses import PlainTextResponse
+
+        return PlainTextResponse(bl.share_text(b))
+    d = bl.doc(db, b)
+    record(db, user, "bulletin.export", "bulletin", str(b.id), None, {"fmt": fmt})
+    db.commit()
+    return ex.respond(d, fmt, ex.context(db), key="reports", label="نشرة الإشاعات", title=b.title, autoprint=auto,
+                      save=b.status == "approved")
+
+
+class Schedule(BaseModel):
+    enabled: bool = True
+    weekday: int = 6
+    time: str = "09:00"
+
+
+@router.put("/observatory/bulletins-schedule")
+def put_schedule(body: Schedule, user: User = Depends(editor), db: Session = Depends(get_db)):
+    try:
+        sc = bl.set_schedule(db, user, body.model_dump())
+    except bl.BulletinError as x:
+        raise HTTPException(422, str(x)) from None
+    db.commit()
+    return sc
+
+
+class PublicIn(BaseModel):
+    public: bool
+
+
+@router.put("/observatory/bulletins-public")
+def put_public(body: PublicIn, user: User = Depends(require("system.manage")), db: Session = Depends(get_db)):
+    set_setting(db, bl.PUBLIC_KEY, body.public, user)
+    db.commit()
+    return {"public": body.public}
+
+
+_PUBLIC_CSP = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"}
+
+
+@public.get("/public/bulletins", include_in_schema=False)
+def public_list(db: Session = Depends(get_db)):
+    if not bl.is_public(db):
+        raise HTTPException(404, "غير موجود")
+    rows = db.scalars(select(Bulletin).where(Bulletin.status == "approved").order_by(Bulletin.period_end.desc()).limit(52)).all()
+    return HTMLResponse(bl.public_html(db, rows), headers=_PUBLIC_CSP)
+
+
+@public.get("/public/bulletins/{bid}", include_in_schema=False)
+def public_one(bid: int, db: Session = Depends(get_db)):
+    b = db.get(Bulletin, bid)
+    if not bl.is_public(db) or b is None or b.status != "approved":
+        raise HTTPException(404, "غير موجود")
+    return HTMLResponse(bl.public_html(db, [b], one=True), headers=_PUBLIC_CSP)
+
+
+# ---------- الخريطة والمكان ----------
+
+@router.get("/observatory/map")
+def rumor_map(start: str | None = Query(None, alias="from"), end: str | None = Query(None, alias="to"), topic: str = "",
+              _: User = Depends(viewer), db: Session = Depends(get_db)):
+    if topic and topic not in places.TOPICS:
+        raise HTTPException(422, "موضوع غير معروف")
+    s, e = _period(db, start, end)
+    out = _persist(db, lambda: places.aggregate(db, s, e, topic))  # ما اقتُرح من أماكن للادّعاءات القديمة يُحفظ
+    return {**out, "topic": topic, "all_topics": places.TOPICS, "all_governorates": places.GOVERNORATES}
+
+
+@router.get("/observatory/map/export")
+def export_map(fmt: str = "xlsx", start: str | None = Query(None, alias="from"), end: str | None = Query(None, alias="to"),
+               topic: str = "", auto: bool = False, user: User = Depends(viewer), db: Session = Depends(get_db)):
+    if fmt not in ex.FORMATS:
+        raise HTTPException(422, "الصيغة غير متاحة")
+    if fmt not in ("print", "text") and "data.export" not in effective_permissions(user):
+        raise HTTPException(403, "تنزيل الملفات يحتاج صلاحية «تصدير البيانات». يمكنك الطباعة أو نسخ النص.")
+    if topic and topic not in places.TOPICS:
+        raise HTTPException(422, "موضوع غير معروف")
+    s, e = _period(db, start, end)
+    out = _persist(db, lambda: places.aggregate(db, s, e, topic))
+    rows = [{"name": g["name"], "n": g["n"]} for g in out["governorates"]] + [{"name": "غير محددة", "n": out["unknown"]["n"]}]
+    t = ex.Table("خريطة الإشاعات حسب المحافظة", [("name", "المحافظة"), ("n", "عدد الادّعاءات")], rows,
+                 {"period": (s, e - timedelta(seconds=1) if e else None) if (s or e) else None,
+                  "subtitle": f"الموضوع: {topic}" if topic else "كل الموضوعات"})
+    return ex.respond(t, fmt, ex.context(db), key="reports", label="خريطة الإشاعات", title=topic or "كل الموضوعات", autoprint=auto)
+
+
+@router.get("/claims/{cid}/place")
+def get_place(cid: int, _: User = Depends(viewer), db: Session = Depends(get_db)):
+    c = _claim(db, cid)
+    p = _persist(db, lambda: places.ensure(db, c))
+    return {**places.view(p), "governorates": places.GOVERNORATES, "topics": places.TOPICS}
+
+
+class PlaceIn(BaseModel):
+    governorate: str | None = None
+    topic: str | None = None
+    reset: bool = False  # العودة إلى الاقتراح الآلي
+
+
+@router.put("/claims/{cid}/place")
+def put_place(cid: int, body: PlaceIn, user: User = Depends(writer), db: Session = Depends(get_db)):
+    from marsad.db import utcnow
+
+    c = _claim(db, cid)
+    p = places.ensure(db, c)
+    before = {"governorate": p.governorate, "topic": p.topic}
+    if body.reset:
+        p.governorate, p.topic, p.manual = p.auto_governorate, p.auto_topic, False
+    else:
+        if body.governorate is not None:
+            if body.governorate and body.governorate not in places.GOVERNORATES:
+                raise HTTPException(422, "اختر محافظة من القائمة")
+            p.governorate = body.governorate
+        if body.topic is not None:
+            if body.topic and body.topic not in places.TOPICS:
+                raise HTTPException(422, "اختر موضوعًا من القائمة")
+            p.topic = body.topic
+        p.manual = True
+    p.set_by, p.updated_at = user.id, utcnow()
+    record(db, user, "claim.place", "claim", str(c.id), before, {"governorate": p.governorate, "topic": p.topic, "manual": p.manual})
+    db.commit()
+    return {**places.view(p), "governorates": places.GOVERNORATES, "topics": places.TOPICS}
+
+
+# ---------- المواسم ----------
+
+@router.get("/observatory/seasons")
+def list_seasons(user: User = Depends(viewer), db: Session = Depends(get_db)):
+    _persist(db, lambda: seasons.ensure_seeded(db))
+    today = seasons._local_today(db)
+    rows = db.scalars(select(SeasonRule).order_by(SeasonRule.id)).all()
+    return {"rules": [{**seasons.view(r, today), "mentions": seasons.mentions(db, r)} for r in rows],
+            "types": seasons.TYPES, "months": seasons.MONTHS_AR, "hijri_months": seasons.HIJRI_AR, "topics": places.TOPICS,
+            "can_edit": "verdicts.approve" in effective_permissions(user), "today": today.isoformat()}
+
+
+@router.get("/observatory/seasons/expected")
+def expected(_: User = Depends(viewer), db: Session = Depends(get_db)):
+    return _persist(db, lambda: seasons.expected(db))
+
+
+class RuleIn(BaseModel):
+    name: str
+    window: dict
+    topics: list[str] = []
+    keywords: list[str] = []
+    active: bool = True
+
+
+@router.post("/observatory/seasons")
+def add_rule(body: RuleIn, user: User = Depends(editor), db: Session = Depends(get_db)):
+    from marsad.db import utcnow
+
+    try:
+        data = seasons.validate(body.model_dump())
+    except seasons.SeasonError as x:
+        raise HTTPException(422, str(x)) from None
+    r = SeasonRule(**data, updated_by=user.id, updated_at=utcnow())
+    db.add(r)
+    db.flush()
+    record(db, user, "season.create", "season", str(r.id), None, {"name": r.name})
+    db.commit()
+    return seasons.view(r, seasons._local_today(db))
+
+
+@router.put("/observatory/seasons/{rid}")
+def edit_rule(rid: int, body: RuleIn, user: User = Depends(editor), db: Session = Depends(get_db)):
+    from marsad.db import utcnow
+
+    r = db.get(SeasonRule, rid)
+    if r is None:
+        raise HTTPException(404, "القاعدة غير موجودة")
+    try:
+        data = seasons.validate(body.model_dump())
+    except seasons.SeasonError as x:
+        raise HTTPException(422, str(x)) from None
+    before = {"name": r.name, "window": r.window, "keywords": r.keywords, "active": r.active}
+    for k, v in data.items():
+        setattr(r, k, v)
+    r.updated_by, r.updated_at = user.id, utcnow()
+    record(db, user, "season.edit", "season", str(r.id), before, {"name": r.name, "window": r.window, "keywords": r.keywords, "active": r.active})
+    db.commit()
+    return seasons.view(r, seasons._local_today(db))
+
+
+@router.delete("/observatory/seasons/{rid}")
+def delete_rule(rid: int, user: User = Depends(editor), db: Session = Depends(get_db)):
+    r = db.get(SeasonRule, rid)
+    if r is None:
+        raise HTTPException(404, "القاعدة غير موجودة")
+    record(db, user, "season.delete", "season", str(r.id), {"name": r.name}, None)
+    db.delete(r)
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/observatory/seasons/scan")
+def scan_now(_: User = Depends(editor), db: Session = Depends(get_db)):
+    n = seasons.scan(db)
+    db.commit()
+    return {"alerts": n}
+
+
+# ---------- «كيف تحققنا» ----------
+
+def _note(db: Session, c: Claim):
+    n = howwe.get_or_create(db, c)
+    if n is None:
+        raise HTTPException(422, "يُكتب «كيف تحققنا» بعد اعتماد الحكم.")
+    return n
+
+
+def _how_out(db: Session, c: Claim, n, user: User) -> dict:
+    from marsad.engines.service import get_engine_settings
+
+    st = get_engine_settings(db)
+    perms = effective_permissions(user)
+    ready = bool(st.get("enabled", True)) and bool(st.get("default_engine_id") or st.get("multi_engine_ids")
+                                                    or (st.get("task_engines") or {}).get("explain_verification"))
+    return {**howwe.view(db, c, n), "can_edit": bool(WRITE & perms), "assistant": ready and "engines.use" in perms}
+
+
+@router.get("/claims/{cid}/howwe")
+def get_howwe(cid: int, user: User = Depends(viewer), db: Session = Depends(get_db)):
+    c = _claim(db, cid)
+    n = _persist(db, lambda: howwe.get_or_create(db, c))
+    return _how_out(db, c, n, user)
+
+
+class HowIn(BaseModel):
+    text: str
+    source: str = "manual"  # manual | template | assistant (حين يختار الصحفي صياغة المساعد كما هي)
+
+
+@router.put("/claims/{cid}/howwe")
+def put_howwe(cid: int, body: HowIn, user: User = Depends(writer), db: Session = Depends(get_db)):
+    c = _claim(db, cid)
+    n = _note(db, c)
+    try:
+        howwe.save(db, user, n, body.text, body.source)
+    except howwe.NoteError as x:
+        raise HTTPException(422, str(x)) from None
+    db.commit()
+    return _how_out(db, c, n, user)
+
+
+@router.post("/claims/{cid}/howwe/approve")
+def approve_howwe(cid: int, body: Approve, user: User = Depends(writer), db: Session = Depends(get_db)):
+    c = _claim(db, cid)
+    n = _note(db, c)
+    howwe.approve(db, user, n, body.approve)
+    db.commit()
+    return _how_out(db, c, n, user)
+
+
+@router.post("/claims/{cid}/howwe/template")
+def reset_howwe(cid: int, user: User = Depends(writer), db: Session = Depends(get_db)):
+    """يعيد بناء القالب من الأدلة الحالية (بعد إضافة دليل مثلًا) ويضعه نصًا للمراجعة."""
+    c = _claim(db, cid)
+    n = _note(db, c)
+    v = howwe.current(c)
+    n.template_text = howwe.template(db, c, v)
+    howwe.save(db, user, n, n.template_text, "template")
+    db.commit()
+    return _how_out(db, c, n, user)
+
+
+@router.post("/claims/{cid}/howwe/assistant")
+def ask_assistant(cid: int, bg: BackgroundTasks, user: User = Depends(require("engines.use")), db: Session = Depends(get_db)):
+    from marsad.engines import service as engines
+
+    if not (WRITE & effective_permissions(user)):
+        raise HTTPException(403, NO_PERM)
+    c = _claim(db, cid)
+    n = _note(db, c)
+    try:
+        bid = howwe.ai_request(db, user, c, n)
+    except engines.EngineError as x:
+        raise HTTPException(422, str(x)) from None
+    db.commit()
+    bg.add_task(engines.execute_batch, bid)
+    return _how_out(db, c, n, user)

@@ -28,6 +28,7 @@ export const SECTIONS: Section[] = [
   { path: "/foi", ar: "طلبات المعلومات", en: "Info requests", any: ["foi.use"], icon: "foi" },
   { path: "/reports", ar: "التقارير", en: "Reports", any: ["monitor.view"], icon: "reports" },
   { path: "/stats", ar: "الإحصاءات", en: "Statistics", any: ["stats.view"], icon: "stats" },
+  { path: "/observatory", ar: "المرصد العام", en: "Public observatory", any: ["monitor.view", "claims.create", "verdicts.propose", "verdicts.approve"], icon: "reports" },
   { path: "/ratings", ar: "تقييم المواقع", en: "Site ratings", any: ["ratings.view", "ratings.configure"], icon: "ratings" },
   { path: "/engines", ar: "المساعد الذكي", en: "AI assistant", any: ["engines.use", "engines.manage"], icon: "engines" },
   { path: "/training", ar: "التدريب", en: "Training", any: ["training.participate", "training.manage"], icon: "training" },
@@ -43,7 +44,7 @@ export const DESTINATIONS: Destination[] = [
   { key: "news", ar: "الأخبار", en: "News", icon: "live", tabs: ["/live", "/stories", "/sources"] },
   { key: "verify", ar: "التحقق", en: "Verify", icon: "rumors", tabs: ["/rumors", "/campaigns", "/media-lab", "/audio-lab", "/tools"] },
   { key: "investigate", ar: "التحقيقات", en: "Investigations", icon: "cases", tabs: ["/cases", "/story-builder", "/entities", "/contacts", "/foi"] },
-  { key: "reports", ar: "التقارير", en: "Reports", icon: "reports", tabs: ["/reports", "/stats", "/ratings"] },
+  { key: "reports", ar: "التقارير", en: "Reports", icon: "reports", tabs: ["/reports", "/observatory", "/stats", "/ratings"] },
   { key: "settings", ar: "الإعدادات", en: "Settings", icon: "admin", tabs: ["/engines", "/training", "/admin", "/me"] },
 ];
 

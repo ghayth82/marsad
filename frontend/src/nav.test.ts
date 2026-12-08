@@ -24,7 +24,7 @@ describe("الوجهات والتبويبات حسب الأدوار", () => {
     expect(tabs(a, "news")).toEqual(["الرصد", "القصص", "المصادر"]);
     expect(tabs(a, "verify")).toEqual(["الشائعات", "الحملات المنسّقة", "الصور والفيديو", "الصوت", "أدوات التحقق"]);
     expect(tabs(a, "investigate")).toEqual(["التحقيق", "بناء القصة", "الأشخاص والجهات"]);
-    expect(tabs(a, "reports")).toEqual(["التقارير", "الإحصاءات", "تقييم المواقع"]);
+    expect(tabs(a, "reports")).toEqual(["التقارير", "المرصد العام", "الإحصاءات", "تقييم المواقع"]);
     expect(tabs(a, "settings")).toEqual(["المساعد الذكي", "التدريب", "الإدارة", "تفضيلاتي"]);
     expect(navDestinations(a, null).find((d) => d.key === "news")?.to).toBe("/live");
   });

@@ -61,7 +61,8 @@ DB_GROUPS: dict[str, dict] = {
     "stories": {"label": "القصص والكيانات", "hint": "تجميع القصص، والأشخاص والجهات وتصريحاتهم ووعودهم",
                 "tables": ["stories", "entities", "entity_mentions", "statements", "promises"]},
     "claims": {"label": "الشائعات والادعاءات", "hint": "الادّعاءات وأدلتها وأحكامها والتصحيحات",
-               "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections", "campaigns"]},
+               "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections", "campaigns",
+                          "claim_places", "verification_notes"]},
     "labs": {"label": "فحوص الصور والفيديو والصوت", "hint": "سجل ما فُحص ونتائج كل فحص",
              "tables": ["media_files", "media_checks"]},
     "tools": {"label": "أدوات التحقق", "hint": "الصفحات المحفوظة، البلاغات، الأرقام الرسمية",
@@ -76,7 +77,8 @@ DB_GROUPS: dict[str, dict] = {
              "tables": ["contacts", "contact_shares", "contact_links", "contact_logs", "info_requests", "prepublish_checks",
                         "translations"]},
     "reports": {"label": "التقارير والتنبيهات والتدريب", "hint": "الموجز والتقارير، التنبيهات وإرسالها، التمارين وإجاباتها",
-                "tables": ["reports", "notifications", "alert_deliveries", "exercises", "submissions", "webhook_deliveries"]},
+                "tables": ["reports", "notifications", "alert_deliveries", "exercises", "submissions", "webhook_deliveries",
+                           "bulletins", "season_rules"]},
 }
 # جداول لا تُنسخ: جلسات الدخول (تنتهي وحدها)
 SKIP_TABLES = {"sessions", "session_tokens", "alembic_version"}

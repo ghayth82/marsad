@@ -271,3 +271,22 @@ def campaigns_scan(timestamp: int) -> dict:
         return {k: r[k] for k in ("posts", "clusters", "new", "updated", "returns")}
     finally:
         db.close()
+
+
+@bp.periodic(cron="*/10 * * * *", periodic_id="observatory-tick")
+@bp.task(name="observatory.tick", queue="system")
+def observatory_tick(timestamp: int) -> dict:
+    """كل عشر دقائق: مسودة النشرة الأسبوعية إن حان موعدها (لا تُنشر وحدها)، وتنبيه المواسم حين يرتفع ذكرها في الرصد."""
+    from marsad.db import get_db
+    from marsad.observatory import bulletin, seasons
+
+    db = next(get_db())
+    try:
+        b = bulletin.run_due(db)
+        db.commit()
+        seasons.ensure_seeded(db)
+        n = seasons.scan(db)
+        db.commit()
+        return {"bulletin": b.id if b else None, "season_alerts": n}
+    finally:
+        db.close()

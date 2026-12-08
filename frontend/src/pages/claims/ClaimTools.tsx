@@ -88,7 +88,7 @@ export function ArchivePanel({ cid, onDone }: { cid: number; onDone: () => void 
   );
 }
 
-type CardData = { claim: string; label: string; grade: string; explanation: string; date: string; org: string; files?: { square: string; story: string } };
+type CardData = { claim: string; label: string; grade: string; explanation: string; date: string; org: string; files?: { square: string; story: string }; how?: string };
 
 /** لون الحكم بمعناه، ثابت في كل الأنماط: الكاذب أحمر، الصحيح أخضر، وما بينهما كهرماني. */
 export function verdictColor(label: string): { bg: string; fg: string; tone: "bad" | "ok" | "mid" } {
@@ -104,6 +104,7 @@ export function shareText(d: CardData, link: string): string {
   const mark = { bad: "🔴", ok: "🟢", mid: "🟠" }[verdictColor(d.label).tone];
   const lines = [`${mark} *نتيجة التحقق: ${d.label}*`, `«${d.claim.length > 240 ? `${d.claim.slice(0, 237)}…` : d.claim}»`];
   if (d.explanation) lines.push(d.explanation);
+  if (d.how) lines.push(`كيف تحققنا: ${d.how}`);
   lines.push(`درجة الدليل: ${d.grade}`, `${d.org} · ${d.date}`);
   if (link) lines.push(link);
   return lines.join("\n");

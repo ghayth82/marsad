@@ -434,4 +434,12 @@ def claim_card(cid: int, _: User = Depends(CLAIM_WORK), db: Session = Depends(ge
     names = {k: naming.file_name(f"بطاقة نتيجة {k_ar}", c.text, sha, v.approved_at, ".png")
              for k, k_ar in (("square", "مربعة"), ("story", "عمودية"))}  # تسمية الملفات الموحّدة (core/naming)
     return {"claim": c.text, "label": v.label, "grade": v.evidence_grade, "explanation": (v.explanation or "")[:280],
-            "date": when, "org": get_setting(db, "org.name", "مرصد التحقق") or "مرصد التحقق", "files": names}
+            "date": when, "org": get_setting(db, "org.name", "مرصد التحقق") or "مرصد التحقق", "files": names,
+            "how": _how(db, c, v)}
+
+
+def _how(db: Session, c, v) -> str:
+    """«كيف تحققنا» المعتمد لهذا الحكم (يراجعه الصحفي قبل أن يدخل البطاقة)، أو فارغ."""
+    from marsad.observatory.howwe import approved_text
+
+    return approved_text(db, c, v)

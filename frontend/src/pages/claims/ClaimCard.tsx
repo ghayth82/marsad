@@ -13,6 +13,7 @@ import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/c
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { RumorReturn } from "../../components/RumorReturn";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
+import { ObservatoryPanels } from "./ObservatoryPanels";
 import { PrepublishPanel, prepublishGate } from "../../components/Prepublish";
 import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
@@ -196,6 +197,7 @@ function Card() {
         <WorkflowPanel c={c} onDone={load} />
         <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
         <FiguresPanel cid={c.id} />
+        <ObservatoryPanels c={c} />
         {c.history.some((v) => v.status === "approved") && <ResultCard cid={c.id} />}
         <section className="card">
           <h2>سجل الحكم</h2>

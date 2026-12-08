@@ -312,6 +312,10 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
         blocks.append(("kv", [("الحكم", v.label), ("درجة الدليل", v.evidence_grade), ("تاريخ الاعتماد", v.approved_at)]))
         if v.explanation:
             blocks.append(("p", v.explanation))
+        from marsad.observatory.howwe import approved_text
+
+        if how := approved_text(db, c, v):  # «كيف تحققنا» بعد أن يعتمده الصحفي
+            blocks.extend([("h", "كيف تحققنا"), ("p", how)])
         if sum(x.status == "approved" for x in c.verdicts) > 1:
             blocks.append(("notice", "صُحّح هذا الحكم بعد اعتماده أول مرة؛ المعروض هنا آخر حكم معتمد."))
     else:
