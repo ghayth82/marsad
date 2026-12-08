@@ -7,6 +7,13 @@ import { countAr, fmtDateTimeAr, W } from "../lib/i18n";
 type Note = { id: number; kind: string; text: string; link: string; external: boolean; read: boolean; created_at: string };
 type Data = { unread: number; items: Note[] };
 
+/** «تنبيه واحد غير مقروء»، «تنبيهان غير مقروءين»، «3 تنبيهات غير مقروءة»، «11 تنبيهًا غير مقروء». */
+export function unreadText(n: number): string {
+  const a = Math.abs(Math.trunc(n)), r = a % 100;
+  const adj = a === 2 ? "غير مقروءين" : (a >= 3 && a <= 10) || (a > 100 && r >= 3 && r <= 10) ? "غير مقروءة" : "غير مقروء";
+  return `${countAr(a, W.alert)} ${adj}`;
+}
+
 export function Bell({ en }: { en?: boolean }) {
   const [data, setData] = useState<Data | null>(null);
   const [open, setOpen] = useState(false);
@@ -52,7 +59,7 @@ export function Bell({ en }: { en?: boolean }) {
   const label = en ? "Notifications" : "التنبيهات";
   return (
     <div className="bell" ref={box}>
-      <button className="mode-btn bell-btn" aria-label={unread ? `${label}: ${countAr(unread, W.alert)} غير مقروءة` : label}
+      <button className="mode-btn bell-btn" aria-label={unread ? `${label}: ${unreadText(unread)}` : label}
         aria-expanded={open} aria-haspopup="true" onClick={() => { setOpen(!open); if (!open) load(); }}
         data-hint="تنبيهاتك: ما أُسند إليك، وما يخص عملك من تعطّل المصادر أو عودة الشائعات.">
         <svg className="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -64,7 +71,7 @@ export function Bell({ en }: { en?: boolean }) {
         <div className="bell-pop" role="region" aria-label={label}>
           <div className="bell-head">
             <b>{label}</b>
-            <span className="mu">{unread ? `${countAr(unread, W.alert)} غير مقروءة` : "لا جديد"}</span>
+            <span className="mu">{unread ? unreadText(unread) : "لا جديد"}</span>
             <span style={{ flex: 1 }} />
             {unread > 0 && <button className="linkish" onClick={readAll}>علّمها كلها مقروءة</button>}
           </div>

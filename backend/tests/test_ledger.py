@@ -149,3 +149,11 @@ def test_case_titles_do_not_leak_in_global_search(admin, make_client):
     r = j.get("/api/search/all", params={"q": "عقود سرية"}).json()
     assert "عقود سرية للصيانة" not in str(r)
     assert "عقود سرية للصيانة" in str(admin.get("/api/search/all", params={"q": "عقود سرية"}).json())
+
+
+def test_table_transfers_are_confirmed_links(admin):
+    cid = new_case(admin)
+    upload(admin, cid, [("حركات.csv", LEDGER.encode())])
+    g = admin.get(f"/api/cases/{cid}/graph").json()
+    money_edges = [e for e in g["edges"] if e["relation"] == "تحويل مالي"]
+    assert money_edges and all(e["status"] == "confirmed" for e in money_edges)

@@ -3,8 +3,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
-import { fmtDateTimeAr } from "../../lib/i18n";
 import "../../styles/export.css";
+import { fmtDateTimeAr } from "../../lib/i18n";
 
 export type FactCheck = { checked_at: string; configured: boolean; error: string; note?: string;
   global: { claim: string; claimant: string; publisher: string; rating: string; date: string; url: string; title: string }[];
@@ -198,13 +198,23 @@ export function ClaimReport({ cid, label = "تقرير الادّعاء" }: { ci
 
 const PRI: Record<string, string> = { urgent: "عاجل", high: "مهم", normal: "عادي" };
 
+/** ما يقال عن المراجعة يتبع الإعداد الفعلي، لا افتراضًا. */
+export function reviewRule(r: { four_eyes: boolean; approvers: number }, assigned: boolean): string {
+  const sole = r.approvers <= 1 ? " ولأن معتمِدًا واحدًا فقط في البرنامج الآن، يُسمح له باعتماد عمله مع تنبيه صريح." : "";
+  if (r.four_eyes) return `قاعدة «العينان الأربع» مفعّلة: من كتب الحكم لا يعتمده؛ يعتمده محرّر آخر.${sole}`;
+  if (assigned) return `الادّعاء في سير العمل: يعتمده مراجع ثانٍ غير كاتب الحكم.${sole}`;
+  return "قاعدة «العينان الأربع» متوقفة: يستطيع كاتب الحكم اعتماده بنفسه. يفعّلها المدير من «الإدارة ← التخزين والإعدادات».";
+}
+
 export function WorkflowPanel({ c, onDone }: { c: { id: number; status: string; assignee_id: number | null; priority: string; due_at: string | null }; onDone: () => void }) {
   const [people, setPeople] = useState<{ id: number; name: string }[] | null>(null);
+  const [rule, setRule] = useState<{ four_eyes: boolean; approvers: number } | null>(null);
   const [msg, setMsg] = useState<{ k: string; t: string } | null>(null);
   const [reason, setReason] = useState("");
   const [me, setMe] = useState<{ id: number; perms: string[] } | null>(null);
   useEffect(() => {
-    api<{ people: { id: number; name: string }[] }>("/api/workflow/people").then((r) => setPeople(r.people)).catch(() => setPeople(null));
+    api<{ people: { id: number; name: string }[]; four_eyes: boolean; approvers: number }>("/api/workflow/people")
+      .then((r) => { setPeople(r.people); setRule({ four_eyes: r.four_eyes, approvers: r.approvers }); }).catch(() => setPeople(null));
     api<{ id: number; access: { effective: string[] } }>("/api/me").then((m) => setMe({ id: m.id, perms: m.access.effective }));
   }, []);
   if (!people || !me) return null;
@@ -227,7 +237,7 @@ export function WorkflowPanel({ c, onDone }: { c: { id: number; status: string; 
             {Object.entries(PRI).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
       </div>
       {c.due_at && <span className={overdue ? "msg err" : "mu"}>المهلة: {fmtDateTimeAr(c.due_at)}{overdue ? " — تجاوزها" : ""}</span>}
-      {c.assignee_id && <span className="mu">الاعتماد بمراجع ثانٍ غير كاتب الحكم.</span>}
+      {rule && <span className="mu">{reviewRule(rule, !!c.assignee_id)}</span>}
       {["new", "assigned"].includes(c.status) && <button className="btn sm" onClick={() => act(() => api(`/api/claims/${c.id}/workflow/start`, { method: "POST" }), "بدأ التحقق.")}>ابدأ التحقق</button>}
       {editor && open && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>

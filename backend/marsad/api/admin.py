@@ -68,7 +68,7 @@ def roles(_: User = Depends(manage_users), db: Session = Depends(get_db)):
 
 
 class RoleIn(BaseModel):
-    key: str
+    key: str = ""  # يُولَّد من الاسم العربي إن تُرك فارغًا؛ لا يُطلب من المدير كتابة مفتاح إنجليزي
     name_ar: str
     name_en: str = ""
     description: str = ""
@@ -76,10 +76,33 @@ class RoleIn(BaseModel):
     priority: int = 100
 
 
+_TRANSLIT = dict(zip("ابتثجحخدذرزسشصضطظعغفقكلمنهويةىءأإآؤئ",
+                     ["a", "b", "t", "th", "j", "h", "kh", "d", "th", "r", "z", "s", "sh", "s", "d", "t", "z", "a", "gh", "f",
+                      "q", "k", "l", "m", "n", "h", "w", "y", "a", "a", "", "a", "i", "a", "w", "y"]))
+
+
+def role_key(db: Session, name: str) -> str:
+    """مفتاح داخلي من الاسم العربي («مدقق صور» ← mdqq_swr)، فريد، وrole_N إن لم يبقَ منه شيء."""
+    import re
+
+    t = "".join(_TRANSLIT.get(ch, ch) for ch in (name or "").strip().lower())
+    t = re.sub(r"[^a-z0-9]+", "_", t).strip("_")[:40] or "role"
+    taken = set(db.scalars(select(Role.key)))
+    if t not in taken and t != "role":
+        return t
+    n = 2
+    while f"{t}_{n}" in taken:
+        n += 1
+    return f"{t}_{n}"
+
+
 @router.post("/roles")
 def create_role(body: RoleIn, actor: User = Depends(manage_users), db: Session = Depends(get_db)):
+    if not body.name_ar.strip():
+        raise HTTPException(422, "اكتب اسم الدور")
+    key = body.key.strip().lower() or role_key(db, body.name_ar)
     try:
-        role = rbac.create_role(db, actor, body.key, body.name_ar, body.permissions,
+        role = rbac.create_role(db, actor, key, body.name_ar.strip(), body.permissions,
                                 body.description, body.name_en, body.priority)
     except rbac.PermissionError_ as e:
         _fail(e)

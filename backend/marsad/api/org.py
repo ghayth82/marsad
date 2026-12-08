@@ -62,6 +62,34 @@ def people(_: User = Depends(claim_workers), db: Session = Depends(get_db)):
             "approvers": len(rbac.approvers(db, "verdicts.approve"))}
 
 
+@router.get("/workflow/decisions")
+def decisions(user: User = Depends(require("verdicts.approve")), db: Session = Depends(get_db)):
+    """بطاقة «يحتاج قرارك» للمحرّر والمدير: أحكام تنتظر اعتماده، اقتراحات مختلفة على ادّعاء واحد، ومهام تجاوزت مهلتها."""
+    from marsad.claims import core as claims
+    from marsad.rbac import service as rbac
+
+    sole = rbac.sole_approver(db, user, "verdicts.approve")
+    pending, disagree = [], []
+    for c in db.scalars(select(Claim).where(Claim.status == "proposed").order_by(Claim.due_at.is_(None), Claim.due_at, Claim.id)).all():
+        props = claims.pending_verdicts(c)
+        if not props:
+            continue
+        row = {"id": c.id, "text": c.text[:200], "link": f"/claims/{c.id}", "labels": sorted({v.label for v in props})}
+        if claims.disagreement(c):
+            disagree.append(row)
+        elif sole or any(v.author_id != user.id for v in props):
+            pending.append(row)
+    now = workflow.utcnow()
+    users = {u.id: u.full_name for u in db.scalars(select(User))}
+    overdue = [{"id": c.id, "text": c.text[:200], "link": f"/claims/{c.id}", "assignee": users.get(c.assignee_id, ""),
+                "priority_ar": workflow.PRIORITIES.get(c.priority, c.priority), "due_at": c.due_at.isoformat()}
+               for c in db.scalars(select(Claim).where(Claim.status.in_(workflow.OPEN), Claim.due_at.is_not(None))
+                                   .order_by(Claim.due_at)).all()
+               if (c.due_at if c.due_at.tzinfo else c.due_at.replace(tzinfo=now.tzinfo)) <= now]
+    return {"pending": pending[:20], "disagreements": disagree[:20], "overdue": overdue[:20],
+            "total": len(pending) + len(disagree) + len(overdue)}
+
+
 class AssignIn(BaseModel):
     assignee_id: int | None = None
     priority: str | None = None

@@ -1,0 +1,37 @@
+// قائمة المستخدم في الشريط العلوي: الاسم، «تفضيلاتي»، و«تسجيل الخروج» في مكان يجده الجميع.
+// تُركَّب في Shell بجانب زر الوضع (ربطها هناك عند فريق الهيكل).
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { useSession } from "../session";
+
+export function UserMenu() {
+  const { me, logout } = useSession();
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent | KeyboardEvent) => {
+      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", close);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
+  }, [open]);
+  if (!me) return null;
+  const initial = (me.full_name || me.email).trim().charAt(0);
+  return (
+    <div ref={box} className="user-menu" style={{ position: "relative" }}>
+      <button type="button" className="btn sm" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title={me.full_name || me.email}>
+        <span aria-hidden="true" style={{ fontWeight: 700 }}>{initial}</span><span className="sr-only">قائمة {me.full_name || me.email}</span>
+      </button>
+      {open && (
+        <div role="menu" className="card" style={{ position: "absolute", insetInlineEnd: 0, top: "calc(100% + 4px)", minWidth: 200, zIndex: 50, display: "flex", flexDirection: "column", gap: 4, padding: 8 }}>
+          <b>{me.full_name || me.email}</b>
+          <span className="mu" dir="ltr" style={{ fontSize: 12 }}>{me.email}</span>
+          <Link role="menuitem" className="btn sm" to="/me" onClick={() => setOpen(false)}>تفضيلاتي</Link>
+          <button role="menuitem" type="button" className="btn sm danger" onClick={() => logout()}>تسجيل الخروج</button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -49,8 +49,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await api("/api/auth/logout", { method: "POST" });
+    await api("/api/auth/logout", { method: "POST" }).catch(() => {});
     setMe(null);
+    // صفحة الدخول بعنوانها، ومن جديد: لا يبقى في الذاكرة شيء من عمل الحساب السابق
+    window.location.assign("/login");
   }, []);
 
   return (

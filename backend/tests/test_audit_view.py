@@ -44,3 +44,11 @@ def test_audit_readable_and_filtered(admin, make_client):
     x = admin.get("/api/admin/audit/export", params={"fmt": "csv"})
     assert x.status_code == 200 and "اقتراح حكم" in x.content.decode("utf-8-sig")
     assert j.get("/api/admin/audit").status_code == 403
+
+
+def test_new_role_without_english_key(admin):
+    r = admin.post("/api/admin/roles", json={"name_ar": "مدقق صور", "permissions": ["monitor.view"]})
+    assert r.status_code == 200 and r.json()["key"] == "mdqq_swr"
+    r2 = admin.post("/api/admin/roles", json={"name_ar": "مدقق صور", "permissions": ["monitor.view"]})
+    assert r2.json()["key"] == "mdqq_swr_2"
+    assert admin.post("/api/admin/roles", json={"name_ar": "", "permissions": ["monitor.view"]}).status_code == 422

@@ -75,3 +75,19 @@ def test_priority_change_notifies_assignee(admin, make_client):
     admin.put(f"/api/claims/{cid}/workflow", json={"priority": "urgent"})
     texts = [n["text"] for n in j.get("/api/me/notifications").json()["items"]]
     assert any("«عاجل»" in t for t in texts)
+
+
+def test_needs_decision_card(admin, make_client):
+    j, jid = invite_user(admin, make_client, "j@example.com", ["journalist"])
+    k, _ = invite_user(admin, make_client, "k@example.com", ["journalist"])
+    a = j.post("/api/claims", json={"text": "صورة لطوابير أمام محطات الوقود اليوم"}).json()["id"]
+    b = j.post("/api/claims", json={"text": "قرار بإغلاق طريق المطار ثلاثة أيام"}).json()["id"]
+    _propose(j, a)
+    _propose(j, b, "مضلل")
+    _propose(k, b, "مفبرك")
+    c = admin.post("/api/claims", json={"text": "إغلاق المدارس في كل المحافظات غدًا"}).json()["id"]
+    admin.put(f"/api/claims/{c}/workflow", json={"assignee_id": jid, "due_at": "2026-01-01T00:00:00+00:00"})
+    d = admin.get("/api/workflow/decisions").json()
+    assert [x["id"] for x in d["pending"]] == [a] and [x["id"] for x in d["disagreements"]] == [b]
+    assert [x["id"] for x in d["overdue"]] == [c] and d["total"] == 3
+    assert j.get("/api/workflow/decisions").status_code == 403

@@ -9,7 +9,7 @@ export function Roles() {
   const [perms, setPerms] = useState<Perm[]>([]);
   const [edit, setEdit] = useState<Role | null>(null);
   const [draft, setDraft] = useState<Set<string>>(new Set());
-  const [nf, setNf] = useState({ key: "", name_ar: "", description: "" });
+  const [nf, setNf] = useState({ name_ar: "", description: "" });
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const load = async () => {
     const [r, p] = await Promise.all([api<Role[]>("/api/admin/roles"), api<Perm[]>("/api/admin/permissions")]);
@@ -22,7 +22,7 @@ export function Roles() {
   };
   const startEdit = (r: Role | null) => { setEdit(r); setDraft(new Set(r?.permissions ?? [])); };
   const groups = [...new Set(perms.map((p) => p.group))];
-  const isNew = edit === null && nf.key !== "";
+  const isNew = edit === null;  // الصلاحيات ظاهرة فورًا في «دور جديد»؛ المفتاح الداخلي يولّده البرنامج من الاسم
 
   const PermBoxes = ({ disabled }: { disabled?: boolean }) => (
     <>
@@ -77,12 +77,13 @@ export function Roles() {
         <section className="card">
           <h2>دور جديد</h2>
           <span className="mu">إن لم يناسبك دور جاهز: مثل «مدقق صور» أو «منسّق تدريب». اختر ما يستطيع فعله من القائمة.</span>
-          <label className="fld">الاسم<input className="inp" value={nf.name_ar} onChange={(e) => setNf({ ...nf, name_ar: e.target.value })} /></label>
-          <label className="fld">اسم قصير بالإنجليزية (للبرنامج فقط)<input className="inp" dir="ltr" pattern="[a-z0-9_]+" placeholder="image_checker" value={nf.key} onChange={(e) => { setNf({ ...nf, key: e.target.value.toLowerCase() }); if (edit) startEdit(null); }} /></label>
+          <label className="fld">الاسم<input className="inp" placeholder="مدقق صور" value={nf.name_ar} onChange={(e) => { setNf({ ...nf, name_ar: e.target.value }); if (edit) startEdit(null); }} /></label>
           <label className="fld">الوصف<input className="inp" value={nf.description} onChange={(e) => setNf({ ...nf, description: e.target.value })} /></label>
-          {isNew && <PermBoxes />}
-          <button className="btn pri" disabled={!nf.key || !nf.name_ar || !draft.size}
-            onClick={() => run(async () => { await api("/api/admin/roles", { method: "POST", body: { ...nf, permissions: [...draft] } }); setNf({ key: "", name_ar: "", description: "" }); setDraft(new Set()); }, "أُنشئ الدور.")}>إنشاء الدور</button>
+          {isNew ? <PermBoxes /> : <button className="btn sm" onClick={() => startEdit(null)}>أغلق «{edit?.name_ar}» وابدأ دورًا جديدًا</button>}
+          <button className="btn pri" disabled={!nf.name_ar.trim() || !draft.size || !isNew}
+            data-why={!nf.name_ar.trim() ? "اكتب اسم الدور" : !draft.size ? "اختر صلاحية واحدة على الأقل" : ""}
+            onClick={() => run(async () => { await api("/api/admin/roles", { method: "POST", body: { ...nf, permissions: [...draft] } }); setNf({ name_ar: "", description: "" }); setDraft(new Set()); }, "أُنشئ الدور.")}>إنشاء الدور</button>
+          {isNew && (!nf.name_ar.trim() || !draft.size) && <span className="mu" style={{ fontSize: 12 }}>{!nf.name_ar.trim() ? "اكتب اسم الدور" : "اختر صلاحية واحدة على الأقل"} ليتفعّل الزر.</span>}
         </section>
       </div>
     </div>

@@ -6,6 +6,14 @@ export class ApiError extends Error {
   }
 }
 
+/** انتهت الجلسة أثناء العمل: تفتح الواجهة نافذة دخول فوق الصفحة نفسها فلا يضيع ما كُتب.
+ * مسارات الدخول نفسها مستثناة (خطأ كلمة السر ليس انتهاء جلسة). */
+export function sessionExpired(path: string) {
+  const p = path.split("?")[0];
+  if (p === "/api/me" || p.startsWith("/api/auth/") || p.startsWith("/api/setup") || p.startsWith("/api/invite")) return;
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("marsad:expired", { detail: { path } }));
+}
+
 export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   let res: Response;
   try {
@@ -19,6 +27,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
     throw new ApiError(0, "تعذّر الاتصال بالخادم");
   }
   const data = res.status === 204 ? null : await res.json().catch(() => null);
+  if (res.status === 401) sessionExpired(path);
   if (!res.ok) {
     const d = data?.detail;
     const msg = typeof d === "string" ? d : Array.isArray(d) ? "قيمة غير صحيحة في الحقول"
@@ -75,6 +84,7 @@ export type Me = {
 export async function apiForm<T = unknown>(path: string, form: FormData): Promise<T> {
   const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "X-Marsad": "1" }, body: form });
   const data = await res.json().catch(() => null);
+  if (res.status === 401) sessionExpired(path);
   if (!res.ok) {
     const d = data?.detail;
     throw new ApiError(res.status, typeof d === "string" ? d : "تعذّر رفع الملف");

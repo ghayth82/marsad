@@ -24,12 +24,22 @@ export function Preferences() {
     catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
   };
   const a = { ...DEFAULT_APPEARANCE, ...(p.appearance ?? {}) };
-  const ap = (c: Partial<Appearance>) => save({ appearance: c as Appearance, ...(p.pattern !== "c" ? { pattern: "c" as const } : {}) });
+  // تغيير المظهر أو الوضع لا يفرض نمطًا: النمط اختيار مستقل للمستخدم
+  const ap = (c: Partial<Appearance>) => save({ appearance: c as Appearance });
   const reset = async () => {
     const prefs = await api<Prefs>("/api/me/preferences", { method: "DELETE" });
     setMe({ ...me, preferences: prefs });
     setMsg({ kind: "ok", text: "عادت واجهتك إلى ما حدده المدير لدورك." });
   };
+  // بطاقات الرئيسية لما يستطيعه الدور فقط
+  const perms = new Set(me.access.effective);
+  const CARD_NEEDS: Record<string, string[]> = {
+    engine_costs: ["engines.manage"], pending_approvals: ["verdicts.approve", "stories.approve", "ratings.approve"],
+    my_cases: ["cases.create", "stories.write", "stories.approve"], training: ["training.participate", "training.manage"],
+    my_tasks: ["claims.create", "verdicts.propose", "cases.create"], sources_status: ["sources.view", "sources.manage"],
+    new_rumors: ["claims.create", "verdicts.approve", "monitor.view"], rising_stories: ["monitor.view"], daily_brief: ["monitor.view"],
+  };
+  const usable = (k: string) => !CARD_NEEDS[k] || CARD_NEEDS[k].some((x) => perms.has(x));
   const toggleCard = (k: string) =>
     save({ dashboard: p.dashboard.includes(k) ? p.dashboard.filter((x) => x !== k) : [...p.dashboard, k] });
   const move = (k: string, d: -1 | 1) => {
@@ -57,7 +67,7 @@ export function Preferences() {
           </div>
           <div className="g4">
             <label className="fld">الوضع
-              <select className="inp" aria-label="الوضع" value={p.pattern === "a" && p.theme === "system" ? "dark" : p.theme} onChange={(e) => save({ theme: e.target.value as Prefs["theme"], pattern: "c" })}>
+              <select className="inp" aria-label="الوضع" value={p.pattern === "a" && p.theme === "system" ? "dark" : p.theme} onChange={(e) => save({ theme: e.target.value as Prefs["theme"] })}>
                 <option value="light">فاتح</option>
                 <option value="dark">داكن</option>
                 <option value="system">حسب جهازي (يتبع إعداد ويندوز)</option>
@@ -143,16 +153,16 @@ export function Preferences() {
         <section className="card">
           <h2>لوحتي الرئيسية</h2>
           <span className="mu">اختر البطاقات التي تظهر لك ورتّبها.</span>
-          {p.dashboard.map((k, i) => (
+          {p.dashboard.filter(usable).map((k, i, shown) => (
             <div className="row" key={k}>
               <span className="f">{DASHBOARD_CARDS[k] ?? k}</span>
               <button className="btn sm" disabled={i === 0} onClick={() => move(k, -1)} aria-label="أعلى">↑</button>
-              <button className="btn sm" disabled={i === p.dashboard.length - 1} onClick={() => move(k, 1)} aria-label="أسفل">↓</button>
+              <button className="btn sm" disabled={i === shown.length - 1} onClick={() => move(k, 1)} aria-label="أسفل">↓</button>
               <button className="btn sm" onClick={() => toggleCard(k)}>إخفاء</button>
             </div>
           ))}
           <div className="tabs">
-            {Object.entries(DASHBOARD_CARDS).filter(([k]) => !p.dashboard.includes(k)).map(([k, label]) => (
+            {Object.entries(DASHBOARD_CARDS).filter(([k]) => !p.dashboard.includes(k) && usable(k)).map(([k, label]) => (
               <button key={k} className="btn sm" onClick={() => toggleCard(k)}>+ {label}</button>
             ))}
           </div>

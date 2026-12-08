@@ -335,14 +335,20 @@ function RecordsTab({ o, kind, edit }: { o: Overview; kind: "event" | "task" | "
 
 function MoneyTab({ o, edit }: { o: Overview; edit: boolean }) {
   const [d, setD] = useState<{ rows: Rec[]; flows: { from: string; to: string; currency: string; total: number; count: number; docs: number[] }[] } | null>(null);
-  const [f, setF] = useState({ from: "", to: "", amount: "", currency: "دينار", date: "", doc: "" });
+  const [f, setF] = useState({ from: "", to: "", amount: "", currency: "د.أ", date: "", doc: "" });
+  const [err, setErr] = useState("");
+  const amount = parseAmount(f.amount);
+  const why = !f.amount.trim() ? "اكتب المبلغ" : Number.isNaN(amount) ? "المبلغ غير مفهوم: اكتبه أرقامًا، مثل 12500 أو ١٢٬٥٠٠" : !f.from.trim() && !f.to.trim() ? "اكتب طرفًا واحدًا على الأقل (من أو إلى)" : "";
   const load = () => api<typeof d>(`/api/cases/${o.id}/money`).then(setD);
   useEffect(() => { load(); }, [o.id, o.documents.length]);
   const patch = async (r: Rec, status: string) => { await api(`/api/cases/${o.id}/records/${r.id}`, { method: "PATCH", body: { kind: "money", status } }); load(); };
   const add = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api(`/api/cases/${o.id}/records`, { method: "POST", body: { kind: "money", amount: Number(f.amount), date: f.date || null, doc: f.doc ? Number(f.doc) : null, data: { from: f.from, to: f.to, currency: f.currency } } });
-    setF({ ...f, from: "", to: "", amount: "", doc: "" }); load();
+    setErr("");
+    try {
+      await api(`/api/cases/${o.id}/records`, { method: "POST", body: { kind: "money", amount: f.amount, date: f.date || null, doc: f.doc ? Number(f.doc) : null, data: { from: f.from, to: f.to, currency: f.currency } } });
+      setF({ ...f, from: "", to: "", amount: "", doc: "" }); load();
+    } catch (x) { setErr((x as Error).message); }
   };
   if (!d) return null;
   const shown = d.rows.filter((r) => r.status !== "rejected");
@@ -364,8 +370,9 @@ function MoneyTab({ o, edit }: { o: Overview; edit: boolean }) {
         <h3 style={{ fontSize: 14 }}>كل الحركات</h3>
         {shown.map((r) => (
           <div key={r.id} className="row">
-            <span className="f">{party(r.from)} ← {party(r.to)} · {money(r.amount)} {r.currency}{r.date ? ` · ${fmtD(r.date)}` : ""}
-              {r.doc ? <> · <Link to={`/cases/${o.id}/docs/${r.doc}`}>وثيقة {r.doc}</Link>{r.source === "table" ? ` صف ${r.row}` : ""}</> : ""}<br />
+            <span className="f">{party(r.from)} ← {party(r.to)} · {money(r.amount)} {r.currency}{r.date && r.precision !== "month" ? ` · ${fmtD(r.date)}` : ""}
+              {r.date && r.precision === "month" ? ` (${r.date_label})` : ""}
+              {r.doc ? <> · <Link to={`/cases/${o.id}/docs/${r.doc}`}>وثيقة {r.doc}</Link>{r.source === "table" ? ` صف ${r.row}` : r.page ? ` ص ${r.page}` : ""}</> : ""}<br />
               <span className="mu" style={{ fontSize: 12 }}>{r.purpose}{r.note ? ` · ${r.note}` : ""}</span></span>
             {r.status === "suggested" ? (edit && <><button className="btn sm" onClick={() => patch(r, "confirmed")}>تأكيد</button><button className="btn sm" onClick={() => patch(r, "rejected")}>استبعاد</button></>)
               : <span className="pill p-ok">{r.source === "table" ? "من جدول" : "مؤكدة"}</span>}
@@ -379,14 +386,18 @@ function MoneyTab({ o, edit }: { o: Overview; edit: boolean }) {
           <input className="inp" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} placeholder="إلى (المستفيد)" aria-label="إلى" />
           <div style={{ display: "flex", gap: 6 }}>
             <input className="inp" inputMode="decimal" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} placeholder="المبلغ" aria-label="المبلغ" />
-            <input className="inp" style={{ width: 90 }} value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })} aria-label="العملة" />
+            <input className="inp" style={{ width: 90 }} list="case-currencies" value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })} aria-label="العملة" />
+            <datalist id="case-currencies">{["د.أ", "دولار", "يورو", "ر.س", "د.إ", "ج.م", "شيكل", "د.ك", "د.ع"].map((c) => <option key={c} value={c} />)}</datalist>
           </div>
+          {f.amount && !Number.isNaN(amount) && <span className="mu" style={{ fontSize: 12 }}>يُسجَّل: {money(amount)} {f.currency}</span>}
           <input className="inp" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} aria-label="تاريخ الحركة" />
           <select className="inp" value={f.doc} onChange={(e) => setF({ ...f, doc: e.target.value })} aria-label="الوثيقة المصدر">
             <option value="">الوثيقة المصدر (اختياري)…</option>
             {o.documents.map((x) => <option key={x.number} value={x.number}>وثيقة {x.number}: {x.filename}</option>)}
           </select>
-          <button className="btn" disabled={!f.amount || isNaN(Number(f.amount))}>إضافة</button>
+          <button className="btn" disabled={!!why} data-why={why}>إضافة</button>
+          {why && <span className="mu" style={{ fontSize: 12 }}>{why} ليتفعّل الزر.</span>}
+          {err && <div className="msg err" role="alert">{err}</div>}
         </form>
       )}
     </div>
@@ -413,46 +424,81 @@ function SanctionsTab({ o }: { o: Overview }) {
 }
 
 function TeamTab({ o, reload }: { o: Overview; reload: () => void }) {
-  const [f, setF] = useState({ email: "", access: "edit" });
-  const [msg, setMsg] = useState("");
-  const set = async (email: string, access: string | null) => {
-    setMsg("");
-    try { await api(`/api/cases/${o.id}/members`, { method: "POST", body: { email, access } }); reload(); setF({ email: "", access: "edit" }); }
-    catch (x) { setMsg((x as Error).message); }
-  };
+  const [f, setF] = useState({ user_id: "", access: "edit" });
+  const [people, setPeople] = useState<{ id: number; name: string; email: string }[]>([]);
+  const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
   const owner = o.access === "owner";
+  const loadPeople = () => { if (owner) api<{ people: typeof people }>(`/api/cases/${o.id}/people`).then((r) => setPeople(r.people)).catch(() => setPeople([])); };
+  useEffect(loadPeople, [o.id, owner, o.members.length]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const set = async (body: { user_id?: number; email?: string; access: string | null }, ok: string) => {
+    setMsg(null);
+    try { await api(`/api/cases/${o.id}/members`, { method: "POST", body }); reload(); setF({ user_id: "", access: "edit" }); setMsg({ t: ok }); }
+    catch (x) { setMsg({ t: (x as Error).message, err: true }); }
+  };
+  const remove = (m: Overview["members"][number]) => {
+    if (window.confirm(`إزالة ${m.name || m.email} من التحقيق؟ لن يرى التحقيق ولا وثائقه بعد الآن، ويبقى ما أضافه في السجل.`))
+      set({ user_id: m.user_id, access: null }, `أُزيل ${m.name || m.email}.`);
+  };
   return (
     <section className="card">
       <h2>الفريق</h2>
       {o.members.map((m) => (
         <div key={m.user_id} className="row"><span className="f">{m.name || m.email}<br /><span className="mu" style={{ fontSize: 12 }}>{m.email}</span></span>
-          {owner ? <select className="inp" style={{ width: 130 }} value={m.access} onChange={(e) => set(m.email, e.target.value)} aria-label={`وصول ${m.email}`}>
-            <option value="owner">مالك</option><option value="edit">تعديل</option><option value="view">قراءة</option></select> : <span className="pill p-n">{m.access}</span>}
-          {owner && <button className="btn sm" onClick={() => set(m.email, null)}>إزالة</button>}
+          {owner ? <select className="inp" style={{ width: 130 }} value={m.access} onChange={(e) => set({ user_id: m.user_id, access: e.target.value }, "تغيّرت الصلاحية.")} aria-label={`صلاحية ${m.name || m.email}`}>
+            {Object.entries(ACCESS_AR).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select> : <span className="pill p-n">{m.access_ar ?? ACCESS_AR[m.access] ?? m.access}</span>}
+          {owner && <button className="btn sm danger" onClick={() => remove(m)}>إزالة</button>}
         </div>
       ))}
       {owner && (
-        <form onSubmit={(e) => { e.preventDefault(); set(f.email, f.access); }} style={{ display: "flex", gap: 6, marginTop: 8 }}>
-          <input className="inp" dir="ltr" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} placeholder="البريد" aria-label="بريد العضو" />
-          <select className="inp" style={{ width: 130 }} value={f.access} onChange={(e) => setF({ ...f, access: e.target.value })} aria-label="مستوى الوصول"><option value="edit">تعديل</option><option value="view">قراءة</option></select>
-          <button className="btn" disabled={!f.email.includes("@")}>إضافة</button>
+        <form onSubmit={(e) => { e.preventDefault(); const p = people.find((x) => String(x.id) === f.user_id); set({ user_id: Number(f.user_id), access: f.access }, `أُضيف ${p?.name ?? "الزميل"}.`); }}
+              style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+          <select className="inp" style={{ flex: "1 1 180px" }} value={f.user_id} onChange={(e) => setF({ ...f, user_id: e.target.value })} aria-label="الزميل">
+            <option value="">{people.length ? "اختر زميلًا…" : "لا زملاء آخرون يملكون صلاحية التحقيقات"}</option>
+            {people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+          <select className="inp" style={{ width: 130 }} value={f.access} onChange={(e) => setF({ ...f, access: e.target.value })} aria-label="الصلاحية">
+            <option value="edit">تعديل</option><option value="view">اطلاع</option></select>
+          <button className="btn" disabled={!f.user_id} data-why="اختر زميلًا">إضافة</button>
         </form>
       )}
-      {msg && <div className="msg err">{msg}</div>}
-      <span className="mu" style={{ fontSize: 12 }}>التحقيق لأعضائه فقط، ولو كان المستخدم مديرًا للنظام.</span>
+      {msg && <div className={`msg ${msg.err ? "err" : "ok"}`} role="status">{msg.t}</div>}
+      <span className="mu" style={{ fontSize: 12 }}>«مالك» يدير الفريق، «تعديل» يضيف ويعدّل، «اطلاع» يقرأ فقط. القائمة تعرض من يملك صلاحية التحقيقات؛ غيرهم لا يستطيع فتح التحقيق ولو أُضيف. التحقيق لأعضائه فقط، ولو كان المستخدم مديرًا للبرنامج.</span>
     </section>
   );
 }
 
+function TableReportView({ r }: { r: TableReport }) {
+  const left = r.skipped.filter((x) => !x.partial);
+  const partial = r.skipped.filter((x) => x.partial);
+  const dup = r.duplicates ?? 0;
+  const ok = !left.length && !partial.length && !dup;
+  return (
+    <div style={{ flex: "1 1 100%" }}>
+      <details className={ok ? "" : "msg warn"} style={{ fontSize: 13 }}>
+        <summary style={{ cursor: "pointer" }}>
+          جدول حركات: أُخذ {countAr(r.used, { ...ROW, zero: "لا صفوف" })} من {countAr(r.rows, { ...ROW, zero: "لا صفوف" })}
+          {left.length ? ` · تُرك ${countAr(left.length, ROW)}` : ""}{partial.length ? ` · ${countAr(partial.length, ROW)} فُهمت جزئيًا` : ""}
+          {dup ? ` · ${countAr(dup, ROW)} مرفوعة من قبل فلم تتكرر` : ""}
+        </summary>
+        {!ok && <ul style={{ margin: "4px 0", paddingInlineStart: 18 }}>
+          {r.skipped.map((x) => <li key={`${x.sheet}-${x.row}`}>صف {x.row}{x.sheet > 1 ? ` (ورقة ${x.sheet})` : ""}: {x.reason}</li>)}
+          {dup > 0 && <li>صفوف مرفوعة من قبل بالتاريخ والمبلغ والطرفين أنفسهم{r.duplicate_rows?.length ? `: ${r.duplicate_rows.slice(0, 20).join("، ")}` : ""}.</li>}
+        </ul>}
+        {!ok && <span className="mu">صحّح الصفوف في الملف ثم ارفعه من جديد: ما رُفع من قبل لا يتكرر.</span>}
+      </details>
+    </div>
+  );
+}
+
 function CustodyTab({ o }: { o: Overview }) {
-  const [d, setD] = useState<{ verify: { ok: boolean; note: string; entries: number }; rows: { at: string; user: string; action: string; detail: string; sha256: string }[] } | null>(null);
+  const [d, setD] = useState<{ verify: { ok: boolean; note: string; entries: number }; rows: { at: string; user: string; action: string; text?: string; detail: string; sha256: string }[] } | null>(null);
   useEffect(() => { api<typeof d>(`/api/cases/${o.id}/custody`).then(setD); }, [o.id]);
   if (!d) return null;
   return (
     <section className="card">
       <h2>سلسلة الحفظ</h2>
       <div className={`msg ${d.verify.ok ? "" : "err"}`} role="status">{d.verify.note} · {countAr(d.verify.entries, { one: "قيد", two: "قيدان", few: "قيود", many: "قيدًا" })}</div>
-      {d.rows.map((r, i) => <div key={i} className="row"><span className="mu" style={{ width: 150, fontSize: 12 }}>{fmtDateTimeAr(r.at)}</span><span className="f">{r.user} · {r.detail || r.action}</span>{r.sha256 && <span className="mu" dir="ltr" style={{ fontSize: 11 }}>{r.sha256.slice(0, 10)}…</span>}</div>)}
+      {d.rows.map((r, i) => <div key={i} className="row"><span className="mu" style={{ width: 150, fontSize: 12 }}>{fmtDateTimeAr(r.at)}</span><span className="f">{r.text ?? `${r.user} · ${r.detail || r.action}`}</span>{r.sha256 && <span className="mu" dir="ltr" style={{ fontSize: 11 }} title="بصمة الملف: تثبت أنه لم يتغيّر">{r.sha256.slice(0, 10)}…</span>}</div>)}
     </section>
   );
 }

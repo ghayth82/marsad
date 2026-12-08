@@ -29,11 +29,13 @@ export function Settings() {
 
 function FourEyes() {
   const [on, setOn] = useState<boolean | null>(null);
-  useEffect(() => { api<{ enabled: boolean }>("/api/admin/settings/four-eyes").then((r) => setOn(r.enabled)); }, []);
+  const [approvers, setApprovers] = useState<number | null>(null);
+  useEffect(() => { api<{ enabled: boolean; approvers?: number }>("/api/admin/settings/four-eyes").then((r) => { setOn(r.enabled); setApprovers(r.approvers ?? null); }); }, []);
   return (
     <section className="card">
       <h2>قاعدة «العينان الأربع»</h2>
-      <span className="mu">إن فُعّلت: من كتب الحكم أو المسودة أو التقييم لا يعتمده بنفسه، حتى لو كان محرّرًا أيضًا.</span>
+      <span className="mu">إن فُعّلت: من كتب الحكم أو المسودة أو التقييم لا يعتمده بنفسه، حتى لو كان محرّرًا أيضًا. مفعّلة افتراضيًا في كل تثبيت جديد.</span>
+      {on && approvers !== null && approvers <= 1 && <div className="msg warn">يملك صلاحية الاعتماد الآن شخص واحد فقط، فيُسمح له باعتماد عمله مع تنبيه صريح في كل مرة. أضِف محرّرًا ثانيًا لتعمل القاعدة كاملة.</div>}
       <label className="chk">
         <input type="checkbox" checked={!!on} disabled={on === null}
           onChange={async (e) => { const r = await api<{ enabled: boolean }>("/api/admin/settings/four-eyes", { method: "PUT", body: { enabled: e.target.checked } }); setOn(r.enabled); }} />
@@ -134,7 +136,7 @@ function FilesCard() {
       {d.folders.map((f) => (
         <div className="row" key={f.key}>
           <span className="f"><b>{f.name}</b><br /><span className="mu">{f.purpose}</span><br /><code dir="ltr" style={{ fontSize: 12 }}>{f.path}</code></span>
-          <span className="pill p-n">{f.files ? `${f.files} ملف · ${size(f.bytes)}` : "فارغ"}</span>
+          <span className="pill p-n">{f.files ? `${countAr(f.files, W.file)} · ${size(f.bytes)}` : "فارغ"}</span>
         </div>
       ))}
       {(() => {
@@ -317,7 +319,9 @@ function Transfer() {
   return (
     <section className="card" aria-label="ملف النقل">
       <h2>ملف النقل</h2>
-      <span className="mu" style={{ fontSize: 12 }}>للانتقال إلى خادم: كل الحسابات والمواد والأحكام والقضايا والتفضيلات والملفات في ملف واحد. على الخادم الجديد: <b dir="ltr">marsad import الملف</b> قبل إنشاء أول حساب. احفظ عبارة المرور؛ دونها لا يُفتح الملف.</span>
+      <span className="mu" style={{ fontSize: 12 }}>للانتقال إلى خادم أو جهاز آخر: كل الحسابات والمواد والأحكام والقضايا والتفضيلات والملفات في ملف واحد. احفظ عبارة المرور؛ دونها لا يُفتح الملف.</span>
+      <details><summary className="mu" style={{ fontSize: 12, cursor: "pointer" }}>للمختصين: فتح الملف على الخادم الجديد</summary>
+        <span className="mu" style={{ fontSize: 12 }}>على الخادم الجديد، قبل إنشاء أول حساب: <b dir="ltr">marsad import الملف</b></span></details>
       <input className="inp" type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="عبارة مرور (8 أحرف على الأقل)" aria-label="عبارة مرور ملف النقل" />
       <button className="btn sm" disabled={busy || pass.length < 8} onClick={go}>{busy ? "يجري التصدير…" : "أنشئ ملف النقل"}</button>
       {err && <div className="msg err">{err}</div>}
@@ -351,7 +355,7 @@ export function Backups() {
             <input className="inp" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="اكتب «استعادة» للتأكيد" aria-label="تأكيد الاستعادة" />
             <button className="btn sm" disabled={busy || confirm.trim() !== "استعادة"} onClick={() => run(async () => {
               const r = await api<{ records: number; safety_copy: string }>("/api/admin/backups/restore", { method: "POST", body: { name: sel, confirm } });
-              return `استُعيدت ${r.records} سجلًا. نسخة الأمان قبلها: ${r.safety_copy}`;
+              return `استُعيد ${countAr(r.records, { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا", zero: "لا سجلات" })}. نسخة الأمان قبلها: ${r.safety_copy}`;
             })}>استعادة</button>
           </>}
         </>

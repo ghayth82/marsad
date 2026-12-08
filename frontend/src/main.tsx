@@ -39,6 +39,8 @@ import { Dashboard, Placeholder } from "./pages/Dashboard";
 import { Preferences } from "./pages/Preferences";
 import { Search } from "./pages/Search";
 import { SessionProvider, useSession } from "./session";
+import { Forbidden } from "./ui/Forbidden";
+import { SessionExpired } from "./components/SessionExpired";
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
 const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help"]);
@@ -51,37 +53,40 @@ function Routed() {
   if (!me) return needsSetup ? <Setup /> : <Login />;
   const allowed = new Set(visibleSections(me.access, null).map((s) => s.path));
   return (
+    <>
+    <SessionExpired />
     <Routes>
       <Route element={<Shell />}>
         <Route index element={<Dashboard />} />
         <Route path="me" element={<Preferences />} />
-        <Route path="admin/*" element={allowed.has("/admin") ? <Admin /> : <Navigate to="/" replace />} />
-        <Route path="engines/*" element={allowed.has("/engines") ? <Engines /> : <Navigate to="/" replace />} />
-        <Route path="sources" element={allowed.has("/sources") ? <Sources /> : <Navigate to="/" replace />} />
-        <Route path="live" element={allowed.has("/live") ? <Live /> : <Navigate to="/" replace />} />
-        <Route path="stories/*" element={allowed.has("/stories") ? <Stories /> : <Navigate to="/" replace />} />
-        <Route path="entities/*" element={allowed.has("/entities") ? <Entities /> : <Navigate to="/" replace />} />
-        <Route path="rumors" element={allowed.has("/rumors") ? <Rumors /> : <Navigate to="/" replace />} />
-        <Route path="media-lab/:id?" element={allowed.has("/media-lab") ? <MediaLab /> : <Navigate to="/" replace />} />
-        <Route path="audio-lab/:id?" element={allowed.has("/audio-lab") ? <AudioLab /> : <Navigate to="/" replace />} />
-        <Route path="cases/*" element={allowed.has("/cases") || allowed.has("/story-builder") ? <Cases /> : <Navigate to="/" replace />} />
-        <Route path="story-builder/:id?" element={allowed.has("/story-builder") || allowed.has("/cases") ? <StoryBuilder /> : <Navigate to="/" replace />} />
-        <Route path="reports/:id?" element={allowed.has("/reports") ? <Reports /> : <Navigate to="/" replace />} />
-        <Route path="tools/*" element={allowed.has("/tools") ? <Tools /> : <Navigate to="/" replace />} />
-        <Route path="stats" element={allowed.has("/stats") ? <Stats /> : <Navigate to="/" replace />} />
-        <Route path="training/:id?" element={allowed.has("/training") ? <Training /> : <Navigate to="/" replace />} />
+        <Route path="admin/*" element={allowed.has("/admin") ? <Admin /> : <Forbidden />} />
+        <Route path="engines/*" element={allowed.has("/engines") ? <Engines /> : <Forbidden />} />
+        <Route path="sources" element={allowed.has("/sources") ? <Sources /> : <Forbidden />} />
+        <Route path="live" element={allowed.has("/live") ? <Live /> : <Forbidden />} />
+        <Route path="stories/*" element={allowed.has("/stories") ? <Stories /> : <Forbidden />} />
+        <Route path="entities/*" element={allowed.has("/entities") ? <Entities /> : <Forbidden />} />
+        <Route path="rumors" element={allowed.has("/rumors") ? <Rumors /> : <Forbidden />} />
+        <Route path="media-lab/:id?" element={allowed.has("/media-lab") ? <MediaLab /> : <Forbidden />} />
+        <Route path="audio-lab/:id?" element={allowed.has("/audio-lab") ? <AudioLab /> : <Forbidden />} />
+        <Route path="cases/*" element={allowed.has("/cases") || allowed.has("/story-builder") ? <Cases /> : <Forbidden />} />
+        <Route path="story-builder/:id?" element={allowed.has("/story-builder") || allowed.has("/cases") ? <StoryBuilder /> : <Forbidden />} />
+        <Route path="reports/:id?" element={allowed.has("/reports") ? <Reports /> : <Forbidden />} />
+        <Route path="tools/*" element={allowed.has("/tools") ? <Tools /> : <Forbidden />} />
+        <Route path="stats" element={allowed.has("/stats") ? <Stats /> : <Forbidden />} />
+        <Route path="training/:id?" element={allowed.has("/training") ? <Training /> : <Forbidden />} />
         <Route path="help" element={<Help />} />
         <Route path="search" element={<Search />} />
-        <Route path="item/:id" element={allowed.has("/live") || allowed.has("/stories") || allowed.has("/entities") ? <ItemPage /> : <Navigate to="/" replace />} />
-        <Route path="ratings/*" element={allowed.has("/ratings") ? <Ratings /> : <Navigate to="/" replace />} />
+        <Route path="item/:id" element={allowed.has("/live") || allowed.has("/stories") || allowed.has("/entities") ? <ItemPage /> : <Forbidden />} />
+        <Route path="ratings/*" element={allowed.has("/ratings") ? <Ratings /> : <Forbidden />} />
         <Route path="claims" element={<Navigate to="/rumors" replace />} />
-        <Route path="claims/*" element={allowed.has("/claims") || allowed.has("/rumors") ? <Claims /> : <Navigate to="/" replace />} />
+        <Route path="claims/*" element={allowed.has("/claims") || allowed.has("/rumors") ? <Claims /> : <Forbidden />} />
         {SECTIONS.filter((s) => !BUILT.has(s.path)).map((s) => (
-          <Route key={s.path} path={s.path.slice(1) + "/*"} element={allowed.has(s.path) ? <Placeholder title={s.ar} /> : <Navigate to="/" replace />} />
+          <Route key={s.path} path={s.path.slice(1) + "/*"} element={allowed.has(s.path) ? <Placeholder title={s.ar} /> : <Forbidden />} />
         ))}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>
     </Routes>
+    </>
   );
 }
 

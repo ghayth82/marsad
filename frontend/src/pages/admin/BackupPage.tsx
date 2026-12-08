@@ -19,6 +19,8 @@ const DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخ�
 const size = (b = 0) => b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} غ.ب` : b >= 2 ** 20 ? `${(b / 2 ** 20).toFixed(1)} م.ب` : b ? `${Math.max(1, Math.round(b / 1024))} ك.ب` : "فارغ";
 const when = (s: Schedule) => s.kind === "manual" ? "يدوي فقط" : s.kind === "daily" ? `يوميًا ${s.time}` : s.kind === "weekly" ? `كل ${DAYS[s.weekday]} ${s.time}` : `يوم ${s.day} من كل شهر ${s.time}`;
 const fmt = (iso?: string) => iso ? fmtDateTimeAr(iso) : "";
+const REC = { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا" };
+const COPY = { one: "نسخة", two: "نسختان", few: "نسخ", many: "نسخة", fem: true };
 
 const EMPTY = { name: "", items: [] as string[], dest: "", schedule: { kind: "daily", time: "03:00", weekday: 4, day: 1 } as Schedule, keep: 7, encrypt: true, passphrase: "" };
 
@@ -56,7 +58,7 @@ export function BackupPage() {
               <span className="f">
                 <b>{p.name}</b> {p.builtin && <span className="pill p-ac">تلقائية</span>} {p.encrypt && <span className="pill p-n">مشفّرة</span>}<br />
                 <span className="mu">{p.items.map(label).join("، ")}</span><br />
-                <span className="mu">{when(p.schedule)} · تُحفظ آخر {p.keep} · {p.dest ? <code dir="ltr" style={{ fontSize: 12 }}>{p.dest}</code> : "مجلد «النسخ الاحتياطي»"}</span><br />
+                <span className="mu">{when(p.schedule)} · تُحفظ آخر {countAr(p.keep, COPY)} · {p.dest ? <code dir="ltr" style={{ fontSize: 12 }}>{p.dest}</code> : "مجلد «النسخ الاحتياطي»"}</span><br />
                 {p.last_status === "running" && <span className="pill p-warn" role="status">تعمل الآن…</span>}
                 {p.last_status === "ok" && <span className="pill p-ok" role="status">آخر نسخة {fmt(p.last_run_at)} · {p.last_message} · {size(p.last_size)}</span>}
                 {p.last_status === "error" && <span className="pill p-bad" role="status">فشلت {fmt(p.last_run_at)}: {p.last_message}</span>}
@@ -88,7 +90,7 @@ function Checklist({ cat, picked, onChange, available }: { cat: { db: CatRow[]; 
         <label className="chk" key={r.id}>
           <input type="checkbox" checked={picked.includes(r.id)} onChange={() => toggle(r.id)} aria-label={`${title}: ${r.label}`} />
           <span><b>{r.label}</b>{auto.has(r.id) && <span className="pill p-n"> يُضاف تلقائيًا</span>}<br />
-            <span className="mu">{[r.hint, r.rows !== undefined ? `${r.rows} سجل` : "", r.files !== undefined ? `${r.files} ملف` : "", r.bytes !== undefined ? size(r.bytes) : ""].filter(Boolean).join(" · ")}</span></span>
+            <span className="mu">{[r.hint, r.rows !== undefined ? countAr(r.rows, { ...REC, zero: "لا سجلات" }) : "", r.files !== undefined ? countAr(r.files, { ...W.file, zero: "لا ملفات" }) : "", r.bytes !== undefined ? size(r.bytes) : ""].filter(Boolean).join(" · ")}</span></span>
         </label>
       ))}
     </fieldset>
@@ -163,6 +165,9 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
   const [busy, setBusy] = useState(false);
   const dests = Array.from(new Set(pkgs.map((p) => p.dest_path)));
   const err = (x: unknown) => setMsg({ ok: false, text: (x as Error).message });
+  const [other, setOther] = useState(false);
+  // النسخ تظهر وحدها من مكان الحفظ الافتراضي؛ «مكان آخر…» لمن نقلها إلى قرص أو مجلد مختلف
+  useEffect(() => { if (dests.length && found === null && !folder) look(dests[0]); }, [dests.join("|")]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const look = async (dir: string) => {
     setFolder(dir); setSel(null); setInfo(null); setMsg(null);
@@ -187,7 +192,7 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
       const r = await api<{ summary: { added: number; updated: number; removed: number; skipped: number; files: number }; safety_backup: string | null }>(
         "/api/admin/backup/restore", { method: "POST", body: { path: info.path, items: picked, mode, passphrase: pass || null } });
       const s = r.summary;
-      const rec = { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا" };
+      const rec = REC;
       setMsg({ ok: true, text: `تمّ الاسترداد: ${s.added ? `أُضيف ${countAr(s.added, rec)}` : "لم يُضف شيء"}` + (mode === "replace" ? `، المحدَّث: ${s.updated}، المحذوف: ${s.removed}` : "")
         + (s.skipped ? `، وتُرك ${countAr(s.skipped, rec)} لأن عندك نسخة أحدث منه` : "") + (s.files ? `، وأُعيد ${countAr(s.files, W.file)}.` : ".")
         + (r.safety_backup ? ` نسخة الأمان قبل الاسترداد في مجلد «النسخ الاحتياطي / قبل الاسترداد».` : "") });
@@ -197,14 +202,17 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
   return (
     <section className="card" aria-label="الاسترداد">
       <h2>الاسترداد</h2>
-      <span className="mu">اختر مكان النسخ، ثم النسخة، ثم ما تريد استرداده منها.</span>
-      {!!dests.length && <div className="tabs">{dests.map((d) => <button key={d} type="button" className="btn sm" onClick={() => look(d)}><span dir="ltr">{d}</span></button>)}</div>}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <input className="inp" dir="ltr" style={{ flex: 1, minWidth: 200 }} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="E:\" aria-label="مكان النسخ" />
-        {tauri() && <button type="button" className="btn sm" onClick={async () => { const d = await tauri()!.core.invoke<string | null>("pick_folder"); if (d) look(d); }}>اختيار مجلد…</button>}
-        <button type="button" className="btn" disabled={!folder.trim()} data-why="اكتب مكان النسخ أو اختره" onClick={() => look(folder)}>اعرض النسخ</button>
-      </div>
-      {found && !found.length && <div className="empty"><span>لا نسخ في هذا المكان.</span></div>}
+      <span className="mu">اختر النسخة، ثم ما تريد استرداده منها. {found ? `في هذا المكان ${countAr(found.length, { ...COPY, zero: "لا نسخ" })}.` : ""}</span>
+      {dests.length > 1 && <div className="tabs">{dests.map((d) => <button key={d} type="button" className="btn sm" aria-pressed={folder === d} onClick={() => look(d)}>{pkgs.find((p) => p.dest_path === d)?.name ?? "مكان الحفظ"}</button>)}</div>}
+      <details open={other || !dests.length} onToggle={(e) => setOther((e.target as HTMLDetailsElement).open)}>
+        <summary className="mu" style={{ cursor: "pointer" }}>مكان آخر…</summary>
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+          <input className="inp" dir="ltr" style={{ flex: 1, minWidth: 200 }} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="E:\" aria-label="مكان النسخ" />
+          {tauri() && <button type="button" className="btn sm" onClick={async () => { const d = await tauri()!.core.invoke<string | null>("pick_folder"); if (d) look(d); }}>اختيار مجلد…</button>}
+          <button type="button" className="btn" disabled={!folder.trim()} data-why="اكتب مكان النسخ أو اختره" onClick={() => look(folder)}>اعرض النسخ</button>
+        </div>
+      </details>
+      {found && !found.length && <div className="empty"><span>لا نسخ في هذا المكان بعد. خذ نسخة بزر «انسخ الآن» في الباقة أعلاه، أو افتح «مكان آخر…» إن نقلتها.</span></div>}
       {found?.map((b) => (
         <div className="row" key={b.path}>
           <span className="f"><b>{b.package}</b> · {fmt(b.created_at)} · {size(b.size)} {b.encrypted && <span className="pill p-n">مشفّرة</span>}</span>
@@ -230,6 +238,14 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
             <label className="chk"><input type="radio" name="mode" checked={mode === "replace"} onChange={() => setMode("replace")} />
               <span><b>استبدل</b><br /><span className="mu">يعيد الأقسام المختارة كما كانت تمامًا، ويضيع ما أُضيف بعد النسخة. الملفات لا تُحذف في الحالتين.</span></span></label>
           </fieldset>
+          <div className="msg" role="note" aria-label="ما سيتغيّر">
+            <b>ما سيتغيّر:</b>{" "}
+            {picked.length ? <>
+              {mode === "merge" ? "يُضاف من النسخة ما ليس عندك الآن من: " : "تعود كما كانت في النسخة، ويُحذف ما أُضيف بعدها في: "}
+              {info.contents.filter((c) => picked.includes(c.id)).map((c) => `${c.label} (${c.rows !== undefined ? countAr(c.rows, { ...REC, zero: "لا سجلات" }) : countAr(c.files ?? 0, { ...W.file, zero: "لا ملفات" })} في النسخة)`).join("، ")}.
+              {" "}يبقى ما لم تختره كما هو، وتُؤخذ نسخة أمان من الوضع الحالي قبل البدء.
+            </> : "لم تختر شيئًا بعد."}
+          </div>
           <div><button className="btn pri" disabled={busy || !picked.length} data-why="اختر ما تريد استرداده" onClick={go}>{busy ? "يجري الاسترداد…" : "استرد المختار"}</button></div>
         </div>
       )}
