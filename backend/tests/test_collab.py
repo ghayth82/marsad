@@ -30,3 +30,19 @@ def test_case40_two_users_same_claim(admin, make_client):
     admin.post(f"/api/claims/{cid}/evidence", json={"kind": "link", "title": "دليل غيث", "url": "https://a.example"})
     ed.post(f"/api/claims/{cid}/evidence", json={"kind": "link", "title": "دليل المحرّر", "url": "https://b.example"})
     assert {e["title"] for e in admin.get(f"/api/claims/{cid}").json()["evidence"]} == {"دليل غيث", "دليل المحرّر"}
+
+
+def test_presence_clears_on_logout_and_leave(admin, make_client):
+    from marsad.api import presence
+
+    presence.reset()
+    assert presence.TTL <= 20
+    ed, _ = invite_user(admin, make_client, "ed2@example.com", ["editor"])
+    cid = admin.post("/api/claims", json={"text": "قرار بإغلاق طريق المطار ثلاثة أيام"}).json()["id"]
+    ed.post("/api/presence", json={"path": f"/claims/{cid}"})
+    assert admin.post("/api/presence", json={"path": f"/claims/{cid}"}).json()["others"]
+    ed.delete("/api/presence", params={"path": f"/claims/{cid}"})
+    assert admin.post("/api/presence", json={"path": f"/claims/{cid}"}).json()["others"] == []
+    ed.post("/api/presence", json={"path": f"/claims/{cid}"})
+    ed.post("/api/auth/logout")
+    assert admin.post("/api/presence", json={"path": f"/claims/{cid}"}).json()["others"] == []

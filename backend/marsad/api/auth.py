@@ -91,6 +91,11 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
 
 @router.post("/auth/logout")
 def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    who = auth.user_from_session(db, request.cookies.get(SESSION_COOKIE))
+    if who is not None:
+        from marsad.api.presence import forget
+
+        forget(who.id)
     auth.end_session(db, request.cookies.get(SESSION_COOKIE))
     db.commit()
     response.delete_cookie(SESSION_COOKIE, path="/")
