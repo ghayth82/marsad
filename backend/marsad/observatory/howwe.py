@@ -47,6 +47,13 @@ class NoteError(ValueError):
     pass
 
 
+class NoteForbidden(NoteError):
+    pass
+
+
+WRITE_PERMS = ("claims.create", "verdicts.propose", "verdicts.approve")
+
+
 def _we(text: str) -> str:
     t = text.strip().rstrip(".،")
     first, _, rest = t.partition(" ")
@@ -62,8 +69,67 @@ def _date(db: Session, dt) -> str:
     return date_ar((dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(context(db).tz))
 
 
+_AR = re.compile(r"[\u0600-\u06FF]")
+_LATIN = re.compile(r"[A-Za-z]")
+_FILE = re.compile(r"«[^»]*\.(?:mp4|mov|avi|mkv|webm|jpe?g|png|gif|webp|heic|pdf|docx?|xlsx?|mp3|wav|ogg|m4a|txt|html?)»|\S+\.(?:mp4|mov|avi|mkv|webm|jpe?g|png|gif|webp|heic|pdf|docx?|xlsx?|mp3|wav|ogg|m4a|txt|html?)\b", re.I)
+_PLURAL_START = {v for v in _FIRST_PERSON.values()}
+_MEDIA_AR = {"image": "الصورة", "video": "المقطع", "audio": "التسجيل الصوتي", "keyframe": "لقطة من المقطع"}
+
+
+def _foreign(t: str) -> bool:
+    """نص أغلبه بحروف لاتينية: لا يُنسخ إلى شرح عربي للجمهور."""
+    ar, la = len(_AR.findall(t)), len(_LATIN.findall(t))
+    return la > 3 and la > ar
+
+
+def _plain(t: str) -> str:
+    """دون أسماء ملفات داخلية وروابط ومسافات زائدة."""
+    from marsad.text import public_text
+
+    t = _FILE.sub("", public_text(t))
+    return " ".join(t.replace("«»", "").split()).strip(" :،.-–—")
+
+
+def _evidence_line(e) -> str:
+    """جملة بسيطة بالعربية لكل دليل بحسب نوعه، دون أسماء ملفات ولا نص أجنبي ولا درجات الدليل."""
+    d = e.data or {}
+    title = _plain(e.title or "")
+    note = _plain(e.note or "")
+    raw = title or note
+    kind = e.kind
+    if d.get("place_time"):
+        return "حسبنا موقع الشمس واتجاه الظل في الصورة لنعرف إن كان المكان والوقت المذكوران يتفقان معها."
+    if d.get("keyframe_id") or d.get("keyframe_t") is not None:
+        return "استخرجنا لقطات من المقطع وبحثنا عن أصلها في محركات البحث عن الصور."
+    if kind == "file":
+        what = _MEDIA_AR.get(d.get("media_kind") or "", "الملف")
+        return f"فحصنا {what} الذي وصلنا كما هو، دون تعديل."
+    if raw and _foreign(raw):
+        return {"official": "رجعنا إلى مصدر رسمي بلغة أجنبية.", "item": "عدنا إلى نسخة محفوظة من المادة الأصلية.",
+                "check": "فحصنا المادة بأدوات التحقق."}.get(kind, "اطّلعنا على مصدر بلغة أجنبية يتعلق بالادّعاء.")
+    if not raw:
+        return ""
+    first = raw.split(" ", 1)[0]
+    if first in _FIRST_PERSON or first in _PLURAL_START:  # الصحفي كتب ما فعله: يُحوَّل إلى صيغة الجمع كما هو
+        return _we(raw) + "."
+    if kind == "note":
+        return _we(raw) + "."
+    if kind == "official":
+        return f"رجعنا إلى مصدر رسمي: {raw}."
+    if kind == "check":
+        if d.get("media_kind"):
+            return f"فحصنا {_MEDIA_AR.get(d['media_kind'], 'الملف')} بأدوات التحقق."
+        return f"فحصنا المادة بأدوات التحقق: {raw}."
+    if kind == "item":
+        return f"عدنا إلى نسخة محفوظة من المادة: {raw}."
+    if kind == "link":
+        return "اطّلعنا على الرابط الذي نُشر فيه الادّعاء." if "أُرسل" in raw or "الصفحة التي" in raw else f"اطّلعنا على: {raw}."
+    return f"اطّلعنا على: {raw}."
+
+
 def template(db: Session, c: Claim, v: Verdict) -> str:
-    """الشرح بالقالب: ما رصدناه، ثم كل دليل بجملة بسيطة، ثم المراجعة، ثم النتيجة. لا أسماء صحفيين ولا تقييم مواقع."""
+    """الشرح بالقالب: ما رصدناه، ثم كل دليل بجملة بسيطة بحسب نوعه، ثم المراجعة، ثم النتيجة.
+    لا أسماء صحفيين ولا تقييم مواقع ولا أسماء ملفات داخلية ولا نص أجنبي منسوخ ولا مصطلح «درجة الدليل»."""
     from marsad.core.arabic import count_ar
     from marsad.models.monitoring import Item
 
@@ -76,29 +142,16 @@ def template(db: Session, c: Claim, v: Verdict) -> str:
     if fc.get("results"):
         lines.append("بحثنا أولًا إن كانت جهة تحقق أخرى قد تناولته من قبل.")
     for e in c.evidence:
-        title = (e.title or "").strip()
-        if not title and not e.note:
-            continue
-        strong = " وهو دليل قاطع." if e.is_conclusive else (f" (درجة الدليل: {e.grade})." if e.grade else ".")
-        if e.kind == "note":
-            lines.append(_we(title or e.note) + strong)
-        elif e.kind == "official":
-            lines.append(f"رجعنا إلى مصدر رسمي: {title.rstrip('.')}" + strong)
-        elif e.kind == "check":
-            lines.append(f"فحصنا المادة بأدوات التحقق: {title.rstrip('.')}" + strong)
-        elif e.kind == "file":
-            lines.append(f"فحصنا الملف «{title.rstrip('.')}»" + strong)
-        elif e.kind == "item":
-            lines.append(f"عدنا إلى نسخة محفوظة من المادة: {title.rstrip('.')}" + strong)
-        else:
-            lines.append(f"اطّلعنا على: {title.rstrip('.')}" + strong)
+        line = _evidence_line(e)
+        if line and line not in lines:
+            lines.append(line)
     if c.official_item_id:
         it = db.get(Item, c.official_item_id)
-        if it is not None and it.title:
-            lines.append(f"وراجعنا البيان الرسمي «{it.title.strip()[:160]}».")
+        if it is not None and it.title and not _foreign(it.title):
+            lines.append(f"وراجعنا البيان الرسمي «{_plain(it.title)[:160]}».")
     if v.approved_by and v.author_id and v.approved_by != v.author_id:
         lines.append("راجع محرّر ثانٍ الحكم وأدلته قبل اعتماده.")
-    lines.append(f"النتيجة: «{v.label}»، ودرجة الدليل: {v.evidence_grade}.")
+    lines.append(f"النتيجة: «{v.label}»" + (" بدليل قاطع." if v.evidence_grade == "قاطع" else "."))
     return "\n".join(lines)[:MAX_LEN]
 
 
@@ -144,14 +197,31 @@ def save(db: Session, user: User, n: VerificationNote, text: str, source: str = 
     return n
 
 
-def approve(db: Session, user: User, n: VerificationNote, ok: bool = True) -> VerificationNote:
+def four_eyes(db: Session, user: User, author_id: int | None) -> str | None:
+    """قاعدة المراجعة الثنائية كما في الأحكام: من كتب الشرح أو عدّله آخرًا لا يعتمده بنفسه، إلا إن لم يكن في الفريق
+    غيره ممن يكتبون الشرح (تثبيت بمستخدم واحد)، فيُسمح مع تحذير صريح."""
+    from marsad.rbac.service import FOUR_EYES_KEY, SOLE_APPROVER_WARNING, get_setting, has_permission
+
+    if not get_setting(db, FOUR_EYES_KEY, False) or author_id is None or author_id != user.id:
+        return None
+    others = [u for u in db.scalars(select(User).where(User.is_active.is_(True), User.id != user.id))
+              if any(has_permission(u, p) for p in WRITE_PERMS)]
+    if not others:
+        return SOLE_APPROVER_WARNING
+    raise NoteForbidden("قاعدة المراجعة الثنائية مفعّلة: لا تعتمد شرحًا كتبته أو عدّلته بنفسك؛ يعتمده زميل آخر.")
+
+
+def approve(db: Session, user: User, n: VerificationNote, ok: bool = True) -> str | None:
+    """يعيد تحذيرًا إن اعتُمد استثناءً (المستخدم الوحيد). NoteForbidden إن منعته القاعدة."""
+    warning = None
     if ok:
+        warning = four_eyes(db, user, n.updated_by)
         n.status, n.approved_by, n.approved_at = "approved", user.id, utcnow()
     else:
         n.status, n.approved_by, n.approved_at = "draft", None, None
     record(db, user, "howwe.approve" if ok else "howwe.unapprove", "claim", str(n.claim_id), None,
-           {"status": n.status, "verdict_id": n.verdict_id})
-    return n
+           {"status": n.status, "verdict_id": n.verdict_id, **({"self_approved": True} if warning else {})})
+    return warning
 
 
 def ai_request(db: Session, user: User, c: Claim, n: VerificationNote) -> int:

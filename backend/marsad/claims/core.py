@@ -110,10 +110,48 @@ def add_appearance(db: Session, c: Claim, item: Item, score: float, kind: str = 
     return ci
 
 
+# نفي أو تصحيح أو تحقق: مادة تنقض الشائعة لا تعيد نشرها، فلا تُعدّ «عودة»
+DENIAL = re.compile(r"(نفي|تنفي|ينفي|نفت|نفى|غير صحيح|عار(ي)? عن الصح|لا صح[هة]|لا اساس|شائع[هة]|اشاع[هة]|حقيق[هة]|توضيح|"
+                    r"تحذر من|يحذر من|مضلل|مفبرك|زائف|كاذب|تكذيب|تصحيح)")
+RETURN_ALERT_GAP = timedelta(days=7)  # تنبيه واحد لكل ادّعاء في الأسبوع مهما تكرر ظهوره
+
+
+def first_approved_at(c: Claim) -> datetime | None:
+    ts = [v.approved_at for v in c.verdicts if v.status in ("approved", "reopened") and v.approved_at is not None]
+    if not ts:
+        return None
+    t = min(ts)
+    from datetime import timezone
+
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def is_denial(item: Item) -> bool:
+    """مادة من جهة رسمية أو مؤسسة، أو فيها نفي أو تصحيح: تنقض الشائعة ولا تعيدها."""
+    o = item.source.outlet if item.source is not None else None
+    if o is not None and o.kind in ("official", "institution", "factcheck"):
+        return True
+    return bool(DENIAL.search(normalize_ar(f"{item.title or ''} {(item.text or '')[:800]}")))
+
+
+def is_return(c: Claim, v: Verdict | None, item: Item, now: datetime | None = None) -> bool:
+    """عودة شائعة: حكمها «مكشوف» اعتُمد أول مرة قبل 30 يومًا أو أكثر، والمادة الجديدة تعيد نشرها لا تنفيها."""
+    from marsad.campaigns import RETURN_DAYS
+
+    if not (v and v.label in DEBUNKED):
+        return False
+    first = first_approved_at(c)
+    if first is None or (now or utcnow()) - first < timedelta(days=RETURN_DAYS):
+        return False
+    return not is_denial(item)
+
+
 def match_item(db: Session, item: Item) -> list[dict]:
-    """يقارن مادة جديدة بالادّعاءات المسجّلة. عودة شائعة مكشوفة = تنبيه فوري برابط التحقق السابق."""
+    """يقارن مادة جديدة بالادّعاءات المسجّلة. عودة شائعة مكشوفة (بعد 30 يومًا من حكمها، ولا تنفيها المادة) = تنبيه
+    واحد للادّعاء برابط التحقق السابق؛ ما عدا ذلك يُسجَّل ظهورًا عاديًا."""
     sig = signature(item.title, item.text)
     out = []
+    now = utcnow()
     for c in db.scalars(select(Claim).where(Claim.status != "archived")):
         s = cosine(sig, claim_sig(c))
         if s < RETURN_SUGGEST:
@@ -121,15 +159,24 @@ def match_item(db: Session, item: Item) -> list[dict]:
         v = current_verdict(c, approved_only=True)
         debunked = bool(v and v.label in DEBUNKED)
         level = "alert" if s >= RETURN_ALERT else "suggest"
-        kind = "return" if debunked else "appearance"
+        returned = level == "alert" and is_return(c, v, item, now)
         if level == "alert":
-            ci = add_appearance(db, c, item, s, kind)
-            if ci and debunked:
+            ci = add_appearance(db, c, item, s, "return" if returned else "appearance")
+            last = (c.meta or {}).get("return_alerted_at")
+            recent = False
+            if last:
+                try:
+                    lt = datetime.fromisoformat(last)
+                    recent = now - (lt if lt.tzinfo else lt.replace(tzinfo=now.tzinfo)) < RETURN_ALERT_GAP
+                except ValueError:
+                    recent = False
+            if ci and returned and not recent:
+                c.meta = {**(c.meta or {}), "return_alerted_at": now.isoformat()}
                 db.add(Notification(kind="rumor.return", text=f"عادت شائعة مكشوفة ({v.label}): «{c.text[:120]}» — في «{item.title[:120]}». "
                                                                f"التحقق السابق: /claims/{c.id}"))
         else:
             c.meta = {**(c.meta or {}), "suggestions": sorted({*(c.meta or {}).get("suggestions", []), item.id})[-50:]}
-        out.append({"claim_id": c.id, "score": round(s, 3), "level": level, "debunked": debunked})
+        out.append({"claim_id": c.id, "score": round(s, 3), "level": level, "debunked": debunked, "returned": returned})
     return out
 
 

@@ -164,16 +164,16 @@ def test_rumor_return_banner_and_notification(admin):
     assert admin.post("/api/campaigns/rumor-return", json={"text": "وزارة الصحة تعلن إغلاق المستشفيات الخاصة في عمّان يوم الأحد"}).json()["matches"] == []
     assert recent
     assert admin.post("/api/campaigns/rumor-return", json={"text": "خبر لا علاقة له بالموضوع عن مباراة كرة القدم مساء أمس"}).json()["matches"] == []
-    new = admin.post("/api/claims", json={"text": "التربية تقرر تعطيل المدارس الحكومية أسبوعين بسبب الإنفلونزا المنتشرة"}).json()["id"]
+    made = admin.post("/api/claims", json={"text": "التربية تقرر تعطيل المدارس الحكومية أسبوعين بسبب الإنفلونزا المنتشرة"}).json()
+    new = made["id"]
+    assert made["rumor_return"][0]["claim_id"] == old  # يُفحص عند التسجيل، لا عند الفحص القادم
     assert admin.post("/api/campaigns/rumor-return", json={"claim_id": new}).json()["matches"][0]["claim_id"] == old
     db = next(get_db())
-    assert scan_returns(db) == 1
-    db.commit()
-    assert scan_returns(db) == 0  # كل ادّعاء يُفحص مرة واحدة
+    assert scan_returns(db) == 0  # كل ادّعاء يُفحص مرة واحدة (فُحص عند تسجيله)
     db.close()
     notes = admin.get("/api/me/notifications").json()
     items = notes["items"] if isinstance(notes, dict) else notes
-    assert any("عادت إشاعة" in n["text"] and f"/claims/{new}" in (n["text"] + str(n.get("link"))) for n in items)
+    assert any("عادت شائعة" in n["text"] and f"/claims/{new}" in (n["text"] + str(n.get("link"))) for n in items)
 
 
 def test_rumor_return_permission(admin, make_client):

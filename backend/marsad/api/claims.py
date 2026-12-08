@@ -109,8 +109,11 @@ def create_claim(body: ClaimIn, user: User = Depends(create), db: Session = Depe
         c = core.create_claim(db, user, body.text, item, body.speaker, "manual", body.tags)
     except core.ClaimError as e:
         raise HTTPException(422, str(e)) from None
+    from marsad.campaigns import check_claim
+
+    hits = check_claim(db, c)  # عودة شائعة حُكم عليها قبل 30 يومًا: التنبيه الآن لا عند الفحص القادم
     db.commit()
-    return claim_row(c)
+    return {**claim_row(c), "rumor_return": hits}
 
 
 @router.get("/claims/similar")

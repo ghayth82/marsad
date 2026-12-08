@@ -1,6 +1,6 @@
 """التحذير المبكر الموسمي: قواعد (موسم ومواضيع وكلمات) يعدّلها المحرر.
 
-- «متوقع هذا الأسبوع»: القواعد التي يقع موسمها في الأيام السبعة القادمة، ومعها إشاعات سابقة من الموسم نفسه وأحكامها.
+- «متوقع هذا الأسبوع»: القواعد التي يقع موسمها في الأيام السبعة القادمة، ومعها شائعات سابقة من الموسم نفسه وأحكامها.
 - التنبيه: حين يرتفع ذكر كلمات قاعدة في الرصد (آخر 24 ساعة) عن معدّلها المعتاد (المعدّل اليومي في الأيام الأربعة عشر قبلها).
 
 التقويم الهجري هنا حسابي (الجدولي)، وقد يختلف عن رؤية الهلال يومًا أو يومين؛ لذلك تُمدّ نافذة المواسم الهجرية يومين
@@ -21,7 +21,7 @@ from marsad.models.claims import Claim, Verdict
 from marsad.models.monitoring import Item
 from marsad.models.observatory import ClaimPlace, SeasonRule
 from marsad.rbac.service import get_setting, set_setting
-from marsad.text import normalize_ar
+from marsad.text import clean_input, normalize_ar
 
 MONTHS_AR = ["كانون الثاني", "شباط", "آذار", "نيسان", "أيار", "حزيران", "تموز", "آب", "أيلول", "تشرين الأول", "تشرين الثاني", "كانون الأول"]
 HIJRI_AR = ["محرم", "صفر", "ربيع الأول", "ربيع الآخر", "جمادى الأولى", "جمادى الآخرة", "رجب", "شعبان", "رمضان", "شوال", "ذو القعدة", "ذو الحجة"]
@@ -167,16 +167,29 @@ def ensure_seeded(db: Session) -> None:
 def _clean_list(v, limit: int, size: int = 60) -> list[str]:
     out = []
     for x in v or []:
-        x = str(x).strip()[:size]
+        x = clean_input(x)[:size]
         if x and x not in out:
             out.append(x)
     return out[:limit]
 
 
+def _months(v, what: str) -> list[int]:
+    out = set()
+    for m in v or []:
+        try:
+            n = int(m)
+        except (TypeError, ValueError):
+            raise SeasonError(f"{what} رقم من 1 إلى 12") from None
+        if not 1 <= n <= 12:
+            raise SeasonError(f"{what} رقم من 1 إلى 12")
+        out.add(n)
+    return sorted(out)
+
+
 def validate(data: dict) -> dict:
     from marsad.observatory.places import TOPICS
 
-    name = str(data.get("name", "")).strip()
+    name = clean_input(data.get("name", ""))
     if len(name) < 2:
         raise SeasonError("اكتب اسم الموسم (مثل: التوجيهي)")
     w = data.get("window") or {}
@@ -185,7 +198,7 @@ def validate(data: dict) -> dict:
         raise SeasonError("اختر متى يأتي الموسم")
     out: dict = {"type": t}
     if t == "months":
-        months = sorted({int(m) for m in w.get("months") or [] if str(m).isdigit() and 1 <= int(m) <= 12})
+        months = _months(w.get("months"), "الشهر")
         if not months:
             raise SeasonError("اختر شهرًا واحدًا على الأقل")
         out["months"] = months
@@ -197,15 +210,22 @@ def validate(data: dict) -> dict:
         if out["before"] + out["after"] == 0:
             raise SeasonError("حدد يومًا واحدًا على الأقل من آخر الشهر أو أوله")
     elif t == "hijri":
-        out["months"] = sorted({int(m) for m in w.get("months") or [] if str(m).isdigit() and 1 <= int(m) <= 12})
+        out["months"] = _months(w.get("months"), "الشهر الهجري")
         days = []
         for x in w.get("days") or []:
             try:
                 m, a, b = (int(v) for v in x)
             except (TypeError, ValueError):
-                continue
-            if 1 <= m <= 12 and 1 <= a <= b <= 30:
-                days.append([m, a, b])
+                raise SeasonError("أيام الشهر الهجري: الشهر ثم يوم البداية ثم يوم النهاية") from None
+            if not 1 <= m <= 12:
+                raise SeasonError("الشهر الهجري رقم من 1 إلى 12")
+            # بالحساب الجدولي: الأشهر الفردية 30 يومًا والزوجية 29، وذو الحجة 30 في السنة الكبيسة
+            last = 30 if m % 2 == 1 or m == 12 else 29
+            if not (1 <= a <= last and 1 <= b <= last):
+                raise SeasonError(f"شهر {HIJRI_AR[m - 1]} لا يزيد على {last} يومًا")
+            if b < a:
+                raise SeasonError(f"يوم النهاية قبل يوم البداية في {HIJRI_AR[m - 1]}")
+            days.append([m, a, b])
         out["days"] = days
         if not out["months"] and not days:
             raise SeasonError("اختر شهرًا هجريًا أو أيامًا منه")
@@ -215,6 +235,8 @@ def validate(data: dict) -> dict:
             a, b = date.fromisoformat(str(r.get("from"))), date.fromisoformat(str(r.get("to")))
         except (ValueError, TypeError, AttributeError):
             raise SeasonError("التاريخ بصيغة يوم/شهر/سنة صحيحة") from None
+        if not (1900 <= a.year <= 2100 and 1900 <= b.year <= 2100):
+            raise SeasonError("السنة بين 1900 و2100")
         if b < a:
             raise SeasonError("تاريخ النهاية قبل البداية")
         if (b - a).days > 120:
@@ -224,7 +246,10 @@ def validate(data: dict) -> dict:
         out["ranges"] = ranges[:20]
     if t == "dates" and not ranges:
         raise SeasonError("أضف فترة واحدة على الأقل")
-    keywords = _clean_list(data.get("keywords"), 30)
+    raw_kw = _clean_list(data.get("keywords"), 30)
+    keywords = [k for k in raw_kw if normalize_ar(k)]
+    if raw_kw and len(keywords) < len(raw_kw):
+        raise SeasonError("كلمة مراقبة بلا حروف (رموز أو مسافات فقط). اكتب كلمة يمكن البحث عنها.")
     if not keywords:
         raise SeasonError("أضف كلمة واحدة على الأقل يُراقب ذكرها في الرصد")
     topics = [t for t in _clean_list(data.get("topics"), 8) if t in TOPICS]
@@ -283,7 +308,7 @@ def scan(db: Session, now: datetime | None = None) -> int:
             continue
         usual = f"نحو {m['baseline']:g} يوميًا عادة" if m["baseline"] else "ولم تُذكر تقريبًا في الأسبوعين السابقين"
         db.add(Notification(kind="rumor.season", text=f"موسم «{r.name}»: بدأ الحديث عنه في الرصد — {count_ar(m['recent'], 'item')} "
-                                                      f"في 24 ساعة ({usual}). راجع إشاعات المواسم السابقة: /observatory/seasons"))
+                                                      f"في 24 ساعة ({usual}). راجع شائعات المواسم السابقة: /observatory/seasons"))
         r.last_alert_at = now
         made += 1
     return made
@@ -292,7 +317,7 @@ def scan(db: Session, now: datetime | None = None) -> int:
 # ---------- «متوقع هذا الأسبوع» ----------
 
 def past_rumors(db: Session, rule: SeasonRule, today: date, limit: int = 5, scan_n: int = 3000) -> list[dict]:
-    """إشاعات سابقة من الموسم نفسه (قبل هذا الأسبوع) بموضوع القاعدة أو كلماتها، وأحكامها المعتمدة."""
+    """شائعات سابقة من الموسم نفسه (قبل هذا الأسبوع) بموضوع القاعدة أو كلماتها، وأحكامها المعتمدة."""
     from marsad.core.exports import context
 
     tz = context(db).tz

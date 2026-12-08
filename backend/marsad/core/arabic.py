@@ -44,8 +44,9 @@ def _num(n: int) -> str:
     return f"{n:,}"
 
 
-def count_ar(n: int | float | None, forms: str | tuple, zero: str | None = None) -> str:
-    """العدد مع معدوده بصيغته الصحيحة. forms: اسم من W أو (مفرد، مثنى، جمع، منصوب، مؤنث)."""
+def count_ar(n: int | float | None, forms: str | tuple, zero: str | None = None, genitive: bool = False) -> str:
+    """العدد مع معدوده بصيغته الصحيحة. forms: اسم من W أو (مفرد، مثنى، جمع، منصوب، مؤنث).
+    genitive=True بعد حرف جر أو ظرف («خلال ساعتين»، «منذ يومين»): المثنى بالياء."""
     if n is None:
         return ""
     one, two, few, many, fem = W[forms] if isinstance(forms, str) else forms
@@ -55,7 +56,7 @@ def count_ar(n: int | float | None, forms: str | tuple, zero: str | None = None)
     if a == 1:
         return f"{one} {'واحدة' if fem else 'واحد'}"
     if a == 2:
-        return two
+        return two[:-2] + "ين" if genitive and two.endswith("ان") else two
     if a <= 10:
         return f"{_num(int(n))} {few}"
     if a < 100:

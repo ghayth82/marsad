@@ -230,7 +230,7 @@ def compare(windows: list[dict], claimed: datetime | None, label: str) -> dict |
         return None
     if not windows:
         return {"label": label, "inside": False, "minutes": None,
-                "text": f"لا وقت في ذلك اليوم يتفق مع الظل المقيس، فالظل لا يتفق مع {label}"}
+                "text": f"الظل لا يتفق مع {label}"}
     best = None
     for w in windows:
         a, b = datetime.fromisoformat(w["start"]), datetime.fromisoformat(w["end"])

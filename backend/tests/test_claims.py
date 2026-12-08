@@ -18,6 +18,17 @@ def debunk(c, text, item_id=None, label="مفبرك"):
     return cid
 
 
+def _age_verdicts(ids, days):
+    from marsad.db import get_db, utcnow
+    from marsad.models.claims import Verdict
+
+    db = next(get_db())
+    for v in db.query(Verdict).filter(Verdict.claim_id.in_(ids), Verdict.status == "approved"):
+        v.approved_at = utcnow() - timedelta(days=days)
+    db.commit()
+    db.close()
+
+
 def test_case16_debunked_rumor_returns_reworded_alert(admin, make_client, feed):  # noqa: F811
     ed, _ = invite_user(admin, make_client, "ed@example.com", ["editor"])
     ids = []
@@ -25,6 +36,7 @@ def test_case16_debunked_rumor_returns_reworded_alert(admin, make_client, feed):
         cid = debunk(admin, old)
         assert ed.post(f"/api/claims/{cid}/approve", json={}).status_code == 200
         ids.append(cid)
+    _age_verdicts(ids, 31)  # عودة الشائعة تُحسب بعد 30 يومًا من حكمها
     for n, (_old, new) in enumerate(GOLD["pairs"]):
         feed(f"قناة{n}", new, "", published=T0 + timedelta(days=30))
     for u in GOLD["unrelated"]:

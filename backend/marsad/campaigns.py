@@ -1,4 +1,4 @@
-"""كشف الحملات المنسّقة و«عودة إشاعة».
+"""كشف الحملات المنسّقة و«عودة شائعة».
 
 الحملة المنسّقة (مؤشر لا حكم): نص متقارب جدًا نشرته حسابات أو جهات مختلفة (3 فأكثر افتراضيًا) خلال نافذة قصيرة
 (6 ساعات افتراضيًا). الطريقة:
@@ -8,7 +8,7 @@
    هكذا يكفي مرور واحد على 100 ألف مادة بدل مقارنة كل مادتين.
 4. الأزواج المتشابهة (≥ الحد) ضمن النافذة تُربط، والمجموعات المترابطة تُقسَّم بالنافذة الزمنية، ويُبقى ما فيه حسابات كافية.
 
-عودة إشاعة: ادّعاء جديد (أو نص مُدخل) يشبه ادّعاءً اعتُمد حكمه قبل أكثر من 30 يومًا → شريط في البطاقة وتنبيه.
+عودة شائعة: ادّعاء جديد (أو نص مُدخل) يشبه ادّعاءً اعتُمد حكمه قبل أكثر من 30 يومًا → شريط في البطاقة وتنبيه.
 """
 
 from __future__ import annotations
@@ -43,7 +43,8 @@ _A = _rng.integers(1, _P, PERMS, dtype=np.int64)
 _B = _rng.integers(0, _P, PERMS, dtype=np.int64)
 MIN_WORDS = 6  # أقصر من هذا لا يُعدّ نسخًا لافتًا («عاجل» و«شاهد الفيديو» تتكرر طبيعيًا)
 TEXT_CHARS = 1500
-BUCKET_MAX = 400  # دلو أكبر من هذا = نص نمطي (توقيع موقع مثلًا) يُتخطى
+BUCKET_MAX = 400  # دلو أكبر من هذا لا يُقارن كل زوج فيه، بل كل مادة بممثلين عن المجموعات (حملة ضخمة أو نص نمطي)
+BIG_REPS = 60  # أقصى عدد من الممثلين يُقارن بهم في الدلو الكبير: المقارنات ≤ 60 × عدد المواد
 
 
 # ---------- الإعدادات ----------
@@ -180,7 +181,21 @@ def detect(posts: list[Post], window_hours: float = 6, min_accounts: int = 3, si
     dsu = _DSU(len(keep))
     checked: set[tuple[int, int]] = set()
     for members in buckets.values():
-        if len(members) < 2 or len(members) > BUCKET_MAX:
+        if len(members) < 2:
+            continue
+        if len(members) > BUCKET_MAX:
+            # حملة بمئات الحسابات بالنص نفسه: كل مادة تُقارن بممثلي المجموعات القريبة زمنيًا فقط (لا كل زوج)،
+            # والنص النمطي (توقيع موقع) لا يبلغ حد التشابه مع ممثله فلا يُربط
+            reps: list[int] = []
+            for a in members:
+                pa = posts[keep[a]]
+                reps = [r for r in reps if pa.when - posts[keep[r]].when <= window][-BIG_REPS:]
+                for r in reversed(reps):
+                    if estimate(S[a], S[r]) >= similarity:
+                        dsu.union(a, r)
+                        break
+                else:
+                    reps.append(a)
             continue
         # الأعضاء مرتبة زمنيًا (keep مرتب)، فنقارن كل مادة بما بعدها ضمن النافذة فقط
         for x, a in enumerate(members):
@@ -232,10 +247,11 @@ def _cluster(ps: list[Post], sg: list[np.ndarray]) -> dict:
             "item_ids": [p.id for p in ps]}
 
 
-def span_text(minutes: float) -> str:
+def span_text(minutes: float, after_prep: bool = False) -> str:
+    """«دقيقتان» / «ساعتان»؛ وبعد حرف جر («خلال ساعتين») after_prep=True."""
     if minutes < 60:
-        return count_ar(max(1, round(minutes)), "minute")
-    return count_ar(round(minutes / 60), "hour")
+        return count_ar(max(1, round(minutes)), "minute", genitive=after_prep)
+    return count_ar(round(minutes / 60), "hour", genitive=after_prep)
 
 
 def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
@@ -280,12 +296,12 @@ def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
         if notify:
             mins = (f["last_at"] - f["first_at"]).total_seconds() / 60
             db.add(Notification(kind="campaign", text=f"حملة منسّقة محتملة: {count_ar(len(f['accounts']), ACCOUNT)} نشرت نصًا متقاربًا "
-                                                      f"خلال {span_text(mins)}: «{' '.join(f['text'].split())[:100]}». مؤشر لا حكم. /campaigns/{c.id}"))
+                                                      f"خلال {span_text(mins, True)}: «{' '.join(f['text'].split())[:100]}». مؤشر لا حكم. /campaigns/{c.id}"))
     db.flush()
     return {"posts": len(posts), "clusters": len(found), "new": made, "updated": updated, "settings": s}
 
 
-# ---------- عودة إشاعة ----------
+# ---------- عودة شائعة ----------
 
 RETURN_DAYS = 30
 RETURN_MIN = 0.36  # تشابه البصمة (claims.core.RETURN_ALERT: كل إعادة صياغة في المعايرة ≥ 0.385)
@@ -351,7 +367,7 @@ def check_claim(db: Session, c: Claim, now: datetime | None = None, notify: bool
         meta["rumor_return"] = [{k: h[k] for k in ("claim_id", "label", "approved_at", "score")} for h in hits]
         h = hits[0]
         if notify:
-            db.add(Notification(kind="rumor.return", text=f"عادت إشاعة حُكم عليها قبل {count_ar(h['age_days'], 'day')} ({h['label']}): "
+            db.add(Notification(kind="rumor.return", text=f"عادت شائعة حُكم عليها قبل {count_ar(h['age_days'], 'day')} ({h['label']}): "
                                                           f"«{' '.join(c.text.split())[:120]}» يشبه ادّعاءً سابقًا. افتح الجديد: /claims/{c.id}"))
     c.meta = meta
     return hits

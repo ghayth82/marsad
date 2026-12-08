@@ -49,7 +49,17 @@ def similar(a: str, b: str) -> float:
     return SequenceMatcher(None, normalize_ar(a), normalize_ar(b)).ratio()
 
 
-_CTRL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
+_CTRL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\u202a-\u202e\u2066-\u2069]")  # ومحارف قلب الاتجاه (انتحال)
+_URL = re.compile(r"(?:https?://|www\.)\S+", re.I)
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\U0001F1E6-\U0001F1FF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]")
+
+
+def public_text(text: str) -> str:
+    """نص ادّعاء يُنشر للجمهور (النشرة وبطاقة النتيجة): دون روابط ورموز تعبيرية ومحارف اتجاه، بمسافات مفردة."""
+    t = _CTRL.sub("", str(text or ""))
+    t = _EMOJI.sub(" ", _URL.sub(" ", t))
+    t = re.sub(r"\s+([،,.:؛!؟])", r"\1", " ".join(t.split()))
+    return t.strip(" -–—:،")
 
 
 def clean_input(text, multiline: bool = False) -> str:

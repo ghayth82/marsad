@@ -1,10 +1,10 @@
-"""الحملات المنسّقة و«عودة إشاعة». كل نتيجة مؤشر، والقرار للصحفي."""
+"""الحملات المنسّقة و«عودة شائعة». كل نتيجة مؤشر، والقرار للصحفي."""
 
 from __future__ import annotations
 
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -30,7 +30,7 @@ def _view(c: Campaign, full: bool = False) -> dict:
     d = {"id": c.id, "text": c.text if full else c.text[:300], "accounts": c.accounts if full else (c.accounts or [])[:8],
          "accounts_count": len(c.accounts or []), "size": c.size, "first_account": c.first_account,
          "first_at": c.first_at.isoformat() if c.first_at else None, "last_at": c.last_at.isoformat() if c.last_at else None,
-         "span_minutes": round(mins, 1), "span_text": core.span_text(mins), "similarity": c.similarity, "status": c.status,
+         "span_minutes": round(mins, 1), "span_text": core.span_text(mins, True), "similarity": c.similarity, "status": c.status,
          "status_ar": STATUS_AR.get(c.status, c.status), "claim_id": c.claim_id, "note": c.note,
          "detected_at": c.detected_at.isoformat(), "kinds": sorted({x.get("kind") or "" for x in (c.items or [])} - {""})}
     if full:
@@ -84,21 +84,32 @@ def list_campaigns(status: str = "", days: int = 7, q: str = "", _: User = Depen
 
 
 @router.get("/export")
-def export(fmt: str = "xlsx", days: int = 7, status: str = "", user: User = Depends(require("monitor.view", "data.export")),
-           db: Session = Depends(get_db)):
+def export(request: Request, fmt: str = "xlsx", days: int = 7, status: str = "",
+           user: User = Depends(require("monitor.view", "data.export")), db: Session = Depends(get_db)):
     from marsad.core import exports as ex
 
     if fmt not in ("xlsx", "docx", "print", "csv", "text", "json"):
         raise HTTPException(422, "صيغة غير معروفة")
     data = list_campaigns(status=status, days=days, q="", _=user, db=db)["campaigns"]
+    base = str(request.base_url).rstrip("/")
+    claims = {c.id: c.text for c in db.scalars(select(Claim).where(Claim.id.in_([c["claim_id"] for c in data if c["claim_id"]])))}
+
+    def claim_cell(cid):
+        if not cid:
+            return ""
+        t = " ".join((claims.get(cid) or "").split())
+        return f"رقم {cid}: {t[:150]}" if t else f"رقم {cid}"
+
     rows = [{"id": c["id"], "status": c["status_ar"], "text": c["text"], "first_account": c["first_account"],
              "accounts_count": c["accounts_count"], "size": c["size"], "first_at": _dt(c["first_at"]), "span": c["span_text"],
              "similarity": f"{round(c['similarity'] * 100)}٪", "accounts": "، ".join(c["accounts"]),
-             "claim": f"/claims/{c['claim_id']}" if c["claim_id"] else ""} for c in data]
+             "note": c["note"] or "", "claim": claim_cell(c["claim_id"]),
+             "claim_link": f"{base}/claims/{c['claim_id']}" if c["claim_id"] else ""} for c in data]
     t = ex.Table(title="الحملات المنسّقة المحتملة", rows=rows, meta={"notice": core.NOTE},
                  columns=[("id", "الرقم"), ("status", "الحالة"), ("text", "النص المشترك", "text"), ("first_account", "أول من نشر"),
                           ("accounts_count", "عدد الحسابات"), ("size", "عدد المنشورات"), ("first_at", "أول نشر"), ("span", "خلال"),
-                          ("similarity", "أدنى تشابه"), ("accounts", "الحسابات", "text"), ("claim", "الادّعاء")])
+                          ("similarity", "أدنى تشابه"), ("accounts", "الحسابات", "text"),
+                          ("note", "ملاحظة الصحفي", "text"), ("claim", "الادّعاء", "text"), ("claim_link", "رابط الادّعاء")])
     return ex.respond(t, fmt, ex.context(db), key="claims", label="تصدير", title="الحملات المنسّقة", folders=("الحملات المنسّقة",))
 
 
@@ -130,8 +141,13 @@ def run_scan(db: Session) -> dict:
     return r
 
 
+SCAN_PERMS = {"claims.create", "sources.manage", "system.manage"}
+
+
 @router.post("/scan")
 def scan_now(user: User = Depends(view), db: Session = Depends(get_db)):
+    if not effective_permissions(user) & SCAN_PERMS:  # الباحث يقرأ النتائج فقط؛ الفحص يكتب حملات وتنبيهات
+        raise HTTPException(403, "الفحص الآن للصحفيين والمحررين. النتائج تتحدث وحدها كل عشر دقائق.")
     r = run_scan(db)
     record(db, user, "campaign.scan", "campaign", "", None, {k: r[k] for k in ("posts", "clusters", "new", "updated")})
     db.commit()
@@ -187,7 +203,8 @@ def to_claim(cid: int, body: ClaimIn, user: User = Depends(require("claims.creat
     if c.claim_id and db.get(Claim, c.claim_id):
         return {"id": c.claim_id, "existing": True}
     first = db.get(Item, c.first_item_id) if c.first_item_id else None
-    text = (body.text or "").strip() or (first.title if first and len(first.title or "") >= 10 else c.text)
+    # النص المشترك نفسه (نص أول منشور)، لا عنوان الصفحة العام («خبر عاجل بشأن…»)
+    text = (body.text or "").strip() or (c.text or "").strip() or (first.text if first else "")
     try:
         cl = create_claim(db, user, text[:4000], item=first, origin="campaign")
     except ClaimError as e:
@@ -203,7 +220,7 @@ def to_claim(cid: int, body: ClaimIn, user: User = Depends(require("claims.creat
     return {"id": cl.id, "existing": False}
 
 
-# ---------- عودة إشاعة ----------
+# ---------- عودة شائعة ----------
 
 class ReturnIn(BaseModel):
     text: str = ""

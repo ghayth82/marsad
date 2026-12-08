@@ -15,6 +15,10 @@ def _db():
     return next(get_db())
 
 
+def whole_text(b):
+    return "\n".join(s["body"] for s in b["sections"])
+
+
 def _verdict(c, cid, label="مضلل", grade="مؤشر قوي", expl="شرح كافٍ للحكم المقترح هنا."):
     r = c.post(f"/api/claims/{cid}/verdict", json={"label": label, "evidence_grade": grade, "explanation": expl})
     assert r.status_code == 200, r.text
@@ -122,8 +126,9 @@ def test_howwe_template_review_and_use_everywhere(admin, make_client):
     r = j.put(f"/api/claims/{cid}/howwe", json={"text": "تواصلنا مع الدفاع المدني فنفى، ووجدنا الصورة منشورة عام 2019."})
     assert r.status_code == 200 and r.json()["status"] == "draft" and r.json()["source"] == "manual"
     assert j.put(f"/api/claims/{cid}/howwe", json={"text": "قصير"}).status_code == 422
-    a = j.post(f"/api/claims/{cid}/howwe/approve", json={}).json()
-    assert a["status"] == "approved" and a["approved_by"] == "j"
+    assert j.post(f"/api/claims/{cid}/howwe/approve", json={}).status_code == 403  # المراجعة الثنائية: كاتبه لا يعتمده
+    a = ed.post(f"/api/claims/{cid}/howwe/approve", json={}).json()
+    assert a["status"] == "approved" and a["approved_by"] == "ed"
     assert "منشورة عام 2019" in j.get(f"/api/claims/{cid}/card").json()["how"]
     rep = j.get(f"/api/export/claim/{cid}", params={"fmt": "text"}).text
     assert "كيف تحققنا" in rep and "منشورة عام 2019" in rep
@@ -167,7 +172,7 @@ def test_bulletin_draft_edit_approve_export_and_no_ratings(admin, make_client):
     _verdict(j, a, "مضلل", "مؤشر قوي")
     ed.post(f"/api/claims/{a}/approve", json={})
     j.put(f"/api/claims/{a}/howwe", json={"text": "وجدنا الفيديو منشورًا قبل ثلاث سنوات في بلد آخر."})
-    j.post(f"/api/claims/{a}/howwe/approve", json={})
+    ed.post(f"/api/claims/{a}/howwe/approve", json={})
     b = j.post("/api/claims", json={"text": "إغلاق جميع المدارس في الكرك الأسبوع القادم"}).json()["id"]
     _items(["إغلاق المدارس في الكرك"] * 4, claim_id=b)
     _items(["عادت إشاعة الثلوج"], claim_id=a, kind="return")
@@ -177,7 +182,9 @@ def test_bulletin_draft_edit_approve_export_and_no_ratings(admin, make_client):
     assert bl["status"] == "draft" and not bl["auto"]
     secs = {s["key"]: s for s in bl["sections"]}
     assert "فيديو لثلوج في الطفيلة" in secs["verdicts"]["body"] and "قبل ثلاث سنوات" in secs["verdicts"]["body"]
-    assert "إغلاق جميع المدارس في الكرك" in secs["spread"]["body"] and "لم يصدر حكم بعد" in secs["spread"]["body"]
+    # انتشر دون حكم: لا يدخل النشرة العامة، ويُذكر للمحرر في البيانات
+    assert "إغلاق جميع المدارس" not in secs["spread"]["body"] and "لم يصدر حكم بعد" not in whole_text(bl)
+    assert [x["id"] for x in bl["data"]["unverified_spread"]] == [b]
     assert "فيديو لثلوج" in secs["returns"]["body"] and "التعليم" in secs["topics"]["body"]
     whole = str(bl)
     assert "تقييم" not in whole and "موقع إخباري" not in whole  # لا تقييم مواقع ولا أسماء جهات النشر
@@ -201,7 +208,8 @@ def test_bulletin_draft_edit_approve_export_and_no_ratings(admin, make_client):
     assert ed.get(f"/api/observatory/bulletins/{bl['id']}").json()["status"] == "draft"
     assert "مسودة لم يعتمدها" in ed.get(f"/api/observatory/bulletins/{bl['id']}/export", params={"fmt": "print"}).text
     names = {r["action_ar"] for r in admin.get("/api/admin/audit").json()}
-    assert {"إنشاء مسودة نشرة الإشاعات", "اعتماد نشرة الإشاعات"} <= names
+    assert {"إنشاء مسودة نشرة الإشاعات", "اعتماد نشرة الإشاعات"} <= names or \
+        {"إنشاء مسودة نشرة الشائعات", "اعتماد نشرة الشائعات"} <= names
 
 
 def test_bulletin_schedule_auto_draft_once_and_notifies(admin):
@@ -222,19 +230,19 @@ def test_bulletin_schedule_auto_draft_once_and_notifies(admin):
     ls = admin.get("/api/observatory/bulletins").json()
     assert ls["bulletins"][0]["auto"] and ls["schedule"]["weekday"] == 0 and ls["public"] is False
     notes = admin.get("/api/me/notifications").json()["items"]
-    assert any("نشرة الإشاعات" in n["text"] for n in notes)
+    assert any("نشرة الشائعات" in n["text"] for n in notes)
 
 
 def test_public_bulletins_off_by_default_and_only_approved(admin, make_client):
     ed, _ = invite_user(admin, make_client, "ed@example.com", ["editor"])
     anon = make_client()
     d = admin.post("/api/observatory/bulletins", json={}).json()
-    a = admin.post("/api/observatory/bulletins", json={}).json()
+    a = admin.post("/api/observatory/bulletins", json={"force": True}).json()
     assert anon.get("/public/bulletins").status_code == 404  # متوقفة افتراضيًا
     assert ed.put("/api/observatory/bulletins-public", json={"public": True}).status_code == 403  # للمدير
     admin.put("/api/observatory/bulletins-public", json={"public": True})
     admin.put(f"/api/observatory/bulletins/{a['id']}", json={"title": "نشرة معتمدة للجمهور", "sections": a["sections"]})
-    admin.post(f"/api/observatory/bulletins/{a['id']}/approve", json={})
+    ed.post(f"/api/observatory/bulletins/{a['id']}/approve", json={})
     page = anon.get("/public/bulletins")
     assert page.status_code == 200 and "نشرة معتمدة للجمهور" in page.text and "default-src 'none'" in page.headers["content-security-policy"]
     assert anon.get(f"/public/bulletins/{d['id']}").status_code == 404  # المسودة لا تظهر

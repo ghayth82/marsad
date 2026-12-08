@@ -1,4 +1,4 @@
-"""المرصد العام (إضافات 8 ديسمبر، الفريق ز5): النشرة الأسبوعية، خريطة الإشاعات، التحذير الموسمي، «كيف تحققنا».
+"""المرصد العام (إضافات 8 ديسمبر، الفريق ز5): النشرة الأسبوعية، خريطة الشائعات، التحذير الموسمي، «كيف تحققنا».
 
 GET  /api/observatory/bulletins                  النشرات (الأحدث أولًا) وجدول الإنشاء التلقائي
 POST /api/observatory/bulletins                  «أنشئ الآن» (الأيام السبعة الماضية أو فترة محددة)
@@ -111,11 +111,22 @@ def bulletins(user: User = Depends(viewer), db: Session = Depends(get_db)):
 class NewBulletin(BaseModel):
     start: str | None = None  # 2026-12-01 (بالتوقيت المحلي)؛ الافتراضي: الأيام السبعة الماضية
     end: str | None = None
+    force: bool = False  # أنشئ نسخة جديدة وإن وُجدت مسودة للفترة نفسها
 
 
 @router.post("/observatory/bulletins")
 def new_bulletin(body: NewBulletin, user: User = Depends(writer), db: Session = Depends(get_db)):
+    from fastapi.responses import JSONResponse
+
+    from marsad.db import utcnow
+
     s, e = _period(db, body.start, body.end)
+    if not body.force:
+        end = e or utcnow()
+        old = bl.week_draft(db, s or end - timedelta(days=7), end)
+        if old is not None:
+            return JSONResponse({"detail": "توجد مسودة لهذا الأسبوع. افتحها بدل إنشاء نسخة ثانية؟", "existing": bl.view(db, old, full=False)},
+                                status_code=409)
     try:
         b = bl.generate(db, user, s, e)
     except bl.BulletinError as x:
@@ -138,9 +149,9 @@ class BulletinEdit(BaseModel):
 @router.put("/observatory/bulletins/{bid}")
 def edit_bulletin(bid: int, body: BulletinEdit, user: User = Depends(writer), db: Session = Depends(get_db)):
     b = _bulletin(db, bid)
-    seen = b.updated_at.isoformat() if b.updated_at else None
-    if body.base_updated_at is not None and body.base_updated_at != (seen or ""):
-        raise HTTPException(409, "عدّل زميل هذه النشرة بعد أن فتحتها. انسخ تعديلك، ثم حدّث الصفحة وأعد إدخاله.")
+    if _stale(b, body.base_updated_at):
+        # تعديلك محفوظ في الصفحة: تعرض الواجهة نسختك ونسخة الزميل جنبًا إلى جنب لتختار
+        raise HTTPException(409, "عدّل زميل هذه النشرة بعد أن فتحتها. تعديلك باقٍ في الصفحة؛ قارنه بنسخة الزميل ثم احفظ.")
     try:
         bl.update(db, user, b, body.title, body.sections)
     except bl.BulletinError as x:
@@ -151,14 +162,27 @@ def edit_bulletin(bid: int, body: BulletinEdit, user: User = Depends(writer), db
 
 class Approve(BaseModel):
     approve: bool = True
+    base_updated_at: str | None = None  # النسخة التي رآها المعتمِد؛ إن عُدّلت في الأثناء يُرفض الاعتماد
+
+
+def _stale(seen_obj, base: str | None) -> bool:
+    seen = seen_obj.updated_at.isoformat() if seen_obj.updated_at else ""
+    return base is not None and base != seen
 
 
 @router.post("/observatory/bulletins/{bid}/approve")
 def approve_bulletin(bid: int, body: Approve, user: User = Depends(editor), db: Session = Depends(get_db)):
+    from marsad.rbac.service import PermissionError_
+
     b = _bulletin(db, bid)
-    bl.approve(db, user, b, body.approve)
+    if body.approve and _stale(b, body.base_updated_at):
+        raise HTTPException(409, "عُدّلت النشرة بعد أن فتحتها. راجع النسخة الحالية ثم اعتمدها.")
+    try:
+        warning = bl.approve(db, user, b, body.approve)
+    except PermissionError_ as e:
+        raise HTTPException(403, str(e)) from None
     db.commit()
-    return bl.view(db, b)
+    return {**bl.view(db, b), **({"warning": warning} if warning else {})}
 
 
 @router.delete("/observatory/bulletins/{bid}")
@@ -184,7 +208,7 @@ def export_bulletin(bid: int, fmt: str = "docx", auto: bool = False, user: User 
     d = bl.doc(db, b)
     record(db, user, "bulletin.export", "bulletin", str(b.id), None, {"fmt": fmt})
     db.commit()
-    return ex.respond(d, fmt, ex.context(db), key="reports", label="نشرة الإشاعات", title=b.title, autoprint=auto,
+    return ex.respond(d, fmt, ex.context(db), key="reports", label="نشرة الشائعات", title=b.title, autoprint=auto,
                       save=b.status == "approved")
 
 
@@ -260,10 +284,10 @@ def export_map(fmt: str = "xlsx", start: str | None = Query(None, alias="from"),
     s, e = _period(db, start, end)
     out = places.aggregate(db, s, e, topic)
     rows = [{"name": g["name"], "n": g["n"]} for g in out["governorates"]] + [{"name": "غير محددة", "n": out["unknown"]["n"]}]
-    t = ex.Table("خريطة الإشاعات حسب المحافظة", [("name", "المحافظة"), ("n", "عدد الادّعاءات")], rows,
+    t = ex.Table("خريطة الشائعات حسب المحافظة", [("name", "المحافظة"), ("n", "عدد الادّعاءات")], rows,
                  {"period": (s, e - timedelta(seconds=1) if e else None) if (s or e) else None,
                   "subtitle": f"الموضوع: {topic}" if topic else "كل الموضوعات"})
-    return ex.respond(t, fmt, ex.context(db), key="reports", label="خريطة الإشاعات", title=topic or "كل الموضوعات", autoprint=auto)
+    return ex.respond(t, fmt, ex.context(db), key="reports", label="خريطة الشائعات", title=topic or "كل الموضوعات", autoprint=auto)
 
 
 @router.get("/claims/{cid}/place")
@@ -290,13 +314,15 @@ def put_place(cid: int, body: PlaceIn, user: User = Depends(writer), db: Session
         p.governorate, p.topic, p.manual = p.auto_governorate, p.auto_topic, False
     else:
         if body.governorate is not None:
-            if body.governorate and body.governorate not in places.GOVERNORATES:
+            g = places.canonical_governorate(body.governorate)  # «عمان» و«اربد» تُقبلان باسمهما في القائمة
+            if g is None:
                 raise HTTPException(422, "اختر محافظة من القائمة")
-            p.governorate = body.governorate
+            p.governorate = g
         if body.topic is not None:
-            if body.topic and body.topic not in places.TOPICS:
+            t = places.canonical_topic(body.topic)
+            if t is None:
                 raise HTTPException(422, "اختر موضوعًا من القائمة")
-            p.topic = body.topic
+            p.topic = t
         p.manual = True
     p.set_by, p.updated_at = user.id, utcnow()
     record(db, user, "claim.place", "claim", str(c.id), before, {"governorate": p.governorate, "topic": p.topic, "manual": p.manual})
@@ -430,9 +456,14 @@ def put_howwe(cid: int, body: HowIn, user: User = Depends(writer), db: Session =
 def approve_howwe(cid: int, body: Approve, user: User = Depends(writer), db: Session = Depends(get_db)):
     c = _claim(db, cid)
     n = _note(db, c)
-    howwe.approve(db, user, n, body.approve)
+    if body.approve and _stale(n, body.base_updated_at):
+        raise HTTPException(409, "عُدّل الشرح بعد أن فتحته. راجع النص الحالي ثم اعتمده.")
+    try:
+        warning = howwe.approve(db, user, n, body.approve)
+    except howwe.NoteForbidden as e:
+        raise HTTPException(403, str(e)) from None
     db.commit()
-    return _how_out(db, c, n, user)
+    return {**_how_out(db, c, n, user), **({"warning": warning} if warning else {})}
 
 
 @router.post("/claims/{cid}/howwe/template")
