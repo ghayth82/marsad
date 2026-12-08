@@ -136,7 +136,8 @@ def test_import_xlsx_and_add(admin):
     assert res["added"] == 1 and res["skipped"] == 1 and len(res["errors"]) == 1
     assert {x["status"] for x in res["results"]} == {"added", "duplicate", "error"}
     src = admin.get("/api/outlets").json()[0]["sources"][0]
-    assert src["url"] == "https://alghad.com" and src["kind"] == "page"
+    # في بيئة فيها إنترنت يكتشف الفحص الفوري بعد الاستيراد طريقة القراءة الفعلية (خلاصة أو خريطة موقع)
+    assert src["url"] == "https://alghad.com" and src["kind"] in ("page", "rss", "sitemap")
     # المعاينة بعدها تعرف المضاف مسبقًا
     assert _preview(admin, buf.getvalue(), "sources.xlsx").json()["rows"][0]["duplicate"] == "مضاف مسبقًا"
 

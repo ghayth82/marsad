@@ -91,7 +91,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="لا يكتب شيئًا؛ يفشل إن كان الملف المحفوظ قديمًا")
     a = ap.parse_args(argv)
     if a.check:
-        ok = OUT.is_file() and OUT.read_bytes() == build_zip()
+        # نقارن المحتوى لا بايتات الضغط: مكتبة الضغط تختلف بين إصدارات بايثون فيختلف الناتج والمحتوى واحد
+        def entries(raw: bytes) -> dict[str, bytes]:
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+                return {n: z.read(n) for n in z.namelist()}
+
+        ok = OUT.is_file() and entries(OUT.read_bytes()) == entries(build_zip())
         print("الملف مطابق للمصدر" if ok else "ملف الإضافة قديم: شغّل python scripts/build_extension.py")
         return 0 if ok else 1
     icons()

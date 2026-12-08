@@ -152,6 +152,11 @@ def store_entry(db: Session, src: Source, e: dict, fetch_full: bool = True) -> I
 def check_source(db: Session, src: Source, fetch_full: bool = True, commit_every: int = 0) -> dict:
     """يفحص المصدر الآن. أي خطأ يُسجَّل؛ وبعد 3 أخطاء متتالية يصل تنبيه، فلا يتوقف مصدر بصمت."""
     now = utcnow()
+    # SQLite يقفل القاعدة كلها ما دامت الكتابة مفتوحة، وطلبات الشبكة (الاكتشاف، الخلاصة، المقال الكامل) قد تطول؛
+    # فنحفظ قبل كل طلب شبكة وبعد كل مادة هناك، حتى لا ينتظر غيرنا (رفع ملف، اعتماد حكم) خلف فحص مصدر بطيء.
+    per_entry = db.get_bind().dialect.name == "sqlite"
+    if per_entry:
+        db.commit()
     if (src.meta or {}).get("auto_discover"):
         # مصدر من قائمة مستوردة: نكتشف نوعه وطريقة قراءته في أول فحص
         from marsad.monitor.discover import discover
@@ -184,6 +189,8 @@ def check_source(db: Session, src: Source, fetch_full: bool = True, commit_every
         src.status = "paused"
         src.last_error = "هذا النوع يُرصد عبر موصل المنصة حين يُضاف مزوّد البيانات (البند 9)"
         return {"new": 0, "error": src.last_error}
+    if per_entry:
+        db.commit()
     try:
         entries, meta = reader(src.read_url or src.url, dict(src.meta or {}))
     except Exception as err:  # كل عطل يُسجَّل ولا يوقف بقية المصادر
@@ -198,9 +205,6 @@ def check_source(db: Session, src: Source, fetch_full: bool = True, commit_every
         db.add(Notification(kind="source.recovered", text=f"عاد رصد المصدر «{src.title or src.url}» للعمل."))
     src.meta = {**(src.meta or {}), **{k: v for k, v in meta.items() if v}}
     src.status, src.consecutive_errors, src.last_error, src.last_ok_at = "ok", 0, "", now
-    # SQLite يقفل القاعدة كلها ما دامت الكتابة مفتوحة، وجلب المقال الكامل من الشبكة قد يطول؛
-    # فنحفظ بعد كل مادة هناك حتى لا ينتظر غيرنا (رفع ملف، اعتماد حكم) خلف فحص مصدر بطيء.
-    per_entry = db.get_bind().dialect.name == "sqlite"
     if commit_every or per_entry:
         db.commit()  # تظهر الحالة فورًا قبل جلب المقالات
     new = 0
