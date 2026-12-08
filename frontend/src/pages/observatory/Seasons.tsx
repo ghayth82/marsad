@@ -76,7 +76,7 @@ export function Seasons() {
             ))}
           </ul>
           {!d.rules.length && <span className="mu">لا قواعد. أضف قاعدة جديدة.</span>}
-          {!d.can_edit && <span className="mu">تعديل القواعد للمحرر.</span>}
+          {!d.can_edit && <span className="mu">تعديل القواعد للمحرّر.</span>}
         </section>
       </div>
       <div className="side"><ExpectedCard full key={ver} /></div>
@@ -141,7 +141,7 @@ function RuleForm({ d, value, onCancel, onSaved }: { d: ListT; value: Omit<Rule,
           </fieldset>
         </>
       )}
-      <fieldset className="ob-days"><legend>تواريخ يحددها المحرر{w.type === "dates" ? "" : " (اختياري)"}</legend>
+      <fieldset className="ob-days"><legend>تواريخ يحددها المحرّر{w.type === "dates" ? "" : " (اختياري)"}</legend>
         {ranges.map((x, k) => (
           <div key={k} style={{ display: "flex", gap: 6, alignItems: "flex-end", flexWrap: "wrap" }}>
             <DateField label="من" value={x.from} onChange={(v) => setW({ ranges: ranges.map((y, j) => (j === k ? { ...y, from: v } : y)) })} />

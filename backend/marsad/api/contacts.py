@@ -36,7 +36,7 @@ def _get(db: Session, user: User, cid: int, own: bool = False) -> Contact:
     c = db.get(Contact, cid)
     # مصدر لا تراه = غير موجود (لا نكشف وجوده)
     if c is None or not svc.can_view(db, user, c):
-        raise HTTPException(404, "هذا المصدر غير موجود في دفترك.")
+        raise HTTPException(404, "هذا المصدر غير موجود في جهات اتصالك.")
     if own and c.owner_id != user.id:
         raise HTTPException(403, "هذا المصدر شاركه معك زميل؛ يعدّله صاحبه فقط.")
     return c
@@ -117,10 +117,10 @@ def export(fmt: str = "xlsx", user: User = Depends(use), db: Session = Depends(g
     if fmt == "vcf":
         raw = "\r\n".join(svc.vcard(d) for d in rows).encode("utf-8")
         return Response(raw, media_type="text/vcard; charset=utf-8",
-                        headers=naming.attachment(f"دفتر المصادر - {naming.today()}.vcf"))
+                        headers=naming.attachment(f"جهات الاتصال - {naming.today()}.vcf"))
     if fmt not in ("xlsx", "csv"):
         raise HTTPException(422, "اختر Excel أو CSV أو بطاقات اتصال (vCard).")
-    t = ex.Table("دفتر المصادر", [("name", "الاسم"), ("title", "الصفة"), ("org", "الجهة"), ("field", "المجال"),
+    t = ex.Table("جهات الاتصال", [("name", "الاسم"), ("title", "الصفة"), ("org", "الجهة"), ("field", "المجال"),
                                   ("methods", "طرق التواصل"), ("reliability", "الموثوقية"), ("reliability_reason", "سبب الموثوقية"),
                                   ("last", "آخر تواصل"), ("notes", "ملاحظات")],
                  [{"name": d["name"], "title": d.get("title", ""), "org": d.get("org", ""), "field": d.get("field", ""),
@@ -128,7 +128,7 @@ def export(fmt: str = "xlsx", user: User = Depends(use), db: Session = Depends(g
                    "reliability": d.get("reliability") or "", "reliability_reason": d.get("reliability_reason", ""),
                    "last": d["last"], "notes": d.get("notes", "")} for d in rows],
                  {"notice": "بيانات خاصة: احفظ الملف في مكان آمن ولا ترسله إلا لمن يحق له."})
-    return ex.respond(t, fmt, ex.context(db), key="exports", label="دفتر المصادر", title="مصادري", save=False)
+    return ex.respond(t, fmt, ex.context(db), key="exports", label="جهات الاتصال", title="مصادري", save=False)
 
 
 @router.post("/contacts/import")
@@ -194,7 +194,7 @@ def share(cid: int, body: ShareIn, user: User = Depends(use), db: Session = Depe
     ok = {u.id for u in db.scalars(select(User).where(User.id.in_(want), User.is_active.is_(True)))
           if "contacts.use" in effective_permissions(u)}
     if want - ok:
-        raise HTTPException(422, "بعض من اخترتهم ليس لديهم دفتر مصادر أو حساباتهم موقوفة.")
+        raise HTTPException(422, "بعض من اخترتهم ليس لديهم جهات اتصال أو حساباتهم موقوفة.")
     have = {s.user_id for s in db.scalars(select(ContactShare).where(ContactShare.contact_id == c.id))}
     db.execute(delete(ContactShare).where(ContactShare.contact_id == c.id, ContactShare.user_id.not_in(ok or {-1})))
     for uid in ok - have:

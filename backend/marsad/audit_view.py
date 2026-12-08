@@ -26,14 +26,14 @@ ACTIONS: dict[str, str] = {
     "cases.create": "إنشاء تحقيق", "cases.member": "تغيير أعضاء تحقيق",
     "claim.create": "تسجيل ادّعاء", "claim.update": "تعديل ادّعاء", "claim.report": "إخراج تقرير ادّعاء",
     "correction.visibility": "إظهار سجل التصحيحات أو إخفاؤه",
-    "bulletin.create": "إنشاء مسودة نشرة الإشاعات", "bulletin.edit": "تحرير نشرة الإشاعات", "bulletin.approve": "اعتماد نشرة الإشاعات",
-    "bulletin.unapprove": "إعادة نشرة الإشاعات مسودة", "bulletin.delete": "حذف مسودة نشرة", "bulletin.export": "تصدير نشرة الإشاعات",
+    "bulletin.create": "إنشاء مسودة نشرة الشائعات", "bulletin.edit": "تحرير نشرة الشائعات", "bulletin.approve": "اعتماد نشرة الشائعات",
+    "bulletin.unapprove": "إعادة نشرة الشائعات مسودة", "bulletin.delete": "حذف مسودة نشرة", "bulletin.export": "تصدير نشرة الشائعات",
     "claim.place": "تحديد محافظة الادّعاء وموضوعه", "season.create": "إضافة قاعدة موسمية", "season.edit": "تعديل قاعدة موسمية",
     "season.delete": "حذف قاعدة موسمية", "howwe.edit": "تحرير «كيف تحققنا»", "howwe.approve": "اعتماد «كيف تحققنا»",
     "howwe.unapprove": "إعادة «كيف تحققنا» مسودة",
     "contacts.create": "إضافة مصدر بشري", "contacts.update": "تعديل مصدر بشري", "contacts.delete": "حذف مصدر بشري",
     "contacts.share": "مشاركة مصدر بشري مع زملاء", "contacts.link": "ربط مصدر بشري بادّعاء أو شخص",
-    "contacts.import": "استيراد مصادر بشرية", "contacts.export": "تصدير دفتر المصادر",
+    "contacts.import": "استيراد مصادر بشرية", "contacts.export": "تصدير جهات الاتصال",
     "foi.create": "تسجيل طلب معلومات", "foi.update": "تعديل طلب معلومات", "foi.status": "تغيير حالة طلب معلومات",
     "foi.attach": "إرفاق رد على طلب معلومات", "foi.delete": "حذف طلب معلومات", "foi.export": "تصدير تقرير طلبات المعلومات",
     "prepublish.complete": "إكمال قائمة «قبل النشر»", "prepublish.override": "تجاوز قائمة «قبل النشر» بسبب",
@@ -91,7 +91,7 @@ GROUPS = {"login": "الدخول", "user": "المستخدمون", "role": "ال
           "workflow": "سير العمل", "evidence": "الأدلة", "labs": "المختبرات", "figure": "الأرقام المرجعية", "story": "القصص",
           "stories": "القصص", "tip": "البلاغات", "promise": "الوعود", "invite": "المستخدمون", "totp": "الدخول",
           "password": "الدخول", "transfer": "التخزين", "snapshot": "الأرشفة", "entity": "الأشخاص والجهات",
-          "contacts": "دفتر المصادر", "foi": "طلبات المعلومات", "prepublish": "قبل النشر", "translate": "الترجمة",
+          "contacts": "جهات الاتصال", "foi": "طلبات المعلومات", "prepublish": "قبل النشر", "translate": "الترجمة",
           "share": "أرسل إلى المرصد", "class": "التدريب", "assignment": "التدريب", "training": "التدريب",
           "bulletin": "المرصد العام", "season": "المرصد العام", "howwe": "المرصد العام", "campaign": "الحملات المنسّقة"}
 
@@ -103,7 +103,7 @@ TARGET = {"claim": "ادّعاء", "user": "مستخدم", "role": "دور", "se
           "api_token": "رمز وصول", "ip": "جهاز", "class": "صف دراسي", "assignment": "واجب", "submission": "إجابة طالب",
           "bulletin": "نشرة", "season": "قاعدة موسمية", "campaign": "حملة منسّقة", "media": "ملف وسائط"}
 
-SETTINGS = {"four_eyes": "قاعدة «العينان الأربع»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
+SETTINGS = {"four_eyes": "قاعدة «المراجعة الثنائية»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
             "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي",
             "backup.packages": "باقات النسخ الاحتياطي", "prepublish.settings": "قائمة «قبل النشر»", "foi.settings": "مهلة طلبات المعلومات", "rbac.known_permissions": "قائمة الصلاحيات المعروفة"}
 

@@ -28,3 +28,10 @@ def test_discover_warns_duplicate(admin, site):  # noqa: F811
     admin.post("/api/sources", json={"url": site.url})
     d = admin.post("/api/sources/discover", json={"url": site.url}).json()
     assert d["duplicate"]["source_id"] and d["duplicate"]["outlet_id"]
+
+
+def test_different_ports_are_different_sites():
+    from marsad.monitor.discover import canonical_url
+
+    assert canonical_url("http://127.0.0.1:8001/rss") != canonical_url("http://127.0.0.1:8002/rss")
+    assert canonical_url("https://www.example.com:443/news/") == canonical_url("https://example.com/news")

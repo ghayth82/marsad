@@ -33,7 +33,7 @@ function FourEyes() {
   useEffect(() => { api<{ enabled: boolean; approvers?: number }>("/api/admin/settings/four-eyes").then((r) => { setOn(r.enabled); setApprovers(r.approvers ?? null); }); }, []);
   return (
     <section className="card">
-      <h2>قاعدة «العينان الأربع»</h2>
+      <h2>قاعدة «المراجعة الثنائية»</h2>
       <span className="mu">إن فُعّلت: من كتب الحكم أو المسودة أو التقييم لا يعتمده بنفسه، حتى لو كان محرّرًا أيضًا. مفعّلة افتراضيًا في كل تثبيت جديد.</span>
       {on && approvers !== null && approvers <= 1 && <div className="msg warn">يملك صلاحية الاعتماد الآن شخص واحد فقط، فيُسمح له باعتماد عمله مع تنبيه صريح في كل مرة. أضِف محرّرًا ثانيًا لتعمل القاعدة كاملة.</div>}
       <label className="chk">

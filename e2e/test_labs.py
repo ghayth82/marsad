@@ -111,7 +111,7 @@ def main() -> int:
         expect(where.get_by_role("link", name="افتح في الخريطة")).to_be_visible()
         expect(page.get_by_label("خط العرض")).to_have_value("31.95")
         expect(page.get_by_label("خط الطول")).to_have_value("35.93")
-        expect(page.get_by_label("تاريخ الصورة")).to_have_value("2026-01-15")
+        expect(page.get_by_label("تاريخ الصورة")).to_have_value("15/1/2026")  # حقل التاريخ يوم/شهر/سنة
         page.screenshot(path=SHOTS / "43-media-lab-gps.png", full_page=True)
         # الملف نفسه مرة ثانية: السجل نفسه
         first = page.url

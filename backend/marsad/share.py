@@ -176,7 +176,7 @@ def receive(db: Session, token: ApiToken | None, user: User, *, kind: str = "pag
     body = text or title
     if len(" ".join(body.split())) < 10:
         target = link or url or image_url
-        what = {"image": "صورة", "link": "رابط"}.get(kind, "مادة")
+        what = {"image": "صورة", "link": "رابط"}.get(kind, "نص")
         what_it = title or target or (files[0][0] if files else "") or text.strip()
         if not what_it:
             raise ShareError("لم يصل شيء يمكن التحقق منه: أرسل نصًا أو رابطًا أو صورة")

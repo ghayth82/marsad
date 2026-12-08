@@ -141,7 +141,7 @@ def test_contacts_import_csv_xlsx_vcard_and_export(admin, make_client):
     from marsad.core.paths import ensure_storage
 
     root = ensure_storage().root
-    assert not [p for p in root.rglob("*") if "دفتر المصادر" in p.name]
+    assert not [p for p in root.rglob("*") if "دفتر المصادر" in p.name or "جهات الاتصال" in p.name]
 
 
 # ---------- طلبات المعلومات ----------

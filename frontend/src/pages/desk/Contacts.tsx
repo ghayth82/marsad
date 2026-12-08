@@ -62,15 +62,15 @@ export function Contacts() {
   const list = (
     <section className="card" aria-labelledby="ct-h">
       <div className="desk-head">
-        <h2 id="ct-h">دفتر المصادر</h2>
+        <h2 id="ct-h">جهات الاتصال</h2>
         <button className="btn sm pri" onClick={() => { setCreating(true); open(null); }}>مصدر جديد</button>
         <button className="btn sm" onClick={() => setImporting(true)}>استيراد</button>
-        <ExportMenu href="/api/contacts/export" formats={["xlsx", "csv"]} title="تصدير دفتر المصادر" />
-        <a className="btn sm" href="/api/contacts/export?fmt=vcf" download data-hint="بطاقات اتصال تفتحها في الهاتف أو البريد.">بطاقات اتصال</a>
+        <ExportMenu href="/api/contacts/export" formats={["xlsx", "csv"]} title="تصدير جهات الاتصال" />
+        <a className="btn sm" href="/api/contacts/export?fmt=vcf" download data-hint="بطاقات جهات الاتصال (vCard) تفتحها في الهاتف أو البريد.">بطاقات جهات الاتصال (vCard)</a>
       </div>
-      <div className="desk-private" role="note">دفترك خاص بك: محفوظ مشفّرًا، ولا يراه أحد غيرك (ولا المدير) إلا من تشاركه معه بالاسم. ولا يظهر في البحث العام.</div>
+      <div className="desk-private" role="note">جهات اتصالك خاصة بك: محفوظة مشفّرة، ولا يراها أحد غيرك (ولا المدير) إلا من تشاركها معه بالاسم. ولا تظهر في البحث العام.</div>
       <div className="desk-filters">
-        <input className="inp" type="search" aria-label="ابحث في الدفتر" placeholder="ابحث بالاسم أو الجهة أو المجال…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="inp" type="search" aria-label="ابحث في جهات الاتصال" placeholder="ابحث بالاسم أو الجهة أو المجال…" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="inp" aria-label="صفِّ حسب المجال" value={field} onChange={(e) => setField(e.target.value)}>
           <option value="">كل المجالات</option>{(l.data?.fields ?? []).map((f) => <option key={f}>{f}</option>)}
         </select>
@@ -81,10 +81,10 @@ export function Contacts() {
           <option value="all">مصادري وما شوركته</option><option value="mine">مصادري فقط</option><option value="shared">ما شاركه زملائي معي</option>
         </select>
       </div>
-      <LoadState l={l} what="الدفتر" />
+      <LoadState l={l} what="جهات الاتصال" />
       {l.data && <span className="mu">{countAr(l.data.contacts.length, SOURCES)}</span>}
       {l.data && !l.data.contacts.length && !q && !field && !minRel && scope === "all" && (
-        <span className="mu">دفترك فارغ. أضف أول مصدر بزر «مصدر جديد»، أو استورد قائمة من Excel أو من بطاقات الهاتف (vCard).</span>)}
+        <span className="mu">لا جهات اتصال بعد. أضف أول مصدر بزر «مصدر جديد»، أو استورد قائمة من Excel أو بطاقات جهات الاتصال من الهاتف (vCard).</span>)}
       {l.data?.contacts.map((c) => (
         <div key={c.id} className={`row clickable${sel === c.id ? " on" : ""}`} role="button" tabIndex={0} data-contact={c.id}
           onClick={() => { setCreating(false); open(c.id); }} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setCreating(false); open(c.id); } }}>
@@ -171,7 +171,7 @@ function ContactView({ id, meta, fields, onChanged, onDeleted }: { id: number; m
   const [msg, setMsg] = useState<{ k: string; t: string } | null>(null);
   const [busy, submit] = useSubmit();
   const c = l.data;
-  if (l.notFound) return <section className="card"><div className="msg warn">هذا المصدر غير موجود في دفترك؛ ربما حذفه صاحبه أو أوقف مشاركته معك.</div></section>;
+  if (l.notFound) return <section className="card"><div className="msg warn">هذا المصدر غير موجود في جهات اتصالك؛ ربما حذفه صاحبه أو أوقف مشاركته معك.</div></section>;
   if (!c) return <section className="card"><LoadState l={l} what="المصدر" /></section>;
   if (editing) return <ContactForm meta={meta} fields={fields} initial={c} onCancel={() => setEditing(false)} onSaved={(x) => { setEditing(false); l.setData(x); onChanged(); }} />;
   const act = (fn: () => Promise<Full>, ok: string) => submit(async () => {
@@ -227,7 +227,7 @@ function SharePicker({ c, onSaved }: { c: Full; onSaved: (c: Full) => void }) {
       <b>شارك هذا المصدر مع زملاء بأسمائهم</b>
       <span className="mu">يرونه ويسجّلون تواصلهم معه، ولا يعدّلونه. ألغِ اختيار الجميع ليعود خاصًا بك.</span>
       <LoadState l={l} what="الزملاء" />
-      {l.data && !l.data.length && <span className="mu">لا زملاء لديهم دفتر مصادر بعد.</span>}
+      {l.data && !l.data.length && <span className="mu">لا زملاء لديهم جهات اتصال بعد.</span>}
       {l.data?.map((u) => (
         <label key={u.id} style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <input type="checkbox" checked={chosen.has(u.id)} onChange={(e) => { const s = new Set(chosen); if (e.target.checked) s.add(u.id); else s.delete(u.id); setChosen(s); }} />{u.name}
@@ -321,7 +321,7 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
   return (
     <div className="desk-dialog" role="dialog" aria-modal="true" aria-label="استيراد مصادر" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={box} className="card">
-        <h2>استيراد مصادر إلى دفترك</h2>
+        <h2>استيراد إلى جهات اتصالك</h2>
         <span className="mu">جدول Excel أو CSV فيه عمود «الاسم» (وما شئت من: الصفة، الجهة، المجال، الهاتف، الجوال، البريد، الموثوقية، ملاحظات)، أو ملف بطاقات اتصال ‎.vcf من الهاتف. ترى ما سيُضاف قبل الإضافة.</span>
         <DropZone accept=".csv,.xlsx,.vcf,.vcard,.txt,text/csv,text/vcard" title="اسحب الملف إلى هنا" limits="حتى 10 ميغابايت" chosen={file?.name} busy={busy}
           onFiles={(fs) => { const f = fs[0]; setFile(f); setPv(null); setErr(""); setDone(""); submit(async () => { try { setPv(await send(f, false)); } catch (x) { setErr((x as Error).message); } }); }} />
@@ -339,7 +339,7 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
         </>}
         <div style={{ display: "flex", gap: 8 }}>
           {pv && !done && <button className="btn pri" disabled={busy || !adding} onClick={() => submit(async () => {
-            try { const r = await send(file!, true); setDone(`أُضيف ${countAr(r.added ?? 0, SOURCES)} إلى دفترك.`); setPv(null); setTimeout(onDone, 900); } catch (x) { setErr((x as Error).message); }
+            try { const r = await send(file!, true); setDone(`أُضيف ${countAr(r.added ?? 0, SOURCES)} إلى جهات اتصالك.`); setPv(null); setTimeout(onDone, 900); } catch (x) { setErr((x as Error).message); }
           })}>{busy ? "يُضاف…" : `أضف ${countAr(adding, SOURCES)}`}</button>}
           <button className="btn" onClick={onClose}>إغلاق</button>
         </div>

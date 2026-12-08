@@ -96,7 +96,7 @@ export function MediaLab() {
         {m && m.kind === "image" && (
           <section className="card" aria-label="البحث عن أصل الصورة">
             <h2>من أين جاءت الصورة؟</h2>
-            <span className="mu">ابحث عنها في المحركات العامة: إن ظهرت منشورة قبل التاريخ المدّعى فهي أقدم مما يُقال.</span>
+            <span className="mu">ابحث عنها في محركات البحث العامة: إن ظهرت منشورة قبل التاريخ المدّعى فهي أقدم مما يُقال.</span>
             <ReverseSearch url={m.origin === "share" && !/\.(jpe?g|png|webp|gif|bmp|avif|heic)(\?|#|$)/i.test(m.url || "") ? "" : m.url}
               sha={m.sha256} name={m.filename || "صورة"} />
             <a className="btn sm" href="https://deepmind.google/technologies/synthid/" target="_blank" rel="noreferrer noopener" style={{ alignSelf: "flex-start" }}>فحص SynthID (خارجي)</a>

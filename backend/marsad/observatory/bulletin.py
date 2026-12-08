@@ -143,7 +143,7 @@ def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict
     if len(verdicts) > TOP_PUBLIC:
         lines.append(_more(len(verdicts) - TOP_PUBLIC))
     secs.append({"key": "verdicts", "title": "أحكام الأسبوع", "body": "\n".join(lines) or "لم تُعتمد أحكام هذا الأسبوع."})
-    sp = [f"- {_q(c.text)} — ظهر {count_ar(n, 'time')} في ما رصدناه من مواد ومنشورات · {_label(c)}" for c, n in spread[:TOP]]
+    sp = [f"- {_q(c.text)} — ظهر {count_ar(n, 'time')} في ما رصدناه من أخبار ومنشورات · {_label(c)}" for c, n in spread[:TOP]]
     secs.append({"key": "spread", "title": "الأكثر انتشارًا",
                  "body": "\n".join(sp) or "لم يتكرر ظهور ادّعاء محكوم عليه هذا الأسبوع."})
     rt = [f"- {_q(c.text)} — عادت {count_ar(n, 'time')} بعد التحقق منها · {_label(c)}" for c, n in returned[:TOP]]
@@ -330,7 +330,7 @@ def doc(db: Session, b: Bulletin):
 
     bl: list[tuple] = []
     if b.status != "approved":
-        bl.append(("notice", "مسودة لم يعتمدها المحرر بعد. لا تنشرها قبل اعتمادها."))
+        bl.append(("notice", "مسودة لم يعتمدها المحرّر بعد. لا تنشرها قبل اعتمادها."))
     for s in b.sections or []:
         bl.append(("h", s.get("title", "")))
         bl.extend(blocks(s.get("body", "")))

@@ -114,12 +114,12 @@ def main() -> int:
         page.locator(".desk-dialog input[type=file]").set_input_files({"name": "مصادر.csv", "mimeType": "text/csv", "buffer": csv})
         expect(page.get_by_text("سيُضاف")).to_be_visible()
         page.get_by_role("button", name="أضف مصدر واحد").click()
-        expect(page.get_by_text("أُضيف مصدر واحد إلى دفترك.")).to_be_visible()
+        expect(page.get_by_text("أُضيف مصدر واحد إلى جهات اتصالك.")).to_be_visible()
         expect(page.locator("[data-contact]", has_text=f"هند علي {TAG}")).to_be_visible()
         # البحث داخل الدفتر
-        page.get_by_label("ابحث في الدفتر").fill(f"البشير {TAG}")
+        page.get_by_label("ابحث في جهات الاتصال").fill(f"البشير {TAG}")
         expect(page.locator("[data-contact]")).to_have_count(1)
-        page.get_by_label("ابحث في الدفتر").fill("")
+        page.get_by_label("ابحث في جهات الاتصال").fill("")
 
         # ---------- طلبات المعلومات ----------
         page.goto(f"{BASE}/foi")

@@ -95,7 +95,7 @@ def main() -> int:
             assert req.put(f"{BASE}/api/engines/{e['id']}", headers=H, data=engine_body(e, enabled=False)).ok
         if left:
             page.reload()
-        expect(page.get_by_text("لم يُضف محرك ذكاء اصطناعي بعد")).to_be_visible()
+        expect(page.get_by_text("لم يُفعَّل المساعد الذكي بعد")).to_be_visible()
         expect(page.get_by_role("link", name="افتح «المساعد الذكي»")).to_have_attribute("href", "/engines")
         before = req.get(f"{BASE}/api/engines").json()["settings"]
         eids = [req.post(f"{BASE}/api/engines", headers=H, data={"name": n, "provider": "fake", "model": "fake", "options": {"fake_output": o}}).json()["id"]

@@ -44,7 +44,7 @@ def main() -> int:
         row.get_by_role("button", name="حفظ").click()
         expect(row.get_by_role("status")).to_contain_text("أُوقف")
         page.goto(f"{BASE}/rumors")
-        expect(page.get_by_label("الحملات المنسّقة")).to_contain_text("مؤشرات")
+        expect(page.get_by_label("الحملات المنسّقة")).to_contain_text("مؤشر لا حكم")
         browser.close()
     print("E2E موصلات التواصل: كل الخطوات نجحت")
     return 0

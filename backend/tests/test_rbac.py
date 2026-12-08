@@ -124,6 +124,6 @@ def test_case46_four_eyes(admin, make_client):
         check_can_approve(db, user, uid, "verdicts.approve")
         raise AssertionError("كان يجب الرفض")
     except PermissionError_ as e:
-        assert "العينان الأربع" in str(e)
+        assert "المراجعة الثنائية" in str(e)
     check_can_approve(db, user, uid + 999, "verdicts.approve")  # عمل غيره مسموح
     db.close()

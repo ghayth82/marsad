@@ -30,7 +30,7 @@ def test_audit_readable_and_filtered(admin, make_client):
     assert v["action_ar"] == "اقتراح حكم" and v["actor"] == "j" and v["target"].startswith("ادّعاء «صورة لطوابير")
     assert any(d["label"] == "الحكم" and d["after"] == "مضلل" for d in v["details"])
     s = next(r for r in rows if r["action"] == "setting.change")
-    assert s["target"] == "قاعدة «العينان الأربع»" and any(d["after"] == "لا" for d in s["details"])
+    assert s["target"] == "قاعدة «المراجعة الثنائية»" and any(d["after"] == "لا" for d in s["details"])
     mine = admin.get("/api/admin/audit", params={"actor_id": jid}).json()
     assert mine and all(r["actor_id"] == jid for r in mine)
     only = admin.get("/api/admin/audit", params={"action": "verdict"}).json()

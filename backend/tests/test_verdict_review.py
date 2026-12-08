@@ -12,7 +12,7 @@ def test_sole_admin_self_approves_with_warning(admin):
     cid = admin.post("/api/claims", json={"text": "صورة لطوابير أمام محطات الوقود اليوم"}).json()["id"]
     assert _propose(admin, cid).status_code == 200
     r = admin.post(f"/api/claims/{cid}/approve", json={})
-    assert r.status_code == 200 and "العينان الأربع" in r.json()["warning"]
+    assert r.status_code == 200 and "المراجعة الثنائية" in r.json()["warning"]
 
 
 def test_edit_text_reopens_approved_verdict(admin, make_client):

@@ -88,10 +88,10 @@ def main() -> int:
         page.get_by_role("button", name="أنشئ الآن").click()
         expect(page).to_have_url(re.compile(r"/observatory/bulletin/\d+$"))
         ed = page.get_by_role("region", name="تحرير النشرة")
-        expect(ed.get_by_text("مسودة: لا تُنشر قبل أن يعتمدها المحرر.")).to_be_visible()
+        expect(ed.get_by_text("مسودة: لا تُنشر قبل أن يعتمدها المحرّر.")).to_be_visible()
         # المحرر المرئي: النص كما سيُنشر (قائمة وعريض) لا رموز «- » و«**»
         verdicts = ed.get_by_label("نص القسم: أحكام الأسبوع")
-        expect(verdicts.locator("li").first).to_contain_text("انقطاع المياه عن الزرقاء")
+        expect(verdicts.locator("li", has_text="انقطاع المياه عن الزرقاء")).to_have_count(1)
         expect(verdicts).to_contain_text("كيف تحققنا: تواصلنا مع شركة المياه")
         expect(verdicts.locator("b").first).to_be_visible()
         assert "**" not in verdicts.inner_text()

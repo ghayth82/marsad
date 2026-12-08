@@ -1,4 +1,4 @@
-// «عودة إشاعة»: ادّعاء أو نص يشبه ادّعاءً اعتُمد حكمه قبل أكثر من 30 يومًا. شريط تنبيه برابط التحقق السابق، والقرار للصحفي.
+// «عودة شائعة»: ادّعاء أو نص يشبه ادّعاءً اعتُمد حكمه قبل أكثر من 30 يومًا. شريط تنبيه برابط التحقق السابق، والقرار للصحفي.
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
@@ -33,7 +33,7 @@ export function RumorReturn({ claimId, text }: { claimId?: number; text?: string
   const m = matches[0];
   return (
     <div className="msg warn rumor-return" role="status" data-rumor-return>
-      <b>عودة إشاعة؟ {returnTitle(m)}</b>
+      <b>عودة شائعة؟ {returnTitle(m)}</b>
       <p style={{ margin: "4px 0" }}>«{m.text}»</p>
       <span className="mu">الحكم السابق: {m.label} · {m.evidence_grade} · اعتُمد {fmtDateAr(m.approved_at)}. {m.explanation && <>«{m.explanation.slice(0, 200)}»</>}</span>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>

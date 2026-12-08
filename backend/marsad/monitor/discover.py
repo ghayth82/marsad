@@ -130,6 +130,13 @@ def canonical_url(url: str) -> str:
     if host in ("t.me", "x.com", "instagram.com", "tiktok.com", "facebook.com", "youtube.com"):
         path = path.lower()  # أسماء الحسابات لا تفرّق بين الحروف
     q = urlencode([(k, v) for k, v in parse_qsl(p.query, keep_blank_values=True) if not _TRACKING.match(k)])
+    # منفذ غير المعتاد يعني موقعًا آخر (خادمان على جهاز واحد): لا يُعدّ تكرارًا
+    try:
+        port = p.port
+    except ValueError:
+        port = None
+    if port and port not in (80, 443):
+        host = f"{host}:{port}"
     return f"{host}{path}" + (f"?{q}" if q else "")
 
 

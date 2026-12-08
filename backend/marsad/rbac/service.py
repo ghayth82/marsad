@@ -280,7 +280,7 @@ FOUR_EYES_KEY = "four_eyes"
 
 
 SOLE_APPROVER_WARNING = ("اعتمدتَ عملًا كتبته بنفسك لأنك الوحيد الذي يملك صلاحية الاعتماد الآن. "
-                         "قاعدة «العينان الأربع» مفعّلة؛ أضِف محرّرًا ثانيًا ليراجع أعمالك.")
+                         "قاعدة «المراجعة الثنائية» مفعّلة؛ أضِف محرّرًا ثانيًا ليراجع أعمالك.")
 
 
 def approvers(db: Session, permission: str) -> list[User]:
@@ -303,5 +303,5 @@ def check_can_approve(db: Session, approver: User, author_id: int | None, permis
     if get_setting(db, FOUR_EYES_KEY, False) and author_id is not None and author_id == approver.id:
         if sole_approver(db, approver, permission):
             return SOLE_APPROVER_WARNING
-        raise PermissionError_("قاعدة «العينان الأربع» مفعّلة: لا تعتمد عملًا كتبته بنفسك؛ يعتمده محرّر آخر")
+        raise PermissionError_("قاعدة «المراجعة الثنائية» مفعّلة: لا تعتمد عملًا كتبته بنفسك؛ يعتمده محرّر آخر")
     return None

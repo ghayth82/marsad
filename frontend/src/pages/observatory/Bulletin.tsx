@@ -259,8 +259,8 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
         </div>
         <ExportMenu href={`/api/observatory/bulletins/${id}/export`} title="تصدير النشرة" formats={["docx", "print", "text"]} />
       </div>
-      {approved ? <div className="msg ok">اعتمدها {b.approved_by || "المحرر"} في {fmtDateTimeAr(b.approved_at)}. أي تعديل يعيدها مسودة.</div>
-        : <div className="msg warn">مسودة: لا تُنشر قبل أن يعتمدها المحرر.{dirty ? " لديك تعديلات لم تُحفظ." : ""}</div>}
+      {approved ? <div className="msg ok">اعتمدها {b.approved_by || "المحرّر"} في {fmtDateTimeAr(b.approved_at)}. أي تعديل يعيدها مسودة.</div>
+        : <div className="msg warn">مسودة: لا تُنشر قبل أن يعتمدها المحرّر.{dirty ? " لديك تعديلات لم تُحفظ." : ""}</div>}
       {theirs && (
         <div className="msg warn" role="region" aria-label="نسختك ونسخة الزميل">
           <b>عدّل {theirs.updated_by || "زميل"} النشرة في الأثناء.</b> تعديلك باقٍ هنا لم يُمحَ. قارن ثم اختر:
@@ -312,7 +312,7 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
         {canApprove && approved && <button className="btn" onClick={() => approve(false)} disabled={busy}>إعادتها مسودة</button>}
       </div>
       {canApprove && !approved && dirty && <span className="why-disabled" role="note">احفظ التعديلات أولًا، ثم اعتمد النشرة.</span>}
-      {!canApprove && !approved && <span className="mu">الاعتماد للمحرر. احفظ تعديلاتك وسيراها.</span>}
+      {!canApprove && !approved && <span className="mu">الاعتماد للمحرّر. احفظ تعديلاتك وسيراها.</span>}
       {msg && <div className={`msg ${msg.k}`} role="status">{msg.t}</div>}
     </section>
   );
