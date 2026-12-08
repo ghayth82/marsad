@@ -24,6 +24,8 @@ export const SECTIONS: Section[] = [
   { path: "/cases", ar: "التحقيق", en: "Investigation", any: ["cases.create"], icon: "cases" },
   { path: "/story-builder", ar: "بناء القصة", en: "Story builder", any: ["stories.write", "stories.approve"], icon: "write" },
   { path: "/entities", ar: "الأشخاص والجهات", en: "People & bodies", any: ["monitor.view"], icon: "entities" },
+  { path: "/contacts", ar: "دفتر المصادر", en: "Sources book", any: ["contacts.use"], icon: "contacts" },
+  { path: "/foi", ar: "طلبات المعلومات", en: "Info requests", any: ["foi.use"], icon: "foi" },
   { path: "/reports", ar: "التقارير", en: "Reports", any: ["monitor.view"], icon: "reports" },
   { path: "/stats", ar: "الإحصاءات", en: "Statistics", any: ["stats.view"], icon: "stats" },
   { path: "/ratings", ar: "تقييم المواقع", en: "Site ratings", any: ["ratings.view", "ratings.configure"], icon: "ratings" },
@@ -40,7 +42,7 @@ export const DESTINATIONS: Destination[] = [
   { key: "home", ar: "الرئيسية", en: "Home", icon: "home", tabs: ["/"] },
   { key: "news", ar: "الأخبار", en: "News", icon: "live", tabs: ["/live", "/stories", "/sources"] },
   { key: "verify", ar: "التحقق", en: "Verify", icon: "rumors", tabs: ["/rumors", "/campaigns", "/media-lab", "/audio-lab", "/tools"] },
-  { key: "investigate", ar: "التحقيقات", en: "Investigations", icon: "cases", tabs: ["/cases", "/story-builder", "/entities"] },
+  { key: "investigate", ar: "التحقيقات", en: "Investigations", icon: "cases", tabs: ["/cases", "/story-builder", "/entities", "/contacts", "/foi"] },
   { key: "reports", ar: "التقارير", en: "Reports", icon: "reports", tabs: ["/reports", "/stats", "/ratings"] },
   { key: "settings", ar: "الإعدادات", en: "Settings", icon: "admin", tabs: ["/engines", "/training", "/admin", "/me"] },
 ];

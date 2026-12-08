@@ -235,7 +235,9 @@ def test_daily_backup_is_an_editable_builtin_package(admin, tmp_path):
     rows = admin.get("/api/admin/backup/packages").json()
     daily = next(r for r in rows if r["id"] == "daily")
     assert daily["builtin"] and daily["name"] == "النسخة اليومية" and daily["dest"] == ""
-    assert all(x.startswith("db:") for x in daily["items"]) and len(daily["items"]) == 10
+    from marsad.backups import DB_GROUPS
+
+    assert all(x.startswith("db:") for x in daily["items"]) and len(daily["items"]) == len(DB_GROUPS)
     assert daily["schedule"]["kind"] == "daily" and daily["keep"] == 14
     assert daily["dest_path"] == str(ensure_storage().backups)
     # الملفات لا تُنسخ تلقائيًا بعد: «أين ملفاتي؟» ينبّه

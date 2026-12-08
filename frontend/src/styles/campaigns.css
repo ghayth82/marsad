@@ -1,0 +1,7 @@
+/* صفحة «الحملات المنسّقة»: القائمة والتفاصيل جنبًا إلى جنب، وعلى الشاشة الضيقة التفاصيل أولًا */
+.cmp{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start}
+.cmp-list,.cmp-detail{min-width:0;display:flex;flex-direction:column;gap:14px}
+.cmp-list{flex:1 1 420px}
+.cmp-detail{flex:1.25 1 460px}
+.cmp-list li.on{background:var(--acs);border-radius:8px}
+@media (max-width:900px){.cmp.has-detail .cmp-detail{order:-1}}

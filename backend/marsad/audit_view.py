@@ -26,6 +26,14 @@ ACTIONS: dict[str, str] = {
     "cases.create": "إنشاء تحقيق", "cases.member": "تغيير أعضاء تحقيق",
     "claim.create": "تسجيل ادّعاء", "claim.update": "تعديل ادّعاء", "claim.report": "إخراج تقرير ادّعاء",
     "correction.visibility": "إظهار سجل التصحيحات أو إخفاؤه",
+    "contacts.create": "إضافة مصدر بشري", "contacts.update": "تعديل مصدر بشري", "contacts.delete": "حذف مصدر بشري",
+    "contacts.share": "مشاركة مصدر بشري مع زملاء", "contacts.link": "ربط مصدر بشري بادّعاء أو شخص",
+    "contacts.import": "استيراد مصادر بشرية", "contacts.export": "تصدير دفتر المصادر",
+    "foi.create": "تسجيل طلب معلومات", "foi.update": "تعديل طلب معلومات", "foi.status": "تغيير حالة طلب معلومات",
+    "foi.attach": "إرفاق رد على طلب معلومات", "foi.delete": "حذف طلب معلومات", "foi.export": "تصدير تقرير طلبات المعلومات",
+    "prepublish.complete": "إكمال قائمة «قبل النشر»", "prepublish.override": "تجاوز قائمة «قبل النشر» بسبب",
+    "prepublish.settings": "تعديل بنود قائمة «قبل النشر»",
+    "translate.run": "طلب ترجمة بالمساعد الذكي", "translate.choose": "اختيار ترجمة أو تعديلها",
     "engine.create": "إضافة محرك", "engine.update": "تعديل محرك", "engine.delete": "حذف محرك",
     "engine.local_activate": "تشغيل نموذج على الجهاز", "engine.local_download": "تنزيل نموذج على الجهاز",
     "engine.local_remove": "حذف نموذج من الجهاز", "engine.quick_cloud": "ربط خدمة سحابية بالمفتاح",
@@ -68,16 +76,18 @@ GROUPS = {"login": "الدخول", "user": "المستخدمون", "role": "ال
           "ratings": "تقييم المواقع", "cases": "التحقيقات", "storage": "التخزين", "api": "الأنظمة الخارجية", "setting": "الإعدادات",
           "workflow": "سير العمل", "evidence": "الأدلة", "labs": "المختبرات", "figure": "الأرقام المرجعية", "story": "القصص",
           "stories": "القصص", "tip": "البلاغات", "promise": "الوعود", "invite": "المستخدمون", "totp": "الدخول",
-          "password": "الدخول", "transfer": "التخزين", "snapshot": "الأرشفة", "entity": "الأشخاص والجهات"}
+          "password": "الدخول", "transfer": "التخزين", "snapshot": "الأرشفة", "entity": "الأشخاص والجهات",
+          "contacts": "دفتر المصادر", "foi": "طلبات المعلومات", "prepublish": "قبل النشر", "translate": "الترجمة"}
 
 TARGET = {"claim": "ادّعاء", "user": "مستخدم", "role": "دور", "setting": "إعداد", "case": "تحقيق", "source": "مصدر",
           "outlet": "جهة إعلامية", "engine": "محرك", "file": "ملف", "storage": "التخزين", "email": "بريد", "snapshot": "صفحة مؤرشفة",
           "story": "قصة", "entity": "شخص أو جهة", "backup": "نسخة احتياطية", "token": "رمز وصول", "webhook": "عنوان إشعارات",
-          "figure": "رقم مرجعي", "promise": "وعد", "tip": "بلاغ", "draft": "مسودة", "sanctions": "قائمة عقوبات"}
+          "figure": "رقم مرجعي", "promise": "وعد", "tip": "بلاغ", "draft": "مسودة", "sanctions": "قائمة عقوبات",
+          "contact": "مصدر بشري", "foi": "طلب معلومات", "item": "مادة مرصودة", "evidence": "دليل"}
 
 SETTINGS = {"four_eyes": "قاعدة «العينان الأربع»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
             "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي",
-            "backup.packages": "باقات النسخ الاحتياطي", "rbac.known_permissions": "قائمة الصلاحيات المعروفة"}
+            "backup.packages": "باقات النسخ الاحتياطي", "prepublish.settings": "قائمة «قبل النشر»", "foi.settings": "مهلة طلبات المعلومات", "rbac.known_permissions": "قائمة الصلاحيات المعروفة"}
 
 KEYS = {"label": "الحكم", "grade": "درجة الدليل", "evidence_grade": "درجة الدليل", "status": "الحالة", "note": "ملاحظة",
         "reason": "السبب", "verdict_id": "رقم الحكم", "text": "النص", "value": "القيمة", "enabled": "مفعّل", "on": "مفعّل",

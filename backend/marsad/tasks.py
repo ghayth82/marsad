@@ -205,6 +205,22 @@ def alerts_tick(timestamp: int) -> dict:
         db.close()
 
 
+@bp.periodic(cron="37 6 * * *", periodic_id="foi-reminders")
+@bp.task(name="foi.reminders", queue="system")
+def foi_reminders(timestamp: int) -> dict:
+    """كل صباح: تذكير بطلبات المعلومات التي تقترب مهلتها، وتنبيه بما تأخر الرد عليه."""
+    from marsad.db import get_db
+    from marsad.desk.foi import reminders
+
+    db = next(get_db())
+    try:
+        out = reminders(db)
+        db.commit()
+        return out
+    finally:
+        db.close()
+
+
 @bp.periodic(cron="*/5 * * * *", periodic_id="backup-packages")
 @bp.task(name="storage.backup_packages", queue="system")
 def backup_packages(timestamp: int) -> int:

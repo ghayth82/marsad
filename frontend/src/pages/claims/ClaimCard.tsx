@@ -13,6 +13,9 @@ import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/c
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { RumorReturn } from "../../components/RumorReturn";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
+import { PrepublishPanel, prepublishGate } from "../../components/Prepublish";
+import { TranslatePanel } from "../../components/Translate";
+import { ConsultedSources } from "../../components/ConsultedSources";
 
 type V = { id: number; label: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
 type Proposal = { id: number; label: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string };
@@ -157,6 +160,7 @@ function Card() {
             </form>
           } />}
         </section>
+        <ConsultedSources claimId={c.id} />
       </div>
 
       <div className="side">
@@ -174,6 +178,7 @@ function Card() {
               <ActionMsg msg={msg} at="verdict" />
             </form>
           )}
+          {(c.proposals?.length ?? 0) > 0 && <PrepublishPanel kind="claim" id={c.id} />}
           {can("verdicts.approve") && (c.proposals?.length ?? 0) > 0 && (
             <Approvals c={c} onDone={load} setMsg={(m) => setMsg(m && { ...m, at: "approve" })} />
           )}
@@ -223,6 +228,7 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
   const many = props.length > 1;
   const approve = (p: Proposal) => submit(async () => {
     setMsg(null); setWarning("");
+    const gate = await prepublishGate("claim", c.id); if (!gate.ok) { setMsg({ kind: "err", text: gate.message }); return; }
     try {
       const r = await api<{ warning?: string }>(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: true, verdict_id: p.id, resolve_others: true } });
       setList(null); setDiffer(false);
@@ -307,7 +313,8 @@ function EvidenceRow({ e }: { e: Ev }) {
         {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>
           : e.note && <><br /><span className="mu">{e.note}</span></>}
         <EvidenceExtras e={e} />
-        {e.sha256 && <Tech><span className="mu" style={{ fontSize: 12 }}>بصمة الملف (تثبت أنه لم يتغيّر): <bdi dir="ltr">{e.sha256.slice(0, 16)}…</bdi></span></Tech>}</span>
+        {e.sha256 && <Tech><span className="mu" style={{ fontSize: 12 }}>بصمة الملف (تثبت أنه لم يتغيّر): <bdi dir="ltr">{e.sha256.slice(0, 16)}…</bdi></span></Tech>}
+        <TranslatePanel kind="evidence" id={e.id} compact /></span>
       {e.grade && <span className={`pill ${e.grade === "قاطع" ? "p-ok" : e.grade === "مؤشر قوي" ? "p-warn" : e.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{e.grade === "مؤشر" ? gradeText(e.grade) : e.grade}</span>}
     </div>
   );

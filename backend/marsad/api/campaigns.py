@@ -41,25 +41,22 @@ def _view(c: Campaign, full: bool = False) -> dict:
 
 
 def timeline(c: Campaign) -> list[dict]:
-    """عدد المنشورات في كل فترة (ربع ساعة، أو ساعة إن طالت المدة) للرسم الزمني."""
-    from datetime import datetime
+    """عدد المنشورات في كل فترة للرسم الزمني (5 دقائق، أو ربع ساعة، أو ساعة بحسب المدة)، بفترة فارغة قبلها وبعدها."""
+    from datetime import datetime, timezone
 
     pts = sorted((datetime.fromisoformat(x["time"]), x["id"], x.get("account", "")) for x in (c.items or []))
     if not pts:
         return []
     span = (pts[-1][0] - pts[0][0]).total_seconds()
-    step = 900 if span <= 6 * 3600 else 3600
+    step = 300 if span <= 3600 else 900 if span <= 6 * 3600 else 3600
     t0 = pts[0][0].timestamp() // step * step
     buckets: dict[float, list] = {}
     for t, iid, acct in pts:
         k = t0 + (t.timestamp() - t0) // step * step
         buckets.setdefault(k, []).append((iid, acct))
     out = []
-    k = t0
-    end = pts[-1][0].timestamp()
-    from datetime import timezone
-
-    while k <= end:
+    k, end = t0 - step, pts[-1][0].timestamp() + step
+    while k <= end and len(out) < 400:
         b = buckets.get(k, [])
         out.append({"t": datetime.fromtimestamp(k, tz=timezone.utc).isoformat(), "items": len(b), "sources": len({a for _, a in b}),
                     "ids": [i for i, _ in b]})

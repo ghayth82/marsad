@@ -13,7 +13,7 @@ Set-Location $AppHome
 $ConfigDir = Join-Path $AppHome 'config'
 $Utf8 = New-Object Text.UTF8Encoding $false
 # مطابقة لـ SUBDIRS في backend/marsad/core/paths.py (مجلدات المحتوى عربية حسب الوظيفة، والتقنية لاتينية)
-$Subdirs = 'الرصد','الصور والفيديو','الصوت','التحقيقات','الشائعات والادعاءات','القصص','التقارير','أدوات التحقق','النسخ الاحتياطي','ملفات النقل','archive','logs','uploads','tmp','models'
+$Subdirs = 'الرصد','الصور والفيديو','الصوت','التحقيقات','الشائعات والادعاءات','القصص','التقارير','أدوات التحقق','طلبات المعلومات','النسخ الاحتياطي','ملفات النقل','archive','logs','uploads','tmp','models'
 $Marker = '.marsad-data'
 
 function Say($m)  { Write-Host $m }

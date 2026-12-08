@@ -8,6 +8,7 @@ import { fmtPublished } from "../lib/time";
 import { fmtDateTimeAr } from "../lib/i18n";
 import { useCan, useSession } from "../session";
 import { useMinWidth } from "../ui/SplitPane";
+import { TranslatePanel } from "./Translate";
 import { ItemImages } from "./ItemImages";
 
 /** العرض الذي يُثبَّت فيه القارئ بجانب قائمة الرصد بدل أن يغطيها. */
@@ -138,6 +139,7 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
         </div>
       ))}
       <div className="reader-text">{it.text || "لا نص محفوظ لهذه المادة؛ افتح الرابط الأصلي."}</div>
+      <TranslatePanel kind="item" id={it.id} />
       <ItemImages media={it.media} />
       <section className="reader-versions" aria-labelledby={`v-${it.id}`}>
         <h3 id={`v-${it.id}`}>تعديلات الخبر</h3>

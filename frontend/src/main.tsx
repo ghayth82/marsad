@@ -30,6 +30,8 @@ import { Reports } from "./pages/reports/Reports";
 import { Stats } from "./pages/stats/Stats";
 import { Tools } from "./pages/tools/Tools";
 import { Training } from "./pages/training/Training";
+import { Contacts } from "./pages/desk/Contacts";
+import { Foi } from "./pages/desk/Foi";
 import { StoryBuilder } from "./pages/cases/StoryBuilder";
 import { MediaLab } from "./pages/labs/MediaLab";
 import { Live } from "./pages/monitor/Live";
@@ -47,7 +49,7 @@ import { PageNotFound } from "./ui/LoadState";
 import { SessionExpired } from "./components/SessionExpired";
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
-const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share"]);
+const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share", "/contacts", "/foi"]);
 
 function Routed() {
   const { me, loading, needsSetup, offline } = useSession();
@@ -80,6 +82,8 @@ function Routed() {
         <Route path="tools/*" element={allowed.has("/tools") ? <Tools /> : <Forbidden />} />
         <Route path="stats" element={allowed.has("/stats") ? <Stats /> : <Forbidden />} />
         <Route path="training/:id?" element={allowed.has("/training") ? <Training /> : <Forbidden />} />
+        <Route path="contacts/:id?" element={allowed.has("/contacts") ? <Contacts /> : <Forbidden />} />
+        <Route path="foi" element={allowed.has("/foi") ? <Foi /> : <Forbidden />} />
         <Route path="help" element={<Help />} />
         <Route path="campaigns/:id?" element={allowed.has("/campaigns") ? <Campaigns /> : <Forbidden />} />
         <Route path="share" element={<Share />} />

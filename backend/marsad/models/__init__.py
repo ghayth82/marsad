@@ -23,3 +23,4 @@ from marsad.models.reports import AlertDelivery, Exercise, Report, Submission  #
 from marsad.models.tools import OfficialFigure, Promise, Snapshot, Tip  # noqa: F401
 from marsad.models.org import ApiToken, Correction, Webhook, WebhookDelivery  # noqa: F401
 from marsad.models.campaigns import Campaign  # noqa: F401
+from marsad.models.desk import Contact, ContactLink, ContactLog, ContactShare, InfoRequest, PrepublishCheck, Translation  # noqa: F401

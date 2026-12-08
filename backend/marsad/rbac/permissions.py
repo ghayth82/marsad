@@ -16,6 +16,8 @@ PERMISSIONS: dict[str, dict[str, str]] = {
     "labs.use": {"ar": "استخدام مختبرات الصور والفيديو والصوت", "group": "التحقق"},
     "figures.manage": {"ar": "إدارة جدول الأرقام الرسمية", "group": "التحقق"},
     "cases.create": {"ar": "إنشاء قضية", "group": "التحقيق والقصة"},
+    "contacts.use": {"ar": "دفتر المصادر البشرية الخاص به", "group": "التحقيق والقصة"},
+    "foi.use": {"ar": "طلبات الحصول على المعلومات", "group": "التحقيق والقصة"},
     "stories.write": {"ar": "كتابة قصة", "group": "التحقيق والقصة"},
     "stories.approve": {"ar": "اعتماد قصة", "group": "التحقيق والقصة"},
     "ratings.view": {"ar": "عرض تقييم المواقع", "group": "التقييم"},
@@ -45,7 +47,7 @@ LEGACY_PERMISSIONS = frozenset({
 ADMIN_PERMISSION = "users.manage"
 
 _JOURNALIST = ["sources.view", "monitor.view", "claims.create", "verdicts.propose", "labs.use",
-               "cases.create", "stories.write", "ratings.view", "engines.use", "stats.view"]
+               "cases.create", "stories.write", "ratings.view", "engines.use", "stats.view", "contacts.use", "foi.use"]
 
 BUILTIN_ROLES: list[dict] = [
     {"key": "admin", "name_ar": "المدير", "name_en": "Administrator", "priority": 10,

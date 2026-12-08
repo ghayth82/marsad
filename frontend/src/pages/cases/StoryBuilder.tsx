@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { LoadState, NotFound, isNotFound, useLoad } from "../../ui/LoadState";
 import { Presence } from "../../components/Presence";
+import { PrepublishPanel, gatedDownload } from "../../components/Prepublish";
 import { useCan } from "../../session";
 import "../../styles/evidence.css";
 
@@ -71,7 +72,7 @@ function Builder({ id }: { id: number }) {
           <label className="fld">أسئلة مفتوحة (سطر لكل سؤال)<textarea className="inp" rows={3} value={f.questions} disabled={!editable} onChange={(e) => { setF({ ...f, questions: e.target.value }); setDirty(true); }} /></label>
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
             {editable && <button className="btn pri" disabled={!dirty} onClick={save}>حفظ وفحص المصادر</button>}
-            <a className="btn" href={`/api/drafts/${id}/export.docx`}>تصدير Word</a>
+            <a className="btn" href={`/api/drafts/${id}/export.docx`} onClick={gatedDownload("draft", id, `/api/drafts/${id}/export.docx`, (t) => setMsg({ text: t, err: true }))}>تصدير Word</a>
             {msg && <div className={`msg ${msg.err ? "err" : ""}`} role="status" style={{ margin: 0 }}>{msg.text}{msg.err && msg.text.includes("زميل") && <button className="btn sm" onClick={() => api<Draft>(`/api/drafts/${id}`).then(take)}>حمّل الأحدث</button>}</div>}
           </div>
         </section>
@@ -107,6 +108,7 @@ function Builder({ id }: { id: number }) {
           {d.status === "approved" && <span className="pill p-ok">معتمدة · الإصدار {d.version}</span>}
           <button className="btn sm" onClick={() => nav(`/cases/${d.case_id}`)}>العودة إلى التحقيق</button>
         </section>
+        <PrepublishPanel kind="draft" id={id} title="قائمة التذكير قبل التصدير" />
       </div>
     </div>
   );

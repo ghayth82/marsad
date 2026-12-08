@@ -58,6 +58,18 @@ PROMPTS: dict[str, dict] = {
         ),
         "max_tokens": 1200,
     },
+    "translate": {
+        "name": "ترجمة نص",
+        "version": "1.0",
+        "system": "أنت مترجم صحفي دقيق وأمين. " + GUARD,
+        "instruction": (
+            "ترجم النص كاملًا وبأمانة إلى اللغة المطلوبة المذكورة بعد النص (العربية إن لم تُذكر). "
+            "لا تلخّص ولا تضف ولا تحذف ولا تعلّق، وانقل الأسماء والأرقام والتواريخ كما هي. "
+            "حدّد لغة النص الأصلي برمزها (مثل en أو fr أو tr أو he أو fa أو ru). "
+            'الشكل: {"translation": "النص المترجم", "source_lang": "رمز لغة الأصل", "notes": "ملاحظة قصيرة إن وُجد غموض، أو فارغ"}'
+        ),
+        "max_tokens": 4000,
+    },
 }
 
 MERGE_PROMPT = {
@@ -91,6 +103,8 @@ def render(task: str, data: dict) -> tuple[str, str]:
         parts.append("الادّعاء:\n" + wrap_content(str(data["claim"])))
     if data.get("text"):
         parts.append("النص:\n" + wrap_content(str(data["text"])))
+    if task == "translate":
+        parts.append("اللغة المطلوبة: " + str(data.get("target") or "العربية"))
     return p["system"], "\n\n".join(parts)
 
 
@@ -136,4 +150,10 @@ def validate(task: str, out: dict) -> dict:
         if not str(out.get("summary", "")).strip():
             raise ValueError("لا يوجد ملخص")
         return {"summary": str(out["summary"]), "points": [str(x) for x in out.get("points", [])]}
+    if task == "translate":
+        tr = str(out.get("translation", "")).strip()
+        if not tr:
+            raise ValueError("لا ترجمة في الرد")
+        lang = str(out.get("source_lang", "")).strip().lower()[:10]
+        return {"translation": tr, "source_lang": lang, "notes": str(out.get("notes", "") or "")}
     return out

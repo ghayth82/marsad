@@ -7,6 +7,7 @@ import { ExportMenu } from "../../components/ExportMenu";
 import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
+import "../../styles/campaigns.css";
 import { hoursAr, kindsAr, pct, summary, type CampaignFull, type CampaignRow, type Settings } from "./campaigns";
 
 type List = { campaigns: CampaignRow[]; settings: Settings; limits: Record<keyof Settings, [number, number]>; note: string;
@@ -33,8 +34,8 @@ export function Campaigns() {
     } catch (x) { setMsg({ kind: "err", text: (x as Error).message }); }
   });
   return (
-    <div className="cols campaigns">
-      <div className="grow" style={{ minWidth: 0 }}>
+    <div className={`cmp${id ? " has-detail" : ""}`}>
+      <div className="cmp-list">
         <section className="card">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <h2 style={{ flex: 1, minWidth: 200 }}>الحملات المنسّقة المحتملة</h2>
@@ -70,7 +71,7 @@ export function Campaigns() {
         </section>
         {can("system.manage") && d && <SettingsCard s={d.settings} limits={d.limits} onSaved={l.reload} />}
       </div>
-      <div className="side" style={{ minWidth: 0 }}>
+      <div className="cmp-detail">
         {id ? <Detail id={id} onChanged={l.reload} /> : (
           <section className="card"><h2>اختر مجموعة</h2><p className="mu">اختر مجموعة من القائمة لترى نصها وحساباتها وتوقيت نشرها، ثم قرّر: افتح ادّعاءً منها، أو علّمها «فُحصت»، أو «ليست حملة».</p></section>
         )}
