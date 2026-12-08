@@ -26,7 +26,7 @@ PER_TYPE = 8
 
 
 def _contains(col, nq: str):
-    return [col.contains(t) for t in search_terms(nq)]
+    return [col.contains(t, autoescape=True) for t in search_terms(nq)]
 
 
 def _by_ids(db: Session, model, ids: list[int]) -> list:
@@ -117,7 +117,7 @@ def _media(db: Session, q: str, limit: int) -> list[dict]:
     words = [w for w in q.lower().split() if w]
     stmt = select(MediaFile).where(MediaFile.kind != "keyframe")
     for w in words:
-        stmt = stmt.where(MediaFile.filename.ilike(f"%{w}%"))
+        stmt = stmt.where(MediaFile.filename.icontains(w, autoescape=True))
     rows = db.scalars(stmt.order_by(MediaFile.id.desc()).limit(limit)).all()
     kinds = {"image": "صورة", "video": "فيديو", "audio": "تسجيل صوتي"}
     return [{"id": m.id, "title": m.filename or f"ملف {m.id}", "sub": kinds.get(m.kind, ""),

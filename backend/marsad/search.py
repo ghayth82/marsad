@@ -113,6 +113,12 @@ def index_items(items: list[Item]) -> None:
     index_docs("items", items)
 
 
+def eq(field: str, value) -> str:
+    """شرط تصفية Meilisearch آمن: القيمة نص بين علامتي تنصيص، وما فيها من تنصيص أو شرطة مائلة يُهرَّب."""
+    v = str(value).replace("\\", "\\\\").replace('"', '\\"')
+    return f'{field} = "{v}"'
+
+
 def search_ids(kind: str, q: str, *, filters: list[str] | None = None, sort: list[str] | None = None,
                limit: int = 50, offset: int = 0) -> tuple[list[int], int] | None:
     """أرقام النتائج من Meilisearch، أو None إن لم يكن متاحًا (فيبحث المتصل في القاعدة)."""
@@ -236,7 +242,7 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
             if v is not None:
                 filt.append(f"{k} = {int(v)}")
         if status:
-            filt.append(f'status = "{status}"')
+            filt.append(eq("status", status))
         if date_from:
             filt.append(f"captured_ts >= {int(date_from.timestamp())}")
         if date_to:
@@ -247,7 +253,7 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
             found = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_(ids)))}
             return [found[i] for i in ids if i in found], total, "meili"
     terms = search_terms(nq)
-    text_conds = [Item.norm.contains(term) for term in terms]
+    text_conds = [Item.norm.contains(term, autoescape=True) for term in terms]
     conds = []
     if source_id is not None:
         conds.append(Item.source_id == source_id)
@@ -275,7 +281,7 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
     if need <= COUNT_CAP:
         # الاستعلام الفرعي المحدود حاجز: لا يستطيع المخطِّط دمج شرط النص فيه، فيُفحص النص في الخمسة آلاف وحدها
         recent = select(Item.id, Item.captured_at, Item.norm).where(*conds).order_by(*order).limit(RECENT_WINDOW).subquery()
-        hits = list(db.scalars(select(recent.c.id).where(*[recent.c.norm.contains(t) for t in terms])
+        hits = list(db.scalars(select(recent.c.id).where(*[recent.c.norm.contains(t, autoescape=True) for t in terms])
                                .order_by(recent.c.captured_at.desc(), recent.c.id.desc()).limit(need)))
         if len(hits) >= need:
             page = hits[offset:need]

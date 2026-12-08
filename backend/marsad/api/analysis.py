@@ -32,6 +32,7 @@ def _404():
 def stories(limit: int = 40, min_items: int = 1, min_sources: int = 1, q: str = "", exclude: int | None = None,
             _: User = Depends(view), db: Session = Depends(get_db)):
     """قائمة القصص؛ q للبحث بالعنوان (لاختيار قصة للدمج أو النقل)، بكل أشكال الكلمة."""
+    limit = max(1, min(limit, 200))
     stmt = select(Story).where(Story.item_count >= min_items, Story.source_count >= min_sources)
     if exclude:
         stmt = stmt.where(Story.id != exclude)
@@ -47,7 +48,7 @@ def stories(limit: int = 40, min_items: int = 1, min_sources: int = 1, q: str = 
             rows = [found[i] for i in hit[0] if i in found and i != exclude][:min(limit, 200)]
         else:
             for t in search_terms(q):
-                stmt = stmt.where(Story.norm.contains(t))
+                stmt = stmt.where(Story.norm.contains(t, autoescape=True))
             rows = list(db.scalars(stmt.limit(min(limit, 200))))
     else:
         rows = db.scalars(stmt.limit(min(limit, 200)))
@@ -112,16 +113,19 @@ def move_items(body: MoveManyIn, actor: User = Depends(edit), db: Session = Depe
 
 @router.get("/entities")
 def entities(q: str = "", kind: str | None = None, limit: int = 50, _: User = Depends(view), db: Session = Depends(get_db)):
+    if kind and kind not in ("person", "org", "place"):
+        raise HTTPException(422, "نوع غير معروف")
+    limit = max(1, min(limit, 500))
     cnt = func.count(EntityMention.id).label("n")
     stmt = select(Entity, cnt).join(EntityMention, EntityMention.entity_id == Entity.id).group_by(Entity.id)
     if q:
         from marsad import search
 
-        hit = search.search_ids("entities", q, filters=[f'kind = "{kind}"'] if kind else None, limit=200)
+        hit = search.search_ids("entities", q, filters=[search.eq("kind", kind)] if kind else None, limit=200)
         if hit is not None:  # الاسم وكل أسمائه البديلة
             stmt = stmt.where(Entity.id.in_(hit[0] or [-1]))
         else:
-            stmt = stmt.where(Entity.norm.contains(normalize_ar(q)))
+            stmt = stmt.where(Entity.norm.contains(normalize_ar(q), autoescape=True))
     if kind:
         stmt = stmt.where(Entity.kind == kind)
     rows = db.execute(stmt.order_by(cnt.desc()).limit(min(limit, 200))).all()

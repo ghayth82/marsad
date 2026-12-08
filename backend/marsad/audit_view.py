@@ -235,11 +235,16 @@ def query(db: Session, *, actor_id: int | None = None, action: str | None = None
         if "." in action:
             stmt = stmt.where(AuditLog.action == action)
         else:
-            stmt = stmt.where(or_(*[AuditLog.action.startswith(p + ".") for p in action.split(",") if p]))
+            stmt = stmt.where(or_(*[AuditLog.action.startswith(p + ".", autoescape=True) for p in action.split(",") if p]))
 
     def day(s: str, end_: bool):
-        d = datetime.fromisoformat(s[:10]).date()
-        return datetime.combine(d + timedelta(days=1) if end_ else d, time.min, zone)
+        try:
+            d = datetime.fromisoformat(s.strip()[:10]).date()
+            if not 1900 <= d.year <= 2100:
+                raise ValueError
+            return datetime.combine(d + timedelta(days=1) if end_ else d, time.min, zone)
+        except (ValueError, OverflowError):
+            raise ValueError("اكتب التاريخ بصيغة 2026-12-01، بين سنة 1900 وسنة 2100.") from None
 
     s = day(start, False) if start else None
     e = day(end, True) if end else None
@@ -249,7 +254,7 @@ def query(db: Session, *, actor_id: int | None = None, action: str | None = None
         stmt = stmt.where(AuditLog.at >= s)
     if e:
         stmt = stmt.where(AuditLog.at < e)
-    return list(db.scalars(stmt.limit(min(limit, 5000))))
+    return list(db.scalars(stmt.limit(max(1, min(limit, 5000)))))
 
 
 def meta(db: Session) -> dict:

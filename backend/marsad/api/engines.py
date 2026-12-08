@@ -420,7 +420,7 @@ def batch_out(db: Session, b: EngineBatch, user: User | None = None) -> dict:
 
 @router.get("/batches")
 def batches(limit: int = 30, user: User = Depends(use), db: Session = Depends(get_db)):
-    rows = db.scalars(select(EngineBatch).order_by(EngineBatch.id.desc()).limit(min(limit, 200)))
+    rows = db.scalars(select(EngineBatch).order_by(EngineBatch.id.desc()).limit(max(1, min(limit, 200))))
     return [{"id": b.id, "task": b.task, "task_name": prompts.PROMPTS[b.task]["name"], "mode": b.mode,
              "status": b.status, "created_at": b.created_at.isoformat(),
              "preview": (b.input.get("claim") or b.input.get("text") or "")[:120]} for b in rows]

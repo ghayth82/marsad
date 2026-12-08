@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -21,7 +21,7 @@ from marsad.models.claims import Claim, ClaimItem, Evidence
 from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, Outlet
 from marsad.rbac.service import PermissionError_, effective_permissions, get_setting
-from marsad.text import normalize_ar
+from marsad.text import clean_input, normalize_ar
 from marsad.text import search_terms
 
 router = APIRouter(prefix="/api", tags=["claims"])
@@ -56,12 +56,17 @@ def claim_row(c: Claim) -> dict:
             "has_approved": core.current_verdict(c, approved_only=True) is not None}
 
 
+CLAIM_STATUSES = {"new", "assigned", "investigating", "proposed", "verdict", "dismissed", "archived"}
+
+
 @router.get("/claims")
 def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = Depends(viewer), db: Session = Depends(get_db)):
     from marsad import search
 
-    limit = min(limit, 300)
-    hit = search.search_ids("claims", q, filters=[f'status = "{status}"'] if status else None,
+    limit = max(1, min(limit, 300))
+    if status and status not in CLAIM_STATUSES:
+        raise HTTPException(422, "حالة غير معروفة")
+    hit = search.search_ids("claims", q, filters=[search.eq("status", status)] if status else None,
                             sort=["created_ts:desc"], limit=limit) if q.strip() else None
     if hit is not None:  # Meilisearch: سريع مع أي عدد من الادّعاءات
         found = {c.id: c for c in db.scalars(select(Claim).where(Claim.id.in_(hit[0])))}
@@ -71,15 +76,30 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = De
         stmt = stmt.where(Claim.status == status)
     if q:
         for t in search_terms(q):
-            stmt = stmt.where(Claim.norm.contains(t))
+            stmt = stmt.where(Claim.norm.contains(t, autoescape=True))
     return [claim_row(c) for c in db.scalars(stmt.limit(limit))]
 
 
 class ClaimIn(BaseModel):
-    text: str = Field(min_length=10)
+    text: str = Field(min_length=10, max_length=20000)
     item_id: int | None = None
-    speaker: str = ""
+    speaker: str = Field("", max_length=300)
     tags: list[str] = []
+
+    @field_validator("text")
+    @classmethod
+    def _text(cls, v: str) -> str:
+        return clean_input(v, multiline=True)
+
+    @field_validator("speaker")
+    @classmethod
+    def _speaker(cls, v: str) -> str:
+        return clean_input(v)
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, v: list[str]) -> list[str]:
+        return [t for t in (clean_input(x)[:60] for x in v) if t][:50]
 
 
 @router.post("/claims")
@@ -173,15 +193,43 @@ def edit_claim(cid: int, body: ClaimEdit, user: User = Depends(create), db: Sess
     return out
 
 
+EVIDENCE_KINDS = ("note", "link", "item", "check", "official", "file")
+
+
 class EvidenceIn(BaseModel):
     kind: str  # note | link | item | check | official | file
-    title: str = ""
-    url: str = ""
+    title: str = Field("", max_length=500)
+    url: str = Field("", max_length=4000)
     item_id: int | None = None
     grade: str = ""
     note: str = ""
     is_conclusive: bool = False
     data: dict = {}
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in EVIDENCE_KINDS:
+            raise ValueError("نوع دليل غير معروف")
+        return v
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, v: str) -> str:
+        return clean_input(v)
+
+    @field_validator("note")
+    @classmethod
+    def _note(cls, v: str) -> str:
+        return clean_input(v, multiline=True)
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        v = clean_input(v)
+        if v and not v.lower().startswith(("http://", "https://")):
+            raise ValueError("رابط الدليل يبدأ بـ http أو https")
+        return v
 
 
 @router.post("/claims/{cid}/evidence")
@@ -312,7 +360,7 @@ def export_claimreview(request: Request, _: User = Depends(export), db: Session 
     from marsad.core import exports
 
     body = json.dumps(out, ensure_ascii=False, indent=1)
-    name = exports.file_name("تصدير", "ClaimReview", "json", exports.context(db))
+    name = exports.file_name("تصدير", "ClaimReview", "json", exports.context(db), body.encode("utf-8"))
     return Response(body, media_type="application/json", headers=naming.export("claims", name, body))
 
 
@@ -331,4 +379,4 @@ def export_csv(_: User = Depends(export), db: Session = Depends(get_db)):
                                     v.evidence_grade if v else "", v.explanation if v else "",
                                     v.approved_at.isoformat() if v and v.approved_at else ""])))
     return exports.respond(exports.Table("الادعاءات", [(k, k) for k in keys], rows), "csv", exports.context(db),
-                           key="claims", label="تصدير", title="الادعاءات")
+                           key="claims", label="نقل", title="الادعاءات بأعمدة إنجليزية")

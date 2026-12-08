@@ -167,8 +167,9 @@ def test_parse_whatsapp_ios():
 
     p = parse(WA)
     assert p["whatsapp"]["sender"] == "أبو أحمد" and p["whatsapp"]["time"] == "2026-11-12T18:41:05+00:00"  # 21:41 بتوقيت عمّان
-    assert "تمت إعادة التوجيه" not in p["clean"] and "مستبعدة" not in p["clean"] and "🚨" not in p["clean"]
-    assert p["clean"].startswith("عاجل! وزارة التربية") and "١٥/١١/٢٠٢٦" in p["clean"]  # الأرقام كما كُتبت
+    assert "تمت إعادة التوجيه" not in p["clean"] and "مستبعدة" not in p["clean"]
+    # الرموز التعبيرية جزء مما كتبه المرسل: تبقى في النص (البحث يتجاهلها)
+    assert p["clean"].startswith("🚨🚨 عاجل! وزارة التربية") and "😱" in p["clean"] and "١٥/١١/٢٠٢٦" in p["clean"]
     assert p["phones"] == ["٠٧٩٥١٢٣٤٥٦".translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")), "+96265551234"]
     assert p["dates"] == ["2026-11-15"] and p["links"] == ["https://example.com/news?utm_source=wa"]
 
@@ -189,7 +190,7 @@ def test_parse_whatsapp_android_and_arabic_header():
 
 def test_create_claim_cleans_and_keeps_original(admin):
     c = admin.post("/api/claims", json={"text": WA}).json()
-    assert c["text"].startswith("عاجل! وزارة التربية") and "🚨" not in c["text"]
+    assert c["text"].startswith("🚨🚨 عاجل! وزارة التربية")
     assert c["first_seen_at"].startswith("2026-11-12T18:41:05")
     from marsad.db import get_db
     from marsad.models.claims import Claim
@@ -234,7 +235,7 @@ def test_detect_urls_and_text(admin, make_client):
     assert [a["id"] for a in d["actions"]] == ["add_all"]
     d = _detect(admin, WA)
     assert d["kind"] == "text" and d["label"] == "رسالة منسوخة من واتساب" and d["actions"][0]["id"] == "rumor"
-    assert any("أبو أحمد" in x for x in d["details"]) and d["parsed"]["clean"].startswith("عاجل!")
+    assert any("أبو أحمد" in x for x in d["details"]) and d["parsed"]["clean"].startswith("🚨🚨 عاجل!")
     d = _detect(admin, "قصير")
     assert d["actions"] == [] and any("10 أحرف" in x for x in d["details"])
     assert _detect(admin, "  ")["kind"] == "empty"

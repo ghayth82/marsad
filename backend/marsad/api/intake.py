@@ -25,6 +25,9 @@ from marsad.core.arabic import EXEC_MESSAGE, LINK, count_ar, is_executable
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
 SAMPLE = 6 * 1024 * 1024  # يكفي لمعرفة النوع ولقراءة جدول أو نص؛ الصور والفيديو يرفعها المتصفح كاملة إلى المختبر
+TEXT_MAX = 200_000  # حرف يُقرأ من النص الملصق؛ الباقي يُترك مع ملاحظة
+CLEAN_MAX = 20_000  # حرف يُعاد من النص النظيف (parsed.clean)، مع truncated
+BODY_MAX = 10 * 1024 * 1024  # طلب JSON أكبر من هذا يُرفض (النص نفسه يُقص عند TEXT_MAX)
 
 ACTIONS = {
     "follow": ("تابع هذا الموقع", "يُضاف إلى المصادر ويبدأ رصده الآن", ("sources.manage",)),
@@ -133,6 +136,10 @@ def _table_links(raw: bytes, name: str) -> dict | None:
 
 
 def _detect_file(user: User, raw: bytes, name: str, size: int) -> dict:
+    if not raw:
+        return {"kind": "empty", "label": "ملف فارغ", "filename": name, "size": 0,
+                "details": ["الملف فارغ، لا شيء فيه لنقرأه أو نحفظه. تأكد أنك اخترت الملف الصحيح ثم أعد المحاولة."],
+                "actions": [], "hidden": []}
     if is_executable(raw, name):
         return {"kind": "blocked", "label": "برنامج تنفيذي", "filename": name, "size": size, "details": [EXEC_MESSAGE],
                 "actions": [], "hidden": []}
@@ -177,7 +184,16 @@ def _parsed(text: str) -> dict:
     p = claim_parse.parse(text)
     fs = p.pop("first_seen")
     p.pop("original")
-    return {**p, "first_seen": fs.isoformat() if fs else None}
+    out = {**p, "first_seen": fs.isoformat() if fs else None, "truncated": False}
+    if len(out.get("clean") or "") > CLEAN_MAX:
+        out["clean"] = out["clean"][:CLEAN_MAX]
+        out["truncated"] = True
+    return out
+
+
+def _safe_text(v) -> str:
+    """نص يمكن حفظه وإرجاعه: أنصاف الأزواج المنفردة (مثل U+D800) تُستبدل بدل أن تكسر الرد."""
+    return str(v or "").encode("utf-8", errors="replace").decode("utf-8")
 
 
 def split_links(text: str) -> list[str] | None:
@@ -206,9 +222,14 @@ def split_links(text: str) -> list[str] | None:
 
 
 def _detect_text(user: User, text: str) -> dict:
-    t = text.strip()
+    t = _safe_text(text).strip()
     if not t:
         return {"kind": "empty", "label": "لا شيء بعد", "details": [], "actions": [], "hidden": []}
+    if len(t) > TEXT_MAX:
+        out = _detect_text(user, t[:TEXT_MAX])
+        out["details"] = [*out.get("details", []), f"النص طويل جدًا: قرأنا أول {TEXT_MAX:,} حرف فقط، وتُرك الباقي."]
+        out["truncated"] = True
+        return out
     links = split_links(t)
     if links and len(links) == 1:
         url = links[0]
@@ -268,20 +289,43 @@ def _detect_text(user: User, text: str) -> dict:
 @router.post("/detect")
 async def detect(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """نص (JSON {"text"} أو حقل text) أو ملف (multipart: file، وsize للحجم الحقيقي إن أُرسل جزء منه)."""
+    import json
+
+    from starlette.concurrency import run_in_threadpool
+
     ctype = request.headers.get("content-type", "")
     if ctype.startswith("multipart/form-data"):
-        form = await request.form()
+        try:
+            form = await request.form()
+        except Exception:  # noqa: BLE001 — طلب مقطوع أو مشوّه
+            raise HTTPException(422, "لم يصل الملف كاملًا. أعد المحاولة.") from None
         f = form.get("file")
         if f is not None and hasattr(f, "read"):
             raw = await f.read(SAMPLE)
-            size = int(form.get("size") or 0) or len(raw)
-            return _detect_file(user, raw, getattr(f, "filename", "") or "", size)
-        return _detect_text(user, str(form.get("text") or ""))
+            size = len(raw)
+            given = str(form.get("size") or "").strip()
+            if given:
+                if not given.isdigit():
+                    raise HTTPException(422, "حجم الملف يجب أن يكون رقمًا صحيحًا موجبًا.")
+                size = int(given) or len(raw)
+            # قراءة الجدول أو المستند عمل ثقيل: خارج حلقة الخادم كي لا يتوقف لغيره
+            return await run_in_threadpool(_detect_file, user, raw, _safe_text(getattr(f, "filename", "")), size)
+        return await run_in_threadpool(_detect_text, user, _safe_text(form.get("text")))
+    raw_body = await request.body()
+    if len(raw_body) > BODY_MAX:
+        raise HTTPException(413, "النص أطول من أن يُقرأ هنا. ارفعه ملفًا نصيًا بدل لصقه.")
     try:
-        body = await request.json()
+        body = json.loads(raw_body.decode("utf-8", errors="replace") or "null")
     except ValueError:
         raise HTTPException(422, "أرسل نصًا أو ملفًا") from None
-    return _detect_text(user, str((body or {}).get("text") or ""))
+    if body is None:
+        body = {}
+    if not isinstance(body, dict):
+        raise HTTPException(422, "أرسل نصًا أو ملفًا")
+    text = body.get("text")
+    if text is not None and not isinstance(text, (str, int, float)):
+        raise HTTPException(422, "أرسل نصًا أو ملفًا")
+    return await run_in_threadpool(_detect_text, user, _safe_text(text))
 
 
 @router.get("/title")
@@ -306,7 +350,9 @@ def page_title(url: str, user: User = Depends(current_user), db: Session = Depen
 
     try:
         doc = fetch.parse_html(fetch.require_html(fetch.get(u, check_robots=False)))
-    except Exception:  # noqa: BLE001 — أي تعذّر: لا عنوان، والصحفي يكتب الجملة
+    except fetch.FetchError as e:  # تعذّر الوصول أو عنوان داخلي: لا عنوان، والصحفي يكتب الجملة
+        return {"title": "", "item_id": None, "from": "", "error": e.code}
+    except Exception:  # noqa: BLE001
         return {"title": "", "item_id": None, "from": ""}
     for xp in ("//meta[@property='og:title']/@content", "//meta[@name='twitter:title']/@content", "//title/text()", "//h1//text()"):
         vals = [" ".join(v.split()) for v in doc.xpath(xp) if str(v).strip()]

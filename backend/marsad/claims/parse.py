@@ -1,5 +1,6 @@
 """قراءة نص الادّعاء كما يُلصق من واتساب وتيليغرام: ما فيه من روابط وأرقام وتواريخ، ومن أرسله ومتى،
-ونص نظيف يُحفظ في البطاقة دون «تمت إعادة التوجيه عدة مرات» و«<الصورة مستبعدة>» وزحمة الرموز التعبيرية.
+ونص نظيف يُحفظ في البطاقة دون «تمت إعادة التوجيه عدة مرات» و«<الصورة مستبعدة>». الرموز التعبيرية تبقى في النص
+(جزء مما قاله المرسل)؛ التوحيد للبحث (norm) وحده يتجاهلها.
 النص الأصلي يبقى كما هو في claim.meta["intake"]["original"]."""
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ NOISE = [
     (re.compile(r"(this message was deleted|تم حذف هذه الرسالة|حُذفت هذه الرسالة)", re.I), "رسالة محذوفة"),
     (re.compile(r"<\s*(this message was edited|تم تعديل هذه الرسالة)\s*>", re.I), "إشارة تعديل"),
 ]
-# رموز تعبيرية وزخارف: تُحذف من النص المحفوظ (الأصل محفوظ)
+# رموز تعبيرية وزخارف: تبقى في النص المحفوظ؛ يُختصر تكرار الرمز نفسه أكثر من ثلاث مرات (🔥🔥🔥🔥🔥 ← 🔥🔥🔥)
 _EMOJI = re.compile("[\U0001F000-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF⬀-⯿️‍⃣←-⇿⌀-⏿■-◿]+")
 _URL = re.compile(r"(?:https?://|www\.)[^\s<>\"'«»()\[\]]+|(?<![@\w.])(?:[a-z0-9-]+\.)+(?:com|net|org|jo|news|info|tv|me|sa|ae|eg|ly|io|co)(?:/[^\s<>\"'«»()]*)?", re.I)
 
@@ -168,21 +169,26 @@ def date_display(iso: str) -> str:
     return iso
 
 
+_CTRL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
+
+
 def clean_text(text: str) -> tuple[str, list[str]]:
-    """النص دون ما يضيفه التطبيق ودون الرموز التعبيرية. يُرجع (النص، ما أُزيل)."""
+    """النص دون ما يضيفه التطبيق ودون محارف التحكم. الرموز التعبيرية تبقى. يُرجع (النص، ما أُزيل)."""
     removed: list[str] = []
     t = _MARKS.sub("", text)
     for rx, label in NOISE:
         t, n = rx.subn(" ", t)
         if n and label not in removed:
             removed.append(label)
-    t, n = _EMOJI.subn(" ", t)
+    t, n = re.subn(r"(([\U0001F000-\U0001FAFF\u2600-\u27BF])(?:[\U0001F3FB-\U0001F3FF\ufe0f\u200d]*))\1{3,}", r"\1\1\1", t)
     if n:
-        removed.append("رموز تعبيرية")
+        removed.append("تكرار الرموز التعبيرية")
+    t = _CTRL.sub("", t)
     t = re.sub(r"([!؟?.…])\1{2,}", r"\1", t)  # «!!!!!» ← «!»
     t = re.sub(r"[*_~]{1,3}([^*_~\n]+)[*_~]{1,3}", r"\1", t)  # تنسيق واتساب *عريض* _مائل_
     lines = [" ".join(ln.split()) for ln in t.split("\n")]
-    t = "\n".join(ln for ln in lines if ln and not re.fullmatch(r"[\W_]+", ln))
+    # سطر زخرفة فقط (———، ***) يُحذف؛ سطر رموز تعبيرية يبقى
+    t = "\n".join(ln for ln in lines if ln and not re.fullmatch(r"[^\w\U0001F000-\U0001FAFF\u2600-\u27BF]+|_+", ln))
     return t.strip(), removed
 
 
