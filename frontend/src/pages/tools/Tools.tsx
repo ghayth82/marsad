@@ -6,6 +6,7 @@ import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
 import { useCan } from "../../session";
 import { countAr, fmtDateTimeAr } from "../../lib/i18n";
 import "../../styles/assistant.css";
+import { AudioNav } from "../labs/AudioLab";
 
 const fmt = (iso: string | null) => fmtDateTimeAr(iso);
 
@@ -17,11 +18,12 @@ export function Tools() {
     { to: "tips", ar: "البلاغات", what: "استقبل ما يرسله الجمهور، وحوّل المهم منه إلى ادّعاء تتحقق منه.", ok: can("claims.create") },
     { to: "figures", ar: "الأرقام الرسمية", what: "احفظ الأرقام الرسمية، وقارن بها أي رقم يرد في خبر أو ادّعاء.", ok: can("monitor.view") || can("claims.create") },
     { to: "promises", ar: "الوعود", what: "تابع وعود المسؤولين، ويذكّرك البرنامج حين يحين موعدها.", ok: can("monitor.view") || can("claims.create") },
-    { to: "transcripts", ar: "تفريغ التسجيلات", what: "حوّل تسجيل مؤتمر إلى نص، وأبرز الجمل التي فيها أرقام ووقائع.", ok: can("labs.use") },
+    // التفريغ صار تحت «الصوت»؛ المسار باقٍ (روابط التنبيهات) ولا يظهر تبويبًا هنا
+    { to: "transcripts", ar: "تفريغ التسجيلات", what: "حوّل تسجيل مؤتمر إلى نص، وأبرز الجمل التي فيها أرقام ووقائع.", ok: can("labs.use"), hidden: true },
     { to: "archive", ar: "الأرشفة الفورية", what: "احفظ نسخة من صفحة قبل أن تُحذف أو تُعدَّل، مع لقطة لها.", ok: can("monitor.view") || can("claims.create") || can("cases.create") },
     { to: "corrections", ar: "سجل التصحيحات", what: "راجع كل حكم عُدّل بعد اعتماده: ما كان، وما صار، ولماذا.", ok: work },
   ];
-  const tabs = all.filter((t) => t.ok);
+  const tabs = all.filter((t) => t.ok && !("hidden" in t && t.hidden));
   /** أداة لا يملكها المستخدم: رسالة واضحة بدل صفحة فارغة وطلبات مرفوضة. */
   const guard = (to: string, el: React.ReactNode) => (all.find((t) => t.to === to)?.ok ? el : (
     <section className="card" role="alert"><h2>لا تملك صلاحية هذه الأداة</h2>
@@ -277,6 +279,8 @@ function Transcripts() {
   const run = async (id: number) => { setBusy(true); setM(null); try { setCur(await api(`/api/transcripts/${id}`, { method: "POST" })); loadList(); } catch (x) { setM({ k: "err", t: (x as Error).message }); } finally { setBusy(false); } };
   const segs = cur ? cur.segments.filter((s) => !only || s.reasons.length) : [];
   return (
+    <>
+    <AudioNav />
     <div className="cols">
       <section className="card grow">
         {!cur ? <span className="mu">اختر تسجيلًا من القائمة، أو ارفع تسجيل مؤتمر من <Link to="/audio-lab">مختبر الصوت</Link> أو فيديو من <Link to="/media-lab">مختبر الصور والفيديو</Link>.</span> : (<>
@@ -309,6 +313,7 @@ function Transcripts() {
         <span className="mu">التفريغ يعمل على هذا الجهاز. البث المباشر غير مشمول.</span>
       </section>
     </div>
+    </>
   );
 }
 

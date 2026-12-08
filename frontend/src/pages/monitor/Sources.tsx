@@ -63,7 +63,7 @@ export function Sources() {
         {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
         <section className="card">
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
-            <h2 style={{ flex: 1 }}>الجهات ومصادرها ({countAr(outlets.length, { ...OUTLETS, zero: "لا جهات" })} · {countAr(all.length, { ...W.source, zero: "لا مصادر" })})</h2>
+            <h2 style={{ flex: 1 }}>الجهات ومصادرها {outlets.length ? `(${countAr(outlets.length, OUTLETS)} · ${countAr(all.length, W.source)})` : <span className="mu" style={{ fontSize: 15, fontWeight: 400 }}>— لم تُضف مصادر بعد</span>}</h2>
             <ExportMenu dataset="sources" />
             <input className="inp" style={{ width: 220, height: 36 }} placeholder="تصفية بالاسم أو الوسم" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="تصفية" />
           </div>

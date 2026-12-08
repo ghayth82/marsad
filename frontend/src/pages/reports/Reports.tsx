@@ -83,10 +83,18 @@ function ReportList() {
   );
 }
 
-function Trend({ label, now, before }: { label: string; now: number; before: number }) {
+/** «زيادة 1 عن الأسبوع السابق (كان 0)» بدل «أكثر بـ1 من الفترة السابقة (0)». */
+export function trendText(now: number, before: number, prev = "الفترة السابقة"): string {
+  const diff = now - before;
+  if (diff === 0) return `كما في ${prev}`;
+  return `${diff > 0 ? "زيادة" : "نقص"} ${Math.abs(diff).toLocaleString("en-US")} عن ${prev} (كان ${before.toLocaleString("en-US")})`;
+}
+export const prevOf = (kind: string) => (kind === "weekly" ? "الأسبوع السابق" : kind === "morning" ? "اليوم السابق" : "الفترة السابقة");
+
+function Trend({ label, now, before, prev }: { label: string; now: number; before: number; prev: string }) {
   const diff = now - before;
   const cls = diff === 0 ? "mgr-same" : diff > 0 ? "mgr-up" : "mgr-down";
-  const txt = diff === 0 ? "كما في الفترة السابقة" : `${diff > 0 ? "أكثر" : "أقل"} بـ${Math.abs(diff)} من الفترة السابقة (${before})`;
+  const txt = trendText(now, before, prev);
   return <div><span className="mu">{label}</span><br /><b>{now}</b><br /><small className={cls}>{txt}</small></div>;
 }
 
@@ -120,9 +128,9 @@ function ReportView({ id }: { id: number }) {
           <section className="card" aria-label="ملخص للمدير">
             <h2>ملخص للمدير: هذه الفترة مقارنة بالسابقة</h2>
             <div className="mgr-grid">
-              <Trend label="ادّعاءات جديدة" now={c.compare.now.new_claims} before={c.compare.before.new_claims} />
-              <Trend label="أحكام معتمدة" now={c.compare.now.verdicts} before={c.compare.before.verdicts} />
-              <Trend label="شائعات عادت" now={c.compare.now.returns} before={c.compare.before.returns} />
+              <Trend label="ادّعاءات جديدة" now={c.compare.now.new_claims} before={c.compare.before.new_claims} prev={prevOf(r.kind)} />
+              <Trend label="أحكام معتمدة" now={c.compare.now.verdicts} before={c.compare.before.verdicts} prev={prevOf(r.kind)} />
+              <Trend label="شائعات عادت" now={c.compare.now.returns} before={c.compare.before.returns} prev={prevOf(r.kind)} />
             </div>
           </section>
         )}

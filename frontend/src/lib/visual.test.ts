@@ -49,3 +49,14 @@ describe("البوصلة", () => {
     expect(dialAngle(0, -10)).toBe(0); expect(dialAngle(10, 0)).toBe(90); expect(dialAngle(0, 10)).toBe(180); expect(dialAngle(-10, 0)).toBe(270);
   });
 });
+
+import { mmssTenths } from "./visual";
+
+describe("وقت اللقطة بأعشار الثانية", () => {
+  it("يُظهر العُشر حين يوجد ولا يكرر التسمية", () => {
+    expect(mmssTenths(3.4)).toBe("0:03.4");
+    expect(mmssTenths(3)).toBe("0:03");
+    expect(mmssTenths(63.95)).toBe("1:04");
+    expect(mmssTenths(3.0)).not.toBe(mmssTenths(3.5));
+  });
+});

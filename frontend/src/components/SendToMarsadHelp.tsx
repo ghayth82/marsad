@@ -1,9 +1,11 @@
 // في الدليل: تنزيل إضافة المتصفح وتثبيتها، وتثبيت البرنامج على الهاتف.
 import { Link } from "react-router-dom";
+import { installApp, useInstallable } from "../lib/install";
 
 export const EXTENSION_ZIP = "/downloads/marsad-extension.zip";
 
 export function SendToMarsadHelp() {
+  const installable = useInstallable();
   return (
     <div className="send-help" data-send-help>
       <h3 style={{ fontSize: 15, margin: "10px 0 4px" }}>إضافة المتصفح (Chrome وEdge)</h3>
@@ -16,6 +18,7 @@ export function SendToMarsadHelp() {
         <li>انقر بالزر الأيمن على صفحة أو رابط أو صورة أو نص محدد، واختر «أرسل إلى المرصد». يصل ادّعاءً جديدًا باسمك، والأصل محفوظ معه.</li>
       </ol>
       <h3 style={{ fontSize: 15, margin: "10px 0 4px" }}>على الهاتف</h3>
+      {installable && <button type="button" className="btn pri" style={{ alignSelf: "flex-start" }} onClick={() => installApp()}>ثبّت التطبيق على هذا الجهاز</button>}
       <ol className="hp-steps">
         <li>افتح المرصد في متصفح الهاتف (Chrome على أندرويد)، ثم من قائمة المتصفح اختر «تثبيت التطبيق» أو «إضافة إلى الشاشة الرئيسية».</li>
         <li>من أي تطبيق (واتساب، المتصفح، الصور): «مشاركة» ← «المرصد». يُفتح الإدخال الذكي جاهزًا بما شاركته، فتختار ما تفعله به.</li>

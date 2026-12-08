@@ -88,3 +88,11 @@ export function dialAngle(dx: number, dy: number): number {
 }
 
 export const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+
+/** وقت اللقطة بأعشار الثانية حين لا يكون ثانية كاملة («0:03.4»)، فلا تتكرر التسمية للقطتين في الثانية نفسها. */
+export const mmssTenths = (t: number) => {
+  const r = Math.round(t * 10) / 10;
+  const whole = Math.floor(r);
+  const tenth = Math.round((r - whole) * 10);
+  return tenth ? `${mmss(whole)}.${tenth}` : mmss(whole);
+};

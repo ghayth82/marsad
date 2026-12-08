@@ -14,6 +14,19 @@ export function sessionExpired(path: string) {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("marsad:expired", { detail: { path } }));
 }
 
+/** الاتصال بالخادم أثناء العمل: أي طلب يفشل بانقطاع الشبكة (أو بوابة لا تصل إلى الخادم) يُظهر شريط «تعذّر الاتصال» فورًا،
+ * وأول طلب ينجح بعده يخفيه. لا تُعدّ أخطاء 500 انقطاعًا: الخادم يُجيب. */
+export const OFFLINE_EVT = "marsad:offline";
+export const ONLINE_EVT = "marsad:online";
+let wasOffline = false;
+export function netStatus(ok: boolean) {
+  if (typeof window === "undefined" || ok !== wasOffline) return;
+  wasOffline = !ok;
+  window.dispatchEvent(new CustomEvent(ok ? ONLINE_EVT : OFFLINE_EVT));
+}
+/** هل يدل الرد على أن الخادم لا يُوصَل إليه؟ (0 = الشبكة، 502/504 = البوابة أمام الخادم) */
+export const unreachable = (status: number) => status === 0 || status === 502 || status === 504;
+
 export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   let res: Response;
   try {
@@ -24,8 +37,10 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
     });
   } catch {
+    netStatus(false);
     throw new ApiError(0, "تعذّر الاتصال بالخادم");
   }
+  netStatus(!unreachable(res.status));
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (res.status === 401) sessionExpired(path);
   if (!res.ok) {
@@ -82,7 +97,14 @@ export type Me = {
 
 /** رفع نموذج (ملفات) بالترويسة نفسها؛ المتصفح يضع حدود multipart بنفسه. */
 export async function apiForm<T = unknown>(path: string, form: FormData): Promise<T> {
-  const res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "X-Marsad": "1" }, body: form });
+  let res: Response;
+  try {
+    res = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "X-Marsad": "1" }, body: form });
+  } catch {
+    netStatus(false);
+    throw new ApiError(0, "تعذّر الاتصال بالخادم. تأكد من الاتصال ثم أعد رفع الملف.");
+  }
+  netStatus(!unreachable(res.status));
   const data = await res.json().catch(() => null);
   if (res.status === 401) sessionExpired(path);
   if (!res.ok) {

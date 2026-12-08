@@ -3,10 +3,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../session";
+import { installApp, useInstallable } from "../lib/install";
 
 export function UserMenu() {
   const { me, logout } = useSession();
   const [open, setOpen] = useState(false);
+  const installable = useInstallable();
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!open) return;
@@ -29,6 +31,7 @@ export function UserMenu() {
           <b>{me.full_name || me.email}</b>
           <span className="mu" dir="ltr" style={{ fontSize: 12 }}>{me.email}</span>
           <Link role="menuitem" className="btn sm" to="/me" onClick={() => setOpen(false)}>تفضيلاتي</Link>
+          {installable && <button role="menuitem" type="button" className="btn sm" onClick={() => { setOpen(false); installApp(); }}>ثبّت التطبيق على هذا الجهاز</button>}
           <button role="menuitem" type="button" className="btn sm danger" onClick={() => logout()}>تسجيل الخروج</button>
         </div>
       )}

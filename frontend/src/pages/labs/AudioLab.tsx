@@ -1,10 +1,20 @@
 // الشاشة 8: مختبر الصوت.
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { api, apiForm } from "../../api";
 import { Checks, fileUrl, fmt, gradePill, gradeText, labPath, mmss, type Media, type Recent, UploadForm, Verdict } from "./common";
 
 type Cmp = { similarity: number; offset_s: number; verdict: string; grade: string };
+
+/** «الصوت»: فحص التسجيل وتفريغ التسجيلات في مكان واحد (التفريغ كان تحت «أدوات التحقق»). */
+export function AudioNav() {
+  return (
+    <nav className="tabs" aria-label="الصوت">
+      <NavLink to="/audio-lab" end className={({ isActive }) => (isActive ? "on" : "")}>افحص تسجيلًا</NavLink>
+      <NavLink to="/tools/transcripts" className={({ isActive }) => (isActive ? "on" : "")}>تفريغ التسجيلات</NavLink>
+    </nav>
+  );
+}
 
 export function AudioLab() {
   const { id } = useParams();
@@ -29,6 +39,7 @@ export function AudioLab() {
   return (
     <div className="cols">
       <div className="grow">
+        {!m && <AudioNav />}
         {!m && <UploadForm accept="audio/*,video/*,image/*" label="افحص تسجيلًا صوتيًا" onDone={(x) => nav(labPath(x))} />}
         {m && (
           <>

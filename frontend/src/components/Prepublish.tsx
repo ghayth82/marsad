@@ -13,6 +13,7 @@ export type Check = {
   kind: string; target_id: number; mode: "confirm" | "warn"; disclaimer: string; items: Item[]; other_hints: Hint[]; hint_count: number;
   outcome: "" | "completed" | "override"; stale: boolean; reason: string; decided_by: string; decided_at: string | null; ready: boolean;
   history: { at: string; by_name: string; what: string }[];
+  can_edit_items?: boolean; can_override?: boolean;
 };
 type Kind = "claim" | "draft";
 const EVT = "marsad:prepublish";
@@ -155,13 +156,13 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر", collaps
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" className="btn sm pri" disabled={busy || !allDone || c.outcome === "completed"} onClick={() => post("complete")}>أكملتُ القائمة</button>
             {!allDone && <button type="button" className="btn sm" disabled={busy} onClick={tickAll}>علّم الكل</button>}
-            <button type="button" className="btn sm" disabled={busy} onClick={() => setOverriding(true)}>تجاوز مع سبب</button>
-            {can("users.manage") && <button type="button" className="btn sm" onClick={() => setEditing(true)}>تعديل البنود</button>}
+            {(c.can_override ?? true) && <button type="button" className="btn sm" disabled={busy} onClick={() => setOverriding(true)}>تجاوز مع سبب</button>}
+            {(c.can_edit_items ?? can("users.manage")) && <button type="button" className="btn sm" onClick={() => setEditing(true)}>تعديل البنود</button>}
           </div>
         ) : (
           <form className="desk-form" onSubmit={async (e) => { e.preventDefault(); if (await post("override", { reason })) { setOverriding(false); setReason(""); } }}>
             <label className="fld">لماذا تتجاوز القائمة؟ (يُحفظ مع اسمك)<textarea className="inp" rows={2} required value={reason} onChange={(e) => setReason(e.target.value)}
-              placeholder="مثال: خبر عاجل، راجعه المحرر المناوب شفهيًا" /></label>
+              placeholder="مثال: خبر عاجل، راجعه المحرّر المناوب شفهيًا" /></label>
             <div style={{ display: "flex", gap: 8 }}>
               <button className="btn sm pri" disabled={busy || reason.trim().length < 5}>تجاوز</button>
               <button type="button" className="btn sm" onClick={() => setOverriding(false)}>إلغاء</button>

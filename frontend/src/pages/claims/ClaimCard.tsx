@@ -418,7 +418,7 @@ function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boo
         <>
           <DropZone accept="image/*,video/*,audio/*" busy={busy} pasteAnywhere limits={MEDIA_LIMITS} sizeCheck="lab" inputLabel="ملف الدليل"
                     title="اسحب الصورة أو الفيديو أو التسجيل إلى هنا" onFiles={upload} />
-          <span className="mu" style={{ fontSize: 12 }}>يُفحص الملف في المختبر (الأرشيف، البيانات الوصفية، التوقيع، تحليل الضغط) ويُرفق دليلًا بدرجته كما هي. لا يُرسل إلى أي جهة خارجية.</span>
+          <span className="mu" style={{ fontSize: 12 }}>يُفحص الملف في المختبر (هل ظهر من قبل، ومتى وبأي جهاز التُقط، وهل عُدّل) ويُرفق دليلًا بدرجته كما هي. لا يُرسل إلى أي جهة خارجية.</span>
           {res && <AttachResult m={res.m} a={res.a} />}
         </>
       )}

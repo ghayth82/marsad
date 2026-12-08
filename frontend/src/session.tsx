@@ -1,5 +1,6 @@
 import { createContext, useRef, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
-import { api, ApiError, type Me, type Prefs } from "./api";
+import { api, ApiError, OFFLINE_EVT, ONLINE_EVT, type Me, type Prefs } from "./api";
+import "./lib/install"; // يلتقط عرض «تثبيت التطبيق» من المتصفح مبكرًا
 
 type Ctx = {
   me: Me | null;
@@ -83,7 +84,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     window.location.assign("/login");
   }, []);
 
-  const retryNow = () => { attempts.current = 0; refresh(); };
+  const retryNow = useCallback(() => { attempts.current = 0; refresh(); }, [refresh]);
+  // أثناء العمل: طلب فشل بانقطاع الشبكة يُظهر الشريط فورًا (لا عند إعادة التحميل فقط)، وعودة الشبكة تعيد المحاولة حالًا
+  useEffect(() => {
+    const down = () => setOffline(true);
+    const up = () => retryNow();
+    addEventListener(OFFLINE_EVT, down);
+    addEventListener(ONLINE_EVT, up);
+    addEventListener("offline", down);
+    addEventListener("online", up);
+    return () => {
+      removeEventListener(OFFLINE_EVT, down); removeEventListener(ONLINE_EVT, up);
+      removeEventListener("offline", down); removeEventListener("online", up);
+    };
+  }, [retryNow]);
   return (
     <SessionCtx.Provider value={{ me, loading, needsSetup, offline, setMe: (m) => { setMe(m); if (m) setNeedsSetup(false); }, refresh, savePrefs, logout }}>
       {offline && <OfflineBanner onRetry={retryNow} />}

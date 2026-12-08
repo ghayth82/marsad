@@ -76,6 +76,7 @@ describe("الوجهات والتبويبات حسب الأدوار", () => {
     expect(activeTab("/story-builder/2")).toBe("/story-builder");
     expect(activeTab("/admin/users")).toBe("/admin");
     expect(activeTab("/item/5")).toBe("/live");
+    expect(activeTab("/tools/transcripts/3")).toBe("/audio-lab");
     expect(activeTab("/help")).toBe("/help");
     expect(activeDestination("/help")).toBeUndefined();
     expect(activeDestination("/me")?.key).toBe("settings");

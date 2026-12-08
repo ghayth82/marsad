@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../api";
-import { countAr } from "../../lib/i18n";
+import { countAr, W } from "../../lib/i18n";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 
 type Row = { key: string; title: string; summary: string; minutes: number; solved: number; total: number; first_try: number; completed_at: string | null };
@@ -67,7 +67,7 @@ export function LessonPage() {
     <article className="cols lesson">
       <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <section className="card" aria-labelledby="lp-h">
-          <span className="mu"><Link to="/training/lessons">الدروس</Link> › {d.minutes} دقائق</span>
+          <span className="mu"><Link to="/training/lessons">الدروس</Link> › {d.title} · نحو {countAr(d.minutes, W.minute)}</span>
           <h2 id="lp-h">{d.title}</h2>
           {d.explain.map((p, i) => <p key={i}>{p}</p>)}
           <ol className="lesson-steps">{d.steps.map((s) => <li key={s.title}><b>{s.title}:</b> {s.text}</li>)}</ol>

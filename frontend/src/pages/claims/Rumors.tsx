@@ -122,7 +122,7 @@ export function Rumors() {
           </form>
         )}
         <section className="card">
-          <h2>الرادار: مواضيع تتصاعد الآن</h2>
+          <h2>مواضيع تتصاعد الآن</h2>
           <span className="mu">آخر 3 ساعات مقارنة بمعدل الأسبوع.</span>
           {!radar.length && <span className="mu">لا تصاعد غير معتاد.</span>}
           {radar.map((r) => (

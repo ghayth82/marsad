@@ -105,6 +105,7 @@ export function activeTab(pathname: string): string {
   if (pathname === "/") return "/";
   if (startsWith(pathname, "/claims")) return "/rumors";
   if (startsWith(pathname, "/item")) return "/live";
+  if (startsWith(pathname, "/tools/transcripts")) return "/audio-lab";  // تفريغ التسجيلات تحت «الصوت»
   const s = SECTIONS.find((x) => x.path !== "/" && startsWith(pathname, x.path));
   return s?.path ?? "";
 }

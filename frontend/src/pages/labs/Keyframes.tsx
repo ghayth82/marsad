@@ -5,7 +5,7 @@ import { api } from "../../api";
 import { ClaimPicker, type PickedClaim } from "../../components/ClaimPicker";
 import { localFileUrl, ReverseSearch } from "../../components/ReverseSearch";
 import { countAr } from "../../lib/i18n";
-import { mmss } from "../../lib/visual";
+import { mmssTenths } from "../../lib/visual";
 import { useCan } from "../../session";
 import type { Media } from "./common";
 import "../../styles/visual.css";
@@ -36,7 +36,7 @@ export function Keyframes({ m, onChange }: { m: Media; onChange: (m: Media) => v
       </span>
       {frames.length > 0 && (
         <div className="kf-grid">
-          {frames.map((f) => <FrameCard key={f.id} f={f} name={`لقطة - ${stem} عند ${mmss(f.t).replace(":", "د")}ث`} canAttach={can("claims.create")} />)}
+          {frames.map((f) => <FrameCard key={f.id} f={f} name={`لقطة - ${stem} عند ${mmssTenths(f.t).replace(":", "د")}ث`} canAttach={can("claims.create")} />)}
         </div>
       )}
       <form className="kf-tools" onSubmit={redo}>
@@ -63,8 +63,8 @@ function FrameCard({ f, name, canAttach }: { f: Frame; name: string; canAttach: 
   };
   return (
     <div className="kf" data-keyframe={f.id}>
-      {f.sha256 && <img src={localFileUrl(f.sha256)} alt={`لقطة عند ${mmss(f.t)}`} loading="lazy" />}
-      <div className="hd"><b dir="ltr">{mmss(f.t)}</b>{f.reason && <span className="mu">{f.reason}</span>}</div>
+      {f.sha256 && <img src={localFileUrl(f.sha256)} alt={`لقطة عند ${mmssTenths(f.t)}`} loading="lazy" />}
+      <div className="hd"><b dir="ltr">{mmssTenths(f.t)}</b>{f.reason && <span className="mu">{f.reason}</span>}</div>
       {f.sha256 && <ReverseSearch sha={f.sha256} name={name} small />}
       {canAttach && (open ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>

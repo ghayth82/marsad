@@ -183,10 +183,15 @@ def report_filename(r: Report, tz: ZoneInfo | None = None) -> str:
     return f"{report_title(r)} - {r.local_date} الساعة {at:%H-%M}.html"
 
 
-def _arrow(now: int, before: int) -> str:
+PREV = {"weekly": "الأسبوع السابق", "morning": "اليوم السابق"}
+
+
+def _arrow(now: int, before: int, kind: str = "") -> str:
+    """«زيادة 1 عن الأسبوع السابق (كان 0)»."""
+    prev = PREV.get(kind, "الفترة السابقة")
     if now == before:
-        return "كما في الفترة السابقة"
-    return f"{'أكثر' if now > before else 'أقل'} من الفترة السابقة ({before})"
+        return f"كما في {prev}"
+    return f"{'زيادة' if now > before else 'نقص'} {abs(now - before):,} عن {prev} (كان {before:,})"
 
 
 def report_doc(db: Session | None, r: Report, user: User | None = None):
@@ -204,9 +209,9 @@ def report_doc(db: Session | None, r: Report, user: User | None = None):
     if cmp_:
         n, b = cmp_["now"], cmp_["before"]
         blocks += [("h", "ملخص للمدير: هذه الفترة مقارنة بالسابقة"),
-                   ("kv", [("ادّعاءات جديدة", f"{n['new_claims']} — {_arrow(n['new_claims'], b['new_claims'])}"),
-                           ("أحكام معتمدة", f"{n['verdicts']} — {_arrow(n['verdicts'], b['verdicts'])}"),
-                           ("شائعات عادت", f"{n['returns']} — {_arrow(n['returns'], b['returns'])}")])]
+                   ("kv", [("ادّعاءات جديدة", f"{n['new_claims']} — {_arrow(n['new_claims'], b['new_claims'], r.kind)}"),
+                           ("أحكام معتمدة", f"{n['verdicts']} — {_arrow(n['verdicts'], b['verdicts'], r.kind)}"),
+                           ("شائعات عادت", f"{n['returns']} — {_arrow(n['returns'], b['returns'], r.kind)}")])]
     pend = live_pending(db, user) if db is not None and user is not None else c.get("pending")
     if pend:
         blocks += [("h", f"يحتاج قرارك ({len(pend)})"),
