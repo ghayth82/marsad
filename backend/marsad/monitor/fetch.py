@@ -10,6 +10,7 @@ import time
 from urllib.parse import urlparse, urlsplit
 from urllib.robotparser import RobotFileParser
 
+import httpcore
 import httpx
 
 USER_AGENT = "MarsadBot/0.1 (+https://github.com/ghayth82/marsad; journalism monitoring)"
@@ -115,9 +116,35 @@ def _throttle(host: str) -> None:
 
 
 def _client() -> httpx.Client:
-    # إعادة التوجيه تُتبع يدويًا (_open) ليُفحص كل عنوان قبل فتحه
+    # إعادة التوجيه تُتبع يدويًا (_open) ليُفحص كل عنوان قبل فتحه، والاتصال نفسه بعنوان مفحوص (_pinned_transport)
     return httpx.Client(headers={"User-Agent": USER_AGENT, "Accept-Language": "ar,en;q=0.8"},
-                        timeout=TIMEOUT, follow_redirects=False, transport=TRANSPORT)
+                        timeout=TIMEOUT, follow_redirects=False, transport=TRANSPORT or _pinned_transport())
+
+
+class _PinnedBackend(httpcore.SyncBackend):
+    """الحماية من «إعادة ربط DNS»: الاسم يُحلّ هنا لحظة الاتصال، ويُرفض إن أشار إلى عنوان داخلي، ويُتصل بالعنوان
+    المفحوص نفسه (لا حلّ ثانٍ قد يعطي عنوانًا آخر). شهادة الأمان (SNI) تبقى باسم الموقع لأن httpcore يأخذها من الرابط.
+    عبر وكيل (proxy) لا يمر الاتصال من هنا: الوكيل يحلّ الأسماء بنفسه."""
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        if private_allowed():
+            return super().connect_tcp(host, port, timeout, local_address, socket_options)
+        addrs = _resolve_checked(host, port)
+        last: Exception | None = None
+        for ip in addrs:
+            try:
+                return super().connect_tcp(str(ip), port, timeout, local_address, socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout) as e:
+                last = e
+        raise last or httpcore.ConnectError(f"no address for {host}")
+
+
+def _pinned_transport() -> httpx.BaseTransport:
+    t = httpx.HTTPTransport()
+    pool = getattr(t, "_pool", None)
+    if pool is not None and hasattr(pool, "_network_backend"):
+        pool._network_backend = _PinnedBackend()
+    return t
 
 
 # ---------- العناوين الداخلية (حماية من SSRF) ----------
@@ -184,6 +211,33 @@ def check_address(url: str) -> None:
     bad = [str(a) for a in addrs if _blocked_ip(a)]
     if bad:
         raise FetchError.of("blocked_address", f"{host} → {', '.join(bad)}")
+
+
+def _resolve_checked(host: str, port: int) -> list:
+    """العناوين التي يُحلّ إليها الاسم، بعد التأكد أن أيًّا منها ليس داخليًا (وإلا FetchError)."""
+    try:
+        addrs = [ipaddress.ip_address(host.split("%")[0])]
+    except ValueError:
+        if host.rstrip(".").lower() in ("localhost", "localhost.localdomain") or host.rstrip(".").lower().endswith(".localhost"):
+            raise FetchError.of("blocked_address", host) from None
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except (socket.gaierror, UnicodeError, OSError) as e:
+            raise FetchError.of("dns", f"{e.__class__.__name__}: {e}") from None
+        addrs = []
+        for info in infos:
+            try:
+                ip = ipaddress.ip_address(str(info[4][0]).split("%")[0])
+            except ValueError:
+                continue
+            if ip not in addrs:
+                addrs.append(ip)
+        if not addrs:
+            raise FetchError.of("dns", host)
+    bad = [str(a) for a in addrs if _blocked_ip(a)]
+    if bad:
+        raise FetchError.of("blocked_address", f"{host} → {', '.join(bad)}")
+    return addrs
 
 
 def _open(c: httpx.Client, url: str, headers: dict | None = None, max_bytes: int = MAX_BYTES) -> httpx.Response:

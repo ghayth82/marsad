@@ -463,3 +463,127 @@ def test_audit_names_source_by_title(admin):
     assert audit_view._targets(db, [a])[("source", str(s.id))] == "خلاصة الأخبار المحلية"
     db.rollback()
     db.close()
+
+
+# ---------- 11) SSRF: إعادة ربط DNS، ولقطات المتصفح، والروابط الصادرة ----------
+
+def _strict(monkeypatch):
+    monkeypatch.delenv("MARSAD_ALLOW_PRIVATE_FETCH", raising=False)
+    for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(k, raising=False)
+    from marsad.monitor import fetch
+
+    monkeypatch.setattr(fetch, "HOST_DELAY", 0)
+    monkeypatch.setattr(fetch, "TRANSPORT", None)
+    return fetch
+
+
+def test_dns_rebinding_is_blocked_at_connect_time(monkeypatch):
+    import socket
+
+    import pytest as _pytest
+
+    fetch = _strict(monkeypatch)
+    answers = iter([("93.184.216.34", 80)] + [("127.0.0.1", 80)] * 10)  # فحص أول بعنوان عام، ثم يتحوّل إلى هذا الجهاز
+    monkeypatch.setattr(socket, "getaddrinfo",
+                        lambda *a, **k: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", next(answers))])
+    with _pytest.raises(fetch.FetchError) as ei:
+        fetch.get("http://rebind.example.com/", check_robots=False)
+    assert ei.value.code == "blocked_address"
+
+
+def test_snapshot_browser_blocks_internal_subrequests(monkeypatch):
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    import pytest as _pytest
+
+    try:
+        from playwright.sync_api import sync_playwright  # noqa: F401
+    except ImportError:
+        _pytest.skip("Playwright غير مثبت")
+    hits = []
+
+    class Secret(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *a):
+            pass
+
+    secret = ThreadingHTTPServer(("127.0.0.1", 0), Secret)
+    sport = secret.server_address[1]
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = f'<html><body><h1>صفحة</h1><img src="http://127.0.0.1:{sport}/metadata"></body></html>'.encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    page = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    for srv in (secret, page):
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        from marsad.monitor import fetch
+        from marsad.tools import snapshots
+
+        monkeypatch.setenv("MARSAD_SNAPSHOT_SCREENSHOT", "1")
+        real = fetch.check_address
+
+        def check(url):  # «عنوان داخلي» هنا = خادم السر وحده (الصفحة نفسها على 127.0.0.1 مسموحة للاختبار)
+            if f":{sport}" in url:
+                raise fetch.FetchError.of("blocked_address", url)
+            return real(url)
+
+        monkeypatch.setattr(fetch, "check_address", check)
+        shot = snapshots._screenshot(f"http://127.0.0.1:{page.server_address[1]}/")
+        assert shot and shot[:4] == b"\x89PNG"
+        assert hits == []  # المتصفح لم يصل إلى العنوان المحظور
+        monkeypatch.setattr(fetch, "check_address", real)
+        snapshots._screenshot(f"http://127.0.0.1:{page.server_address[1]}/")
+        assert hits == ["/metadata"]  # وبدون الحظر يصل (الاختبار يقيس شيئًا فعلًا)
+    finally:
+        secret.shutdown()
+        page.shutdown()
+
+
+def test_webhook_to_internal_address_refused(admin, monkeypatch):
+    from marsad.models.org import Webhook, WebhookDelivery
+    from marsad.org import public_api
+
+    _strict(monkeypatch)
+    r = admin.post("/api/api-access/webhooks", json={"url": "http://127.0.0.1:9/hook", "events": ["verdict.approved"]})
+    assert r.status_code in (400, 409, 422) and "داخلي" in r.text
+    # رابط أُضيف قبل الحظر (أو تغيّر حلّ اسمه): لا يُرسل، ويُسجَّل السبب بالعربية دون إعادة محاولات
+    from marsad import crypto
+
+    db = _db()
+    w = Webhook(url="http://127.0.0.1:9/hook", secret_enc=crypto.encrypt("s"), events=["verdict.approved"], created_by=None)
+    db.add(w)
+    db.flush()
+    db.add(WebhookDelivery(webhook_id=w.id, event="verdict.approved", payload={"event": "verdict.approved"}))
+    db.flush()
+    out = public_api.deliver(db)
+    d = db.query(WebhookDelivery).one()
+    assert out["sent"] == 0 and d.status == "failed" and "داخلي" in d.last_error
+    db.rollback()
+    db.close()
+
+
+# ---------- 12) التنزيلات لا يخمّن المتصفح نوعها ----------
+
+def test_attachment_downloads_are_nosniff(admin, make_client):
+    from marsad.core import naming
+
+    assert naming.attachment("ملف.html")["X-Content-Type-Options"] == "nosniff"
+    j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
+    j.post("/api/contacts", json={"name": "مصدر"})
+    r = j.get("/api/contacts/export", params={"fmt": "csv"})
+    assert r.status_code == 200 and r.headers["x-content-type-options"] == "nosniff"

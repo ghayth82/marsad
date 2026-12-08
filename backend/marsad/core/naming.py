@@ -94,7 +94,9 @@ def attachment(name: str) -> dict[str, str]:
     ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode())
     ascii_stem = re.sub(r"-{2,}", "-", ascii_stem).strip("-._") or "marsad"
     fallback = f"{ascii_stem}{re.sub(r'[^A-Za-z0-9.]', '', ext)}"
-    return {"Content-Disposition": f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name)}"}
+    # nosniff: المتصفح لا يخمّن نوع الملف المنزَّل فيشغّله صفحةً (ملف رفعه آخرون قد يكون HTML بسكربت)
+    return {"Content-Disposition": f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name)}",
+            "X-Content-Type-Options": "nosniff"}
 
 
 def export(key: str, name: str, raw: bytes | str, *folders: str) -> dict[str, str]:

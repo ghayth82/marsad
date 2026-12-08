@@ -90,6 +90,12 @@ def create_webhook(db: Session, actor: User, url: str, events: list[str]) -> tup
     u = urlparse(url.strip())
     if u.scheme not in ("http", "https") or not u.netloc:
         raise ApiError_("الرابط يبدأ بـ https://")
+    from marsad.monitor.fetch import FetchError, check_address
+
+    try:
+        check_address(url.strip())  # لا إرسال إلى هذا الجهاز أو الشبكة الداخلية (إلا بـMARSAD_ALLOW_PRIVATE_FETCH على الخادم)
+    except FetchError as e:
+        raise ApiError_(WEBHOOK_BLOCKED if e.code == "blocked_address" else e.message) from None
     events = [e for e in dict.fromkeys(events) if e in EVENTS]
     if not events:
         raise ApiError_("اختر حدثًا واحدًا على الأقل")
@@ -99,6 +105,20 @@ def create_webhook(db: Session, actor: User, url: str, events: list[str]) -> tup
     db.flush()
     record(db, actor, "api.webhook.create", "webhook", str(w.id), None, {"url": w.url, "events": events})
     return w, secret
+
+
+WEBHOOK_BLOCKED = ("هذا الرابط يشير إلى عنوان داخلي (هذا الجهاز أو الشبكة المحلية)، والبرنامج لا يرسل إليه حمايةً للشبكة. "
+                   "لإرسال الأحداث إلى نظام داخلي في مؤسستك يفعّل مسؤول الخادم خيار العناوين الداخلية "
+                   "(MARSAD_ALLOW_PRIVATE_FETCH=1).")
+
+
+def _post(url: str, body: bytes, headers: dict) -> httpx.Response:
+    """إرسال آمن: يُفحص العنوان قبل الإرسال، والاتصال بالعنوان المفحوص نفسه (لا إعادة ربط DNS)، ولا تُتبع إعادة التوجيه."""
+    from marsad.monitor.fetch import _pinned_transport, check_address
+
+    check_address(url)
+    with httpx.Client(transport=_pinned_transport(), follow_redirects=False, timeout=15) as c:
+        return c.post(url, content=body, headers=headers)
 
 
 def sign(secret: str, ts: str, body: bytes) -> str:
@@ -131,11 +151,18 @@ def deliver(db: Session, now: datetime | None = None, limit: int = 50) -> dict:
                    "X-Marsad-Timestamp": ts, "X-Marsad-Signature": sign(crypto.decrypt(w.secret_enc), ts, body),
                    "User-Agent": "Marsad-Webhook/1"}
         d.attempts += 1
+        from marsad.monitor.fetch import FetchError
+
         try:
-            r = httpx.post(w.url, content=body, headers=headers, timeout=15)
+            r = _post(w.url, body, headers)
             d.last_code = r.status_code
             ok = 200 <= r.status_code < 300
             d.last_error = "" if ok else r.text[:300]
+        except FetchError as e:
+            ok, d.last_code = False, 0
+            d.last_error = (WEBHOOK_BLOCKED if e.code == "blocked_address" else e.message)[:300]
+            if e.code == "blocked_address":
+                d.attempts = len(BACKOFF_MIN)  # لن ينجح بإعادة المحاولة
         except httpx.HTTPError as e:
             ok, d.last_code, d.last_error = False, 0, e.__class__.__name__
         if ok:

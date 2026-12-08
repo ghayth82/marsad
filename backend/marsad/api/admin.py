@@ -635,7 +635,7 @@ def transfer_download(name: str, _: User = Depends(require("system.manage"))):
     p = ensure_storage().exports / name
     if not p.exists():
         raise HTTPException(404, "غير موجود")
-    return FileResponse(p, filename=name, media_type="application/octet-stream")
+    return FileResponse(p, filename=name, media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
 
 
 # ---------- النسخ الاحتياطي والاستعادة ----------

@@ -23,22 +23,60 @@ def wayback_base() -> str:
     return os.environ.get("MARSAD_WAYBACK_API", "https://web.archive.org").rstrip("/")
 
 
+def _guard(url: str) -> bool:
+    """هل يُسمح للمتصفح بطلب هذا العنوان؟ نفس فحص الجلب (لا عناوين داخلية) لكل طلب تطلبه الصفحة:
+    صور وسكربتات وإطارات وإعادة توجيه، لا الرابط الأول وحده."""
+    from marsad.monitor.fetch import FetchError, check_address
+
+    if url.startswith(("data:", "blob:", "about:")):
+        return True  # محتوى داخل الصفحة نفسها، لا اتصال بالشبكة
+    try:
+        check_address(url)
+        return True
+    except FetchError:
+        return False
+
+
 def _screenshot(url: str) -> bytes | None:
-    """لقطة كاملة للصفحة بمتصفح Playwright إن كان مثبّتًا (على الخادم وفي التطوير). على الجهاز قد لا يتوفر."""
+    """لقطة كاملة للصفحة بمتصفح Playwright إن كان مثبّتًا (على الخادم وفي التطوير). على الجهاز قد لا يتوفر.
+
+    كل طلب من الصفحة يمر بـ_guard (يُمنع ما يشير إلى عنوان داخلي ما لم يُضبط MARSAD_ALLOW_PRIVATE_FETCH)،
+    وعمّال الخدمة (service workers) ممنوعون كي لا تتجاوز الاعتراض، ومقابس WebSocket تُفحص كذلك.
+    حدّ معروف: المتصفح يحلّ الأسماء بنفسه، فإعادة ربط DNS بين الفحص والاتصال تبقى ممكنة نظريًا هنا (لا في الجلب)."""
     if os.environ.get("MARSAD_SNAPSHOT_SCREENSHOT", "1") == "0":
+        return None
+    if not _guard(url):
         return None
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
         return None
+
+    def on_request(route):
+        if _guard(route.request.url):
+            route.continue_()
+        else:
+            route.abort("blockedbyclient")
+
+    def on_ws(ws):
+        if _guard(ws.url.replace("wss://", "https://", 1).replace("ws://", "http://", 1)):
+            ws.connect_to_server()
+        else:
+            ws.close()
+
     try:
         with sync_playwright() as p:
             b = p.chromium.launch()
-            pg = b.new_page(viewport={"width": 1280, "height": 900})
-            pg.goto(url, wait_until="load", timeout=30000)
-            raw = pg.screenshot(full_page=True)
-            b.close()
-            return raw
+            try:
+                ctx = b.new_context(viewport={"width": 1280, "height": 900}, service_workers="block")
+                ctx.route("**/*", on_request)
+                if hasattr(ctx, "route_web_socket"):
+                    ctx.route_web_socket("**/*", on_ws)
+                pg = ctx.new_page()
+                pg.goto(url, wait_until="load", timeout=30000)
+                return pg.screenshot(full_page=True)
+            finally:
+                b.close()
     except Exception:  # noqa: BLE001 — أي تعذّر في اللقطة لا يُفشل الأرشفة
         return None
 
