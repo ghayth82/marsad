@@ -179,7 +179,12 @@ def main() -> int:
         expect(page.get_by_text("ربطة الخبز").first).to_be_visible()
         expect(page.get_by_text("الصفحة التي أُرسل منها").first).to_be_visible()
         # النص نفسه مرة ثانية: يصل، ويُقال إن ادّعاءً مشابهًا موجود
-        again = ext.post(f"{BASE}/api/share/receive", headers=auth, data={"kind": "selection", "text": "الحكومة ترفع سعر ربطة الخبز إلى دينارين ابتداءً من الأسبوع المقبل"}).json()
+        for _ in range(4):  # 503 «البرنامج مشغول» مع Retry-After: القاعدة محجوزة لحظة بكتابة أخرى، فيُعاد الطلب
+            ra = ext.post(f"{BASE}/api/share/receive", headers=auth, data={"kind": "selection", "text": "الحكومة ترفع سعر ربطة الخبز إلى دينارين ابتداءً من الأسبوع المقبل"})
+            if ra.status != 503:
+                break
+            page.wait_for_timeout(3000)
+        again = ra.json()
         assert again["similar"] and again["similar"][0]["id"] == sent["id"] and "ادّعاء مشابه موجود" in again["message"]
         # صورة وملف PDF من صفحة مقال: الصورة تظهر مصغّرة في البطاقة، ورابط المقال لا يُرسل إلى البحث العكسي، والملف يُنزَّل
         import io as _io
