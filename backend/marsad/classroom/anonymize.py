@@ -1,131 +1,648 @@
-"""تجهيل حالة حقيقية قبل أن تصير تمرينًا: الأسماء (أشخاص وجهات)، الهواتف، البريد، الحسابات، والروابط.
+"""تجهيل حالة حقيقية قبل أن تصير تمرينًا: أسماء الأشخاص والجهات، الهواتف، أرقام الهوية، البريد، الحسابات، والروابط.
 
-القواعد محلية (دون محرك ولا اتصال)، فقد يفوتها اسم: لذلك لا يُنشر التمرين قبل أن يراجعه المدرّس.
+القواعد محلية (دون محرك ولا اتصال)، فقد يفوتها اسم: لذلك لا يُنشر التمرين قبل أن يراجعه المدرّس، وتُبرز له
+شاشة المراجعة ما يُشتبه أنه بقي (`leftovers`).
 لا يُحفظ أي اسم أصلي مع التمرين؛ يُحفظ عدد ما جُهّل من كل نوع فقط.
+
+المطابقة تجري على نسخة دون حركات (تُوحَّد فيها الهمزات والتاء المربوطة عند البحث)، أما الاستبدال فعلى النص الأصلي:
+فتبقى حركات ما لم يُجهَّل كما كتبها صاحبها.
+الألقاب والمناصب العامة («العقيد»، «الوزير»، «الناطق باسم») تبقى ظاهرة، ويُستبدل الاسم الشخصي بعدها وحده.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 
-from marsad.analysis.core import ORG, extract_entities, prep_text
+from marsad.analysis.core import extract_entities
 from marsad.text import normalize_ar
 
 LETTERS = ["أ", "ب", "ج", "د", "هـ", "و", "ز", "ح", "ط", "ي", "ك", "ل", "م", "ن", "س", "ع", "ف", "ص", "ق", "ر"]
-PLACEHOLDER = {"person": "الشخص", "org": "الجهة", "role": "المسؤول"}
-
+PLACEHOLDER = {"person": "الشخص", "org": "الجهة"}
+_MARKS = re.compile(r"[ؐ-ًؚ-ٰٟۖ-ۭـ‌-‏]")
+_AR = "ء-ي"
 _DIGIT = "[0-9٠-٩۰-۹]"
-# هاتف: ‎+962 7 9123 4567 / 0791234567 / ٠٧٩١٢٣٤٥٦٧ — سبعة أرقام فأكثر مع مسافات أو شرطات أو أقواس
-PHONE = re.compile(rf"(?<![\w.])(?:\+|00)?(?:{_DIGIT}[\s\-–()]{{0,2}}){{8,15}}{_DIGIT}(?![\w.])")
-_PHONE_START = re.compile("^(?:\\+|00|[0\u0660\u06F0]|962|\u0669\u0666\u0662)")
+
+# ---------- الأرقام والروابط ----------
+# هاتف: ‎+962 7 9123 4567 / 0791234567 / ٠٧٩١٢٣٤٥٦٧ / (06) 520-0230. النقطة بعده نهاية جملة لا جزء منه.
+PHONE = re.compile(rf"(?<![0-9A-Za-z٠-٩۰-۹+])(?<!{_DIGIT}[.,])(?:\+|00)?(?:{_DIGIT}[\s\-–()]{{0,2}}){{6,15}}{_DIGIT}(?![0-9A-Za-z٠-٩۰-۹])(?![.,]{_DIGIT})")
+_PHONE_START = re.compile("^\\(?(?:\\+|00|[0٠۰]|962|٩٦٢)")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 URL = re.compile(r"(?:https?://|www\.)\S+?(?=[.,،؛:!؟?)»\]]*(?:\s|$))", re.I)
-HANDLE = re.compile(r"(?<![\w@])@[A-Za-z0-9_.؀-ۿ]{2,40}")
-_AR = "\u0621-\u064A"
-_ROLES = set(normalize_ar("وزير وزيرة رئيس رئيسة مدير مديرة محافظ أمين امين الناطق المتحدث سفير قائد").split())
+HANDLE = re.compile(r"(?<![A-Za-z0-9_@.])@[A-Za-z0-9_.ء-ي]{2,40}")
+# الأرقام والمبالغ تبقى: «15000 دينار»، «2019-2020»
+_UNIT_AFTER = re.compile(r"^\s*(?:%|٪|دينار|دولار|ريال|يورو|درهم|جنيه|ليرة|شخص|طن|لتر|متر|كيلو|مليون|مليار|ألف|الف)")
 
 
-def _is_phone(s: str) -> bool:
-    """تسعة أرقام فأكثر تبدأ بـ + أو 00 أو 0 أو 962؛ فلا يُحذف عام («2019-2020») ولا مبلغ."""
-    return sum(c.isdigit() for c in s) >= 9 and bool(_PHONE_START.match(s.strip()))
+def _digits(s: str) -> int:
+    return sum(c.isdigit() for c in s)
 
 
-def _label(kind: str, n: int) -> str:
-    letter = LETTERS[n] if n < len(LETTERS) else str(n + 1)
-    return f"«{PLACEHOLDER[kind]} ({letter})»"
+def _norm(w: str) -> str:
+    """توحيد الكلمة للمطابقة، مع حفظ الألف المقصورة في آخرها: «على» حرف و«علي» اسم."""
+    n = normalize_ar(w)
+    return n[:-1] + "ى" if w.endswith("ى") and n.endswith("ي") else n
 
 
-def _name_pattern(name: str) -> re.Pattern:
-    """الكلمات بمسافة أو أكثر، وقد يلتصق بها حرف عطف أو جر: «والخرابشة»، «للخرابشة»، «لوزارة»، «وسامي».
-    المجموعة الأولى ما قبل الاسم ويُحفظ (البادئة)، فيصير «للخرابشة» ← «ل«الشخص (أ)»»."""
-    words = [re.escape(w) for w in name.split()]
-    if name.startswith("ال") and len(name) > 3:
-        head = rf"((?:[وفبك])?(?:ال|لل))" + words[0][2:]
-    else:
-        head = rf"((?:[وفبلك]){{0,2}})" + words[0]
-    return re.compile(rf"(?<![{_AR}])" + r"\s+".join([head, *words[1:]]) + rf"(?![{_AR}])")
+# ---------- قوائم الأسماء ----------
+_GIVEN_M = """محمد أحمد محمود مصطفى علي عمر عثمان خالد خليل إبراهيم اسماعيل إسماعيل يوسف يعقوب موسى عيسى سليمان سلمان داود
+حسن حسين حسام حمزة طارق زياد زيد ماهر مازن معاذ معتز منذر مهند نضال نادر ناصر نبيل هاني هشام وائل وليد ياسر ياسين يحيى
+بلال جمال جهاد رامي رائد سامي سامر سعد سعيد سيف شادي صالح صلاح عادل عامر عمار عماد عصام غازي غيث فادي فارس فراس فهد فيصل
+قاسم كريم كمال لؤي ليث مجدي مراد مالك منصور مؤيد نايف نزار هيثم أنس أسامة أيمن أشرف أكرم أمجد إياد باسم باسل بشار بكر
+ثامر جعفر جميل حاتم حازم حمدي خلدون راشد رشيد رياض زكريا سفيان سلامة سليم شريف صخر صهيب ضياء طلال عاطف عبيدة عدنان عزام
+علاء عوني غسان فؤاد فتحي قصي لطفي ماجد مأمون محسن مروان مصعب معن مفلح ممدوح منير مهدي نائل نشأت نعيم هادي همام وسام وصفي
+يزن أنور إيهاب بسام تامر توفيق ثائر جلال حكم خضر رافع ربيع رضا زهير سالم سمير شاكر صابر صفوان طاهر ظافر عارف عاصم عبيد
+عزيز عوض فايز فخري فرج قيس كامل لبيب مخلد مشعل مفيد مهيب ناجي نصر هايل وجدي يونس عبدالله عبدالرحمن عبدالعزيز عبدالكريم
+عبدالرحيم عبدالحميد عبدالمجيد عبدالسلام عبدالناصر عبدالفتاح عبدالقادر عبدالحليم عبدالمنعم عبدالإله عبدالباسط عبدالرزاق
+عبدالهادي عبدالوهاب عبدالحكيم عبدالغني عبدالرؤوف عبدالجبار عبدالمطلب سلطان تيسير هزاع عودة ضيف نوفل منتصر مجد""".split()
+_GIVEN_F = """فاطمة عائشة خديجة مريم زينب سارة سلمى ليلى ليلى هند رنا رانيا رزان رهف ريم ريما رغد رشا روان رولا سناء سهى
+سوسن سماح سمر سمية شيماء صفاء عبير عفاف علا غادة غدير فرح لينا لمى لانا ميس مي مها منى ميساء نادية نجلاء نسرين نور نوال
+هبة هالة هيا هيفاء وعد ولاء ياسمين أسماء آمنة أريج إسراء آلاء بشرى بيان تسنيم تغريد جمانة حلا حنان دانة دعاء دينا ديما
+رحاب رقية رنيم روند زهرة سجى سلام سهير شذى شهد صبا ضحى عرين عهد غدير لبنى لميس مرام ملك منار ميار نهى نورا هديل هدى
+وفاء يارا إيمان أمل إيناس جنى جود حنين خلود دلال ربى رؤى سديل سيرين عبلة لجين مجد ندى نهلة""".split()
+_GIVEN_FOREIGN = """جون جورج مايكل ديفيد دافيد بيتر جيمس روبرت توماس ويليام وليام مارك بول ستيفن كريستوفر دانيال أندرو جاك هاري
+سارة ماري ماريا آنا آن إيما إليزابيث جينيفر جيسيكا لورا كاثرين إميلي صوفيا أوليفيا كيت لوسي جوليا هيلين""".split()
+GIVEN = {_norm(w) for w in _GIVEN_M + _GIVEN_F + _GIVEN_FOREIGN}
+# أسماء هي كلمات شائعة أيضًا: لا تُعدّ اسمًا وحدها، بل حين يتبعها اسم آخر أو يسبقها لقب
+AMBIG = {_norm(w) for w in """باسم أمل نور سلام جميل كريم سعيد منى فرح هدى رحمة عادل أمين حسن صالح فاضل نبيل رشيد عزيز وفاء
+إيمان ثامر مجد ملك عهد وعد بيان دعاء ندى ضحى شذى صبا سلامة كامل فايز ناصر سالم منصور مالك قاسم ماجد شاكر صابر طاهر عارف
+هادي نصر فرج عوض شريف سليم سامي مفيد ناجي منير ربيع جود جنى حنان دلال حلا زهرة شهد هبة هالة سمر بشرى عبير رضا علا
+مي آن جون كيت ماري بول مارك جاك""".split()}
+# ألقاب ورتب ومهن تسبق الاسم: تبقى ظاهرة ويُجهَّل ما بعدها
+TITLES = {_norm(w) for w in """العقيد العميد اللواء الرائد النقيب الملازم المقدم الفريق الرقيب العريف الجندي الشيخ الشيخة
+الدكتور الدكتورة د المهندس المهندسة المحامي المحامية الأستاذ الأستاذة الحاج الحاجة السيد السيدة الآنسة النائب النائبة العين
+الكابتن الصحفي الصحفية الناشط الناشطة الإعلامي الإعلامية المواطن المواطنة الطالب الطالبة المعلم المعلمة الطبيب الطبيبة
+الممرض الممرضة القاضي القاضية المستشار المستشارة الفنان الفنانة المدون المدونة اللاعب اللاعبة الشاب الشابة الطفل الطفلة
+السفير السفيرة الوزير الوزيرة المدير المديرة الرئيس الرئيسة المحافظ الناطق المتحدث""".split()}
+ROYAL = {_norm(w) for w in "الملك الملكة الأمير الأميرة ولي".split()}  # الشخصيات العامة العليا تبقى ظاهرة
+_KUNYA = {"ابو", "ابي", "ام", "ابا"}
+_IBN = {"بن", "ابن", "بنت"}
+_PLACES_AFTER_ABU = {_norm(w) for w in "ظبي علندا نصير السوس عيشه".split()}
+# كلمات لا تكون جزءًا من اسم (حروف، أفعال القول الشائعة، ظروف)
+COMMON = {_norm(w) for w in """في من على إلى الى عن مع أن إن ان قد اليوم أمس يوم الذي التي الذين هذا هذه ذلك تلك وقال قال قالت
+وقالت أكد أكدت وأكد بأن و إنه انه لن لا لم ليس ليست ما كما بعد قبل خلال عند منذ حول بشأن ثم أو او بل لكن هو هي هم كان كانت
+يكون صرح صرحت أعلن أعلنت نفى نفت نشر نشرت كتب كتبت ذكر ذكرت أضاف أضافت أوضح أوضحت علق علقت رد ردت طلب طلبت أرسل أرسلت
+وصل وصلت عبر حسب بحسب نحو أيضا ايضا جدا فقط كل بعض غير عبر عام شهر أسبوع اسبوع ساعة دقيقة مساء صباح ظهر لدى لديه لها له
+لدينا لديها لديهم لدينا إنها انها إنهم ونشر وكتب ونقل نقل نقلت تواصل اتصل اتصلنا تواصلنا الذي سابق جديد قديم رسمي رسمية مكتب مكتبه حسابه""".split()}
+# كلمات معرّفة شائعة لا تُعدّ اسم عائلة وحدها
+COMMON_DEF = {_norm(w) for w in """الطاقة الصحة التربية التعليم الداخلية الخارجية العمل المالية الإعلام الاعلام الثقافة الزراعة
+المياه النقل الاتصالات العدل الأوقاف الشباب السياحة البيئة الصناعة التجارة الدفاع الحكومة الوزارة الوزراء الأمن العام الوطني
+الرسمي الرسمية الأول الثاني الثالث الكبير الصغير الجديد القديم الأردنية الأردني المملكة الأسبوع الشهر اليوم الماضي المقبل
+الحالي التالي السابق الخبر الرسالة الصورة الفيديو المجموعة الناس المواطنين المستشفيات المدارس الجامعة الشركة""".split()}
+# جهات: الكلمة التي تبدأ بها، وما يليها من كلمات معرّفة («مجموعة المناصير»، «جمعية الأمل الخيرية»)
+_ORG_HEADS = {_norm(w) for w in """وزارة هيئة مؤسسة شركة جامعة بلدية دائرة مجلس نقابة حزب بنك البنك سلطة مديرية جمعية مركز
+مستشفى مدرسة منظمة مجموعة مصنع مطعم فندق عائلة عشيرة قبيلة اتحاد نادي مختبر صيدلية مكتبة""".split()}
+_ORG_FREE = {_norm(w) for w in "شركة بنك مطعم فندق مصنع مجموعة صيدلية".split()}  # قد يتبعها اسم غير معرّف: «شركة زين»
+_ORG_GENERIC = {_norm(w) for w in "الحكومة الحكومه الديوان المؤسسة".split()}
+_FAMILY_HEADS = {"ال"}  # «آل فلان» تُوحَّد «ال» بعد إزالة المد
+_LATIN_PARTICLES = {"bin", "ibn", "al", "el", "abu", "de", "da", "van", "von", "der", "la", "le", "di", "du", "bint"}
+_LATIN_TITLES = {"mr", "mrs", "ms", "miss", "dr", "prof", "sir", "captain", "col", "gen", "sheikh"}
+
+_TOKEN = re.compile(rf"[{_AR}]+|[A-Za-z][A-Za-z'’\-]*")
+_PROCLITIC = ("وب", "ول", "وك", "فب", "فل", "و", "ف", "ب", "ل", "ك")
 
 
-def _keep(prefix: str) -> str:
-    if prefix.endswith("لل"):
-        return prefix[:-2] + "ل"
-    if prefix.endswith("ال"):
-        return prefix[:-2]
-    return prefix
+def _strip(text: str) -> tuple[str, list[int]]:
+    """النص دون حركات وتطويل (وبتوحيد NFKC)، مع موضع كل حرف في الأصل."""
+    out, idx = [], []
+    for i, ch in enumerate(text):
+        for c in unicodedata.normalize("NFKC", ch):
+            if not _MARKS.match(c):
+                out.append(c)
+                idx.append(i)
+    return "".join(out), idx
 
 
-def collect_names(texts: list[str], extra: list[tuple[str, str]] = ()) -> list[tuple[str, str]]:
-    """(النوع، الاسم) من القواعد ومن المعروف سلفًا (المتحدث، الكيانات المرتبطة). الأطول أولًا."""
+def prep(text: str) -> str:
+    return _strip(text or "")[0]
+
+
+def _base(n: str) -> str:
+    """الكلمة الموحّدة دون حرف عطف أو جر ملتصق، إن كانت بعده اسمًا معروفًا أو لقبًا أو كلمة جهة: «وسامي»، «للعقيد»، «لشركة»."""
+    known = GIVEN | TITLES | _ORG_HEADS | _KUNYA | _IBN
+    if n in known:
+        return n
+    for p in _PROCLITIC:
+        if n.startswith(p) and len(n) - len(p) >= 2:
+            rest = n[len(p):]
+            if rest in known:
+                return rest
+            if rest.startswith("ل") and ("ا" + rest) in known:  # «للعقيد» = ل + «العقيد»
+                return "ا" + rest
+    if n.startswith("لل") and ("ا" + n[1:]) in known:
+        return "ا" + n[1:]
+    return n
+
+
+def _is_def(n: str) -> bool:
+    return n.startswith("ال") and len(n) > 3
+
+
+def _verbish(n: str) -> bool:
+    """كلمة نكرة تبدو فعلًا مضارعًا («يعمل»، «تقول»، «سيصل») فلا تدخل الاسم."""
+    return (n[:1] in ("ي", "ت", "ن") and len(n) <= 6 and n not in GIVEN) or n.startswith(("سي", "ست", "سن"))
+
+
+class _Tok:
+    __slots__ = ("s", "e", "w", "n", "b", "latin")
+
+    def __init__(self, m: re.Match):
+        self.s, self.e, self.w = m.start(), m.end(), m.group(0)
+        self.latin = self.w[0].isascii()
+        self.n = self.w.lower() if self.latin else _norm(self.w)
+        self.b = self.n if self.latin else _base(self.n)
+
+
+def _tokens(s: str) -> list[_Tok]:
+    return [_Tok(m) for m in _TOKEN.finditer(s)]
+
+
+def _adjacent(s: str, a: _Tok, b: _Tok) -> bool:
+    """كلمتان متتاليتان بمسافة فقط (لا فاصلة ولا نقطة بينهما)."""
+    return s[a.e:b.s].strip() == "" and "\n" not in s[a.e:b.s]
+
+
+def _take_person(s: str, toks: list[_Tok], i: int, first_any: bool = False) -> int:
+    """يمتد الاسم من الكلمة i: الاسم الأول (أو المركّب «عبد الله»، أو الكنية «أبو أحمد»)، ثم اسم الأب والجد،
+    و«بن/ابن» وما بعدها، و«أبو فلان» عائلةً، ثم اسم العائلة المعرّف أو النكرة غير الفعلية. يُرجع نهاية الاسم (حصريًا)، أو i إن لم يكن اسمًا."""
+    n = len(toks)
+
+    def nxt(k):
+        return k + 1 < n and not toks[k + 1].latin and _adjacent(s, toks[k], toks[k + 1])
+
+    t = toks[i]
+    if t.latin or t.n in COMMON:
+        return i
+    j = i
+    if t.b == "عبد" and nxt(j):
+        j += 1
+    elif t.b in _KUNYA:
+        if not nxt(j) or toks[j + 1].n in COMMON or toks[j + 1].n in _PLACES_AFTER_ABU:
+            return i
+        if t.b == "ام" and toks[j + 1].n not in GIVEN:
+            return i  # «صحيح أم خطأ»: «أم» هنا حرف
+        j += 1
+    elif _is_def(t.n) and not first_any:
+        return i
+    elif not first_any and t.b not in GIVEN:
+        return i
+    parts = j - i + 1
+    while nxt(j) and parts < 6:
+        w = toks[j + 1]
+        if w.n in COMMON or w.n in TITLES or w.n in _ORG_HEADS or w.n in ROYAL:
+            break
+        if w.n in _IBN and nxt(j + 1):
+            j += 2
+            if toks[j].n == "عبد" and nxt(j):
+                j += 1
+            parts += 2
+            continue
+        if w.n in ("ابو", "ابي") and nxt(j + 1) and toks[j + 2].n not in COMMON:
+            j += 2
+            parts += 2
+            if not _is_def(toks[j].n):
+                continue
+            break
+        if w.n == "عبد" and nxt(j + 1):
+            j += 2
+            parts += 2
+            continue
+        if w.n in GIVEN:
+            j += 1
+            parts += 1
+            continue
+        if w.n.startswith(("لل", "بال", "وال", "فال", "كال")) or (t.b in _KUNYA and not _is_def(w.n)):
+            break
+        if _is_def(w.n):
+            if w.n in COMMON_DEF:
+                break
+            j += 1
+            break  # بعد اسم العائلة المعرّف ينتهي الاسم
+        if len(w.n) >= 3 and not _verbish(w.n) and not (j == i and t.b in AMBIG and not first_any):
+            j += 1  # اسم عائلة نكرة («أونيل»، «غزالة») ينهي الاسم؛ لا بعد اسم هو كلمة شائعة («أمل كبير»)
+        break
+    if j == i and t.b in GIVEN and t.b in AMBIG and not first_any:
+        return i  # «أمل» وحدها كلمة لا اسم
+    if j == i and t.b in _KUNYA:
+        return i
+    return j + 1
+
+
+def _take_latin(s: str, toks: list[_Tok], i: int) -> int:
+    """اسم بحروف لاتينية: كلمتان أو أكثر تبدأ كل منهما بحرف كبير (O'Neil، bin، al- بينها)، أو كلمة بعد Mr/Dr."""
+    n = len(toks)
+    t = toks[i]
+    if not t.latin:
+        return i
+    titled = t.n.rstrip(".") in _LATIN_TITLES
+    k = i + 1 if titled else i
+    j = k
+    caps = 0
+    while j < n and toks[j].latin and (j == k or _adjacent(s, toks[j - 1], toks[j]) or s[toks[j - 1].e:toks[j].s] in (". ", ".")):
+        w = toks[j].w
+        if w[0].isupper() and any(c.islower() for c in w):
+            caps += 1
+            j += 1
+        elif w.lower().rstrip("-") in _LATIN_PARTICLES and j + 1 < n and toks[j + 1].latin:
+            j += 1
+        else:
+            break
+    while j > k and toks[j - 1].w.lower().rstrip("-") in _LATIN_PARTICLES:
+        j -= 1
+    if caps >= 2 or (titled and caps >= 1):
+        return j
+    return i
+
+
+def find_names(text: str) -> list[tuple[str, str]]:
+    """(النوع، الاسم كما كُتب دون حركات) من نص واحد، بالقواعد. لا تُرجع الألقاب، بل الاسم الذي بعدها."""
+    s = prep(text)
+    toks = _tokens(s)
+    out: list[tuple[str, str]] = []
+    i = 0
+    while i < len(toks):
+        t = toks[i]
+        end = i
+        if t.latin:
+            end = _take_latin(s, toks, i)
+            if end > i:
+                st = i + 1 if t.n.rstrip(".") in _LATIN_TITLES else i
+                out.append(("person", s[toks[st].s:toks[end - 1].e]))
+                i = end
+                continue
+            i += 1
+            continue
+        # لقب أو رتبة: الاسم بعده (ولو لم يكن في قائمة الأسماء)
+        if t.b in TITLES and i + 1 < len(toks) and _adjacent(s, t, toks[i + 1]):
+            k = i + 1
+            # «المتحدث باسم وزارة …» و«الناطق الرسمي»: المنصب لا يتبعه اسم مباشرة
+            end = (_take_person(s, toks, k, first_any=True)
+                   if toks[k].n not in COMMON and toks[k].n != "باسم" and not _is_def(toks[k].n) else k)
+            if end > k:
+                out.append(("person", s[toks[k].s:toks[end - 1].e]))
+                i = end
+                continue
+        # جهة
+        if t.b in _ORG_HEADS and i + 1 < len(toks) and _adjacent(s, t, toks[i + 1]) and not toks[i + 1].latin:
+            j = i + 1
+            words = 0
+            while j < len(toks) and words < 4 and not toks[j].latin and _adjacent(s, toks[j - 1], toks[j]):
+                w = toks[j]
+                if w.n in ROYAL and j + 1 < len(toks) and not toks[j + 1].latin and _adjacent(s, w, toks[j + 1]):
+                    j += 2  # «مستشفى الأمير حمزة»
+                    words += 2
+                    continue
+                if w.n in COMMON or w.n in TITLES or w.n in ROYAL:
+                    break
+                if _is_def(w.n) or w.n.startswith(("وال", "لل")) and words or (words == 0 and t.b in _ORG_FREE and not _verbish(w.n)):
+                    j += 1
+                    words += 1
+                    continue
+                break
+            if words:
+                start = t.s + (len(t.w) - len(t.b) if t.b != t.n and len(t.b) < len(t.w) else 0)
+                out.append(("org", s[start:toks[j - 1].e]))
+                i = j
+                continue
+        # آل فلان (عائلة)
+        if t.n == "ال" and i + 1 < len(toks) and _adjacent(s, t, toks[i + 1]) and s[t.s:t.e] == "آل":
+            out.append(("org", s[t.s:toks[i + 1].e]))
+            i += 2
+            continue
+        if t.b in ROYAL:  # «الملك عبدالله الثاني»: الشخصيات العامة العليا تبقى، ولا يُعدّ ما بعدها اسمًا مجهولًا
+            r0 = i
+            i += 1
+            while i < len(toks) and not toks[i].latin and toks[i].n not in COMMON and _adjacent(s, toks[i - 1], toks[i]) and i - r0 < 5:
+                i += 1
+            continue
+        end = _take_person(s, toks, i)
+        if end > i:
+            st = t.s + (len(t.w) - len(t.b) if t.b != t.n and len(t.b) < len(t.w) else 0)
+            out.append(("person", s[st:toks[end - 1].e]))
+            i = end
+            continue
+        # «فلان بن فلان» ولو لم يكن الاسم الأول في القائمة
+        if (i + 2 < len(toks) and toks[i + 1].n in _IBN and not _is_def(t.n) and t.n not in COMMON and not toks[i + 2].latin
+                and _adjacent(s, t, toks[i + 1]) and _adjacent(s, toks[i + 1], toks[i + 2])):
+            end = _take_person(s, toks, i, first_any=True)
+            if end > i + 2:
+                out.append(("person", s[t.s:toks[end - 1].e]))
+                i = end
+                continue
+        i += 1
+    for e in extract_entities(s):  # قواعد التحليل العامة تكمّل (الجهات خاصة)
+        name = e["name"]
+        first = normalize_ar(name.split()[0])
+        if first in ROYAL or e["kind"] not in ("person", "org"):
+            continue
+        if e["kind"] == "person":
+            ws = name.split()
+            if not ws[0].startswith("ال") and normalize_ar("ال" + ws[0]) in TITLES:
+                continue  # «وزير الطاقة»، «مدير التربية»: منصب يبقى ظاهرًا
+            while ws and normalize_ar(ws[0]) in TITLES:
+                ws = ws[1:]
+            if not ws or normalize_ar(ws[0]) in COMMON or ws[0] == "باسم" or any(normalize_ar(w) in _ORG_HEADS for w in ws) or re.match(r"^(وزير|وزيرة|رئيس|رئيسة|مدير|مديرة|محافظ|أمين|امين|الناطق|المتحدث|سفير|قائد)$", ws[0]):
+                continue  # «وزير الطاقة»: منصب يبقى ظاهرًا
+            name = " ".join(ws)
+        else:
+            ws = name.split()
+            while len(ws) > 1 and (_norm(ws[-1]) in TITLES or _norm(ws[-1]) in ROYAL or _norm(ws[-1]) in COMMON):
+                ws = ws[:-1]  # «وزارة الصحة الدكتور …»: اللقب بداية اسم شخص لا جزء من الجهة
+            name = " ".join(ws)
+            if normalize_ar(name) in _ORG_GENERIC or len(ws) < 2 and not name.startswith("ال"):
+                continue
+        out.append((e["kind"], name))
+    return out
+
+
+def _flex(word: str) -> str:
+    """نمط كلمة يتسامح مع الهمزات والتاء المربوطة والألف المقصورة."""
+    out = []
+    for c in word:
+        if c in "اأإآ":
+            out.append("[اأإآ]")
+        elif c in "ةه":
+            out.append("[ةه]")
+        elif c in "ىي":
+            out.append("[ىي]")
+        else:
+            out.append(re.escape(c))
+    return "".join(out)
+
+
+def _pattern(name: str) -> re.Pattern:
+    """الكلمات بمسافة أو أكثر (و«عبد الله» = «عبدالله»)، وقد يلتصق بها حرف عطف أو جر: «والخرابشة»، «للخرابشة»، «وJohn».
+    المجموعة الأولى ما قبل الاسم ويُحفظ، فيصير «للخرابشة» ← «ل«الشخص (أ)»»."""
+    words = name.split()
+    if words[0][0].isascii():
+        body = r"\s+".join(re.escape(w) for w in words)
+        return re.compile(rf"(?<![A-Za-z{_AR}])((?:[وفبلك])?)" + body + r"(?![A-Za-z])")
+    def body(ws):
+        parts = []
+        k = 0
+        while k < len(ws):
+            w = ws[k]
+            m = re.match(r"^(عبد|أبو|ابو)(ال.+)$", w)
+            if m:
+                parts.append(_flex(m.group(1)) + r"\s?" + _flex(m.group(2)))
+            elif w == "عبد" and k + 1 < len(ws):
+                parts.append(_flex(w) + r"\s?" + _flex(ws[k + 1]))
+                k += 1
+            else:
+                parts.append(_flex(w))
+            k += 1
+        return r"\s+".join(parts)
+
+    first = words[0]
+    if first.startswith("ال") and len(first) > 3:
+        # «للخرابشة»: «ل» (محفوظة) + «لخرابشة» (تُستبدل)، فيصير «ل«الشخص (أ)»»
+        head = rf"(?:((?:[وف])?(?:[بك])?){body(words)}|((?:[وف])?ل){body([first[1:], *words[1:]])})"
+        return re.compile(rf"(?<![{_AR}])" + head + rf"(?![{_AR}])")
+    return re.compile(rf"(?<![{_AR}])((?:[وف])?(?:[بلك])?)" + body(words) + rf"(?![{_AR}])")
+
+
+def _key(name: str) -> str:
+    n = normalize_ar(name)
+    return re.sub(r"(?<![ء-ي])(عبد|ابو|ابي) (?=ال)", r"\1", n)
+
+
+def _aliases(kind: str, name: str, persons: list[str]) -> list[str]:
+    """اسم العائلة وحده («الخرابشة»، «أبو غزالة»، «Smith»)، والاسم الأول وحده إن لم يشاركه فيه غيره."""
+    out = []
+    ws = name.split()
+    if kind != "person" or len(ws) < 2:
+        return out
+    last = normalize_ar(ws[-1])
+    if ws[0][0].isascii():
+        if len(ws[-1]) >= 3:
+            out.append(ws[-1])
+        return out
+    if len(ws) >= 3 and normalize_ar(ws[-2]) in ("ابو", "ابي"):
+        out.append(" ".join(ws[-2:]))
+    elif (_is_def(last) and len(last) > 4 and last not in COMMON_DEF) or (not _is_def(last) and last not in GIVEN and len(last) >= 4
+                                                                          and normalize_ar(ws[-2]) not in _IBN):
+        out.append(ws[-1])
+    f = normalize_ar(ws[0])
+    if f in GIVEN and f not in AMBIG and f not in _KUNYA and sum(1 for p in persons if normalize_ar(p.split()[0]) == f) == 1:
+        out.append(ws[0])
+    return out
+
+
+def collect_names(texts: list[str], extra: list[tuple[str, str]] = ()) -> list[tuple[str, str, str]]:
+    """(النوع، الاسم، مفتاح صاحبه) من القواعد ومن المعروف سلفًا (المتحدث، الكيانات المرتبطة). الأطول أولًا.
+    الاسم الواحد له نوع واحد: إن عُدّ مرة شخصًا ومرة جهة، فالجهة لما بدأ بكلمة جهة، والشخص لغيره."""
     found: dict[str, tuple[str, str]] = {}
+
+    def add(kind: str, name: str):
+        name = " ".join(prep(name).split()).strip(" .،,:؛")
+        k = _key(name)
+        if len(k.replace(" ", "")) < 3 or kind not in PLACEHOLDER or k in COMMON or k in TITLES:
+            return
+        if k in found and found[k][0] != kind:
+            head = k.split()[0]
+            kind = "org" if head in _ORG_HEADS or head in ("ال",) else "person"
+            found[k] = (kind, found[k][1])
+            return
+        found.setdefault(k, (kind, name))
+
     for kind, name in extra:
-        name = prep_text(name).strip()
-        if len(normalize_ar(name)) > 2 and kind in PLACEHOLDER:
-            found.setdefault(normalize_ar(name), (kind, name))
+        if name and name.strip():
+            for k2, n2 in find_names(name) or [(kind, name)]:
+                add(k2 if k2 == kind else kind, n2)
     for t in texts:
-        # «ووزارة الطاقة»، «لشركة الأفق»: القواعد لا ترى الجهة الملتصقة بحرف، فيُفصل للبحث فقط
-        t = re.sub(rf"(?<![{_AR}])([وفبل])(?={ORG})", r"\1 ", prep_text(t or ""))
-        for e in extract_entities(t):
-            if e["kind"] in ("person", "org"):
-                kind = "role" if e["kind"] == "person" and normalize_ar(e["name"].split()[0]) in _ROLES else e["kind"]
-                found.setdefault(normalize_ar(e["name"]), (kind, e["name"]))
-    # اسم العائلة وحده («الخرابشة») يُذكر كثيرًا بعد الاسم الكامل
-    for kind, name in list(found.values()):
-        parts = name.split()
-        if (kind == "person" and len(parts) >= 2 and parts[-1].startswith("ال") and len(parts[-1]) > 4
-                and normalize_ar(parts[0]) not in _ROLES):  # «وزير الطاقة» منصب، و«الطاقة» ليست اسم عائلة
-            found.setdefault(normalize_ar(parts[-1]), (kind, parts[-1]))
-    return sorted(found.values(), key=lambda x: -len(x[1]))
+        for kind, name in find_names(t or ""):
+            add(kind, name)
+    # إن وُجد «عامر السرطاوي» فلا حاجة لـ«عامر» وحدها جهةً أو شخصًا مستقلًا: يصير اسمًا مستعارًا للأطول
+    persons = [n for kd, n in found.values() if kd == "person"]
+    out: list[tuple[str, str, str]] = [(kd, n, k) for k, (kd, n) in found.items()]
+    known = set(found)
+    for k, (kd, n) in list(found.items()):
+        for al in _aliases(kd, n, persons):
+            ak = _key(al)
+            if ak in known:
+                # اسم موجود مستقلًا وهو جزء من اسم أطول: يتبع صاحبه
+                out = [(a, b, k if c == ak else c) for a, b, c in out]
+            else:
+                known.add(ak)
+                out.append((kd, al, k))
+    # الأسماء القصيرة المستقلة التي هي بداية/نهاية اسم أطول تتبعه («فراس الهواري» ← «الهواري» إن جاءت وحدها)
+    keys = {k for _a, _b, k in out}
+    final = []
+    for kd, n, owner in out:
+        if owner == _key(n):
+            longer = [k for k in keys if k != owner and (k.endswith(" " + owner) or k.startswith(owner + " ")) and found.get(k, ("",))[0] == kd]
+            if longer and kd == "person":
+                owner = sorted(longer, key=len)[0]
+        final.append((kd, n, owner))
+    return sorted(final, key=lambda x: -len(x[1]))
+
+
+def _ministry(org_name: str) -> str | None:
+    m = re.match(r"^(?:وزارة|وزاره)\s+(.+)$", org_name)
+    return m.group(1) if m else None
 
 
 class Anonymizer:
-    """يحفظ لكل اسم بديلًا واحدًا في كل نصوص الحالة، فيبقى «الشخص (أ)» الشخص نفسه في المادة والحل."""
+    """يحفظ لكل اسم بديلًا واحدًا في كل نصوص الحالة، فيبقى «الشخص (أ)» الشخص نفسه في المادة والحل.
+    البدائل تُعطى بترتيب الظهور في النصوص."""
 
-    def __init__(self, names: list[tuple[str, str]]):
-        self.names = names
+    def __init__(self, names: list[tuple]):
+        self.names = [(n[0], n[1], n[2] if len(n) > 2 else _key(n[1])) for n in names]
+        # «وزير الصحة» يأخذ بديل «وزارة الصحة»: «وزير «الجهة (أ)»»
+        extra = []
+        for kind, name, owner in self.names:
+            port = _ministry(name) if kind == "org" else None
+            if port:
+                extra.append(("portfolio", port, owner))
+        self.names += extra
+        self.names.sort(key=lambda x: -len(x[1]))
+        self._pats = [(k, n, o, _pattern(n)) for k, n, o in self.names]
         self.map: dict[str, str] = {}
-        self.counts = {"person": 0, "org": 0, "phone": 0, "email": 0, "handle": 0, "link": 0}
+        self.counts = {"person": 0, "org": 0, "phone": 0, "id": 0, "email": 0, "handle": 0, "link": 0}
+        self._used = {"person": 0, "org": 0}
         self._handles: dict[str, str] = {}
 
-    def _for(self, kind: str, name: str) -> str:
-        key = normalize_ar(name)
-        if key not in self.map:
-            # اسم العائلة وحده يأخذ بديل صاحبه إن سبق
-            owner = next((v for k, v in self.map.items() if k.endswith(" " + key)), None)
-            if owner:
-                self.map[key] = owner
-            else:
-                used = {v for v in self.map.values() if v.startswith(f"«{PLACEHOLDER[kind]}")}
-                self.map[key] = _label(kind, len(used))
-                self.counts["person" if kind == "role" else kind] += 1
-        return self.map[key]
+    def _for(self, kind: str, owner: str) -> str:
+        if owner not in self.map:
+            n = self._used[kind]
+            letter = LETTERS[n] if n < len(LETTERS) else str(n + 1)
+            self.map[owner] = f"«{PLACEHOLDER[kind]} ({letter})»"
+            self._used[kind] += 1
+            self.counts[kind] += 1
+        return self.map[owner]
 
     def __call__(self, text: str) -> str:
         if not text:
             return ""
-        t = prep_text(text)
-        t = URL.sub(lambda m: self._count("link", "[رابط محذوف]"), t)
-        t = EMAIL.sub(lambda m: self._count("email", "[بريد محذوف]"), t)
-        t = HANDLE.sub(lambda m: self._handle(m.group(0)), t)
-        t = PHONE.sub(lambda m: self._count("phone", "[رقم هاتف محذوف]") if _is_phone(m.group(0)) else m.group(0), t)
-        for kind, name in self.names:
-            pat = _name_pattern(name)
-            if pat.search(t):
-                rep = self._for(kind, name)
-                t = pat.sub(lambda m, rep=rep: _keep(m.group(1)) + rep, t)
-        return t
+        s, idx = _strip(text)
+        spans: list[tuple[int, int, object]] = []  # (بداية، نهاية، بديل أو (النوع، المالك، البادئة))
 
-    def _count(self, kind: str, rep: str) -> str:
+        def free(a: int, b: int) -> bool:
+            return all(b <= x or a >= y for x, y, _r in spans)
+
+        for m in URL.finditer(s):
+            spans.append((m.start(), m.end(), ("link", "[رابط محذوف]")))
+        for m in EMAIL.finditer(s):
+            if free(m.start(), m.end()):
+                spans.append((m.start(), m.end(), ("email", "[بريد محذوف]")))
+        for m in HANDLE.finditer(s):
+            if free(m.start(), m.end()):
+                spans.append((m.start(), m.end(), ("handle", m.group(0))))
+        for m in PHONE.finditer(s):
+            g = m.group(0).rstrip(" -–(")
+            a, b = m.start(), m.start() + len(g)
+            if g.endswith(")") and g.count("(") < g.count(")"):
+                b -= 1
+                g = g[:-1]
+            if not free(a, b) or _digits(g) < 7 or _UNIT_AFTER.match(s[b:]) or re.fullmatch(rf"{_DIGIT}{{4}}\s*[-–]\s*{_DIGIT}{{4}}", g):
+                continue
+            if _PHONE_START.match(g.strip()) and _digits(g) >= 9:
+                spans.append((a, b, ("phone", "[رقم هاتف محذوف]")))
+            elif _digits(g) >= 9 or (_digits(g) >= 7 and re.search(r"(?:هاتف|جوال|موبايل|خلوي|رقم|اتصال|واتس)\S*\s*:?\s*$", s[max(0, a - 25):a])):
+                kind = "phone" if re.search(r"(?:هاتف|جوال|موبايل|خلوي|اتصال|واتس)", s[max(0, a - 25):a]) else "id"
+                spans.append((a, b, (kind, "[رقم هاتف محذوف]" if kind == "phone" else "[رقم محذوف]")))
+        for kind, name, owner, pat in self._pats:
+            for m in pat.finditer(s):
+                pre = next((g for g in m.groups() if g is not None), "")
+                a = m.start() + len(pre)
+                if kind == "portfolio":
+                    if not re.search(r"(?:وزير|وزيرة)\s+$", s[max(0, a - 8):a]):
+                        continue
+                if free(a, m.end()):
+                    spans.append((a, m.end(), ("name", kind, owner, pre)))
+        spans.sort()
+        out, pos = [], 0
+        for a, b, r in spans:
+            oa = idx[a]
+            ob = idx[b - 1] + 1
+            while ob < len(text) and _MARKS.match(text[ob]):
+                ob += 1  # حركة الحرف الأخير جزء من الاسم
+            out.append(text[pos:oa])
+            out.append(self._replace(r))
+            pos = ob
+        out.append(text[pos:])
+        return "".join(out)
+
+    def _replace(self, r) -> str:
+        if r[0] == "name":
+            _n, kind, owner, pre = r
+            lab = self._for("org" if kind == "portfolio" else kind, owner)
+            # «للخرابشة»: «لل» صارت «ل» قبل البديل؛ البادئة الأخرى («و»، «ب») محفوظة في النص قبل الموضع
+            return lab
+        kind, rep = r
+        if kind == "handle":
+            if rep not in self._handles:
+                self._handles[rep] = f"@حساب_{len(self._handles) + 1}"
+                self.counts["handle"] += 1
+            return self._handles[rep]
         self.counts[kind] += 1
         return rep
 
-    def _handle(self, h: str) -> str:
-        if h not in self._handles:
-            self._handles[h] = f"@حساب_{len(self._handles) + 1}"
-            self.counts["handle"] += 1
-        return self._handles[h]
+
+def short_title(text: str, words: int = 10, limit: int = 120) -> str:
+    """عنوان مختصر يُقطع عند نهاية جملة أو كلمة، مع «…» إن قُطع."""
+    t = " ".join((text or "").split())
+    m = re.match(r"^(.{8,%d}?[.!؟?])(?:\s|$)" % limit, t)
+    if m and len(m.group(1).split()) <= words + 4:
+        return m.group(1).rstrip(".")
+    ws = t.split()
+    cut = " ".join(ws[:words])
+    while len(cut) > limit and " " in cut:
+        cut = cut.rsplit(" ", 1)[0]
+    cut = cut.rstrip("،,:؛-— ")
+    return cut + ("…" if len(cut) < len(t) else "")
+
+
+# ---------- ما يُشتبه أنه بقي (لشاشة المراجعة) ----------
+
+def leftovers(text: str) -> list[dict]:
+    """مواضع في النص المُجهّل تستحق نظرة المدرّس: كلمة لاتينية بحرف كبير، كنية «أبو/أم»، اسم علم شائع،
+    لقب يتبعه كلام، رقم طويل، حساب أو رابط. المواضع على النص كما هو (بحركاته)."""
+    s, idx = _strip(text or "")
+    toks = _tokens(s)
+    hits: list[tuple[int, int, str]] = []
+    inside = [(m.start(), m.end()) for m in re.finditer(r"«[^»]{0,40}»|\[[^\]]{0,30}\]|@حساب_\d+", s)]
+
+    def add(a, b, why):
+        if not any(x <= a < y for x, y in inside) and not any(a < y and b > x for x, y, _w in hits):
+            hits.append((a, b, why))
+
+    for m in re.finditer(r"https?://\S+|www\.\S+|@\w{2,}|[\w.+-]+@[\w-]+\.\w+", s):
+        add(m.start(), m.end(), "رابط أو حساب أو بريد")
+    for m in re.finditer(rf"{_DIGIT}(?:[\s\-]?{_DIGIT}){{6,}}", s):
+        if not _UNIT_AFTER.match(s[m.end():]):
+            add(m.start(), m.end(), "رقم طويل قد يكون هاتفًا أو هوية")
+    for i, t in enumerate(toks):
+        if t.latin:
+            if t.w[0].isupper() and any(c.islower() for c in t.w):
+                add(t.s, t.e, "كلمة بحروف لاتينية قد تكون اسمًا")
+            continue
+        nxt = toks[i + 1] if i + 1 < len(toks) and _adjacent(s, t, toks[i + 1]) else None
+        ts = t.s + (len(t.w) - len(t.b) if t.b != t.n and len(t.b) < len(t.w) else 0)  # دون «و» الملتصقة
+        if t.b in _KUNYA and nxt and not nxt.latin and nxt.n not in COMMON and nxt.n not in _PLACES_AFTER_ABU and t.b != "ام":
+            add(ts, nxt.e, "كنية قد تدل على شخص")
+        elif t.b == "ام" and nxt and nxt.b in GIVEN:
+            add(ts, nxt.e, "كنية قد تدل على شخص")
+        elif t.b in GIVEN and t.b not in AMBIG and t.n not in COMMON:
+            add(ts, t.e, "اسم علم شائع")
+        elif t.b in TITLES - {normalize_ar(x) for x in ("الوزير", "الوزيرة", "المدير", "المديرة", "الرئيس", "الرئيسة", "المحافظ", "الناطق", "المتحدث")} \
+                and nxt and not nxt.latin and nxt.n not in COMMON and not _is_def(nxt.n):
+            add(nxt.s, nxt.e, "كلمة بعد لقب قد تكون اسمًا")
+        elif t.n == "ال" and s[t.s:t.e] == "آل" and nxt:
+            add(t.s, nxt.e, "اسم عائلة")
+    out = []
+    for a, b, why in sorted(hits):
+        oa, ob = idx[a], idx[b - 1] + 1
+        while ob < len(text) and _MARKS.match(text[ob]):
+            ob += 1
+        out.append({"start": oa, "end": ob, "text": text[oa:ob], "why": why})
+    return out
+
+
+SUMMARY_NAMES = {"person": "اسم شخص", "org": "اسم جهة", "phone": "رقم هاتف", "id": "رقم هوية أو رقم طويل", "email": "بريد",
+                 "handle": "حساب", "link": "رابط"}
 
 
 def summary_ar(counts: dict) -> str:
-    names = {"person": "اسم شخص", "org": "اسم جهة", "phone": "رقم هاتف", "email": "بريد", "handle": "حساب", "link": "رابط"}
-    parts = [f"{names[k]}: {v}" for k, v in counts.items() if v]
+    parts = [f"{SUMMARY_NAMES.get(k, k)}: {v}" for k, v in counts.items() if v and k in SUMMARY_NAMES]
     return "، ".join(parts) if parts else "لم يُعثر على أسماء أو أرقام لتجهيلها"

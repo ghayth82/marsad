@@ -461,7 +461,7 @@ def leaderboard(db: Session, ch: WeeklyChallenge, viewer: User, limit: int = 20)
 def copy_claim(db: Session, user: User, claim) -> Exercise:
     """تمرين مُجهّل من ادّعاء حكمه معتمد. يبقى مسودة حتى يراجعه مدرّس وينشره."""
     from marsad.claims.core import current_verdict
-    from marsad.classroom.anonymize import Anonymizer, collect_names
+    from marsad.classroom.anonymize import Anonymizer, collect_names, short_title
 
     v = current_verdict(claim, approved_only=True)
     if v is None:
@@ -484,8 +484,8 @@ def copy_claim(db: Session, user: User, claim) -> Exercise:
     explanation = anon(v.explanation)
     conclusive = [anon(x.title) for x in ev if x.is_conclusive and x.title]
     summary = ("\n\nأقوى الأدلة: " + "؛ ".join(conclusive)) if conclusive else ""
-    key_points = [" ".join(anon(x.title).split()[:3]) for x in ev if x.title][:4]
-    ex = Exercise(title=("حالة: " + " ".join(text.split()[:10]))[:300], level="متوسط",
+    key_points = key_points_for(ev, v)
+    ex = Exercise(title=("حالة: " + short_title(text))[:300], level="متوسط",
                   instructions="ادّعاء تداوله الناس فعلًا، بعد حذف الأسماء والأرقام الخاصة. اقرأ المادة وما وجده الفريق، ثم احكم واختر درجة الدليل واكتب تعليلك.",
                   material={"text": material}, published=False, scope="class", created_by=user.id,
                   answer={"label": v.label, "grade": v.evidence_grade, "key_points": key_points,
@@ -494,6 +494,41 @@ def copy_claim(db: Session, user: User, claim) -> Exercise:
     db.add(ex)
     db.flush()
     return ex
+
+
+# مفاهيم التحقق: (عبارة تظهر للطالب والمدرّس، البدائل التي تُقبل في التعليل، ما يدل عليها في الأدلة)
+CONCEPTS = [
+    ("الرجوع إلى المصدر الرسمي", "مصدر رسمي|المصدر الرسمي|بيان|رسمي|الوزاره|الجهه|الناطق|المتحدث|نفت|نفى|نفي|تكذيب",
+     r"بيان|رسمي|الناطق|المتحدث|نفى|نفت|ينفي|تنفي|official"),
+    ("التواصل المباشر مع صاحب الشأن", "تواصل|اتصل|اتصال|سالنا|سؤال|هاتف|مقابله|راسلنا",
+     r"تواصل|اتصل|اتصال|هاتف|سألنا|راسلنا"),
+    ("البحث العكسي عن الصورة", "بحث عكسي|البحث العكسي|عكسي|بحث عن الصوره|محرك البحث بالصور",
+     r"عكسي|البحث بالصور"),
+    ("التحقق من تاريخ المادة الأصلي", "قديم|قديمه|تاريخ|ارشيف|سابق|منشور من قبل|اعاده نشر",
+     r"قديم|عام \d{4}|أرشيف|ارشيف|سابق|بتاريخ"),
+    ("التحقق من المكان", "مكان|موقع|خريطه|ليست في|بلد اخر|مكان اخر",
+     r"مكان آخر|مكان اخر|من جبال|ليست في|ليس في|الموقع الجغرافي|خريطة"),
+    ("لا أثر للخبر في المصادر الموثوقة", "لا اثر|لم ينشر|لا يوجد|غياب|لم يرد|لا مصدر",
+     r"لا أثر|لا اثر|لم ينشر|لم تنشر|لا يوجد|لم يرد"),
+    ("مقارنة الرقم بالمصدر الأصلي", "رقم|نسبه|احصاء|احصائيه|بيانات|ارقام",
+     r"رقم|نسبة|إحصاء|احصاء|بيانات|٪|%"),
+    ("فحص الحساب الناشر", "حساب|ناشر|مجهول|الحساب|موثوق|سجل",
+     r"حساب|الإشاعات|الاشاعات|مجهول"),
+    ("جمع تصريح قديم أو مقتطع مع سياق جديد", "سياق|مقتطع|اقتطاع|جمع|خلط",
+     r"سياق|مقتطع|جمعت|خلط"),
+]
+
+
+def key_points_for(evidence: list, verdict) -> list[str]:
+    """نقاط التعليل الأساسية بمفاهيم التحقق التي تدل عليها الأدلة والشرح (لا بكلمات من عناوين الأدلة تحمل أسماء).
+    كل نقطة «العبارة|بدائل…» فيُقبل تعليل الطالب إن ذكر المعنى بأي منها."""
+    import re
+
+    blob = " ".join([verdict.explanation or "", *[f"{x.kind} {x.title or ''} {x.note or ''}" for x in evidence]])
+    out = [f"{name}|{alts}" for name, alts, sig in CONCEPTS if re.search(sig, blob, re.I)]
+    if not out:
+        out = ["ذكر الدليل الذي بُني عليه الحكم|دليل|مصدر|تحقق"]
+    return out[:4]
 
 
 def _linked_entities(db: Session, claim) -> list[tuple[str, str]]:

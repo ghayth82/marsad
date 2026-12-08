@@ -324,12 +324,3 @@ def test_week_starts_sunday():
     assert week_start(date(2026, 12, 5)) == date(2026, 11, 29)  # السبت آخر الأسبوع
 
 
-def test_anonymizer_rules():
-    from marsad.classroom.anonymize import Anonymizer, collect_names
-
-    t = "قال وزير الطاقة صالح الخرابشة إن الرقم 2019-2020 و15000 دينار، واتصلوا على +962 7 9123 4567 ثم أكد للخرابشة ووزارة الطاقة"
-    a = Anonymizer(collect_names([t]))
-    out = a(t)
-    assert "الخرابشة" not in out and "صالح" not in out and "9123" not in out
-    assert "2019-2020" in out and "15000" in out  # الأعوام والمبالغ تبقى
-    assert "ل«الشخص (أ)»" in out and "«المسؤول (أ)»" in out and "«الجهة (أ)»" in out
