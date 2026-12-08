@@ -442,7 +442,12 @@ def keyframes_check(db: Session, m: MediaFile, rows: list[dict], every: float | 
     """يسجّل اللقطات (محفوظة باسم مفهوم في «الصور والفيديو») ويضيف فحص «اللقطات المفتاحية». لقطة سبق حفظها تُعاد."""
     old = {k.sha256: k for k in db.scalars(select(MediaFile).where(MediaFile.parent_id == m.id, MediaFile.kind == "keyframe"))}
     frames: list[MediaFile] = []
+    seen: set[str] = set()
     for n, row in enumerate(rows):
+        sha = hashlib.sha256(row["raw"]).hexdigest()
+        if sha in seen:  # لقطة مطابقة تمامًا لسابقتها (مشهد ثابت): تكفي الأولى
+            continue
+        seen.add(sha)
         rel, sha = keyframes.save_named(row["raw"], m.filename, row["t"], m.seen_at)
         k = old.get(sha)
         if k is None:

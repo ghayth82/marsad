@@ -150,7 +150,7 @@ def test_keyframes_named_regrid_and_attach(admin, tmp_path):
         im.paste((255, 255, 255), (40 + n * 60, 60, 120 + n * 60, 160))
         im.save(tmp_path / f"f{n}.png")
     vid = tmp_path / "مشهد الطوفان.mp4"
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", "1/4", "-i", str(tmp_path / "f%d.png"), "-vf", "fps=10,format=yuv420p",
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-framerate", "1/3", "-i", str(tmp_path / "f%d.png"), "-vf", "fps=10,format=yuv420p",
                     "-c:v", "libx264", "-preset", "veryfast", str(vid)], check=True)
     r = admin.post("/api/labs/media", files={"file": (vid.name, vid.read_bytes())})
     assert r.status_code == 200, r.text
@@ -166,11 +166,17 @@ def test_keyframes_named_regrid_and_attach(admin, tmp_path):
     assert len(saved) >= 3
     img = admin.get(f"/api/labs/files/{frames[1]['sha256']}")
     assert img.status_code == 200 and img.content[:2] == b"\xff\xd8"
-    # إعادة الاستخراج بفاصل ثانيتين: أكثر لقطات، بحد أقصى 12، ولا تتكرر السجلات
-    r2 = admin.post(f"/api/labs/media/{m['id']}/keyframes", json={"every": 2})
+    # فيديو متحرك 30 ثانية: تلقائيًا لقطة كل 3 ثوانٍ؛ بفاصل ثانية واحدة يُقصّ إلى 12 لقطة موزعة، ولا تتكرر السجلات
+    mov = tmp_path / "moving.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=30:size=320x240:rate=10", "-pix_fmt", "yuv420p",
+                    "-c:v", "libx264", "-preset", "veryfast", str(mov)], check=True)
+    mv = admin.post("/api/labs/media", files={"file": (mov.name, mov.read_bytes())}).json()
+    auto = next(c for c in mv["checks"] if c["check"] == "keyframes")["result"]
+    assert auto["every"] == 3 and 8 <= len(auto["frames"]) <= 12
+    r2 = admin.post(f"/api/labs/media/{mv['id']}/keyframes", json={"every": 1})
     assert r2.status_code == 200, r2.text
     kf2 = next(c for c in r2.json()["checks"] if c["check"] == "keyframes")["result"]
-    assert len(kf2["frames"]) > len(frames) and len(kf2["frames"]) <= 12 and kf2["every"] == 2
+    assert len(kf2["frames"]) == 12 and kf2["frames"][0]["t"] == 0 and kf2["frames"][-1]["t"] > 25 and kf2["every"] == 1
     assert len([c for c in r2.json()["checks"] if c["check"] == "keyframes"]) == 1
     assert admin.post(f"/api/labs/media/{m['id']}/keyframes", json={"every": 0.1}).status_code == 422
     # أرفق لقطة دليلًا
