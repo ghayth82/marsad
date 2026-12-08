@@ -308,6 +308,8 @@ function Transcripts() {
 type Snap = { id: number; url: string; title: string; sha256: string; status: string; error: string; has_screenshot: boolean; wayback_status: string; wayback_url: string; created_at: string; claim_id: number | null };
 
 function Archive() {
+  const can = useCan();
+  const write = can("claims.create") || can("cases.create");  // الأرشفة كتابة: «يقرأ فقط» يرى الأرشيف ولا يضيف
   const [rows, setRows] = useState<Snap[]>([]);
   const [url, setUrl] = useState("");
   const [wb, setWb] = useState(false);
@@ -332,11 +334,12 @@ function Archive() {
           </div>
         ))}
       </section>
-      <section className="card side">
+      {write && <section className="card side">
         <h2>أرشف رابطًا</h2>
         <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (e) => {
           e.preventDefault(); setBusy(true); setM(null);
-          try { const s = await api<Snap>("/api/snapshots", { method: "POST", body: { url, wayback: wb } }); setM(s.status === "ok" ? { k: "ok", t: "أُرشف." } : { k: "err", t: s.error }); setUrl(""); load(); }
+          // الخطأ يظهر مرة واحدة: تحت الرابط في القائمة؛ هنا إشارة إليه فقط
+          try { const s = await api<Snap>("/api/snapshots", { method: "POST", body: { url, wayback: wb } }); setM(s.status === "ok" ? { k: "ok", t: "أُرشف." } : { k: "err", t: "لم تكتمل الأرشفة. السبب مكتوب تحت الرابط في «الأرشيف الفوري»." }); setUrl(""); load(); }
           catch (x) { setM({ k: "err", t: (x as Error).message }); } finally { setBusy(false); }
         }}>
           <input className="inp" dir="ltr" placeholder="https://" required value={url} onChange={(e) => setUrl(e.target.value)} aria-label="الرابط" />
@@ -345,7 +348,7 @@ function Archive() {
         </form>
         <Msg m={m} />
         <span className="mu">تُحفظ الصفحة كما وصلت ونصها، وبصمة الملف (تثبت أنه لم يتغير)، ولقطة كاملة إن توفّر متصفح على الجهاز. الروابط في مسودات القصص تُحفظ وحدها داخل تحقيقها.</span>
-      </section>
+      </section>}
     </div>
   );
 }
