@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type Prefs } from "../api";
+import { isNotFound, NotFound } from "../ui/LoadState";
 import { fmtPublished } from "../lib/time";
 import { fmtDateTimeAr } from "../lib/i18n";
 import { useCan, useSession } from "../session";
@@ -110,8 +111,10 @@ function ItemActions({ it }: { it: Full }) {
 export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
   const [it, setIt] = useState<Full | null>(null);
   const [err, setErr] = useState("");
-  useEffect(() => { setIt(null); setErr(""); api<Full>(`/api/items/${id}`).then(setIt).catch((e) => setErr(e.message)); }, [id]);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => { setIt(null); setErr(""); setMissing(false); api<Full>(`/api/items/${id}`).then(setIt).catch((e) => { if (isNotFound(e)) setMissing(true); else setErr(e.message); }); }, [id]);
   useMarkFirstRead(!!it);
+  if (missing) return <div className="msg warn" data-notfound>هذا الخبر غير موجود؛ ربما حُذف من الرصد أو أن الرابط غير صحيح.</div>;
   if (err) return <div className="msg err">تعذّر فتح هذا الخبر: {err}. ارجع إلى القائمة وجرّب مرة أخرى.</div>;
   if (!it) return <span className="mu">يُحمَّل…</span>;
   return (
@@ -235,6 +238,7 @@ export function ReaderDrawer() {
 /** صفحة مستقلة للمادة (للقراءة الطويلة، أو في نافذة ثانية للمقارنة). */
 export function ItemPage() {
   const { id } = useParams();
+  if (!/^\d+$/.test(id ?? "")) return <NotFound what="الخبر" back="/live" backLabel="إلى الرصد" />;
   return (
     <section className="card reader-page">
       <div className="reader-bar">

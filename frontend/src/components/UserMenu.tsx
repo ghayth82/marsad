@@ -21,8 +21,8 @@ export function UserMenu() {
   const initial = (me.full_name || me.email).trim().charAt(0);
   return (
     <div ref={box} className="user-menu" style={{ position: "relative" }}>
-      <button type="button" className="btn sm" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)} title={me.full_name || me.email}>
-        <span aria-hidden="true" style={{ fontWeight: 700 }}>{initial}</span><span className="sr-only">قائمة {me.full_name || me.email}</span>
+      <button type="button" className="av" aria-haspopup="menu" aria-expanded={open} aria-label={`قائمة الحساب: ${me.full_name || me.email}`} onClick={() => setOpen(!open)} title={me.full_name || me.email}>
+        <span aria-hidden="true">{initial.toUpperCase()}</span>
       </button>
       {open && (
         <div role="menu" className="card" style={{ position: "absolute", insetInlineEnd: 0, top: "calc(100% + 4px)", minWidth: 200, zIndex: 50, display: "flex", flexDirection: "column", gap: 4, padding: 8 }}>

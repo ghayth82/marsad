@@ -12,6 +12,7 @@ import { HistoryNav } from "./HistoryNav";
 import { ReaderDrawer } from "./Reader";
 import { Bell } from "../ui/Bell";
 import { HelpDrawer } from "../pages/Help";
+import { UserMenu } from "./UserMenu";
 
 const COLLAPSE_KEY = "marsad.nav.collapsed";
 const PHONE_SLOTS = 5; // الهاتف: خمس وجهات في الشريط السفلي، والباقي في «المزيد»
@@ -155,11 +156,10 @@ export function Shell() {
             aria-label={en ? "Hints" : "التلميحات"} title={ap.hints ? (en ? "Hide hints" : "إخفاء التلميحات") : (en ? "Show hints" : "إظهار التلميحات: سطر يعرّف كل شاشة، وشرح قصير عند الوقوف على الأزرار")}><Icon name="hint" /></button>
           <button className="mode-btn hide-phone" onClick={() => setHelp(true)} aria-haspopup="dialog" aria-expanded={help} aria-label={en ? "Help for this screen" : "شرح هذه الشاشة"}
             title={en ? "Help for this screen" : "شرح هذه الشاشة من الدليل"}>؟</button>
-          <button className="mode-btn" onClick={() => savePrefs({ theme: dark ? "light" : "dark", pattern: "c" })}
+          <button className="mode-btn" onClick={() => savePrefs({ theme: dark ? "light" : "dark" })}
             title={dark ? (en ? "Switch to light" : "التبديل إلى الفاتح") : (en ? "Switch to dark" : "التبديل إلى الداكن")}
             aria-label={dark ? (en ? "Light mode" : "الوضع الفاتح") : (en ? "Dark mode" : "الوضع الداكن")}>{dark ? "☀" : "☾"}</button>
-          <button className="av" title={en ? "My preferences" : "تفضيلاتي"} aria-label={en ? "My preferences" : "تفضيلاتي"}
-            onClick={() => nav("/me")}>{(me.full_name || me.email).trim().charAt(0).toUpperCase()}</button>
+          <UserMenu />
         </header>
         {dest && dest.sections.length > 1 && (
           <nav className="subtabs" aria-label={en ? "Sub-sections" : "الأقسام الفرعية"}>

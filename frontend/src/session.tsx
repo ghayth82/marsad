@@ -5,6 +5,7 @@ type Ctx = {
   me: Me | null;
   loading: boolean;
   needsSetup: boolean;
+  offline: boolean;
   setMe: (m: Me | null) => void;
   refresh: () => Promise<void>;
   savePrefs: (changes: Partial<Prefs>) => Promise<void>;
@@ -17,29 +18,53 @@ function mergePrefs(base: Prefs, c: Partial<Prefs>): Prefs {
   return { ...base, ...c, ...(c.appearance ? { appearance: { ...base.appearance, ...c.appearance } } : {}) };
 }
 
+/** الخادم لا يُجيب (انقطاع الشبكة أو خطأ 5xx): ليس انتهاء جلسة، فلا تُعرض شاشة الدخول. */
+export function isOfflineError(e: unknown): boolean {
+  return !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
+}
+
+/** مهلة إعادة المحاولة: 3 ثوانٍ ثم تتضاعف حتى 30 ثانية. */
+export function retryDelay(attempt: number): number {
+  return Math.min(30000, 3000 * 2 ** Math.max(0, attempt));
+}
+
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [me, setMe] = useState<Me | null>(null);
   const [loading, setLoading] = useState(true);
   const [needsSetup, setNeedsSetup] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const attempts = useRef(0);
 
   const refresh = useCallback(async () => {
     try {
       // أولًا: هل في المتصفح جلسة؟ فلا يُطلب /api/me ليرجع 401 (خطأ أحمر في وحدة تحكم المتصفح عند كل بدء)
-      const st = await api<{ needs_setup: boolean; signed_in?: boolean }>("/api/setup").catch(() => null);
-      if (st && st.signed_in === false) { setMe(null); setNeedsSetup(st.needs_setup); return; }
+      const st = await api<{ needs_setup: boolean; signed_in?: boolean }>("/api/setup");
+      if (st && st.signed_in === false) { setMe(null); setNeedsSetup(st.needs_setup); setOffline(false); return; }
       setMe(await api<Me>("/api/me"));
+      setOffline(false);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
-        setMe(null);
+        setMe(null); setOffline(false);
         const s = await api<{ needs_setup: boolean }>("/api/setup").catch(() => ({ needs_setup: false }));
         setNeedsSetup(s.needs_setup);
-      } else throw e;
+      } else if (isOfflineError(e)) {
+        setOffline(true);  // تبقى الجلسة كما هي؛ لا شاشة دخول لأن الخادم لا يُجيب
+      } else {
+        setOffline(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     refresh().finally(() => setLoading(false));
   }, [refresh]);
+
+  // إعادة المحاولة تلقائيًا ما دام الخادم لا يُجيب
+  useEffect(() => {
+    if (!offline) { attempts.current = 0; return; }
+    const t = setTimeout(() => { attempts.current++; refresh(); }, retryDelay(attempts.current));
+    return () => clearTimeout(t);
+  }, [offline, refresh, me]);
 
   const seq = useRef(0);
   const savePrefs = useCallback(async (changes: Partial<Prefs>) => {
@@ -58,8 +83,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     window.location.assign("/login");
   }, []);
 
+  const retryNow = () => { attempts.current = 0; refresh(); };
   return (
-    <SessionCtx.Provider value={{ me, loading, needsSetup, setMe: (m) => { setMe(m); if (m) setNeedsSetup(false); }, refresh, savePrefs, logout }}>
+    <SessionCtx.Provider value={{ me, loading, needsSetup, offline, setMe: (m) => { setMe(m); if (m) setNeedsSetup(false); }, refresh, savePrefs, logout }}>
+      {offline && <OfflineBanner onRetry={retryNow} />}
       {children}
     </SessionCtx.Provider>
   );
@@ -74,4 +101,17 @@ export function useSession(): Ctx {
 export function useCan() {
   const { me } = useSession();
   return (p: string) => !!me?.access.effective.includes(p);
+}
+
+/** شريط ظاهر فوق كل شيء حين لا يُجيب الخادم؛ المستخدم يبقى في مكانه وما كتبه لا يضيع. */
+function OfflineBanner({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div role="alert" className="offline-banner"
+      style={{ position: "fixed", insetInline: 0, top: 0, zIndex: 1000, display: "flex", gap: 12, alignItems: "center", justifyContent: "center",
+        flexWrap: "wrap", padding: "10px 16px", background: "#FDF1E1", color: "#5C3500",
+        borderBottom: "1px solid #E8D2A6", fontSize: 15 }}>
+      <span>تعذّر الاتصال بالخادم. نحاول مجددًا…</span>
+      <button type="button" className="btn sm" onClick={onRetry}>أعد المحاولة</button>
+    </div>
+  );
 }

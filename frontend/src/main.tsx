@@ -40,16 +40,19 @@ import { Preferences } from "./pages/Preferences";
 import { Search } from "./pages/Search";
 import { SessionProvider, useSession } from "./session";
 import { Forbidden } from "./ui/Forbidden";
+import { PageNotFound } from "./ui/LoadState";
 import { SessionExpired } from "./components/SessionExpired";
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
 const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help"]);
 
 function Routed() {
-  const { me, loading, needsSetup } = useSession();
+  const { me, loading, needsSetup, offline } = useSession();
   const loc = useLocation();
   if (loading) return null;
   if (loc.pathname === "/invite") return <AcceptInvite />;
+  // الخادم لا يُجيب: لا شاشة دخول (الجلسة قد تكون سليمة)؛ الشريط العلوي يقول ما يحدث ويعيد المحاولة
+  if (!me && offline) return <main className="offline-wait" style={{ padding: "96px 24px", textAlign: "center" }}><p>ننتظر الخادم ليُجيب، ثم يفتح البرنامج وحده.</p></main>;
   if (!me) return needsSetup ? <Setup /> : <Login />;
   const allowed = new Set(visibleSections(me.access, null).map((s) => s.path));
   return (
@@ -83,7 +86,7 @@ function Routed() {
         {SECTIONS.filter((s) => !BUILT.has(s.path)).map((s) => (
           <Route key={s.path} path={s.path.slice(1) + "/*"} element={allowed.has(s.path) ? <Placeholder title={s.ar} /> : <Forbidden />} />
         ))}
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<PageNotFound />} />
       </Route>
     </Routes>
     </>
