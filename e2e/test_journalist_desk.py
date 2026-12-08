@@ -85,7 +85,7 @@ def main() -> int:
         cl_text = f"توقف 45 محطة ضخ مياه في العاصمة {TAG}"
         claim = req.post(f"{BASE}/api/claims", data={"text": cl_text}, headers=H).json()["id"]
         page.goto(f"{BASE}/contacts")
-        expect(page.get_by_text("دفترك خاص بك")).to_be_visible()
+        expect(page.get_by_text("جهات اتصالك خاصة بك")).to_be_visible()
         page.get_by_role("button", name="مصدر جديد").click()
         page.get_by_label("الاسم", exact=True).fill(name)
         page.get_by_label("الصفة", exact=True).fill("مهندس في سلطة المياه")

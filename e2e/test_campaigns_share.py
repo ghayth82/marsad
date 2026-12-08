@@ -132,7 +132,11 @@ def main() -> int:
         assert req.post(f"{BASE}/api/claims/{cid}/verdict", data={"label": "مفبرك", "evidence_grade": "مؤشر قوي",
                                                                   "explanation": "الوزارة نفت ولا قرار منشورًا بذلك."}, headers=H).ok
         req.post(f"{BASE}/api/prepublish/claim/{cid}/override", data={"reason": "تهيئة الفحص الآلي"}, headers=H)  # «قبل النشر» يفرضها الخادم
-        assert req.post(f"{BASE}/api/claims/{cid}/approve", data={}, headers=H).ok
+        # فحوص سابقة أضافت محرّرًا ثانيًا: «المراجعة الثنائية» تمنع اعتماد غيث حكمه، فتُوقف لهذه الخطوة ثم تُعاد
+        req.put(f"{BASE}/api/admin/settings/four-eyes", data={"enabled": False}, headers=H)
+        ok = req.post(f"{BASE}/api/claims/{cid}/approve", data={}, headers=H).ok
+        req.put(f"{BASE}/api/admin/settings/four-eyes", data={"enabled": True}, headers=H)
+        assert ok
         if DB:
             old = (datetime.now(timezone.utc) - timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S.%f")
             with sqlite3.connect(DB) as con:
