@@ -80,11 +80,11 @@ def main() -> int:
                 break
             page.wait_for_timeout(2000)
         expect(page.get_by_text("خبر رقم 3 عن أسعار الأدوية")).to_be_visible()
-        page.get_by_label("بحث في المواد").fill("اسعار الادويه")  # دون همزات وبهاء بدل التاء المربوطة
+        page.get_by_label("بحث في الأخبار").fill("اسعار الادويه")  # دون همزات وبهاء بدل التاء المربوطة
         page.get_by_role("button", name="بحث", exact=True).click()
         expect(page.get_by_text("3 مواد")).to_be_visible()
         page.get_by_text("خبر رقم 2 عن أسعار الأدوية").click()
-        reader = page.get_by_role("complementary", name="قارئ المادة")
+        reader = page.get_by_role("complementary", name="قارئ الخبر")
         expect(reader.get_by_text("المؤسسة العامة للغذاء والدواء").first).to_be_visible()
         expect(reader.get_by_role("heading", name="تعديلات الخبر")).to_be_visible()
         expect(reader.get_by_role("link", name="النسخة المحفوظة")).to_be_visible()
@@ -95,11 +95,11 @@ def main() -> int:
         expect(reader).to_have_count(0)
         expect(page.get_by_text("3 مواد")).to_be_visible()
         page.get_by_text("خبر رقم 2 عن أسعار الأدوية").click()
-        page.get_by_role("complementary", name="قارئ المادة").get_by_role("button", name="صفحة مستقلة").click()
+        page.get_by_role("complementary", name="قارئ الخبر").get_by_role("button", name="صفحة مستقلة").click()
         expect(page).to_have_url(re.compile(r"/item/\d+$"))
         expect(page.get_by_role("heading", name="تعديلات الخبر")).to_be_visible()
         page.get_by_role("button", name="رجوع").click()  # سهم الرجوع يعيد القائمة والقارئ كما كانا
-        expect(page.get_by_role("complementary", name="قارئ المادة")).to_be_visible()
+        expect(page.get_by_role("complementary", name="قارئ الخبر")).to_be_visible()
 
         # البند 4: المواد الثلاث عن الحدث نفسه في قصة واحدة، بأول ناشر
         page.goto(f"{BASE}/stories")

@@ -306,7 +306,7 @@ function depthOf(nodes: Node[], n: Node): number {
   return d;
 }
 
-const KIND_AR: Record<string, string> = { note: "ملاحظة", link: "رابط", check: "نتيجة فحص", official: "بيان رسمي", item: "مادة مرصودة", file: "ملف" };
+const KIND_AR: Record<string, string> = { note: "ملاحظة", link: "رابط", check: "نتيجة فحص", official: "بيان رسمي", item: "خبر مرصود", file: "ملف" };
 
 function EvidenceRow({ e }: { e: Ev }) {
   const d = e.data ?? {};
@@ -431,8 +431,8 @@ function EngineSuggest({ cid, onUse }: { cid: number; onUse: (o: Suggestion) => 
   };
   if (ready === false) {
     return (
-      <div className="msg warn" role="note">لم يُضف محرك ذكاء اصطناعي بعد، فلا اقتراحات. الحكم يبقى لك في كل الأحوال.{" "}
-        <Link to="/engines">افتح «المساعد الذكي»</Link> لإضافة محرك (يضيفه المدير).</div>
+      <div className="msg warn" role="note">لم يُفعَّل المساعد الذكي بعد، فلا اقتراحات. الحكم يبقى لك في كل الأحوال.{" "}
+        <Link to="/engines">افتح «المساعد الذكي»</Link> (يفعّله المدير).</div>
     );
   }
   const running = !!b && b.status !== "done" && b.status !== "error";
@@ -441,16 +441,16 @@ function EngineSuggest({ cid, onUse }: { cid: number; onUse: (o: Suggestion) => 
   const grades = Array.from(new Set(ok.map((r) => r.output!.evidence!)));
   const differ = labels.length > 1 || grades.length > 1;
   return (
-    <div className="eng-panel" aria-label="اقتراحات المحركات">
-      <button className="btn" disabled={busy || running} onClick={ask}>{running ? "المحركات تعمل…" : b ? "اطلب اقتراحًا جديدًا" : "اقتراح حكم بالمحركات"}</button>
+    <div className="eng-panel" aria-label="اقتراحات المساعد الذكي">
+      <button className="btn" disabled={busy || running} onClick={ask}>{running ? "المساعد الذكي يعمل…" : b ? "اطلب اقتراحًا جديدًا" : "اقترح حكمًا بالمساعد الذكي"}</button>
       {err && <div className="msg err" role="alert">{err}</div>}
       {b && !running && (
         <>
           {ok.length > 1 && (differ
-            ? <div className="msg warn" role="status"><b>المحركات مختلفة:</b> {ok.map((r) => `${r.engine} يقترح «${r.output!.label}» (${r.output!.evidence})`).join("، و")}. القرار لك.</div>
-            : <div className="msg" role="status">المحركات متفقة على «{labels[0]}» ({grades[0]}). اقتراح لا حكم: القرار لك.</div>)}
-          {ok.length === 1 && <div className="msg" role="status">اقتراح محرك واحد، لا حكم. القرار لك.</div>}
-          {!ok.length && <div className="msg err" role="status">لم يُعد أي محرك اقتراحًا صالحًا.</div>}
+            ? <div className="msg warn" role="status"><b>اقتراحات المساعد الذكي مختلفة:</b> {ok.map((r) => `${r.engine} يقترح «${r.output!.label}» (${r.output!.evidence})`).join("، و")}. القرار لك.</div>
+            : <div className="msg" role="status">اقتراحات المساعد الذكي متفقة على «{labels[0]}» ({grades[0]}). اقتراح لا حكم: القرار لك.</div>)}
+          {ok.length === 1 && <div className="msg" role="status">اقتراح واحد من المساعد الذكي، لا حكم. القرار لك.</div>}
+          {!ok.length && <div className="msg err" role="status">لم يُعد المساعد الذكي اقتراحًا صالحًا.</div>}
           {b.runs.map((r) => (
             <div key={r.id} className="eng-run">
               <div className="hd"><b>{r.engine}</b>
@@ -474,4 +474,4 @@ function EngineSuggest({ cid, onUse }: { cid: number; onUse: (o: Suggestion) => 
 }
 
 /** رسالة العطل دون رموز تقنية (أسعار بالدولار أو أرقام إصدارات). */
-const plainError = (s: string) => s.replace(/\(?\s*[\d.,]+\s*\$\s*\)?/g, "").replace(/@[\w.]+/g, "").trim() || "تعذّر الاتصال بالمحرك";
+const plainError = (s: string) => s.replace(/\(?\s*[\d.,]+\s*\$\s*\)?/g, "").replace(/@[\w.]+/g, "").trim() || "تعذّر الاتصال بالمساعد الذكي";

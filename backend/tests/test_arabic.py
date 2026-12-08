@@ -11,7 +11,7 @@ def test_count_ar_all_ranges():
     assert c(11) == "11 مصدرًا" and c(99) == "99 مصدرًا"
     assert c(100) == "100 مصدر" and c(102) == "102 مصدر" and c(103) == "103 مصادر" and c(111) == "111 مصدرًا"
     assert c(1500) == "1,500 مصدر"
-    assert count_ar(1, "item") == "مادة واحدة" and count_ar(5, "item") == "5 مواد" and count_ar(0, "item") == "لا مواد"
+    assert count_ar(1, "item") == "خبر واحد" and count_ar(5, "item") == "5 أخبار" and count_ar(0, "item") == "لا أخبار"
     assert count_ar(7, "day") == "7 أيام" and count_ar(30, "day") == "30 يومًا"
     assert count_ar(3, "claim") == "3 ادّعاءات" and count_ar(1, "verdict") == "حكم واحد"
     assert count_ar(0, "post", zero="لم يُنشر شيء") == "لم يُنشر شيء"
@@ -32,7 +32,7 @@ def test_report_texts_use_correct_counting():
     c = {"kind": "morning", "items": 5, "claims": {"new_count": 3, "verdicts": [{}], "returns": []},
          "rising_stories": [{"title": "قصة", "outlets": 1}], "sources": {"error": 0}}
     t = summary_text(c)
-    assert "5 مادة" not in t and "3 ادّعاء جديد" not in t and "1 حكم" not in t and "(مصدر واحد)" in t
+    assert "5 مادة" not in t and "الأخبار الجديدة: 5" in t and "3 ادّعاء جديد" not in t and "1 حكم" not in t and "(مصدر واحد)" in t
     line = sources_line({"total": 1, "ok": 0, "error": 0, "new": 1, "paused": 0})
     assert "مصدر واحد" in line and "0 تعمل" not in line and "1 مصادر" not in line
     assert sources_line({"total": 0}) == "لا مصادر مفعّلة بعد."

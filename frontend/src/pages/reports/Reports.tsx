@@ -110,7 +110,7 @@ function ReportView({ id }: { id: number }) {
             <Link className="btn sm" to="/reports">كل التقارير</Link>
           </div>
           <div className="g4">
-            <div><b style={{ fontSize: 22 }}>{c.items}</b><br /><span className="mu">مواد جديدة</span></div>
+            <div><b style={{ fontSize: 22 }}>{c.items}</b><br /><span className="mu">أخبار جديدة</span></div>
             <div><b style={{ fontSize: 22 }}>{c.claims.new_count}</b><br /><span className="mu">ادّعاءات جديدة</span></div>
             <div><b style={{ fontSize: 22 }}>{c.claims.verdicts.length}</b><br /><span className="mu">أحكام معتمدة</span></div>
             <div><b style={{ fontSize: 22 }}>{c.edited_or_deleted}</b><br /><span className="mu">عُدّلت أو حُذفت</span></div>
@@ -143,7 +143,7 @@ function ReportView({ id }: { id: number }) {
         <section className="card"><h2>ادّعاءات جديدة</h2>{list(c.claims.new, "لا ادّعاءات جديدة.")}</section>
       </div>
       <div className="side">
-        <section className="card"><h2>أكثر الجهات نشرًا</h2>{c.top_outlets.length ? c.top_outlets.map((o) => <div key={o.name} className="row"><span className="f">{o.name}</span><b>{o.items}</b></div>) : <span className="mu">لا مواد في الفترة.</span>}</section>
+        <section className="card"><h2>أكثر الجهات نشرًا</h2>{c.top_outlets.length ? c.top_outlets.map((o) => <div key={o.name} className="row"><span className="f">{o.name}</span><b>{o.items}</b></div>) : <span className="mu">لا أخبار في الفترة.</span>}</section>
         <section className="card"><h2>المصادر</h2>
           <span>{c.sources_line ?? `المصادر المفعّلة ${countAr(src.total, W.source)}. تعمل: ${src.ok} · متوقفة: ${src.error} · بانتظار أول فحص: ${waiting}`}</span>
           {src.broken.map((s) => <div key={s.id} className="row"><span className="f mu" style={{ fontSize: 12 }}>{s.title}: {s.error}</span></div>)}</section>

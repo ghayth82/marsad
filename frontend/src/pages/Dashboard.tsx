@@ -21,7 +21,7 @@ export const DASHBOARD_CARDS: Record<string, string> = {
   sources_status: "حالة المصادر",
   daily_brief: "موجز اليوم",
   my_tasks: "مهامي",
-  my_cases: "قضاياي",
+  my_cases: "تحقيقاتي",
   pending_approvals: "بانتظار اعتمادي",
   engine_costs: "كلفة المحركات",
   training: "التدريب",
@@ -98,7 +98,7 @@ export function Dashboard() {
           {t.review.map((x) => <div key={`r${x.id}`} className="row"><Link className="f" to={`/claims/${x.id}`}>{x.text}</Link><span className="pill p-ac">مراجعة</span></div>)}</>;
       }
       case "my_cases":
-        return d.my_cases?.length ? d.my_cases.map((c) => <div key={c.id} className="row"><Link className="f" to={c.link}>{c.title}</Link></div>) : <Empty t="لا قضايا." />;
+        return d.my_cases?.length ? d.my_cases.map((c) => <div key={c.id} className="row"><Link className="f" to={c.link}>{c.title}</Link></div>) : <Empty t="لست عضوًا في أي تحقيق بعد." />;
       case "pending_approvals":
         return d.pending_approvals?.length ? d.pending_approvals.map((p, i) => <div key={i} className="row"><span className="pill p-warn">{p.kind}</span><Link className="f" to={p.link}>{p.text}</Link></div>) : <Empty t="لا شيء بانتظارك." />;
       case "engine_costs":

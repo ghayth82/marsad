@@ -24,7 +24,7 @@ export const SECTIONS: Section[] = [
   { path: "/cases", ar: "التحقيق", en: "Investigation", any: ["cases.create"], icon: "cases" },
   { path: "/story-builder", ar: "بناء القصة", en: "Story builder", any: ["stories.write", "stories.approve"], icon: "write" },
   { path: "/entities", ar: "الأشخاص والجهات", en: "People & bodies", any: ["monitor.view"], icon: "entities" },
-  { path: "/contacts", ar: "دفتر المصادر", en: "Sources book", any: ["contacts.use"], icon: "contacts" },
+  { path: "/contacts", ar: "جهات الاتصال", en: "Contacts", any: ["contacts.use"], icon: "contacts" },
   { path: "/foi", ar: "طلبات المعلومات", en: "Info requests", any: ["foi.use"], icon: "foi" },
   { path: "/reports", ar: "التقارير", en: "Reports", any: ["monitor.view"], icon: "reports" },
   { path: "/stats", ar: "الإحصاءات", en: "Statistics", any: ["stats.view"], icon: "stats" },

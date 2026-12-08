@@ -254,7 +254,9 @@ def preview(recs: list[dict], existing: set[str]) -> list[dict]:
             continue
         g = guess_kind(url)
         row["url"], row["kind_label"] = url, g["label"]
-        row["kind"] = kind_value(r.get("kind", "")) or (r.get("kind") if r.get("kind") in KIND_VALUES.values() else "") or g["kind"]
+        given = kind_value(r.get("kind", "")) or (r.get("kind") if r.get("kind") in KIND_VALUES.values() else "")
+        row["kind"] = given or g["kind"]
+        row["kind_given"] = bool(given)  # نوع كتبه المستخدم في الملف؛ وإلا يُكتشف عند الإضافة (RSS قبل الصفحة)
         row["outlet"] = row["outlet"] or outlet_name_from_host(url)
         c = canonical_url(url)
         if c in existing:

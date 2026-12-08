@@ -71,17 +71,17 @@ export function TranslatePanel({ kind, id, compact = false }: { kind: "item" | "
       {t?.status === "failed" && <div className="msg err" role="alert">{t.error} اضغط «أعد الترجمة» للمحاولة مرة أخرى.</div>}
       {t && t.status !== "failed" && (t.failed_engines ?? []).map((f) => (
         <span key={f.engine} className="msg warn" role="status" data-failed-engine={f.engine} title={f.error || undefined}>
-          المحرك {f.engine} تعذّر؛ ما تراه من المحركات الأخرى فقط.
+          تعذّر جزء من المساعد الذكي ({f.engine})؛ ما تراه من الأجزاء الأخرى فقط.
         </span>))}
       {t?.truncated && <span className="mu" style={{ fontSize: 13 }}>النص طويل: تُرجم أوله فقط (12 ألف حرف).</span>}
       {t?.status === "choose" && <>
-        <div className="msg warn" role="status"><b>المحركات ترجمت النص بشكل مختلف — القرار لك.</b> اختر الترجمة التي تُحفظ، أو عدّل إحداها.</div>
+        <div className="msg warn" role="status"><b>ترجمات المساعد الذكي مختلفة — القرار لك.</b> اختر الترجمة التي تُحفظ، أو عدّل إحداها.</div>
         <div className="tr-cands">
           {t.candidates.map((c) => (
             <div key={`${c.run_id}-${c.engine}`} data-candidate={c.engine}>
               <b>{c.engine}</b>
               <div className="tr-text" dir="auto">{c.text}</div>
-              {c.notes && <span className="mu" style={{ fontSize: 13 }}>ملاحظة المحرك: {c.notes}</span>}
+              {c.notes && <span className="mu" style={{ fontSize: 13 }}>ملاحظة المساعد: {c.notes}</span>}
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <button type="button" className="btn sm pri" disabled={busy} onClick={() => choose({ run_id: c.run_id })}>اعتمد هذه</button>
                 <button type="button" className="btn sm" onClick={() => setEdit(c.text)}>عدّلها</button>

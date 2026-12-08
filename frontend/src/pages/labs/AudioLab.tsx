@@ -54,7 +54,7 @@ export function AudioLab() {
               {tr?.result.segments?.length ? tr.result.segments.map((s: { start: number; speaker: string; text: string }, i: number) => (
                 <div key={i} className="row"><span className="mu" dir="ltr" style={{ width: 44 }}>{mmss(s.start)}</span>
                   <span className="f">{s.speaker && <b>المتحدث {s.speaker}: </b>}{s.text}</span></div>
-              )) : <span className="mu">{tr?.result.available ? "لم يُعثر على كلام في التسجيل." : "يحوّل الكلام في التسجيل إلى نص بتوقيت كل جملة حين يضيف المدير محرك التفريغ. باقي الفحوص تعمل دونه."}</span>}
+              )) : <span className="mu">{tr?.result.available ? "لم يُعثر على كلام في التسجيل." : "يحوّل الكلام في التسجيل إلى نص بتوقيت كل جملة حين يفعّل المدير التفريغ في «المساعد الذكي». باقي الفحوص تعمل دونه."}</span>}
             </section>
             <Checks m={m} />
           </>

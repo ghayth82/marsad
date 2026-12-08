@@ -260,7 +260,7 @@ def daily_backup(timestamp: int) -> str:
 @bp.periodic(cron="*/10 * * * *", periodic_id="campaigns-scan")
 @bp.task(name="campaigns.scan", queue="system")
 def campaigns_scan(timestamp: int) -> dict:
-    """كل عشر دقائق: الحملات المنسّقة المحتملة، و«عودة إشاعة» للادّعاءات الجديدة. مؤشرات، والقرار للصحفي."""
+    """كل عشر دقائق: الحملات المنسّقة المحتملة، و«عودة شائعة» للادّعاءات الجديدة. مؤشرات، والقرار للصحفي."""
     from marsad.api.campaigns import run_scan
     from marsad.db import get_db
 

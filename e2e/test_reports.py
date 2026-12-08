@@ -32,7 +32,7 @@ def main() -> int:
         page.get_by_role("button", name="موجز آخر 24 ساعة").click()
         page.get_by_role("link", name="الموجز الصباحي", exact=False).first.click()
         expect(page.get_by_role("heading", name="القصص الصاعدة")).to_be_visible()
-        expect(page.get_by_text("مواد جديدة", exact=True)).to_be_visible()
+        expect(page.get_by_text("أخبار جديدة", exact=True)).to_be_visible()
         expect(page.get_by_role("heading", name="ملخص للمدير", exact=False)).to_be_visible()
         expect(page.get_by_role("heading", name="يحتاج قرارك", exact=False)).to_be_visible()
         expect(page.get_by_text("كلفة المحركات")).to_have_count(0)

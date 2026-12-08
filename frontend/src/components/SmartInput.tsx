@@ -68,7 +68,7 @@ export function ErrorBox({ err, onForce, forceLabel = "أضِفه رغم ذلك"
 
 // ---------- معاينة استيراد المصادر ----------
 
-type PreviewRow = { line: number; input: string; outlet: string; url: string; kind: string; kind_label: string; tags: string[]; country: string; duplicate: string; error: string };
+type PreviewRow = { line: number; input: string; outlet: string; url: string; kind: string; kind_label: string; kind_given?: boolean; tags: string[]; country: string; duplicate: string; error: string };
 type Preview = { rows: PreviewRow[]; total: number; new: number; duplicates: number; errors: number;
   info: { format?: string; encoding?: string; delimiter?: string; has_header?: boolean; columns?: Record<string, string> } };
 export type ImportResult = { added: number; skipped: number; errors: { url: string; line?: number; error: string }[]; results?: { line: number; url: string; status: "added" | "duplicate" | "error"; reason: string }[] };
@@ -90,7 +90,8 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
     if (!p) return;
     setBusy(true); setErr(null);
     try {
-      const rows = p.rows.filter((r) => !r.error && !r.duplicate).map((r) => ({ line: r.line, outlet: r.outlet, url: r.url, kind: r.kind, tags: r.tags, country: r.country }));
+      // النوع يُرسل إن كتبه المستخدم في الملف فقط؛ وإلا يكتشفه البرنامج عند الإضافة (RSS قبل الصفحة)
+      const rows = p.rows.filter((r) => !r.error && !r.duplicate).map((r) => ({ line: r.line, outlet: r.outlet, url: r.url, kind: r.kind_given ? r.kind : "", kind_given: !!r.kind_given, tags: r.tags, country: r.country }));
       const r = await api<ImportResult>("/api/sources/import", { method: "POST", body: { rows } });
       setRes(r); onDone(r); if (r.added) dataChanged();
     } catch (x) { setErr(x); } finally { setBusy(false); }
@@ -130,12 +131,17 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
   );
 }
 
+/** التعرّف صالح للتنفيذ فقط إن كان على ما في الصندوق الآن تمامًا، وانتهى، ولم يفشل بعده. */
+export function detFresh(hasDet: boolean, detecting: boolean, detFor: string | File | null, current: string | File): boolean {
+  return hasDet && !detecting && detFor !== null && detFor === current;
+}
+
 export function ResultList({ r }: { r: ImportResult }) {
   const bad = (r.results ?? []).filter((x) => x.status === "error");
   return (
     <div className="smart" role="status">
       <div className={`msg ${r.added ? "ok" : "warn"}`}>
-        {r.added ? `أُضيف ${countAr(r.added, W.source)}، ويبدأ رصدها في الدورة التالية.` : "لم يُضف أي مصدر."}
+        {r.added ? `أُضيف ${countAr(r.added, W.source)}. يكتشف البرنامج الآن طريقة قراءة كل موقع (خلاصة أخبار أو خريطة الموقع أو صفحته) ويبدأ رصده؛ تظهر حالة كل مصدر في الجدول.` : "لم يُضف أي مصدر."}
         {r.skipped ? ` موجودة من قبل فلم تُكرَّر: ${r.skipped}.` : ""}
         {r.errors.length ? ` لم يُضف منها: ${r.errors.length}، والسبب بجانب كل واحد:` : ""}
       </div>
@@ -162,6 +168,8 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
   const [text, setText] = useState(initialText);
   const [file, setFile] = useState<File | null>(initialFile);
   const [det, setDet] = useState<Detect | null>(null);
+  /** ما تعرّفنا عليه فعلًا (النص أو الملف): إن تغيّر الصندوق بعده فالتعرّف قديم ولا يُنفَّذ عليه شيء. */
+  const [detFor, setDetFor] = useState<string | File | null>(null);
   const [detecting, setDetecting] = useState(false);
   const [over, setOver] = useState(false);
   const [busy, setBusy] = useState("");
@@ -207,8 +215,8 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
           f.append("size", String(file.size));
           d = await apiForm<Detect>("/api/intake/detect", f);
         } else d = await api<Detect>("/api/intake/detect", { method: "POST", body: { text } });
-        if (n === seq.current) setDet(d);
-      } catch (x) { if (n === seq.current) setErr(x); } finally { if (n === seq.current) setDetecting(false); }
+        if (n === seq.current) { setDet(d); setDetFor(file ?? text); }
+      } catch (x) { if (n === seq.current) { setErr(x); setDetFor(null); } } finally { if (n === seq.current) setDetecting(false); }
     };
     const t = setTimeout(run, file ? 0 : 350);
     return () => clearTimeout(t);
@@ -269,8 +277,9 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
     nav(m.kind === "audio" || lab === "audio" ? `/audio-lab/${m.id}` : `/media-lab/${m.id}`);
   };
 
+  const fresh = detFresh(!!det, detecting, detFor, file ?? text);
   const act = (a: Action) => {
-    if (!det) return;
+    if (!det || !fresh) return; // النص تغيّر بعد التعرّف: لا يُحفظ النص القديم
     const url = det.url ?? "";
     switch (a.id) {
       case "follow": return run(a.id, () => follow(url));
@@ -343,21 +352,27 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
       </div>
 
       {detecting && !det && <span className="mu" role="status">نتعرّف على ما أدخلته…</span>}
+      {det && !fresh && !err && <span className="mu" role="status">تغيّر ما أدخلته؛ نتعرّف عليه من جديد…</span>}
       {det && det.kind !== "empty" && (
         <div className="smart-found" role="status" aria-live="polite">
           <span className="what">تعرّفنا عليه: <b>{det.label}</b></span>
           {det.kind === "url" && det.url && <bdi className="mu" dir="ltr">{det.url}</bdi>}
           {det.parsed && det.parsed.clean && det.kind === "text" && <>
             <span className="mu">سيُحفظ نص الادّعاء هكذا (والأصل محفوظ معه):</span>
-            <p className="smart-clean">{previewText(det.parsed.clean).text}</p>
+            <p className="smart-clean" dir="auto">{previewText(det.parsed.clean).text}</p>
             {previewText(det.parsed.clean).cut && <span className="mu" style={{ fontSize: 12 }}>تُعرض أول {PREVIEW_MAX.toLocaleString("en-US")} حرف فقط؛ النص كاملًا يُحفظ.</span>}
           </>}
+          {det.parsed && det.parsed.links.length > 0 && det.kind === "text" && (
+            <div className="smart-links"><span className="mu">روابط في الرسالة:</span>
+              <ul>{det.parsed.links.slice(0, 8).map((l) => <li key={l}><bdi dir="ltr">{l}</bdi></li>)}</ul>
+              <span className="mu" style={{ fontSize: 12 }}>تُحفظ في البطاقة روابطَ للمصدر.</span></div>
+          )}
           {det.details.length > 0 && <ul>{det.details.map((d, i) => <li key={i}>{d}</li>)}</ul>}
           {det.kind === "text" && <RumorReturn text={det.parsed?.clean || text} />}
           {det.actions.length > 0 ? (
             <div className="smart-actions">
               {det.actions.map((a, i) => (
-                <button key={a.id} type="button" className={`btn${i === 0 ? " pri" : ""}`} disabled={!!busy} onClick={() => act(a)}>
+                <button key={a.id} type="button" className={`btn${i === 0 ? " pri" : ""}`} disabled={!!busy || !fresh} onClick={() => act(a)}>
                   <span>{busy === a.id ? "لحظة…" : a.label}</span><small>{a.hint}</small>
                 </button>))}
             </div>

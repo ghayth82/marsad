@@ -40,7 +40,7 @@ function List() {
         <ExportMenu dataset="stories" />
       </div>
       <LoadState l={l} what="القصص" />
-      {l.data && !rows.length && <span className="mu">{multi ? "لا قصة نشرتها جهتان أو أكثر بعد. أزل علامة «أكثر من مصدر» لترى كل القصص، ومنها قصص المصدر الواحد." : "لا قصص بعد. تتكوّن تلقائيًا من المواد المرصودة."}</span>}
+      {l.data && !rows.length && <span className="mu">{multi ? "لا قصة نشرتها جهتان أو أكثر بعد. أزل علامة «أكثر من مصدر» لترى كل القصص، ومنها قصص المصدر الواحد." : "لا قصص بعد. تتكوّن تلقائيًا من الأخبار المرصودة."}</span>}
       {rows.map((s) => (
         <div key={s.id} className="row">
           <span className="f"><Link to={`/stories/${s.id}`}>{s.title}</Link><br /><span className="mu">آخر تحديث {fmt(s.updated_at)}</span></span>
@@ -68,11 +68,11 @@ function StoryPage() {
   const rel = Object.fromEntries(v.relations.map((r) => [r.item_id, r]));
   const moveItem = async (itemId: number, to: number | null, label: string) => {
     const r = await api<{ story_id: number; from_story_id: number | null }>(`/api/items/${itemId}/story`, { method: "PUT", body: { story_id: to } });
-    done(to === null ? `فُصلت المادة إلى قصة مستقلة. سُجّل التعديل.` : `نُقلت المادة إلى «${label}». سُجّل التعديل.`,
+    done(to === null ? `فُصل الخبر إلى قصة مستقلة. سُجّل التعديل.` : `نُقل الخبر إلى «${label}». سُجّل التعديل.`,
       r.from_story_id ? () => api(`/api/items/${itemId}/story`, { method: "PUT", body: { story_id: r.from_story_id } }) : null);
   };
   const merge = async (other: S) => {
-    if (!confirm(`ستنتقل مواد القصة «${other.title}» (${countAr(other.item_count, W.item)}) إلى هذه القصة «${v.story.title}»، وتبقيان قصة واحدة.\nيمكنك التراجع بعدها مباشرة. متابعة؟`)) return;
+    if (!confirm(`ستنتقل أخبار القصة «${other.title}» (${countAr(other.item_count, W.item)}) إلى هذه القصة «${v.story.title}»، وتبقيان قصة واحدة.\nيمكنك التراجع بعدها مباشرة. متابعة؟`)) return;
     const r = await api<{ moved: number[]; from_story_id: number }>(`/api/stories/${id}/merge`, { method: "POST", body: { other_id: other.id } });
     done(`دُمجت «${other.title}» في هذه القصة (${countAr(r.moved.length, W.item)}). سُجّل التعديل.`,
       () => api("/api/stories/move-items", { method: "POST", body: { item_ids: r.moved, story_id: r.from_story_id } }));
@@ -105,7 +105,7 @@ function StoryPage() {
               <button className="btn sm" onClick={() => setPicker(picker?.mode === "merge" ? null : { mode: "merge" })} aria-expanded={picker?.mode === "merge"}>ادمج معها قصة أخرى</button>
             </div>
           )}
-          {picker?.mode === "merge" && <StoryPicker exclude={Number(id)} hint="ابحث عن القصة التي تتحدث عن الحدث نفسه، فتنتقل موادها إلى هذه القصة." onPick={merge} onCancel={() => setPicker(null)} />}
+          {picker?.mode === "merge" && <StoryPicker exclude={Number(id)} hint="ابحث عن القصة التي تتحدث عن الحدث نفسه، فتنتقل أخبارها إلى هذه القصة." onPick={merge} onCancel={() => setPicker(null)} />}
         </section>
         <section className="card">
           <h2>الخط الزمني: من نشر أولًا ومن نقل عن من</h2>
@@ -114,19 +114,19 @@ function StoryPage() {
             <div className={`row${reader.id === t.item_id ? " on" : ""}`}>
               <span className="pill p-n">{k + 1}</span>
               <span className="f"><b>{t.outlet}</b> · {t.basis.startsWith("وقت النشر") ? fmtPublished(t.time, false, t, true) : fmt(t.time)} <span className="mu">({t.basis})</span><br />
-                <button className="linkish" onClick={() => reader.open(t.item_id)} title="اقرأ المادة في لوحة جانبية">{t.title}</button>
+                <button className="linkish" onClick={() => reader.open(t.item_id)} title="اقرأ الخبر في لوحة جانبية">{t.title}</button>
                 {" "}<a href={t.url} target="_blank" rel="noreferrer noopener" className="mu" title="افتح الخبر في موقعه">↗</a>
                 {rel[t.item_id]?.adds.length ? <><br /><span className="mu">أضاف: {rel[t.item_id].adds[0].slice(0, 140)}…</span></> : null}</span>
               {k === 0 ? <span className="pill p-ok">الأول</span> : rel[t.item_id] &&
                 <span className={`pill ${REL[rel[t.item_id].kind] ?? "p-n"}`}>{rel[t.item_id].kind}{rel[t.item_id].from_outlet ? ` عن ${rel[t.item_id].from_outlet}` : ""}</span>}
               {t.status === "deleted" && <span className="pill p-bad">حُذفت</span>}
               {can("claims.create") && <>
-                <button className="btn sm" onClick={() => setPicker(picker?.mode === "move" && picker.itemId === t.item_id ? null : { mode: "move", itemId: t.item_id })} title="المادة عن حدث في قصة أخرى">انقل إلى قصة…</button>
+                <button className="btn sm" onClick={() => setPicker(picker?.mode === "move" && picker.itemId === t.item_id ? null : { mode: "move", itemId: t.item_id })} title="الخبر عن حدث في قصة أخرى">انقل إلى قصة…</button>
                 <button className="btn sm" onClick={() => moveItem(t.item_id, null, "")} title="ليست عن الحدث نفسه ولا عن قصة موجودة">فصل</button>
               </>}
             </div>
             {picker?.mode === "move" && picker.itemId === t.item_id && (
-              <StoryPicker exclude={Number(id)} hint="اختر القصة التي تنتمي إليها هذه المادة." onPick={(st) => moveItem(t.item_id, st.id, st.title)} onCancel={() => setPicker(null)} />
+              <StoryPicker exclude={Number(id)} hint="اختر القصة التي ينتمي إليها هذا الخبر." onPick={(st) => moveItem(t.item_id, st.id, st.title)} onCancel={() => setPicker(null)} />
             )}
             </Fragment>
           ))}

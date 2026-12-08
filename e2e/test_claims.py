@@ -103,9 +103,9 @@ def main() -> int:
                              ("المحرك الثاني", verdict("صحيح", "لا يكفي", "لا دليل على أنها قديمة."))]]
         assert req.put(f"{BASE}/api/engines/settings/current", headers=H, data={"mode": "multi", "multi_engine_ids": eids, "merge_engine_id": None}).ok
         page.reload()
-        page.get_by_role("button", name="اقتراح حكم بالمحركات").click()
-        panel = page.get_by_label("اقتراحات المحركات")
-        expect(panel.get_by_role("status")).to_contain_text("المحركات مختلفة", timeout=30000)
+        page.get_by_role("button", name="اقترح حكمًا بالمساعد الذكي").click()
+        panel = page.get_by_label("اقتراحات المساعد الذكي")
+        expect(panel.get_by_role("status")).to_contain_text("اقتراحات المساعد الذكي مختلفة", timeout=30000)
         expect(panel.get_by_role("status")).to_contain_text("القرار لك")
         expect(panel).to_contain_text("المحرك الأول")
         expect(panel).to_contain_text("المحرك الثاني")

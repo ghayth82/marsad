@@ -202,9 +202,9 @@ const PRI: Record<string, string> = { urgent: "عاجل", high: "مهم", normal
 /** ما يقال عن المراجعة يتبع الإعداد الفعلي، لا افتراضًا. */
 export function reviewRule(r: { four_eyes: boolean; approvers: number }, assigned: boolean): string {
   const sole = r.approvers <= 1 ? " ولأن معتمِدًا واحدًا فقط في البرنامج الآن، يُسمح له باعتماد عمله مع تنبيه صريح." : "";
-  if (r.four_eyes) return `قاعدة «العينان الأربع» مفعّلة: من كتب الحكم لا يعتمده؛ يعتمده محرّر آخر.${sole}`;
+  if (r.four_eyes) return `قاعدة «المراجعة الثنائية» مفعّلة: من كتب الحكم لا يعتمده؛ يعتمده محرّر آخر.${sole}`;
   if (assigned) return `الادّعاء في سير العمل: يعتمده مراجع ثانٍ غير كاتب الحكم.${sole}`;
-  return "قاعدة «العينان الأربع» متوقفة: يستطيع كاتب الحكم اعتماده بنفسه. يفعّلها المدير من «الإدارة ← التخزين والإعدادات».";
+  return "قاعدة «المراجعة الثنائية» متوقفة: يستطيع كاتب الحكم اعتماده بنفسه. يفعّلها المدير من «الإدارة ← التخزين والإعدادات».";
 }
 
 export function WorkflowPanel({ c, onDone }: { c: { id: number; status: string; assignee_id: number | null; priority: string; due_at: string | null }; onDone: () => void }) {

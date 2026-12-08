@@ -81,9 +81,9 @@ function EntityPage() {
           {!!e.aliases.length && <span className="mu">يُكتب أيضًا: {e.aliases.join("، ")}</span>}
         </section>
         <section className="card">
-          <h2>المواد التي ذُكر فيها <span className="mu">({e.mentions})</span></h2>
-          <span className="mu">اضغط المادة لتقرأها في لوحة جانبية، ومنها تفتحها في صفحة أو نافذة مستقلة.</span>
-          {!e.recent_items.length && <span className="mu">لا مواد بعد.</span>}
+          <h2>الأخبار التي ذُكر فيها <span className="mu">({e.mentions})</span></h2>
+          <span className="mu">اضغط الخبر لتقرأه في لوحة جانبية، ومنها تفتحه في لسان جديد.</span>
+          {!e.recent_items.length && <span className="mu">لا أخبار بعد.</span>}
           {e.recent_items.map((i) => (
             <div key={i.id} className={`row clickable${reader.id === i.id ? " on" : ""}`} role="button" tabIndex={0}
               onClick={() => reader.open(i.id)} onKeyDown={(k) => k.key === "Enter" && reader.open(i.id)}>
@@ -124,7 +124,7 @@ function EntityPage() {
           <h2>نبرة التغطية حسب الموقع</h2>
           <span className="mu">كيف تتحدث كل جهة عن هذا الكيان، بحسب الكلمات الإيجابية والسلبية حول اسمه. مؤشر آلي للاستئناس لا حكم.</span>
           {e.tone_by_outlet.map((t) => (
-            <div key={t.outlet} className="row"><span className="f">{t.outlet}<br /><span className="mu">مبنية على {t.mentions} {t.mentions === 1 ? "مادة" : "مواد"}{t.mentions < 3 ? " — عدد قليل لا يكفي للحكم" : ""}</span></span>
+            <div key={t.outlet} className="row"><span className="f">{t.outlet}<br /><span className="mu">مبنية على {countAr(t.mentions, W.item)}{t.mentions < 3 ? " — عدد قليل لا يكفي للحكم" : ""}</span></span>
               <span className={`pill ${toneCls(t.tone)}`} title={`المؤشر ${t.tone > 0 ? "+" : ""}${t.tone} من −1 إلى +1`}>{toneWord(t.tone)}</span></div>
           ))}
         </section>

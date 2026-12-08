@@ -206,6 +206,6 @@ def scan(db: Session, now: datetime | None = None, window_min: int = 60) -> int:
                 hay = normalize_ar(f"{it.title} {it.text[:3000]}")
                 hit = next((t for t, nt in terms if nt and nt in hay), None)
                 if hit:
-                    notify("follow", f"«{hit}» في مادة جديدة: {it.title[:160]} — {it.url}", u.id)
+                    notify("follow", f"«{hit}» في خبر جديد: {it.title[:160]} — {it.url}", u.id)
     db.flush()
     return made

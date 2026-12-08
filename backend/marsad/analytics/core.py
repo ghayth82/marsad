@@ -387,8 +387,8 @@ def impact(db: Session, start: datetime, end: datetime) -> dict:
                                 "pct": round(100 * len(corrected) / n, 1) if n else None},
         "spread_measured": m(measured, "claims"),
         "spread_dropped": {**m(dropped, "claims"), "pct": round(100 * len(dropped) / len(measured), 1) if measured else None},
-        "method": ("«صحّحه ناشره»: مادة ظهر فيها الادّعاء عُدّلت أو حُذفت بعد اعتماد الحكم. "
-                   f"«هبط انتشارها»: عدد المواد في {count_ar(EFFECT_HOURS, 'hour')} بعد الحكم أقل منه في {count_ar(EFFECT_HOURS, 'hour')} قبله."),
+        "method": ("«صحّحه ناشره»: خبر ظهر فيه الادّعاء عُدّل أو حُذف بعد اعتماد الحكم. "
+                   f"«هبط انتشارها»: عدد الأخبار في {count_ar(EFFECT_HOURS, 'hour')} بعد الحكم أقل منه في {count_ar(EFFECT_HOURS, 'hour')} قبله."),
     }
 
 

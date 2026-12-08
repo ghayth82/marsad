@@ -127,7 +127,7 @@ def build(db: Session, kind: str, now: datetime | None = None, since: datetime |
 def summary_text(c: dict) -> str:
     title = TITLES.get(c.get("kind"), "التقرير")
     lines = [f"{title} — مرصد التحقق",
-             f"المواد الجديدة: {c['items']:,} · الادّعاءات الجديدة: {c['claims']['new_count']:,} · الأحكام المعتمدة: {len(c['claims']['verdicts']):,}."]
+             f"الأخبار الجديدة: {c['items']:,} · الادّعاءات الجديدة: {c['claims']['new_count']:,} · الأحكام المعتمدة: {len(c['claims']['verdicts']):,}."]
     if c["claims"]["returns"]:
         lines.append(f"شائعات مكشوفة عادت: {len(c['claims']['returns']):,}.")
     for s in c["rising_stories"][:3]:
@@ -211,15 +211,15 @@ def report_doc(db: Session | None, r: Report, user: User | None = None):
     if pend:
         blocks += [("h", f"يحتاج قرارك ({len(pend)})"),
                    ("list", [f"«{p['text']}» — حكم مقترح: {p['label']} ({p['grade']})" for p in pend])]
-    blocks.append(("stats", [(c["items"], "مواد جديدة"), (cl["new_count"], "ادّعاءات جديدة"), (len(cl["verdicts"]), "أحكام معتمدة"),
-                             (c["edited_or_deleted"], "مواد عُدّلت أو حُذفت")]))
+    blocks.append(("stats", [(c["items"], "أخبار جديدة"), (cl["new_count"], "ادّعاءات جديدة"), (len(cl["verdicts"]), "أحكام معتمدة"),
+                             (c["edited_or_deleted"], "أخبار عُدّلت أو حُذفت")]))
     blocks += [("h", "القصص الصاعدة"), ("list", [f"{s['title']} — {count_ar(s['outlets'], 'source')}" for s in c["rising_stories"]])]
     blocks += [("h", "شائعات عادت"), ("list", [f"{x['text']} (عادت {count_ar(x['times'], 'time')})" for x in cl["returns"]])]
     blocks += [("h", "أحكام معتمدة"),
                ("list", [f"{v['label']} ({v['grade']}){' — حكم مصحَّح' if v.get('corrected') else ''}: {v['text']}" for v in cl["verdicts"]])]
     blocks += [("h", "ادّعاءات جديدة"), ("list", [x["text"] for x in cl["new"]])]
     if c["top_outlets"]:
-        blocks += [("h", "أكثر الجهات نشرًا"), ("table", Table("أكثر الجهات نشرًا", [("name", "الجهة"), ("items", "عدد المواد")], c["top_outlets"]))]
+        blocks += [("h", "أكثر الجهات نشرًا"), ("table", Table("أكثر الجهات نشرًا", [("name", "الجهة"), ("items", "عدد الأخبار")], c["top_outlets"]))]
     blocks += [("h", "المصادر"), ("p", sources_line(src))]
     if src.get("broken"):
         blocks.append(("list", [f"{s['title']}: {s['error']}" for s in src["broken"]]))

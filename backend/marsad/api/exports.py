@@ -233,7 +233,7 @@ def _stories(db: Session, request: Request, s, e, q: str, status: str | None) ->
     base = _base(request)
     rows = [{"title": x.title, "items": x.item_count, "sources": x.source_count, "created": x.created_at, "updated": x.updated_at,
              "link": f"{base}/stories/{x.id}"} for x in db.scalars(stmt.limit(20000))]
-    cols = [("title", "القصة"), ("items", "عدد المواد"), ("sources", "عدد المصادر"), ("created", "أول ظهور"), ("updated", "آخر تحديث"),
+    cols = [("title", "القصة"), ("items", "عدد الأخبار"), ("sources", "عدد المصادر"), ("created", "أول ظهور"), ("updated", "آخر تحديث"),
             ("link", "الرابط في البرنامج", "url")]
     return Table("القصص", cols, rows)
 
@@ -257,7 +257,7 @@ def _ratings(db: Session, request: Request, s, e, q: str, status: str | None) ->
         rows.append(row)
     rows.sort(key=lambda r: (r["composite"] is None, -(r["composite"] or 0), r["outlet"]))
     db.commit()
-    cols = [("outlet", "الجهة"), ("composite", "المؤشر المركب (من 100)"), ("items", "عدد المواد"),
+    cols = [("outlet", "الجهة"), ("composite", "المؤشر المركب (من 100)"), ("items", "عدد الأخبار"),
             *[(k, f"{v['ar']} ٪") for k, v in core.INDICATORS.items()], ("missing", "مؤشرات بلا عينة كافية")]
     return Table("تقييم المواقع", cols, rows, {"notice": INTERNAL,
                                               "subtitle": f"المنهجية الإصدار {meth.version} · آخر {count_ar(meth.period_days, 'day')}"})
@@ -324,7 +324,7 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
     else:
         blocks.append(("notice", "لا حكم معتمد بعد." + (f" مقترح بانتظار الاعتماد: «{pending.label}»." if pending else "")))
     blocks.append(("h", f"الأدلة ({len(c.evidence)})"))
-    kinds = {"note": "ملاحظة", "link": "رابط", "item": "مادة مؤرشفة", "file": "ملف", "check": "نتيجة فحص", "official": "مصدر رسمي"}
+    kinds = {"note": "ملاحظة", "link": "رابط", "item": "خبر مؤرشف", "file": "ملف", "check": "نتيجة فحص", "official": "مصدر رسمي"}
     blocks.append(("table", Table("الأدلة", [("n", "#"), ("kind", "النوع"), ("title", "الدليل"), ("grade", "الدرجة"),
                                             ("conclusive", "قاطع"), ("note", "ملاحظة"), ("url", "الرابط", "url"), ("sha", "بصمة الملف")],
                                   [{"n": n, "kind": kinds.get(x.kind, x.kind), "title": x.title, "grade": x.grade,

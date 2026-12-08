@@ -53,10 +53,10 @@ function Ranking() {
           <ExportMenu dataset="ratings" title="تقييم المواقع (داخلي فقط)" />
         </div>
         <p className="mu" style={{ fontSize: 13 }}>كل رقم يمكن تتبّعه إلى الأخبار التي حُسب منها. «—» يعني أن العيّنة أقل من الحد الأدنى فلا يُعرض رقم.</p>
-        {!d.rows.length && <span className="mu">لا جهات لها مواد في الفترة بعد.</span>}
+        {!d.rows.length && <span className="mu">لا جهات لها أخبار في الفترة بعد.</span>}
         <div style={{ overflowX: "auto" }}>
           <table className="tbl" style={{ width: "100%", borderCollapse: "collapse" }}>
-            <thead><tr><th style={{ textAlign: "start" }}>الجهة</th>{COLS.map((k) => <th key={k}>{d.indicators[k]}</th>)}<th>المواد</th><th>المؤشر</th></tr></thead>
+            <thead><tr><th style={{ textAlign: "start" }}>الجهة</th>{COLS.map((k) => <th key={k}>{d.indicators[k]}</th>)}<th>الأخبار</th><th>المؤشر</th></tr></thead>
             <tbody>
               {d.rows.map((r) => (
                 <tr key={r.outlet.id} className="clickable" onClick={() => nav(`outlets/${r.outlet.id}`)} style={{ cursor: "pointer", borderTop: "1px solid var(--bd)" }}>
@@ -113,8 +113,8 @@ function OutletCard() {
           ))}
         </section>
         {open && (
-          <section className="card" aria-label="المواد خلف الرقم">
-            <h2>{c.indicators[open].ar}: المواد التي بُني عليها الرقم</h2>
+          <section className="card" aria-label="الأخبار خلف الرقم">
+            <h2>{c.indicators[open].ar}: الأخبار التي بُني عليها الرقم</h2>
             {!full && <span className="mu">يجري التحميل…</span>}
             {full?.items && full.items.map((x) => <div key={x.key} className="row"><span className="f">{x.ar}{x.detail ? `: ${x.detail}` : ""}</span><span className={`pill ${x.declared ? "p-ok" : "p-n"}`}>{x.declared ? "معلن" : "غير معلن"}</span></div>)}
             {full && !full.items && (
@@ -123,7 +123,7 @@ function OutletCard() {
                 {full.examples_bad!.map((x) => <ExRow key={`b${x.item_id}${x.note}`} x={x} />)}
                 <h3 style={{ fontSize: 14 }}>ترفع المؤشر ({full.good})</h3>
                 {full.examples_good!.slice(0, 30).map((x) => <ExRow key={`g${x.item_id}${x.note}`} x={x} />)}
-                {full.good > 30 && <span className="mu">و{full.good - 30} مادة أخرى.</span>}
+                {full.good > 30 && <span className="mu">و{full.good - 30} أخبار أخرى.</span>}
               </>
             )}
           </section>
@@ -144,12 +144,12 @@ function OutletCard() {
       <div className="side">
         <section className="card" aria-label="حق الرد">
           <h2>حق الرد</h2>
-          <span className="mu" style={{ fontSize: 12 }}>سجّل اعتراض الجهة على مادة محددة؛ المحرّر يقبله أو يرفضه بسبب مكتوب، والرد المقبول يُخرج المادة من المؤشر.</span>
+          <span className="mu" style={{ fontSize: 12 }}>سجّل اعتراض الجهة على خبر محدد؛ المحرّر يقبله أو يرفضه بسبب مكتوب، والرد المقبول يُخرج الخبر من المؤشر.</span>
           <form style={{ display: "flex", flexDirection: "column", gap: 6 }} onSubmit={(e) => { e.preventDefault(); run(() => api("/api/ratings/replies", { method: "POST", body: { outlet_id: c.outlet.id, item_id: reply.item_id ? Number(reply.item_id) : null, indicator: reply.indicator, text: reply.text, channel: reply.channel } }), "سُجّل الرد.").then(() => setReply({ item_id: "", indicator: "", text: "", channel: "" })); }}>
             <select className="inp" value={reply.indicator} onChange={(e) => setReply({ ...reply, indicator: e.target.value })} aria-label="المؤشر المعترض عليه">
               <option value="">كل المؤشرات</option>{Object.entries(c.indicators).map(([k, v]) => <option key={k} value={k}>{v.ar}</option>)}
             </select>
-            <input className="inp" inputMode="numeric" value={reply.item_id} onChange={(e) => setReply({ ...reply, item_id: e.target.value.replace(/\D/g, "") })} placeholder="رقم المادة" aria-label="رقم المادة" />
+            <input className="inp" inputMode="numeric" value={reply.item_id} onChange={(e) => setReply({ ...reply, item_id: e.target.value.replace(/\D/g, "") })} placeholder="رقم الخبر" aria-label="رقم الخبر" />
             <input className="inp" value={reply.channel} onChange={(e) => setReply({ ...reply, channel: e.target.value })} placeholder="وصل عبر (بريد، رسالة رسمية…)" aria-label="قناة الرد" />
             <textarea className="inp" rows={3} value={reply.text} onChange={(e) => setReply({ ...reply, text: e.target.value })} placeholder="نص الاعتراض كما وصل" aria-label="نص الاعتراض" />
             <button className="btn" disabled={!reply.text.trim()}>تسجيل الرد</button>
@@ -173,14 +173,14 @@ function OutletCard() {
 }
 
 function ExRow({ x }: { x: Ex }) {
-  return <div className="row"><span className="f"><a href={x.url} target="_blank" rel="noreferrer noopener">{x.title || `مادة #${x.item_id}`}</a><br /><span className="mu" style={{ fontSize: 12 }}>#{x.item_id} · {fmtDateAr(x.time)}{x.note ? ` · ${x.note}` : ""}</span></span></div>;
+  return <div className="row"><span className="f"><a href={x.url} target="_blank" rel="noreferrer noopener">{x.title || `خبر #${x.item_id}`}</a><br /><span className="mu" style={{ fontSize: 12 }}>#{x.item_id} · {fmtDateAr(x.time)}{x.note ? ` · ${x.note}` : ""}</span></span></div>;
 }
 
 function ReplyRow({ r, canDecide, onDecide }: { r: Reply; canDecide: boolean; onDecide: (s: string, why: string) => void }) {
   const [why, setWhy] = useState("");
   return (
     <div className="row" style={{ flexDirection: "column", alignItems: "stretch" }}>
-      <span>{r.text}<br /><span className="mu" style={{ fontSize: 12 }}>{r.item_id ? `المادة #${r.item_id} · ` : ""}{r.channel} · {fmtDateAr(r.received_at)}</span></span>
+      <span>{r.text}<br /><span className="mu" style={{ fontSize: 12 }}>{r.item_id ? `الخبر #${r.item_id} · ` : ""}{r.channel} · {fmtDateAr(r.received_at)}</span></span>
       {r.status === "open" ? (canDecide ? (
         <div style={{ display: "flex", gap: 6 }}>
           <input className="inp" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="سبب القرار" aria-label="سبب القرار" />
@@ -272,7 +272,7 @@ function Review() {
           </select>
         </div>
         <span className="mu" style={{ fontSize: 12 }}>لا يُعرض الحكم الآلي كي لا يؤثر في حكمك. تُقارن أحكامك بالآلة وبالمراجعين الآخرين.</span>
-        {!it && <p className="mu">لا مواد للمراجعة الآن.</p>}
+        {!it && <p className="mu">لا أخبار للمراجعة الآن.</p>}
         {it && (
           <div>
             <p><b>{q!.question}</b></p>
@@ -289,7 +289,7 @@ function Review() {
       <section className="card side" aria-label="الاتفاق">
         <h2>نسبة الاتفاق (كوهين كابا)</h2>
         {ag && Object.entries(ag).map(([k, v]) => (
-          <div key={k} className="row"><span className="f"><b>{v.ar}</b><br /><span className="mu" style={{ fontSize: 12 }}>{v.reading} · {countAr(v.reviewed_items, { ...W.item, zero: "لم تُراجع مواد بعد" })}</span></span>
+          <div key={k} className="row"><span className="f"><b>{v.ar}</b><br /><span className="mu" style={{ fontSize: 12 }}>{v.reading} · {countAr(v.reviewed_items, { ...W.item, zero: "لم تُراجع أخبار بعد" })}</span></span>
             <span>الآلة/الإنسان {v.kappa_machine_human ?? "—"}<br />بين المراجعين {v.kappa_human_human ?? "—"}</span></div>
         ))}
       </section>

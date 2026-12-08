@@ -240,11 +240,52 @@ export function Preferences() {
             </ul>
           </details>
         </section>
+        <WhereFiles />
         <Security onChange={refresh} />
         <ShareTokens />
         <button className="btn" onClick={logout}>تسجيل الخروج</button>
       </div>
     </div>
+  );
+}
+
+type Where = { root: string; note: string; folders: { key: string; name: string; purpose: string; path: string }[] };
+
+/** «أين ملفاتي؟» لكل مستخدم: جذر البيانات ومجلد كل وظيفة، من قائمة مجلدات البرنامج نفسها. */
+function WhereFiles() {
+  const [w, setW] = useState<Where | null>(null);
+  const [err, setErr] = useState("");
+  const [copied, setCopied] = useState("");
+  useEffect(() => {
+    api<Where>("/api/storage/where").then(setW).catch((e) => setErr((e as Error).message));
+  }, []);
+  useEffect(() => {
+    if (w && window.location.hash === "#files") document.getElementById("files")?.scrollIntoView({ block: "start" });
+  }, [w]);
+  const copy = async (t: string) => {
+    try { await navigator.clipboard.writeText(t); setCopied(t); } catch { setCopied(""); }
+  };
+  return (
+    <section className="card" id="files" aria-labelledby="files-h">
+      <h2 id="files-h">أين ملفاتي؟</h2>
+      {err && <div className="msg err">{err}</div>}
+      {!w && !err && <p className="mu">يُحمَّل…</p>}
+      {w && (
+        <>
+          <p className="mu" style={{ margin: "0 0 6px" }}>{w.note}</p>
+          <div className="row">
+            <span className="f">مجلد البيانات<br /><bdi className="mu path-ltr" dir="ltr">{w.root}</bdi></span>
+            <button type="button" className="btn sm" onClick={() => copy(w.root)}>{copied === w.root ? "نُسخ" : "انسخ"}</button>
+          </div>
+          {w.folders.map((f) => (
+            <div className="row" key={f.key}>
+              <span className="f"><b>{f.name}</b>{f.purpose && <><br /><span className="mu">{f.purpose}</span></>}</span>
+              <button type="button" className="btn sm" onClick={() => copy(f.path)} aria-label={`انسخ مسار ${f.name}`}>{copied === f.path ? "نُسخ" : "انسخ المسار"}</button>
+            </div>
+          ))}
+        </>
+      )}
+    </section>
   );
 }
 

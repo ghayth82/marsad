@@ -31,7 +31,7 @@ export function Keyframes({ m, onChange }: { m: Media; onChange: (m: Media) => v
     <section className="card" aria-label="اللقطات المفتاحية">
       <h2>لقطات من الفيديو للبحث عن أصله</h2>
       <span className="mu">
-        {countAr(frames.length, FRAMES)} عند كل تغيّر في المشهد وعلى فواصل منتظمة. ابحث عن أصل أي لقطة في المحركات العامة:
+        {countAr(frames.length, FRAMES)} عند كل تغيّر في المشهد وعلى فواصل منتظمة. ابحث عن أصل أي لقطة في محركات البحث العامة:
         إن ظهرت منشورة قبل التاريخ المدّعى فالفيديو أقدم مما يُقال.
       </span>
       {frames.length > 0 && (

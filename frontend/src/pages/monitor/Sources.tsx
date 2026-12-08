@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { matchAr } from "../../lib/arabic";
 import { useCan } from "../../session";
@@ -16,7 +16,9 @@ const COUNTRY_BY_TLD: Record<string, string> = { eg: "مصر", sa: "السعود
 const COUNTRIES = ["الأردن", "السعودية", "الإمارات", "قطر", "الكويت", "البحرين", "عمان", "العراق", "اليمن", "مصر", "لبنان",
   "سوريا", "فلسطين", "تركيا", "المغرب", "الجزائر", "تونس", "ليبيا", "السودان", "بريطانيا", "فرنسا", "ألمانيا", "روسيا", "الولايات المتحدة"];
 
-type Disc = { url: string; kind: string; read_url: string; title: string; outlet_name: string; logo_url: string; social: { platform: string; url: string }[]; note?: string };
+type Disc = { url: string; kind: string; read_url: string; title: string; outlet_name: string; logo_url: string; social: { platform: string; url: string }[]; note?: string;
+  duplicate?: { source_id: number; outlet_id: number; title: string; outlet: string } };
+const KIND_READ: Record<string, string> = { rss: "خلاصة الأخبار (RSS)", sitemap: "خريطة الموقع", page: "متابعة صفحة الموقع", telegram: "قناة تيليغرام", youtube: "قناة يوتيوب", social: "منصة تواصل" };
 
 const STATUS: Record<Src["status"], [string, string]> = { ok: ["p-ok", "يعمل"], error: ["p-bad", "خطأ"], paused: ["p-n", "متوقف"], new: ["p-warn", "بانتظار أول فحص"] };
 const PLATFORM: Record<string, string> = { facebook: "فيسبوك", instagram: "إنستغرام", x: "X", tiktok: "تيك توك", telegram: "تيليغرام", youtube: "يوتيوب" };
@@ -50,7 +52,8 @@ export function Sources() {
   };
   const all = outlets.flatMap((o) => o.sources);
   const shown = outlets.filter((o) => (!openOutlet || filter || o.id === openOutlet)
-    && (!filter || matchAr([o.name, ...o.tags, ...o.sources.flatMap((s) => [s.url, s.title ?? ""])].join(" "), filter)));
+    && (!filter || matchAr([o.name, ...o.tags, ...o.sources.flatMap((s) => [s.url, s.title ?? ""])].join(" "), filter)))
+    .sort((a, b) => a.name.localeCompare(b.name, "ar", { numeric: true }));
 
   return (
     <div className="cols">
@@ -71,8 +74,8 @@ export function Sources() {
                 <b>{o.name}</b>
                 {o.country ? <span className="mu">{o.country}</span> : <span className="pill p-warn" title="يُفترض توقيت الأردن لوقت النشر">البلد غير محدد</span>}
                 {o.tags.map((t) => <span key={t} className="pill p-n">{t}</span>)}
-                <span className="mu">· {countAr(o.items, { ...W.item, zero: "لا مواد بعد" })}</span>
-                {o.sources.map((s) => <span key={s.id} className={`pill ${STATUS[s.status][0]}`} title={s.kind_ar}>{s.kind_ar}</span>)}
+                <span className="mu">· {countAr(o.items, { ...W.item, zero: "لا أخبار بعد" })}</span>
+                {o.sources.map((s) => <span key={s.id} className={`pill ${s.status === "ok" ? "p-n" : STATUS[s.status][0]}`} title={`${s.kind_ar} · ${STATUS[s.status][1]}`}>{s.kind_ar}{s.status !== "ok" ? ` · ${STATUS[s.status][1]}` : ""}</span>)}
               </summary>
               {manage && (
                 <label className="fld" style={{ maxWidth: 360, marginTop: 8 }}>بلد الموقع: يُقرأ وقت النشر الظاهر في صفحاته بتوقيته
@@ -85,12 +88,12 @@ export function Sources() {
               )}
               <div className="tw" style={{ marginTop: 8 }}>
                 <table>
-                  <thead><tr><th>المصدر</th><th>الحالة</th><th>آخر فحص</th><th>آخر مادة</th><th>التواتر</th>{manage && <th></th>}</tr></thead>
+                  <thead><tr><th>المصدر</th><th>الحالة</th><th>آخر فحص</th><th>آخر خبر</th><th>التواتر</th>{manage && <th></th>}</tr></thead>
                   <tbody>{o.sources.map((s) => (
                     <tr key={s.id}>
                       <td>{s.kind_ar}<br /><a href={s.url} target="_blank" rel="noreferrer noopener" dir="ltr" className="mu">{s.url.length > 60 ? s.url.slice(0, 60) + "…" : s.url}</a></td>
                       <td>{s.checking ? <span className="pill p-warn">جارٍ الفحص…</span> : <span className={`pill ${STATUS[s.status][0]}`}>{STATUS[s.status][1]}</span>}
-                        {s.silent && <><br /><span className="pill p-warn">لا مواد جديدة منذ مدة</span></>}
+                        {s.silent && <><br /><span className="pill p-warn">لا أخبار جديدة منذ مدة</span></>}
                         {s.last_error && <details className="mu" style={{ color: "var(--bad)", fontSize: 13 }}><summary>{s.status === "error" ? "لماذا توقف؟" : "آخر فحص لم ينجح"}</summary>{s.last_error}</details>}</td>
                       <td title={fmtDateTimeAr(s.last_checked_at)}>{ago(s.last_checked_at)}</td>
                       <td title={fmtDateTimeAr(s.last_item_at)}>{ago(s.last_item_at)}</td>
@@ -103,8 +106,8 @@ export function Sources() {
                         <button className="btn sm" disabled={s.checking} onClick={() => run(async () => {
                           const r = await api<{ already?: boolean }>(`/api/sources/${s.id}/check`, { method: "POST" });
                           return r;
-                        }, "بدأ الفحص. قد يستغرق فحص موقع كامل بضع دقائق، وتظهر المواد هنا وفي الرصد المباشر تباعًا.")}>{s.checking ? "يُفحص…" : "افحص الآن"}</button>{" "}
-                        {s.active ? <button className="btn sm" onClick={() => run(() => api(`/api/sources/${s.id}`, { method: "DELETE" }), "أُوقف رصد المصدر؛ المواد المرصودة باقية.")}>إيقاف</button>
+                        }, "بدأ الفحص. قد يستغرق فحص موقع كامل بضع دقائق، وتظهر الأخبار هنا وفي الرصد المباشر تباعًا.")}>{s.checking ? "يُفحص…" : "افحص الآن"}</button>{" "}
+                        {s.active ? <button className="btn sm" onClick={() => run(() => api(`/api/sources/${s.id}`, { method: "DELETE" }), "أُوقف رصد المصدر؛ الأخبار المرصودة باقية.")}>إيقاف</button>
                           : <button className="btn sm" onClick={() => run(() => api(`/api/sources/${s.id}`, { method: "PUT", body: { active: true } }), "استؤنف الرصد.")}>استئناف</button>}
                       </td>}
                     </tr>))}
@@ -168,15 +171,20 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
       <h2>الصق الرابط</h2>
       <form onSubmit={check} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <input className="inp" style={{ flex: "1 1 320px" }} dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="رابط المصدر"
-          placeholder="رابط موقع، أو قناة تيليغرام، أو يوتيوب، أو حساب على X أو فيسبوك أو إنستغرام أو تيك توك (@اسم يكفي)" />
+          placeholder="الصق رابط موقع أو قناة أو حساب" />
         <button className="btn pri" disabled={!url.trim() || busy}>{busy && !d ? "جارٍ الفحص…" : "افحص الرابط"}</button>
       </form>
+      <span className="mu" style={{ fontSize: 13 }}>موقع إخباري، أو قناة تيليغرام أو يوتيوب، أو حساب على X أو فيسبوك أو إنستغرام أو تيك توك (يكفي ‎@الاسم).</span>
       <ErrorBox err={err} onForce={force} />
+      {d?.duplicate && (
+        <div className="msg warn" role="alert">هذا المصدر مضاف من قبل: «{d.duplicate.title}»{d.duplicate.outlet ? ` (${d.duplicate.outlet})` : ""}.{" "}
+          <Link to={`/sources?outlet=${d.duplicate.outlet_id}`}>افتحه في المصادر</Link></div>
+      )}
       {d && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div className="row">
             {d.logo_url && <img src={d.logo_url} alt="" width={40} height={40} style={{ borderRadius: 8, objectFit: "contain", background: "#fff" }} />}
-            <span className="f"><b>{d.title}</b><br /><span className="mu">طريقة القراءة: {d.kind === "rss" ? "خلاصة الأخبار (RSS)" : d.kind === "sitemap" ? "خريطة الموقع" : d.kind === "page" ? "الصفحة العامة" : d.kind}</span></span>
+            <span className="f"><b>{d.title}</b><br /><span className="mu">طريقة القراءة: {KIND_READ[d.kind] ?? d.kind}</span></span>
           </div>
           {d.note && <div className="msg warn">{d.note}</div>}
           <label className="fld">اسم الجهة<input className="inp" value={name} onChange={(e) => setName(e.target.value)} /></label>
@@ -196,7 +204,7 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
               ))}</div>
             </fieldset>
           )}
-          <div><button className="btn pri" disabled={busy} onClick={add}>إضافة وبدء الرصد</button></div>
+          <div><button className="btn pri" disabled={busy || !!d.duplicate} onClick={add}>إضافة وبدء الرصد</button></div>
         </div>
       )}
     </section>
@@ -226,7 +234,7 @@ function ImportExport({ onDone }: { onDone: (t: string) => void }) {
         <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,text/csv,text/plain" className="sr" aria-label="ملف قائمة المصادر"
           onChange={(e) => { setPasted(""); setFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
       </label>
-      <span className="mu">أي جدول فيه عمود للروابط: «الرابط» أو url، ومعه إن شئت «الجهة» و«النوع» و«الوسوم». أو رابط واحد في كل سطر.</span>
+      <span className="mu">أي جدول فيه عمود للروابط («الرابط»)، ومعه إن شئت «الجهة» و«النوع» و«الوسوم». أو رابط واحد في كل سطر. يكتشف البرنامج طريقة قراءة كل موقع بعد الإضافة.</span>
       <details>
         <summary className="mu" style={{ cursor: "pointer" }}>أو الصق قائمة روابط</summary>
         <textarea className="inp" rows={4} style={{ height: "auto", padding: 8, marginTop: 6 }} dir="ltr" value={paste} onChange={(e) => setPaste(e.target.value)} aria-label="قائمة روابط" placeholder={"alghad.com\nhttps://t.me/channel\n@name"} />

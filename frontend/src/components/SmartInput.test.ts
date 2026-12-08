@@ -24,3 +24,16 @@ describe("textBytes", () => {
     expect(textBytes("a".repeat(540 * 1024)) > TEXT_LIMIT).toBe(true);
   });
 });
+
+import { detFresh } from "./SmartInput";
+
+describe("لا يُحفظ نص قديم", () => {
+  it("التعرّف على «أ» ثم كتابة «ب»: الزر معطّل حتى يُعاد التعرّف", () => {
+    expect(detFresh(true, false, "أ", "أ")).toBe(true);
+    expect(detFresh(true, false, "أ", "ب")).toBe(false);
+    expect(detFresh(true, true, "ب", "ب")).toBe(false);
+  });
+  it("فشل التعرّف بعد التغيير يُبقي الزر معطّلًا", () => {
+    expect(detFresh(true, false, null, "ب")).toBe(false);
+  });
+});

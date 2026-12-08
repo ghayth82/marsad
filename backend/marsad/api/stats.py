@@ -93,7 +93,7 @@ def impact_doc(db: Session, s, e) -> Doc:
                    (imp["not_true"]["n"], "أحكام غير «صحيح»")]),
         ("h", "توزيع الأحكام"),
         ("table", Table("توزيع الأحكام", [("label", "الحكم"), ("n", "العدد")], [{"label": x["label"], "n": x["n"]} for x in ver["labels"]])),
-        ("h", "الطريقة"), ("p", f"{imp['method']} كل رقم يُتتبع إلى مواده من صفحة «الإحصاءات» في البرنامج."),
+        ("h", "الطريقة"), ("p", f"{imp['method']} كل رقم يُتتبع إلى أخباره من صفحة «الإحصاءات» في البرنامج."),
         ("table", impact_table(db, s, e))], {"period": (s, e)})
 
 
@@ -156,9 +156,9 @@ def stats_doc(db: Session, user: User, s, e, topic: str | None, platform: str | 
                         [{"text": c["text"], "topic": c["topic"], "platform": c["platform"], "n": c["appearances"], "verdict": c["verdict"] or ""}
                          for c in spr["claims"]])),
         ("h", "المحافظات"),
-        ("table", Table("المحافظات", [("k", "المحافظة"), ("n", "عدد المواد")], [{"k": x["key"], "n": x["n"]} for x in geo["governorates"]])),
+        ("table", Table("المحافظات", [("k", "المحافظة"), ("n", "عدد الأخبار")], [{"k": x["key"], "n": x["n"]} for x in geo["governorates"]])),
         ("h", "المصادر"), ("p", src["note"]),
-        ("table", Table("المصادر", [("name", "الجهة"), ("items", "مواد"), ("edited", "عُدّلت"), ("deleted", "حُذفت"), ("first", "نشرت أولًا"),
+        ("table", Table("المصادر", [("name", "الجهة"), ("items", "أخبار"), ("edited", "عُدّلت"), ("deleted", "حُذفت"), ("first", "نشرت أولًا"),
                                     ("delay", "التأخر عن الناشر الأول"), ("uncredited", "نقل دون نسبة")],
                         [{"name": r["name"], "items": r["items"]["n"], "edited": r["edited"]["n"], "deleted": r["deleted"]["n"],
                           "first": r["first"]["n"], "delay": duration_ar(None if r["delay_minutes"]["median"] is None

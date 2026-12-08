@@ -64,7 +64,7 @@ export function Timeline({ points, marker, height = 160, compact = false, onPick
   return (
     <div style={{ position: "relative" }}>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={compact ? 48 : H} preserveAspectRatio="none" role="img"
-        aria-label={`منحنى الانتشار: ${points.reduce((a, p) => a + p.items, 0)} مادة`}
+        aria-label={`منحنى الانتشار: ${points.reduce((a, p) => a + p.items, 0)} خبر`}
         onMouseLeave={() => { setTip(null); setHover(null); }}>
         {!compact && <line x1={pad} x2={W - pad} y1={H - pad} y2={H - pad} stroke="var(--bd)" strokeWidth={1} />}
         <path d={d} fill="none" stroke="var(--ac)" strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
@@ -74,7 +74,7 @@ export function Timeline({ points, marker, height = 160, compact = false, onPick
           const cx = x(Date.parse(p.t)), w = Math.max(6, (W - 2 * pad) / points.length);
           return <rect key={i} x={cx - w / 2} y={0} width={w} height={H} fill="transparent" style={{ cursor: p.items && onPick ? "pointer" : "default" }}
             onMouseMove={(e) => { setHover(i); setTip({ x: e.clientX, y: e.clientY, text: `${fmt(p.t)}\n${countAr(p.items, F.item)} من ${countAr(p.sources, F.source)}` }); }}
-            onClick={() => p.items && onPick?.(`مواد ${fmt(p.t)}`, { kind: "items", ids: p.ids })} />;
+            onClick={() => p.items && onPick?.(`أخبار ${fmt(p.t)}`, { kind: "items", ids: p.ids })} />;
         })}
       </svg>
       {!compact && (

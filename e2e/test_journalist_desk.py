@@ -195,14 +195,14 @@ def main() -> int:
                 page.wait_for_timeout(1500)
             assert iid, "لم يُرصد الخبر الأجنبي"
             page.goto(f"{BASE}/live?item={iid}")
-            reader = page.get_by_role("complementary", name="قارئ المادة")
+            reader = page.get_by_role("complementary", name="قارئ الخبر")
             reader.get_by_role("button", name="ترجم (من الإنجليزية)").click()
             tr = reader.locator("[data-translation=item]")
             expect(tr.get_by_text(TRANSLATION)).to_be_visible(timeout=20000)
             expect(tr.get_by_text("الأصل (الإنجليزية)")).to_be_visible()
             page.screenshot(path=SHOTS / "143-translate.png", full_page=True)
             page.reload()  # الترجمة محفوظة مع الخبر
-            expect(page.get_by_role("complementary", name="قارئ المادة").locator("[data-translation=item]").get_by_text(TRANSLATION)).to_be_visible()
+            expect(page.get_by_role("complementary", name="قارئ الخبر").locator("[data-translation=item]").get_by_text(TRANSLATION)).to_be_visible()
             # المساعد متوقف: رسالة واضحة
             req.put(f"{BASE}/api/engines/settings/current", headers=H, data={"enabled": False})
             page.goto(f"{BASE}/claims/{claim}")

@@ -105,10 +105,10 @@ def methodology(_: User = Depends(view), db: Session = Depends(get_db)):
     db.commit()
     return {"current": _meth(cur), "history": [_meth(m) for m in db.scalars(select(Methodology).order_by(Methodology.version.desc()))],
             "indicators": core.INDICATORS, "jti": core.JTI_ITEMS,
-            "rules": ["حد أدنى للعيّنة، وكل نسبة بهامش ثقة 95٪ (فترة ويلسون).", "كل رقم بأمثلته: نقرة على المؤشر تعرض المواد.",
+            "rules": ["حد أدنى للعيّنة، وكل نسبة بهامش ثقة 95٪ (فترة ويلسون).", "كل رقم بأمثلته: نقرة على المؤشر تعرض الأخبار.",
                       "المؤشرات اللغوية تُراجَع على عيّنة بشرية ويُقاس الاتفاق (كوهين كابا).",
                       "الأوزان منشورة، وكل تغيير إصدار جديد برقم وتاريخ وسبب.", "المعايير نفسها على كل الجهات.",
-                      "حق الرد: الرد المقبول على مادة يُخرجها من المؤشر.", "لا نشر علني دون اعتماد المحرّر والمراجعة القانونية."],
+                      "حق الرد: الرد المقبول على خبر يُخرجه من المؤشر.", "لا نشر علني دون اعتماد المحرّر والمراجعة القانونية."],
             "references": [{"name": "JTI (CWA 17493)", "url": "https://journalismtrustinitiative.org/jti-the-standard/"},
                            {"name": "معايير مرصد «أكيد»", "url": "https://akeed.jo/en/page/almaaayyr"},
                            {"name": "Kohring & Matthes (2007)", "url": "https://journals.sagepub.com/doi/10.1177/0093650206298071"}]}
@@ -143,7 +143,7 @@ def review(indicator: str, user: User = Depends(view), db: Session = Depends(get
 
 
 QUESTIONS = {"sensational": "هل العنوان مثير أو مهوّل أو يصطنع الفضول؟", "headline": "هل العنوان لا يعكس ما في متن الخبر؟",
-             "opinion": "هل في المادة الخبرية لغة تقييمية أو رأي واضح؟"}
+             "opinion": "هل في الخبر لغة تقييمية أو رأي واضح؟"}
 
 
 class LabelIn(BaseModel):
@@ -155,7 +155,7 @@ class LabelIn(BaseModel):
 @router.post("/review")
 def label(body: LabelIn, user: User = Depends(view), db: Session = Depends(get_db)):
     if body.indicator not in core.LINGUISTIC or db.get(Item, body.item_id) is None:
-        raise HTTPException(422, "مادة أو مؤشر غير صحيح")
+        raise HTTPException(422, "خبر أو مؤشر غير صحيح")
     row = db.scalars(select(ReviewLabel).where(ReviewLabel.item_id == body.item_id, ReviewLabel.indicator == body.indicator,
                                                ReviewLabel.user_id == user.id)).first()
     if row:
@@ -187,7 +187,7 @@ def agreement(_: User = Depends(view), db: Session = Depends(get_db)):
         out[ind] = {"ar": core.INDICATORS[ind]["ar"], "reviewed_items": len(by_item), "kappa_machine_human": k,
                     "kappa_human_human": core.kappa(hh), "double_reviewed": len(hh),
                     "acceptable": k is not None and k >= 0.6,
-                    "reading": "لا عيّنة كافية بعد (5 مواد على الأقل)" if k is None else
+                    "reading": "لا عيّنة كافية بعد (5 أخبار على الأقل)" if k is None else
                     "اتفاق جيد أو أفضل" if k >= 0.6 else "اتفاق متوسط: راجع قواعد المؤشر" if k >= 0.4 else "اتفاق ضعيف: لا يُعتمد المؤشر"}
     return out
 
@@ -218,7 +218,7 @@ def add_reply(body: ReplyIn, user: User = Depends(view), db: Session = Depends(g
     if body.item_id is not None:
         it = db.get(Item, body.item_id)
         if it is None or it.outlet_id != body.outlet_id:
-            raise HTTPException(422, "المادة ليست من هذه الجهة")
+            raise HTTPException(422, "الخبر ليس من هذه الجهة")
     r = Reply(outlet_id=body.outlet_id, item_id=body.item_id, indicator=body.indicator, text=body.text.strip(),
               channel=body.channel.strip()[:60], recorded_by=user.id)
     db.add(r)

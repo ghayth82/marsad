@@ -37,7 +37,7 @@ view_sources = require("sources.view")
 manage_sources = require("sources.manage")
 view_items = require("monitor.view")
 SEED = Path(__file__).resolve().parents[1] / "monitor" / "seed_sources.json"
-KINDS_AR = {"rss": "خلاصة RSS", "sitemap": "خريطة الموقع", "page": "الصفحة العامة", "telegram": "قناة تيليغرام",
+KINDS_AR = {"rss": "خلاصة RSS", "sitemap": "خريطة الموقع", "page": "متابعة صفحة الموقع", "telegram": "قناة تيليغرام",
             "youtube": "قناة يوتيوب", "gdelt": "أخبار العالم (GDELT)", "social": "منصة تواصل", "manual": "يدوي"}
 
 
@@ -216,15 +216,25 @@ def human_error(e: Exception, url: str = "") -> JSONResponse:
 
 
 @router.post("/sources/discover")
-def discover_source(body: UrlIn, _: User = Depends(manage_sources)):
+def discover_source(body: UrlIn, _: User = Depends(manage_sources), db: Session = Depends(get_db)):
     try:
-        return discover(body.url)
+        out = discover(body.url)
     except (ValueError, FetchError) as e:
         try:
             url = normalize_url(body.url)
         except ValueError:
             url = ""
         return human_error(e, url)
+    dup = duplicate_of(db, out.get("url") or body.url)
+    if dup is None and out.get("url") != body.url:
+        try:
+            dup = duplicate_of(db, normalize_url(body.url))
+        except ValueError:
+            dup = None
+    if dup is not None:  # تنبيه عند «افحص الرابط» لا بعد «أضف»: المصدر موجود، وهذا رابطه
+        out["duplicate"] = {"source_id": dup.id, "outlet_id": dup.outlet_id, "title": dup.title or dup.url,
+                            "outlet": dup.outlet.name if dup.outlet else ""}
+    return out
 
 
 class SourceIn(BaseModel):
@@ -531,8 +541,8 @@ def _import_rows(db: Session, actor: User, rows: list[dict], do_discover: bool =
             if kind in ("telegram", "youtube", "social") and not do_discover:
                 kind = None  # القنوات والمنصات تُكتشف من الرابط نفسه دون زيارة الموقع
             meta = {"query": norm[6:]} if norm.startswith("gdelt:") else {}
-            if kind == "page" and not given:
-                meta["auto_discover"] = True  # يُصحَّح النوع عند أول فحص
+            if kind == "page" and not r.get("read_url") and (not given or r.get("kind_given") is False):
+                meta["auto_discover"] = True  # يُصحَّح النوع عند أول فحص (خلاصة RSS قبل الصفحة، كما في لصق رابط واحد)
             read = r.get("read_url") or None
             if kind == "gdelt":
                 from marsad.monitor.readers import gdelt_url
@@ -570,9 +580,26 @@ def import_sources(body: ImportIn, bg: BackgroundTasks, actor: User = Depends(ma
         except source_import.ImportProblem as e:
             raise HTTPException(422, str(e)) from None
     out = _import_rows(db, actor, rows, body.discover)
-    out.pop("ids")
-    db.commit()  # الفحص الأول يجري في دورة الرصد التالية (القائمة قد تكون طويلة)
+    _discover_soon(bg, out.pop("ids"))
+    db.commit()
     return out
+
+
+DISCOVER_NOW = 30  # أول ثلاثين مصدرًا تُكتشف طريقة قراءتها فورًا في الخلفية، والباقي في دورة الرصد التالية
+
+
+def _discover_soon(bg: BackgroundTasks, ids: list[int]) -> None:
+    """بعد الاستيراد: يكتشف طريقة قراءة كل مصدر جديد (RSS أو خريطة الموقع أو الصفحة) ويفحصه في الخلفية،
+    فتظهر حالته («جارٍ الفحص» ثم «يعمل» بنوعه الصحيح) دون انتظار دورة الرصد."""
+    if not ids:
+        return
+
+    def run(batch: list[int]) -> None:
+        for sid in batch:
+            if _claim(sid):
+                check_now_bg(sid, claimed=True)
+
+    bg.add_task(run, ids[:DISCOVER_NOW])
 
 
 IMPORT_MAX = 5 * 1024 * 1024
@@ -614,7 +641,7 @@ def import_file(bg: BackgroundTasks, file: UploadFile | None = File(None), text:
                       actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
     recs, _ = _upload_records(file, text)
     out = _import_rows(db, actor, recs)
-    out.pop("ids")
+    _discover_soon(bg, out.pop("ids"))
     db.commit()
     return out
 
@@ -627,7 +654,7 @@ def seed(bg: BackgroundTasks, actor: User = Depends(manage_sources), db: Session
         r["outlet"], r["outlet_kind"] = r["name"], r["kind"]
         r["kind"] = "gdelt" if r["url"].startswith("gdelt:") else "page"  # يُصحَّح النوع عند أول فحص
         r["auto_discover"] = True
-    out = import_sources(ImportIn(rows=rows), bg, actor, db)
+    out = import_sources(ImportIn(rows=rows), BackgroundTasks(), actor, db)  # الخمسون تُفحص في دورة الرصد، لا دفعة واحدة الآن
     for s in db.scalars(select(Source).where(Source.kind == "page", Source.status == "new")):
         s.meta = {**(s.meta or {}), "auto_discover": True}
     db.commit()

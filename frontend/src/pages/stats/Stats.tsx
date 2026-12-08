@@ -143,8 +143,8 @@ function SpreadTab({ d, pick }: P) {
             <Timeline points={cur.spread.points} marker={cur.spread.verdict_at} bucket={cur.spread.bucket} onPick={pick} />
             {cur.spread.effect ? (
               <div className="g4">
-                <Kpi label={`المواد في ${countAr(cur.spread.effect.hours, W.hour)} قبل الحكم`} value={cur.spread.effect.before.n} onClick={cur.spread.effect.before.n ? () => pick("قبل الحكم", cur.spread.effect!.before.drill) : undefined} />
-                <Kpi label={`المواد في ${countAr(cur.spread.effect.hours, W.hour)} بعده`} value={cur.spread.effect.after.n} onClick={cur.spread.effect.after.n ? () => pick("بعد الحكم", cur.spread.effect!.after.drill) : undefined} />
+                <Kpi label={`الأخبار في ${countAr(cur.spread.effect.hours, W.hour)} قبل الحكم`} value={cur.spread.effect.before.n} onClick={cur.spread.effect.before.n ? () => pick("قبل الحكم", cur.spread.effect!.before.drill) : undefined} />
+                <Kpi label={`الأخبار في ${countAr(cur.spread.effect.hours, W.hour)} بعده`} value={cur.spread.effect.after.n} onClick={cur.spread.effect.after.n ? () => pick("بعد الحكم", cur.spread.effect!.after.drill) : undefined} />
                 <Kpi label="أثر التصحيح" value={cur.spread.effect.drop_pct == null ? "—" : cur.spread.effect.drop_pct >= 0 ? `هبط ${cur.spread.effect.drop_pct}٪` : `زاد ${-cur.spread.effect.drop_pct}٪`}
                   sub={cur.spread.effect.drop_pct == null ? "لا ظهورات قبل الحكم للمقارنة" : undefined} />
               </div>
@@ -165,7 +165,7 @@ function SpreadTab({ d, pick }: P) {
       <div className="cols">
         <section className="card grow"><h2>ساعات الذروة في النشر</h2><Heatmap cells={d.geography.heatmap} onPick={pick} /></section>
         <section className="card side"><h2>المحافظات</h2>
-          <span className="mu">مواد الفترة التي تذكر المحافظة أو مركزها.</span>
+          <span className="mu">أخبار الفترة التي تذكر المحافظة أو مركزها.</span>
           <Bars rows={d.geography.governorates.map((x) => ({ key: x.key, n: x.n, drill: x.drill }))} onPick={pick} /></section>
       </div>
     </>
@@ -180,14 +180,14 @@ function Sources({ d, pick }: P) {
   const rows = d.sources.outlets;
   return (
     <section className="card"><h2>المصادر</h2>
-      <span className="mu">{d.sources.note} «النقل دون نسبة»: مادة في قصة نُشرت بعد الناشر الأول ولا تذكر اسمه ولا رابطه. «التأخر»: الوسيط عن الناشر الأول.</span>
-      {!rows.length ? <span className="mu">لا مواد في هذه الفترة.</span> : (
+      <span className="mu">{d.sources.note} «النقل دون نسبة»: خبر في قصة نُشرت بعد الناشر الأول ولا تذكر اسمه ولا رابطه. «التأخر»: الوسيط عن الناشر الأول.</span>
+      {!rows.length ? <span className="mu">لا أخبار في هذه الفترة.</span> : (
         <div className="tw wide"><table>
-          <thead><tr><th>الجهة</th><th>مواد</th><th>عُدّلت</th><th>حُذفت</th><th>نشر أولًا</th><th>التأخر</th><th>نقل دون نسبة</th></tr></thead>
+          <thead><tr><th>الجهة</th><th>أخبار</th><th>عُدّلت</th><th>حُذفت</th><th>نشر أولًا</th><th>التأخر</th><th>نقل دون نسبة</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.outlet_id}>
               <td>{r.name}</td>
-              <td><Num m={r.items} title={`مواد ${r.name}`} pick={pick} /></td>
+              <td><Num m={r.items} title={`أخبار ${r.name}`} pick={pick} /></td>
               <td><Num m={r.edited} title={`معدّلة: ${r.name}`} pick={pick}>{r.edited.n} ({r.edited_pct}٪)</Num></td>
               <td><Num m={r.deleted} title={`محذوفة: ${r.name}`} pick={pick}>{r.deleted.n} ({r.deleted_pct}٪)</Num></td>
               <td><Num m={r.first} title={`نشر أولًا: ${r.name}`} pick={pick} /></td>

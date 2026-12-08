@@ -31,7 +31,7 @@ export function ConsultedSources({ claimId }: { claimId: number }) {
     <section className="card" aria-labelledby={`cs-${claimId}`} data-consulted>
       <div className="desk-head">
         <h2 id={`cs-${claimId}`}>مصادر استُشيرت</h2>
-        <button className="btn sm" onClick={() => setAdding(!adding)} aria-expanded={adding}>اربط مصدرًا من دفترك</button>
+        <button className="btn sm" onClick={() => setAdding(!adding)} aria-expanded={adding}>اربط مصدرًا من جهات اتصالك</button>
       </div>
       <span className="mu" style={{ fontSize: 13 }}>تظهر هنا مصادرك وما شاركه زملاؤك معك فقط؛ لا يراها غيرك.</span>
       {!rows.length && <span className="mu">لم تربط مصدرًا بشريًا بهذا الادّعاء.</span>}
@@ -47,7 +47,7 @@ export function ConsultedSources({ claimId }: { claimId: number }) {
           try { await api(`/api/contacts/${pick}/links`, { method: "POST", body: { kind: "claim", target_id: claimId, note } }); setPick(""); setNote(""); setAdding(false); await load(); }
           catch (x) { setErr((x as Error).message); }
         }); }}>
-          {!book.length ? <span className="mu">دفترك فارغ. أضف المصدر أولًا من <Link to="/contacts">دفتر المصادر</Link>.</span> : <>
+          {!book.length ? <span className="mu">لا جهات اتصال لديك بعد. أضف المصدر أولًا من <Link to="/contacts">جهات الاتصال</Link>.</span> : <>
             <label className="fld">المصدر<select className="inp" value={pick} onChange={(e) => setPick(e.target.value)} required>
               <option value="">اختر…</option>{book.map((b) => <option key={b.id} value={b.id}>{b.name}{b.org ? ` — ${b.org}` : ""}</option>)}</select></label>
             <label className="fld">ماذا قال (اختياري)<input className="inp" value={note} onChange={(e) => setNote(e.target.value)} /></label>

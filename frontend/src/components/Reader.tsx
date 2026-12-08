@@ -51,7 +51,7 @@ export async function openItemWindow(id: number) {
   const tauri = (window as unknown as { __TAURI__?: { webviewWindow?: { WebviewWindow: new (label: string, o: object) => { once: (e: string, f: () => void) => void } } } }).__TAURI__;
   if (tauri?.webviewWindow) {
     try {
-      const w = new tauri.webviewWindow.WebviewWindow(`item-${id}-${Date.now()}`, { url, title: "مرصد التحقق — مادة", width: 900, height: 900 });
+      const w = new tauri.webviewWindow.WebviewWindow(`item-${id}-${Date.now()}`, { url, title: "مرصد التحقق — خبر", width: 900, height: 900 });
       w.once("tauri://error", () => window.open(url, "_blank", "noopener"));
       return;
     } catch { /* يُفتح في لسان */ }
@@ -130,7 +130,7 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
         {it.published_source ? <span title="من أين قرأ البرنامج وقت النشر"> (الوقت من: {it.published_source})</span> : null} ·{" "}
         <a href={it.url} target="_blank" rel="noreferrer noopener">الرابط الأصلي</a>
       </span>
-      {it.status === "deleted" && <div className="msg err">حذف الموقع هذه المادة. ما تراه آخر نسخة رصدناها قبل الحذف.</div>}
+      {it.status === "deleted" && <div className="msg err">حذف الموقع هذا الخبر. ما تراه آخر نسخة رصدناها قبل الحذف.</div>}
       {it.diffs.map((d) => (
         <div key={d.to} className="msg warn" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <b>عدّل الموقع الخبر بعد نشره (من النسخة {d.from} إلى {d.to})</b>
@@ -138,7 +138,7 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
           {d.text.map((x, k) => <span key={k}>{x.before && <del>{x.before}</del>}{x.before && x.after && " ← "}{x.after && <ins>{x.after}</ins>}</span>)}
         </div>
       ))}
-      <div className="reader-text">{it.text || "لا نص محفوظ لهذه المادة؛ افتح الرابط الأصلي."}</div>
+      <div className="reader-text">{it.text || "لا نص محفوظ لهذا الخبر؛ افتح الرابط الأصلي."}</div>
       <TranslatePanel kind="item" id={it.id} />
       <ItemImages media={it.media} />
       <section className="reader-versions" aria-labelledby={`v-${it.id}`}>
@@ -199,7 +199,7 @@ export function DockedReader() {
   useEscape(!!id, close);
   if (!id) return null;
   return (
-    <aside className={full ? "reader-drawer full" : "reader-dock"} aria-label="قارئ المادة">
+    <aside className={full ? "reader-drawer full" : "reader-dock"} aria-label="قارئ الخبر">
       <ReaderInner id={id} full={full} setFull={setFull} close={close} />
     </aside>
   );
@@ -233,7 +233,7 @@ export function ReaderDrawer() {
     setW((x) => { const v = Math.min(innerWidth - 80, Math.max(360, x + (rtl ? d : -d) * 40)); try { localStorage.setItem(W_KEY, String(v)); } catch { /* */ } return v; });
   };
   return (
-    <aside ref={ref} className={`reader-drawer${full ? " full" : ""}`} style={full ? undefined : { width: w }} aria-label="قارئ المادة">
+    <aside ref={ref} className={`reader-drawer${full ? " full" : ""}`} style={full ? undefined : { width: w }} aria-label="قارئ الخبر">
       {!full && <div className="reader-grip" onPointerDown={drag} onKeyDown={key} tabIndex={0} role="separator" aria-orientation="vertical" aria-label="اسحب لتغيير عرض اللوحة" title="اسحب لتوسيع اللوحة أو تضييقها (أو الأسهم من لوحة المفاتيح)" />}
       <ReaderInner id={id} full={full} setFull={setFull} close={close} />
     </aside>
