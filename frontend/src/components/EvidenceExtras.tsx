@@ -4,7 +4,7 @@ import { mmss } from "../lib/visual";
 import "../styles/visual.css";
 
 type PT = { steps?: string[]; caution?: string; map?: string };
-type Data = { media_kind?: string; image_sha?: string; keyframe_t?: number; place_time?: PT };
+type Data = { media_kind?: string; image_sha?: string; keyframe_t?: number; place_time?: PT; page_url?: string };
 type Ev = { title: string; url: string; sha256: string; data?: object };
 
 const IMG_URL = /\.(jpe?g|png|webp|gif|bmp|avif|heic)(\?|#|$)/i;
@@ -13,12 +13,13 @@ export function EvidenceExtras({ e }: { e: Ev }) {
   const d = (e.data ?? {}) as Data;
   const pt = d.place_time;
   const imgSha = d.image_sha || (d.media_kind === "image" ? e.sha256 : "");
-  const imgUrl = d.media_kind === "image" || IMG_URL.test(e.url || "") ? e.url : "";
+  // رابط يُرسل إلى محركات البحث العكسي: رابط صورة فقط، لا رابط المقال الذي جاءت منه (لا يُفهم صورةً ويكشف ما نبحث فيه)
+  const imgUrl = IMG_URL.test(e.url || "") ? e.url : "";
   return (
     <>
       {(imgSha || imgUrl) && (
         <div className="ev-extra">
-          {d.image_sha && <img className="ev-thumb" src={localFileUrl(d.image_sha)} alt={d.keyframe_t != null ? `لقطة عند ${mmss(d.keyframe_t)}` : "الصورة"} loading="lazy" />}
+          {imgSha && <img className="ev-thumb" src={localFileUrl(imgSha)} alt={d.keyframe_t != null ? `لقطة عند ${mmss(d.keyframe_t)}` : "الصورة"} loading="lazy" />}
           <ReverseSearch url={imgUrl} sha={imgSha || null} name={e.title.slice(0, 60) || "صورة"} small />
         </div>
       )}

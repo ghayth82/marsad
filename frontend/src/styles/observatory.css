@@ -36,3 +36,9 @@
 .ob-ai{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--bd);padding-top:8px}
 .ob-ai-one{display:flex;flex-direction:column;gap:4px;border:1px solid var(--bd);border-radius:10px;padding:8px 10px}
 .ob-ai-one p{margin:0;line-height:1.8}
+.ob-rich{min-height:84px;height:auto;padding:10px;line-height:1.9;white-space:normal;overflow-wrap:anywhere;cursor:text}
+.ob-rich[contenteditable="false"]{background:var(--sf2);cursor:default}
+.ob-rich p{margin:0 0 4px}
+.ob-rich ul{margin:2px 0 6px;padding-inline-start:22px}
+.ob-compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;margin:8px 0}
+.ob-compare h3{font-size:15px;margin:0 0 4px}

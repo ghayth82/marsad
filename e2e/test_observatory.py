@@ -60,6 +60,7 @@ def main() -> int:
 
         # 1) بطاقة الادّعاء: المكان والموضوع، و«كيف تحققنا»
         page.goto(f"{BASE}/claims/{cid}")
+        page.get_by_role("tab", name="العمل").click()  # «المزيد» في بطاقة الادّعاء
         place = page.get_by_role("region", name="المكان والموضوع")
         expect(place.get_by_label("المحافظة")).to_have_value("الزرقاء")
         expect(place.get_by_label("الموضوع")).to_have_value("الخدمات")
@@ -88,14 +89,17 @@ def main() -> int:
         expect(page).to_have_url(re.compile(r"/observatory/bulletin/\d+$"))
         ed = page.get_by_role("region", name="تحرير النشرة")
         expect(ed.get_by_text("مسودة: لا تُنشر قبل أن يعتمدها المحرر.")).to_be_visible()
+        # المحرر المرئي: النص كما سيُنشر (قائمة وعريض) لا رموز «- » و«**»
         verdicts = ed.get_by_label("نص القسم: أحكام الأسبوع")
-        expect(verdicts).to_have_value(re.compile("انقطاع المياه عن الزرقاء"))
-        expect(verdicts).to_have_value(re.compile("كيف تحققنا: تواصلنا مع شركة المياه"))
+        expect(verdicts.locator("li").first).to_contain_text("انقطاع المياه عن الزرقاء")
+        expect(verdicts).to_contain_text("كيف تحققنا: تواصلنا مع شركة المياه")
+        expect(verdicts.locator("b").first).to_be_visible()
+        assert "**" not in verdicts.inner_text()
         closing = ed.get_by_label("نص القسم: قبل أن تشارك")
         closing.fill("أرسل إلينا ما يصلك قبل مشاركته.")
         closing.press("End")
         ed.get_by_role("button", name=re.compile("بند قائمة في القسم 6")).click()
-        expect(closing).to_have_value("- أرسل إلينا ما يصلك قبل مشاركته.")
+        expect(closing.locator("li")).to_have_text("أرسل إلينا ما يصلك قبل مشاركته.")
         ed.get_by_role("button", name="حفظ التعديلات").click()
         expect(ed.get_by_text("حُفظ.", exact=True)).to_be_visible()
         ed.get_by_role("button", name="معاينة").click()
@@ -106,6 +110,22 @@ def main() -> int:
         expect(ed.get_by_text(re.compile("اعتمدها غيث"))).to_be_visible()
         expect(page.get_by_text("معتمدة", exact=True).first).to_be_visible()
         bid = page.url.rsplit("/", 1)[1]
+        # «أنشئ الآن» مرة ثانية للأسبوع نفسه: سؤال لا نسخة مكررة (المعتمدة لا تُعدّ، فننشئ مسودة ثم نسأل)
+        page.get_by_role("button", name="أنشئ الآن").click()
+        expect(page).not_to_have_url(re.compile(rf"/observatory/bulletin/{bid}$"))
+        draft_url = page.url
+        page.get_by_role("button", name="أنشئ الآن").click()
+        ask = page.get_by_role("alertdialog", name="مسودة موجودة")
+        expect(ask).to_contain_text("توجد مسودة لهذا الأسبوع")
+        ask.get_by_role("button", name="افتح المسودة").click()
+        expect(page).to_have_url(draft_url)
+        # الموعد بنظام 24 ساعة
+        page.get_by_role("combobox", name="الساعة", exact=True).select_option("21")
+        page.get_by_role("button", name="حفظ الموعد").click()
+        expect(page.get_by_text("حُفظ الموعد.")).to_be_visible()
+        assert req.get(f"{BASE}/api/observatory/bulletins").json()["schedule"]["time"].startswith("21:")
+        page.goto(f"{BASE}/observatory/bulletin/{bid}")
+        ed = page.get_by_role("region", name="تحرير النشرة")
         r = req.get(f"{BASE}/api/observatory/bulletins/{bid}/export?fmt=docx")
         assert r.ok and r.body()[:2] == b"PK"
         assert "• أرسل إلينا ما يصلك" in req.get(f"{BASE}/api/observatory/bulletins/{bid}/export?fmt=text").text()
@@ -114,8 +134,10 @@ def main() -> int:
         page.screenshot(path=SHOTS / "G5-02-bulletin.png", full_page=True)
         page.keyboard.press("Escape")
 
-        # 3) خريطة الإشاعات
+        # 3) خريطة الشائعات
         page.goto(f"{BASE}/observatory/map")
+        expect(page.get_by_label("من", exact=True)).to_have_value(re.compile(r"^\d{1,2}/\d{1,2}/\d{4}$"))  # يوم/شهر/سنة لا شهر/يوم
+        expect(page.locator("svg text").filter(has_text=re.compile("^جرش \\d+$"))).to_have_count(1)  # الأسماء الصغيرة في عمود بخط إشارة
         z = page.locator('path[data-gov="الزرقاء"]')
         expect(z).to_have_attribute("aria-label", re.compile("الزرقاء: ادّعاءان"))
         expect(page.locator('path[data-gov="إربد"]')).to_have_attribute("aria-label", re.compile("ادّعاء واحد"))
@@ -163,6 +185,17 @@ def main() -> int:
             no_overflow(mp)
             mp.screenshot(path=SHOTS / f"G5-06-mobile-{name}.png", full_page=True)
         expect(mp.locator('path[data-gov="الزرقاء"]')).to_have_count(0)  # آخر صفحة: الادّعاء
+        # نموذج قاعدة بفترة تواريخ وأيام هجرية على الهاتف: لا تمرير أفقي (كان 471px)
+        mp.goto(f"{BASE}/observatory/seasons")
+        mp.get_by_role("button", name="قاعدة جديدة").click()
+        f = mp.get_by_role("form", name="قاعدة جديدة")
+        f.get_by_label("متى يأتي؟").select_option("hijri")
+        f.get_by_role("button", name="إضافة أيام").click()
+        f.get_by_role("button", name="إضافة فترة").click()
+        f.get_by_label("من", exact=True).fill("1/3/2027")
+        expect(f.get_by_label("من", exact=True)).to_have_value("1/3/2027")
+        no_overflow(mp)
+        mp.screenshot(path=SHOTS / "G5-07-mobile-season-form.png", full_page=True)
         browser.close()
         assert not errors, errors
     print("المرصد العام: نجح")

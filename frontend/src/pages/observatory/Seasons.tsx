@@ -49,7 +49,7 @@ export function Seasons() {
             {d.can_edit && <button className="btn sm" onClick={scan} disabled={busy}>افحص الرصد الآن</button>}
             {d.can_edit && <button className="btn sm pri" onClick={() => setEdit({ ...EMPTY })} disabled={!!edit}>قاعدة جديدة</button>}
           </div>
-          <span className="mu">لكل موسم شائعاته المتكررة. يذكّرك البرنامج في الرئيسية بما يُتوقع هذا الأسبوع ومعه إشاعات المواسم السابقة وأحكامها، وينبّهك حين يرتفع ذكر كلمات الموسم في الرصد عن معدّله المعتاد.</span>
+          <span className="mu">لكل موسم شائعاته المتكررة. يذكّرك البرنامج في الرئيسية بما يُتوقع هذا الأسبوع ومعه شائعات المواسم السابقة وأحكامها، وينبّهك حين يرتفع ذكر كلمات الموسم في الرصد عن معدّله المعتاد.</span>
           {msg && <div className={`msg ${msg.k}`} role="status">{msg.t}</div>}
           {edit && <RuleForm d={d} value={edit} onCancel={() => setEdit(null)} onSaved={(t) => { setEdit(null); setMsg({ k: "ok", t }); reload(); }} />}
           <ul className="ob-rules">
@@ -187,12 +187,12 @@ export function ExpectedCard({ full = false }: { full?: boolean }) {
           </div>
           {s.past.length > 0 ? (
             <>
-              <span className="mu">إشاعات من الموسم نفسه سابقًا:</span>
+              <span className="mu">شائعات من الموسم نفسه سابقًا:</span>
               {s.past.slice(0, full ? 5 : 3).map((p) => (
                 <div key={p.id} className="row"><Link className="f" to={p.link}>{p.text}</Link><span className="pill p-n">{p.label}</span></div>
               ))}
             </>
-          ) : <span className="mu">لا إشاعات محكومة من هذا الموسم في السجل بعد.</span>}
+          ) : <span className="mu">لا شائعات محكومة من هذا الموسم في السجل بعد.</span>}
         </div>
       ))}
       {!full && <Link to="/observatory/seasons">كل المواسم</Link>}

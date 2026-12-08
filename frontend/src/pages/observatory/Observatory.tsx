@@ -1,4 +1,4 @@
-// المرصد العام: نشرة الإشاعات الأسبوعية، خريطة الإشاعات، والمواسم (التحذير المبكر).
+// المرصد العام: نشرة الشائعات الأسبوعية، خريطة الشائعات، والمواسم (التحذير المبكر).
 import { NavLink, Navigate, Route, Routes } from "react-router-dom";
 import { BulletinPage } from "./Bulletin";
 import { RumorMap } from "./RumorMap";
@@ -8,7 +8,7 @@ import "../../styles/observatory.css";
 export function Observatory() {
   const tabs = [
     { to: "bulletin", ar: "النشرة الأسبوعية" },
-    { to: "map", ar: "خريطة الإشاعات" },
+    { to: "map", ar: "خريطة الشائعات" },
     { to: "seasons", ar: "المواسم" },
   ];
   return (

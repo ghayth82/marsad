@@ -4,9 +4,8 @@ import { api } from "../../api";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
 import { RumorReturn } from "../../components/RumorReturn";
-import { countAr, durationAr, fmtDateAr, W } from "../../lib/i18n";
-
-const ACCOUNTS = { one: "حساب", two: "حسابان", few: "حسابات", many: "حسابًا" };
+import { countAr, fmtDateAr } from "../../lib/i18n";
+import { summary, type CampaignRow } from "../campaigns/campaigns";
 import "../../styles/intake.css";
 import { LoadState, useLoad, useSubmit, wait } from "../../ui/LoadState";
 
@@ -17,7 +16,7 @@ const TIMES = { one: "مرة", two: "مرتين", few: "مرات", many: "مرة
 
 export type ClaimRow = { id: number; text: string; status: string; origin: string; first_seen_at: string | null; appearances: number; returns: number;
   verdict: { label: string; evidence_grade: string; status: string } | null };
-type Radar = { term: string; count: number; expected: number; score: number; samples: string[] };
+type Radar = { term: string; label?: string; count: number; expected: number; score: number; samples: string[] };
 type Alert = { id: number; text: string; created_at: string; read: boolean };
 
 export const STATUS: Record<string, [string, string]> = {
@@ -127,7 +126,7 @@ export function Rumors() {
           <span className="mu">آخر 3 ساعات مقارنة بمعدل الأسبوع.</span>
           {!radar.length && <span className="mu">لا تصاعد غير معتاد.</span>}
           {radar.map((r) => (
-            <div key={r.term} className="row"><span className="f"><Link to={`/live?q=${encodeURIComponent(r.term)}`}><b>{r.term}</b></Link><br /><span className="mu">{r.samples[0]}</span></span>
+            <div key={r.term} className="row"><span className="f"><Link to={`/live?q=${encodeURIComponent(r.label || r.term)}`}><b>{r.label || r.term}</b></Link><br /><span className="mu">{r.samples[0]}</span></span>
               <span className="pill p-warn">{r.count} مقابل {r.expected}</span></div>
           ))}
         </section>
@@ -137,31 +136,24 @@ export function Rumors() {
   );
 }
 
-type Cluster = { kind: string; accounts: string[]; count: number; start: string; span_minutes: number; score: number; note: string;
-  items: { id: number; author: string; url: string; title: string; time: string }[] };
-
-/** مؤشرات الحملات المنسّقة على المنصات وتيليغرام. */
+/** آخر الحملات المنسّقة (24 ساعة) من صفحة «الحملات المنسّقة» نفسها: المواقع والمنصات وتيليغرام معًا، فلا يختلف العدد بين الشاشتين. */
 export function Campaigns() {
-  const [d, setD] = useState<{ clusters: Cluster[]; items: number; note: string } | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
-  useEffect(() => { api<typeof d>("/api/social/campaigns?hours=24").then(setD).catch(() => {}); }, []);
+  const [d, setD] = useState<{ campaigns: CampaignRow[]; note: string } | null>(null);
+  useEffect(() => { api<typeof d>("/api/campaigns?days=1").then(setD).catch(() => {}); }, []);
   if (!d) return null;
+  const rows = d.campaigns.filter((c) => c.status !== "dismissed").slice(0, 5);
   return (
     <section className="card" aria-label="الحملات المنسّقة">
-      <h2>مؤشرات الحملات المنسّقة · 24 ساعة</h2>
-      <span className="mu" style={{ fontSize: 12 }}>{d.note} <Link to="/campaigns">كل الحملات المنسّقة وتوقيتها</Link></span>
-      {!d.clusters.length && <span className="mu">{d.items ? `لا مؤشرات في ${countAr(d.items, W.post)} من المنصات وتيليغرام.` : "لم يصل أي منشور من المنصات وتيليغرام في آخر 24 ساعة."}</span>}
-      {d.clusters.map((c, i) => (
-        <div key={i} className="row" style={{ flexDirection: "column", alignItems: "stretch" }}>
-          <button className="btn sm" style={{ justifyContent: "space-between", display: "flex" }} onClick={() => setOpen(open === i ? null : i)}>
-            <span>{c.kind}</span><span className="pill p-warn">{countAr(c.accounts.length, ACCOUNTS)} · {durationAr(c.span_minutes / 60)}</span>
-          </button>
-          {open === i && <>
-            <span className="mu" style={{ fontSize: 12 }}>{c.note}</span>
-            {c.items.map((x) => <a key={x.id} href={x.url} target="_blank" rel="noreferrer noopener" style={{ fontSize: 13 }}>@{x.author}: {x.title}</a>)}
-          </>}
-        </div>
+      <h2>الحملات المنسّقة · آخر 24 ساعة</h2>
+      <span className="mu" style={{ fontSize: 12 }}>مؤشر لا حكم. <Link to="/campaigns">كل الحملات المنسّقة وتوقيتها</Link></span>
+      {!rows.length && <span className="mu">لا حملات منسّقة محتملة في آخر 24 ساعة.</span>}
+      {rows.map((c) => (
+        <Link key={c.id} to={`/campaigns/${c.id}`} className="row" style={{ textDecoration: "none", color: "var(--tx)" }}>
+          <span className="f" dir="auto">{c.text.slice(0, 110)}{c.text.length > 110 ? "…" : ""}<br /><span className="mu">{summary(c)}</span></span>
+          <span className={`pill ${c.status === "new" ? "p-warn" : "p-n"}`}>{c.status_ar}</span>
+        </Link>
       ))}
+      {d.campaigns.length > rows.length && <span className="mu">وغيرها في صفحة الحملات.</span>}
     </section>
   );
 }

@@ -174,13 +174,49 @@ def main() -> int:
         page.goto(f"{BASE}{sent['link']}")
         expect(page.get_by_text("ربطة الخبز").first).to_be_visible()
         expect(page.get_by_text("الصفحة التي أُرسل منها").first).to_be_visible()
+        # النص نفسه مرة ثانية: يصل، ويُقال إن ادّعاءً مشابهًا موجود
+        again = ext.post(f"{BASE}/api/share/receive", headers=auth, data={"kind": "selection", "text": "الحكومة ترفع سعر ربطة الخبز إلى دينارين ابتداءً من الأسبوع المقبل"}).json()
+        assert again["similar"] and again["similar"][0]["id"] == sent["id"] and "ادّعاء مشابه موجود" in again["message"]
+        # صورة وملف PDF من صفحة مقال: الصورة تظهر مصغّرة في البطاقة، ورابط المقال لا يُرسل إلى البحث العكسي، والملف يُنزَّل
+        import io as _io
+
+        from PIL import Image as _Image
+
+        buf = _io.BytesIO()
+        _Image.new("RGB", (60, 40), (200, 30, 30)).save(buf, "PNG")
+        r2 = ext.post(f"{BASE}/api/share/receive", headers=auth, multipart={
+            "kind": "image", "title": "صورة متداولة لحريق في سوق الخضار", "url": "https://news.example/article/77",
+            "files": {"name": "fire.png", "mimeType": "image/png", "buffer": buf.getvalue()}})
+        assert r2.status == 201, r2.text()
+        r3 = ext.post(f"{BASE}/api/share/receive", headers=auth, multipart={
+            "kind": "file", "title": "تقرير منسوب إلى وزارة الصحة عن الحريق", "url": "https://news.example/article/77",
+            "files": {"name": "تقرير.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.4 test"}})
+        assert r3.status == 201, r3.text()
+        page.goto(f"{BASE}{r2.json()['link']}")
+        ev = page.locator("[data-evidence]").filter(has_text="fire.png")
+        expect(ev.locator("img.ev-thumb")).to_be_visible()
+        assert "article/77" not in (ev.inner_html())  # لا رابط المقال في روابط البحث العكسي
+        page.screenshot(path=SHOTS / "G2-03b-share-evidence.png", full_page=True)
+        page.goto(f"{BASE}{r3.json()['link']}")
+        dl = page.get_by_role("link", name="نزّل الملف")
+        expect(dl).to_be_visible()
+        got = req.get(BASE + dl.get_attribute("href"))
+        assert got.ok and got.body().startswith(b"%PDF") and "attachment" in got.headers["content-disposition"]
         page.goto(f"{BASE}/me")
         sec = page.get_by_role("region", name="أرسل إلى المرصد")
         expect(sec.get_by_text("آخر استعمال")).to_be_visible()
         page.once("dialog", lambda d: d.accept())
         sec.get_by_role("button", name="ألغِه").click()
         expect(sec.get_by_text("ملغى")).to_be_visible()
-        assert ext.get(f"{BASE}/api/share/ping", headers=auth).status == 401
+        bad = ext.get(f"{BASE}/api/share/ping", headers=auth)
+        assert bad.status == 401 and "ملغى" in bad.json()["detail"]
+        # رمز جديد يُلغى فورًا: صندوق «انسخه الآن» يختفي
+        sec.get_by_label("اسم يذكّرك بمكانه").fill("هاتف مؤقت")
+        sec.get_by_role("button", name="أنشئ رمزًا").click()
+        expect(sec.locator("[data-token]")).to_be_visible()
+        page.once("dialog", lambda d: d.accept())
+        sec.get_by_role("listitem").filter(has_text="هاتف مؤقت").get_by_role("button", name="ألغِه").click()
+        expect(sec.locator("[data-token]")).to_have_count(0)
 
         # 4) الدليل: تنزيل الإضافة وخطوات التثبيت
         page.goto(f"{BASE}/help?topic=send-to-marsad")
@@ -214,6 +250,19 @@ def main() -> int:
         page.screenshot(path=SHOTS / "G2-05-share-target.png", full_page=True)
         page.goto(f"{BASE}/share")  # يُقرأ مرة واحدة
         expect(page.get_by_text("لا شيء وصل من المشاركة")).to_be_visible()
+        # ملفان من الهاتف: كلاهما يبقى في الصفحة ويُعالج واحدًا بعد الآخر
+        page.evaluate("""async () => {
+            const f = new FormData();
+            f.append('title', 'صور من واتساب');
+            f.append('files', new File([new Uint8Array([137,80,78,71])], 'a.png', { type: 'image/png' }));
+            f.append('files', new File([new Uint8Array([137,80,78,71])], 'b.png', { type: 'image/png' }));
+            await fetch('/share-target', { method: 'POST', body: f });
+        }""")
+        page.goto(f"{BASE}/share")
+        expect(page.get_by_text("وصل ملفان")).to_be_visible()
+        expect(page.get_by_role("button", name="b.png")).to_be_visible()
+        page.get_by_role("button", name="الملف التالي ←").click()
+        expect(page.get_by_role("button", name="b.png")).to_have_attribute("aria-current", "true")
 
         # 6) الهاتف 390
         page.set_viewport_size({"width": 390, "height": 844})

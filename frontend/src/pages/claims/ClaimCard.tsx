@@ -23,7 +23,7 @@ type V = { id: number; label: string; evidence_grade: string; explanation: strin
 type Proposal = { id: number; label: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string };
 type Node = { item_id: number; parent_item_id: number | null; title: string; outlet: string; url: string; time: string; kind: string; source_kind: string };
 type Ev = { id: number; kind: string; title: string; url: string; sha256: string; grade: string; note: string; is_conclusive: boolean; added_at: string;
-  data?: { media_id?: number; media_kind?: string; date_check?: { older: boolean; text: string } | null; gps?: { lat: number; lon: number } | null } };
+  has_file?: boolean; data?: { media_id?: number; media_kind?: string; date_check?: { older: boolean; text: string } | null; gps?: { lat: number; lon: number } | null } };
 type Full = ClaimRow & { speaker: string; first_item: { id: number; title: string; url: string; outlet: string } | null;
   official_item: { id: number; title: string; url: string } | null; official_suggestions: { item_id: number; title: string; outlet: string; denial: boolean; url: string }[];
   spread: { nodes: Node[]; coordination: { start: string; outlets: string[]; note: string }[] }; evidence: Ev[]; history: V[]; claimreview: object | null;
@@ -138,7 +138,7 @@ function Card() {
         <section className="card" aria-label="الأدلة">
           <h2>الأدلة</h2>
           {!c.evidence.length && <span className="mu">لا أدلة بعد. أرفق صورة أو فيديو أو تسجيلًا، أو رابطًا، أو اكتب الدليل.</span>}
-          {c.evidence.map((e) => <EvidenceRow key={e.id} e={e} />)}
+          {c.evidence.map((e) => <EvidenceRow key={e.id} e={e} cid={c.id} />)}
           {can("claims.create") && <AddEvidence cid={c.id} canLab={can("labs.use")} onDone={load} manual={
             <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (x) => { x.preventDefault(); if (await submit(() => run(() => api(`/api/claims/${c.id}/evidence`, { method: "POST", body: ev }), "أُضيف الدليل.", "evidence"))) setEv({ ...ev, title: "", url: "", note: "" }); }}>
               <label className="fld" htmlFor="ev-kind">نوع الدليل
@@ -308,12 +308,13 @@ function depthOf(nodes: Node[], n: Node): number {
 
 const KIND_AR: Record<string, string> = { note: "ملاحظة", link: "رابط", check: "نتيجة فحص", official: "بيان رسمي", item: "خبر مرصود", file: "ملف" };
 
-function EvidenceRow({ e }: { e: Ev }) {
+function EvidenceRow({ e, cid }: { e: Ev; cid: number }) {
   const d = e.data ?? {};
   return (
     <div className="row" data-evidence={e.id}>
       <span className="f"><b>{e.title || KIND_AR[e.kind] || e.kind}</b>{e.url && <> · <a href={e.url} target="_blank" rel="noreferrer noopener">الرابط</a></>}
         {d.media_id && <> · <Link to={labPath({ kind: d.media_kind ?? "image", id: d.media_id })}>افتح في المختبر</Link></>}
+        {e.has_file && !d.media_id && e.kind === "file" && <> · <a href={`/api/claims/${cid}/evidence/${e.id}/file`} download>نزّل الملف</a></>}
         {d.gps && <> · <a href={mapUrl(d.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a></>}
         {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>
           : e.note && <><br /><span className="mu">{e.note}</span></>}

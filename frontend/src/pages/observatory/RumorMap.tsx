@@ -1,4 +1,4 @@
-// خريطة الإشاعات: عدد الادّعاءات في كل محافظة (لون واحد بدرجات، ومفتاح، ونافذة عند المرور)، وجدول بديل، وتصدير.
+// خريطة الشائعات: عدد الادّعاءات في كل محافظة (لون واحد بدرجات، ومفتاح، ونافذة عند المرور)، وجدول بديل، وتصدير.
 // المحافظة والموضوع يُقترحان من نص الادّعاء ويغيّرهما الصحفي من بطاقة الادّعاء.
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
@@ -34,7 +34,7 @@ export function RumorMap() {
       <div className="grow">
         <section className="card" aria-labelledby="mp-h">
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <h2 id="mp-h" style={{ flex: 1 }}>خريطة الإشاعات حسب المحافظة</h2>
+            <h2 id="mp-h" style={{ flex: 1 }}>خريطة الشائعات حسب المحافظة</h2>
             <ExportMenu href="/api/observatory/map/export" title="تصدير الخريطة (جدول المحافظات)" formats={["xlsx", "print", "csv", "text"]}
               params={{ from, to, topic }} />
           </div>
@@ -70,14 +70,18 @@ export function RumorMap() {
                   })}
                   {GOVS.filter((g) => g.leader).map((g) => {
                     const [x, y] = labelAt(g), [cx, cy] = centroid(g);
-                    return <line key={`l${g.name}`} x1={x + 14} y1={y - 3} x2={cx} y2={cy} stroke="var(--mu)" strokeWidth={0.8} pointerEvents="none" />;
+                    return <line key={`l${g.name}`} x1={x + 27} y1={y - 3} x2={cx} y2={cy} stroke="var(--mu)" strokeWidth={0.8} pointerEvents="none" />;
                   })}
                   {GOVS.map((g) => {
                     const [x, y] = labelAt(g);
                     const n = by.get(g.name)?.n ?? 0;
                     const dark = !g.leader && level(n, b) >= Math.max(2, b.length - 1);
+                    if (g.leader) {  // عمود الأسماء الصغيرة: سطر واحد «الاسم العدد» خارج الحدود
+                      return <text key={g.name} x={x} y={y} textAnchor="middle" fontSize={11} fill="var(--tx)" pointerEvents="none"
+                        style={{ fontWeight: 600 }}>{`${g.name} ${n}`}</text>;
+                    }
                     return (
-                      <text key={g.name} x={x} y={y} textAnchor="middle" fontSize={["عجلون", "جرش"].includes(g.name) ? 9 : 11}
+                      <text key={g.name} x={x} y={y} textAnchor="middle" fontSize={11}
                         fill={dark ? "var(--onac)" : "var(--tx)"} pointerEvents="none" style={{ fontWeight: 600 }}>
                         <tspan x={x}>{g.name}</tspan><tspan x={x} dy="1.2em">{n}</tspan>
                       </text>

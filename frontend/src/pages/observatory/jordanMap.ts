@@ -19,13 +19,14 @@ const p = (...k: (keyof typeof P)[]) => k.map((x) => P[x] as [number, number]);
 
 export const GOVS: Gov[] = [
   { name: "إربد", pts: p("nw", "n1", "n2", "ir2", "ir1", "jv2") },
-  { name: "عجلون", pts: p("jv2", "ir1", "aj1", "jv1"), label: [35.32, 32.30], leader: true },
-  { name: "جرش", pts: p("ir1", "ir2", "je1", "aj1"), label: [35.93, 32.31] },
+  // المحافظات الصغيرة: الاسم والعدد في عمود غرب الخريطة بخط إشارة، فلا تتراكب الأسماء (ويبقى الجدول والنافذة)
+  { name: "عجلون", pts: p("jv2", "ir1", "aj1", "jv1"), label: [35.13, 32.33], leader: true },
+  { name: "جرش", pts: p("ir1", "ir2", "je1", "aj1"), label: [35.13, 32.56], leader: true },
   { name: "المفرق", pts: p("n2", "n3", "n4", "ne", "iq", "sa1", "m1", "ma1", "je1", "ir2"), label: [37.6, 32.35] },
-  { name: "البلقاء", pts: p("jv1", "aj1", "b1", "b2", "ds2"), label: [35.70, 32.02] },
+  { name: "البلقاء", pts: p("jv1", "aj1", "b1", "b2", "ds2"), label: [35.13, 32.09], leader: true },
   { name: "الزرقاء", pts: p("aj1", "je1", "ma1", "m1", "z1", "am1", "b1"), label: [36.9, 31.88] },
   { name: "عمّان", pts: p("b2", "b1", "am1", "z1", "sa2", "am2", "am3", "am4"), label: [36.3, 31.55] },
-  { name: "مادبا", pts: p("ds2", "b2", "am4", "am3", "k1", "ds1"), label: [35.70, 31.60] },
+  { name: "مادبا", pts: p("ds2", "b2", "am4", "am3", "k1", "ds1"), label: [35.13, 31.72], leader: true },
   { name: "الكرك", pts: p("ds1", "k1", "am3", "am2", "k2", "k3", "w5"), label: [35.85, 31.20] },
   { name: "الطفيلة", pts: p("w5", "k3", "t1", "w4"), label: [35.58, 30.80] },
   { name: "معان", pts: p("w4", "t1", "k3", "k2", "am2", "sa2", "sa3", "sa4", "sa5", "aq1", "aq3", "w2", "w3"), label: [36.7, 30.55] },

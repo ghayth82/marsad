@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GOVS, VIEW, bins, labelAt, level, pathOf, project, shade } from "./jordanMap";
-import { applyFormat, blocks, boldParts } from "./format";
+import { applyFormat, blocks, boldParts, htmlToMd, mdToHtml } from "./format";
 import { splitWords } from "./Seasons";
 
 describe("خريطة الأردن المبسّطة", () => {
@@ -50,6 +50,15 @@ describe("تنسيق النشرة", () => {
     const once = applyFormat("سطر\nثانٍ", 6, 6, "bullet");
     expect(once.text).toBe("سطر\n- ثانٍ");
     expect(applyFormat(once.text, 8, 8, "bullet").text).toBe("سطر\n- ثانٍ");
+  });
+  it("المحرر المرئي: النص المخزّن ← HTML ← النص نفسه، دون وسوم غير الفقرة والقائمة والعريض", () => {
+    expect(mdToHtml("مقدمة **مهمة**\n- أول <b>\n- ثانٍ")).toBe("<p>مقدمة <b>مهمة</b></p><ul><li>أول &lt;b&gt;</li><li>ثانٍ</li></ul>");
+    type N = { nodeType: number; nodeName: string; textContent: string | null; childNodes: N[] };
+    const t = (s: string): N => ({ nodeType: 3, nodeName: "#text", textContent: s, childNodes: [] });
+    const e = (name: string, ...kids: N[]): N => ({ nodeType: 1, nodeName: name, textContent: null, childNodes: kids });
+    const root = e("DIV", e("P", t("مقدمة "), e("B", t("مهمة"))), e("UL", e("LI", t("أول")), e("LI", e("STRONG", t("ثانٍ")), t(" هنا"))),
+      e("DIV", t("سطر جديد"), e("BR")), t("نص حر"));
+    expect(htmlToMd(root)).toBe("مقدمة **مهمة**\n- أول\n- **ثانٍ** هنا\nسطر جديد\nنص حر");
   });
   it("كلمات المواسم بفاصلة عربية أو إنجليزية، دون تكرار", () => {
     expect(splitWords("توجيهي، نتائج التوجيهي, توجيهي\n امتحانات ")).toEqual(["توجيهي", "نتائج التوجيهي", "امتحانات"]);

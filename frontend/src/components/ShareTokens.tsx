@@ -20,7 +20,7 @@ export function ShareTokens() {
   const l = useLoad(() => api<Data>("/api/me/share-tokens"), []);
   const [name, setName] = useState("");
   const [days, setDays] = useState(90);
-  const [fresh, setFresh] = useState<{ token: string; name: string } | null>(null);
+  const [fresh, setFresh] = useState<{ id: number; token: string; name: string } | null>(null);
   const [err, setErr] = useState("");
   const [copied, setCopied] = useState(false);
   const [busy, guard] = useSubmit();
@@ -31,14 +31,18 @@ export function ShareTokens() {
       setErr(""); setCopied(false);
       try {
         const r = await api<Tok & { token: string }>("/api/me/share-tokens", { method: "POST", body: { name, expires_days: days } });
-        setFresh({ token: r.token, name: r.name }); setName(""); await l.reload();
+        setFresh({ id: r.id, token: r.token, name: r.name }); setName(""); await l.reload();
       } catch (x) { setErr((x as Error).message); }
     });
   };
   const revoke = (t: Tok) => guard(async () => {
     if (!confirm(`إلغاء الرمز «${t.name}»؟ لن تستطيع الإضافة أو الجهاز الذي يستعمله الإرسال بعده.`)) return;
     setErr("");
-    try { await api(`/api/me/share-tokens/${t.id}`, { method: "DELETE" }); await l.reload(); } catch (x) { setErr((x as Error).message); }
+    try {
+      await api(`/api/me/share-tokens/${t.id}`, { method: "DELETE" });
+      if (fresh?.id === t.id) setFresh(null);  // الرمز الملغى لا يبقى معروضًا للنسخ
+      await l.reload();
+    } catch (x) { setErr((x as Error).message); }
   });
   return (
     <section className="card" aria-labelledby="share-h" id="send-to-marsad">

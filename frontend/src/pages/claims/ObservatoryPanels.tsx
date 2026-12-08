@@ -1,6 +1,6 @@
-// على بطاقة الادّعاء: المحافظة والموضوع (لخريطة الإشاعات)، و«كيف تحققنا» بعد اعتماد الحكم.
+// على بطاقة الادّعاء: المحافظة والموضوع (لخريطة الشائعات)، و«كيف تحققنا» بعد اعتماد الحكم.
 import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { api, ApiError } from "../../api";
 import { fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 import { useSubmit } from "../../ui/LoadState";
@@ -10,7 +10,7 @@ type Place = { governorate: string; topic: string; auto_governorate: string; aut
   matched: { governorate?: string[]; topic?: string[] }; governorates: string[]; topics: string[] };
 type Answer = { engine: string; ok: boolean; text: string; problem: string };
 type How = { available: boolean; reason?: string; text: string; template_text: string; source: string; status: "draft" | "approved";
-  approved_by: string; approved_at: string | null; can_edit: boolean; assistant: boolean;
+  approved_by: string; approved_at: string | null; updated_at: string | null; can_edit: boolean; assistant: boolean; warning?: string;
   ai: { done: boolean; answers: Answer[]; differ: boolean } | null };
 type Msg = { k: string; t: string } | null;
 
@@ -72,7 +72,8 @@ export function HowWeVerified({ cid }: { cid: number }) {
   const dirty = text.trim() !== h.text.trim();
   const call = (fn: () => Promise<How>, ok: string) => submit(async () => {
     setMsg(null);
-    try { const x = await fn(); setH(x); setText(x.text); setMsg({ k: "ok", t: ok }); } catch (e) { setMsg({ k: "err", t: (e as Error).message }); }
+    try { const x = await fn(); setH(x); setText(x.text); setMsg({ k: x.warning ? "warn" : "ok", t: x.warning ? `${ok} ${x.warning}` : ok }); }
+    catch (e) { setMsg({ k: "err", t: (e as Error).message }); if (e instanceof ApiError && e.status === 409) load().catch(() => {}); }
   });
   const save = (t: string, source = "manual") => call(() => api<How>(`/api/claims/${cid}/howwe`, { method: "PUT", body: { text: t, source } }), "حُفظ. راجعه ثم اعتمده.");
   const answers = h.ai?.answers.filter((a) => a.ok) ?? [];
@@ -91,7 +92,7 @@ export function HowWeVerified({ cid }: { cid: number }) {
           <button className="btn sm pri" disabled={busy || !dirty} onClick={() => save(text)}>حفظ</button>
           {h.status !== "approved"
             ? <button className="btn sm" disabled={busy || dirty} title={dirty ? "احفظ التعديل أولًا" : undefined}
-                onClick={() => call(() => api<How>(`/api/claims/${cid}/howwe/approve`, { method: "POST", body: { approve: true } }), "اعتُمد. يظهر الآن في بطاقة النتيجة والنشرة والتقرير.")}>اعتمد الشرح</button>
+                onClick={() => call(() => api<How>(`/api/claims/${cid}/howwe/approve`, { method: "POST", body: { approve: true, base_updated_at: h.updated_at ?? "" } }), "اعتُمد. يظهر الآن في بطاقة النتيجة والنشرة والتقرير.")}>اعتمد الشرح</button>
             : <button className="btn sm" disabled={busy}
                 onClick={() => call(() => api<How>(`/api/claims/${cid}/howwe/approve`, { method: "POST", body: { approve: false } }), "أُعيد مسودة.")}>أعده مسودة</button>}
           <button className="btn sm" disabled={busy} onClick={() => call(() => api<How>(`/api/claims/${cid}/howwe/template`, { method: "POST" }), "كُتب من جديد من الأدلة الحالية.")}>أعد كتابته من الأدلة</button>
