@@ -64,7 +64,7 @@ def main() -> int:
         expect(prev.get_by_role("cell", name=re.compile("الرابط غير صحيح"))).to_be_visible()
         expect(prev.get_by_role("cell", name="صحيفة جديدة")).to_be_visible()
         page.screenshot(path=SHOTS / "B1-02-import-preview.png", full_page=True)
-        prev.get_by_role("button", name="أضف مصدر واحد").click()
+        prev.get_by_role("button", name="أضف المصدر الجديد").click()
         expect(page.get_by_text("أُضيف مصدر واحد من القائمة.").first).to_be_visible()
         page.get_by_role("dialog", name="استيراد المصادر").get_by_role("button", name="إغلاق").click()
         expect(page.get_by_role("dialog", name="استيراد المصادر")).to_have_count(0)

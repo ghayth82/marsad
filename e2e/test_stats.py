@@ -34,14 +34,14 @@ def main() -> int:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(f"{BASE}/stats?days=7")
         expect(page.get_by_role("heading", name="توزيع الأحكام")).to_be_visible()
-        page.get_by_role("button", name="ادّعاء ظهر في الفترة").click()
+        page.get_by_role("button", name="ادّعاءات ظهرت في الفترة").click()
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_role("link", name=text)).to_be_visible()
         page.screenshot(path=SHOTS / "100-stats-drill.png", full_page=True)
         dialog.get_by_role("button", name="إغلاق").click()
         # الموضوع: «اقتصاد» يُبقي الادّعاء، و«صحة» يخفيه
         page.get_by_label("الموضوع").select_option("اقتصاد")
-        expect(page.get_by_role("button", name="ادّعاء ظهر في الفترة")).to_contain_text(str(
+        expect(page.get_by_role("button", name="ادّعاءات ظهرت في الفترة")).to_contain_text(str(
             ctx.request.get(f"{BASE}/api/stats?days=7&topic=اقتصاد").json()["verification"]["claims"]["n"]))
         page.get_by_label("الموضوع").select_option("")
         for tab, heading in (("الانتشار", "ساعات الذروة في النشر"), ("المصادر", "المصادر"), ("الفريق", "حجم العمل"), ("الأثر", "الطريقة")):
@@ -59,18 +59,18 @@ def main() -> int:
         body = Path(dl.value.path()).read_text(encoding="utf-8")
         assert body.startswith("\ufeffالمؤشر,القيمة") and dl.value.suggested_filename.endswith(".csv")
         page.keyboard.press("Escape")
+        # «تصدير» في رأس الصفحة يصدّر الإحصاءات نفسها (ورقة لكل لوحة)، لا قائمة الادّعاءات
         page.get_by_role("button", name="تصدير").first.click()
-        dlg = page.get_by_role("dialog", name="تصدير: الادعاءات والأحكام")
-        expect(dlg.get_by_label("من تاريخ")).to_be_visible()
-        dlg.get_by_role("button", name="آخر 7 أيام").click()
+        dlg = page.get_by_role("dialog", name="تصدير: الإحصاءات")
         page.screenshot(path=SHOTS / "102-stats-export.png")
         with page.expect_download() as dl:
             dlg.get_by_role("link", name="نزّل ملف Excel").click()
         from openpyxl import load_workbook
-
-        ws = load_workbook(io.BytesIO(Path(dl.value.path()).read_bytes())).active
-        assert ws.sheet_view.rightToLeft and ws["A3"].value == "الرقم" and ws["B3"].value == "الادّعاء"
-        assert any(c.value == text for c in ws["B"]), "الادّعاء الجديد في الملف"
+        wb = load_workbook(io.BytesIO(Path(dl.value.path()).read_bytes()))
+        assert wb.sheetnames[0] == "ملخص" and "توزيع الأحكام" in wb.sheetnames and "المصادر" in wb.sheetnames, wb.sheetnames
+        assert all(w.sheet_view.rightToLeft for w in wb.worksheets)
+        summary = " ".join(str(c.value) for row in wb["ملخص"].iter_rows() for c in row if c.value)
+        assert "ادّعاءات ظهرت في الفترة" in summary and "وسيط زمن التحقق" in summary
         page.keyboard.press("Escape")
         assert not errors, errors
         browser.close()

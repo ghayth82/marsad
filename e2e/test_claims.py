@@ -108,9 +108,9 @@ def main() -> int:
 
         # 3) دليل مكتوب ثم الحكم
         page.get_by_role("tab", name="اكتب دليلًا").click()
-        page.get_by_label("عنوان الدليل").fill("البصمة البصرية تطابق صورة منشورة في مارس 2024")
+        page.get_by_label("ما الذي وجدته وما الذي يثبته؟").fill("البصمة البصرية تطابق صورة منشورة في مارس 2024")
         page.get_by_label("نوع الدليل").select_option("check")
-        page.get_by_label("درجة الدليل", exact=True).select_option("قاطع")
+        page.get_by_label("درجة هذا الدليل", exact=True).select_option("قاطع")
         page.get_by_role("checkbox", name="دليل قاطع (نتيجة فحص)").check()
         page.get_by_role("button", name="إضافة دليل").click()
         expect(page.get_by_text("أُضيف الدليل.")).to_be_visible()
@@ -121,7 +121,7 @@ def main() -> int:
         expect(page.get_by_text("بانتظار الاعتماد")).to_be_visible()
         page.get_by_role("button", name="اعتماد", exact=True).click()
         expect(page.get_by_text("حكم معتمد")).to_be_visible()
-        expect(page.locator("summary", has_text="ClaimReview")).to_be_visible()
+        expect(page.get_by_role("button", name="تصدير لمواقع التحقق (ClaimReview)")).to_be_visible()
         page.screenshot(path=SHOTS / "30-claim-card.png", full_page=True)
         # بطاقة النتيجة بلون الحكم: «مضلل» أحمر لا أخضر
         canvas = page.get_by_role("img", name="بطاقة: مضلل")

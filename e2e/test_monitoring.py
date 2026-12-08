@@ -65,7 +65,7 @@ def main() -> int:
         page.goto(f"{BASE}/sources")
         page.get_by_label("رابط المصدر").fill(url)
         page.get_by_role("button", name="افحص الرابط").click()
-        expect(page.get_by_text("طريقة القراءة: خلاصة RSS")).to_be_visible()
+        expect(page.get_by_text("طريقة القراءة: خلاصة الأخبار (RSS)")).to_be_visible()
         expect(page.get_by_label("اسم الجهة")).to_have_value("صحيفة المتصفح")
         page.get_by_label("وسوم (مفصولة بفاصلة)").fill("محلي")
         page.get_by_role("button", name="إضافة وبدء الرصد").click()
@@ -106,7 +106,7 @@ def main() -> int:
         # المرشّح الافتراضي «أكثر من مصدر» يعدّ الجهات: قصة جهة واحدة لا تظهر فيه
         expect(page.get_by_text("لا قصة نشرتها جهتان أو أكثر بعد")).to_be_visible()
         page.get_by_label("التي نشرها أكثر من مصدر فقط").uncheck()
-        expect(page.get_by_text("3 مادة · 1 مصدر")).to_be_visible()
+        expect(page.get_by_text("3 مواد · مصدر واحد")).to_be_visible()
         page.locator("a[href^=\x27/stories/\x27]").first.click()
         expect(page.get_by_text("أول ناشر: صحيفة المتصفح")).to_be_visible()
         expect(page.get_by_role("heading", name="مقارنة الروايات")).to_be_visible()

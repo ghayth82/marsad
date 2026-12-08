@@ -122,17 +122,17 @@ function Card() {
           {can("claims.create") && <AddEvidence cid={c.id} canLab={can("labs.use")} onDone={load} manual={
             <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (x) => { x.preventDefault(); if (await run(() => api(`/api/claims/${c.id}/evidence`, { method: "POST", body: ev }), "أُضيف الدليل.", "evidence")) setEv({ ...ev, title: "", url: "", note: "" }); }}>
               <label className="fld" htmlFor="ev-kind">نوع الدليل
-                <select id="ev-kind" className="inp" style={{ maxWidth: 220 }} value={ev.kind} onChange={(x) => setEv({ ...ev, kind: x.target.value, is_conclusive: x.target.value === "check" && ev.is_conclusive })}>
+                <select id="ev-kind" aria-label="نوع الدليل" className="inp" style={{ maxWidth: 220 }} value={ev.kind} onChange={(x) => setEv({ ...ev, kind: x.target.value, is_conclusive: x.target.value === "check" && ev.is_conclusive })}>
                   <option value="note">ملاحظة</option><option value="official">بيان رسمي</option><option value="check">نتيجة فحص</option><option value="link">رابط</option>
                 </select></label>
-              <label className="fld" htmlFor="ev-title">الدليل: ما الذي وجدته وما الذي يثبته؟
-                <textarea id="ev-title" className="inp" rows={3} style={{ height: "auto", padding: 10 }} value={ev.title} onChange={(x) => setEv({ ...ev, title: x.target.value })}
+              <label className="fld" htmlFor="ev-title">ما الذي وجدته وما الذي يثبته؟
+                <textarea id="ev-title" aria-label="ما الذي وجدته وما الذي يثبته؟" className="inp" rows={3} style={{ height: "auto", padding: 10 }} value={ev.title} onChange={(x) => setEv({ ...ev, title: x.target.value })}
                   placeholder="مثال: اتصلت بالناطق باسم الوزارة فنفى صدور أي قرار بهذا الشأن." /></label>
               <label className="fld" htmlFor="ev-url">رابط (اختياري)
-                <input id="ev-url" className="inp" dir="ltr" value={ev.url} onChange={(x) => setEv({ ...ev, url: x.target.value })} placeholder="https://…" /></label>
+                <input id="ev-url" aria-label="رابط الدليل (اختياري)" className="inp" dir="ltr" value={ev.url} onChange={(x) => setEv({ ...ev, url: x.target.value })} placeholder="https://…" /></label>
               <div className="tabs">
-                <label className="fld" htmlFor="ev-grade" style={{ width: 180 }}>درجة الدليل
-                  <select id="ev-grade" className="inp" value={ev.grade} onChange={(x) => setEv({ ...ev, grade: x.target.value })}>
+                <label className="fld" htmlFor="ev-grade" style={{ width: 180 }}>درجة هذا الدليل
+                  <select id="ev-grade" aria-label="درجة هذا الدليل" className="inp" value={ev.grade} onChange={(x) => setEv({ ...ev, grade: x.target.value })}>
                     <option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}
                   </select></label>
                 <label className="chk"><input type="checkbox" checked={ev.is_conclusive} disabled={ev.kind !== "check"} onChange={(x) => setEv({ ...ev, is_conclusive: x.target.checked })} />دليل قاطع (نتيجة فحص)</label>
@@ -151,9 +151,9 @@ function Card() {
           {can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, evidence_grade: o.evidence, explanation: o.reasoning })} />}
           {can("verdicts.propose") && (
             <form style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="اقتراح الحكم" onSubmit={(x) => { x.preventDefault(); run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), "اقتُرح الحكم، وينتظر اعتماد محرّر.", "verdict"); }}>
-              <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
-              <label className="fld" htmlFor="vf-grade">درجة الدليل<select id="vf-grade" className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></label>
-              <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" className="inp" rows={4} style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
+              <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" aria-label="الحكم" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
+              <label className="fld" htmlFor="vf-grade">درجة الدليل<select id="vf-grade" aria-label="درجة الدليل" className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></label>
+              <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" aria-label="الشرح" className="inp" rows={4} style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
               {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر في سجل التصحيحات)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
               <button className="btn pri" disabled={!vf.label || !vf.evidence_grade || (c.has_approved && vf.correction_reason.trim().length < 5)}>{c.has_approved ? "اقتراح تصحيح" : "اقتراح الحكم"}</button>
               <ActionMsg msg={msg} at="verdict" />
@@ -284,11 +284,12 @@ function AttachResult({ m, a }: { m: Media; a: Attached }) {
     <div className="ev-result" role="status" aria-label="نتيجة الفحص">
       <div className="hd">
         {m.kind === "image" && <img className="ev-thumb" src={`/api/labs/files/${m.sha256}`} alt="" />}
-        <b>{a.summary || (a.already ? "الملف مرفق بهذا الادّعاء من قبل." : "فُحص الملف وأُرفق دليلًا.")}</b>
+        <b>{a.already ? "الملف مرفق بهذا الادّعاء من قبل." : a.summary || "فُحص الملف وأُرفق دليلًا."}</b>
         <span className={`pill ${a.grade === "قاطع" ? "p-ok" : a.grade === "مؤشر قوي" ? "p-warn" : a.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{a.grade_text}</span>
       </div>
+      {a.already && a.summary && <span>{a.summary}</span>}
       {a.date_check && <div className={`msg ${a.date_check.older ? "warn" : ""}`}>{a.date_check.text}</div>}
-      <Tech><span className="mu">{a.already ? "الملف مرفق بهذا الادّعاء من قبل" : "فُحص الملف وأُرفق دليلًا"}{m.reused ? "، وفُحص الملف نفسه من قبل" : ""}.
+      <Tech><span className="mu">{a.already ? "أُرفق من قبل" : "فُحص الملف وأُرفق دليلًا"}{m.reused ? "، وفُحص الملف نفسه من قبل" : ""}.
         بصمة الملف: <bdi dir="ltr">{m.sha256.slice(0, 16)}…</bdi></span></Tech>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {a.gps && <a className="btn sm" href={mapUrl(a.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a>}
