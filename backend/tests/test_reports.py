@@ -148,12 +148,13 @@ def test_case33_morning_brief_on_schedule(admin, feed):  # noqa: F811
     from marsad.db import get_db
     from marsad.reports import core
 
-    now = datetime.now(timezone.utc)
+    tz = ZoneInfo("Asia/Amman")
+    today = datetime.now(timezone.utc).astimezone(tz).date()
+    before = datetime.combine(today, datetime.min.time(), tz).replace(hour=6, minute=50)
+    after = before.replace(hour=7, minute=4)
+    now = before.replace(hour=6, minute=0).astimezone(timezone.utc)  # قبل موعد الموجز، أيًّا كانت ساعة الفحص
     feed("موقع أ", "خبر عن الموازنة", "نص طويل عن الموازنة العامة للدولة وأرقامها الجديدة هذا العام.", published=now, captured=now)
     db = next(get_db())
-    tz = ZoneInfo("Asia/Amman")
-    before = datetime.combine(now.astimezone(tz).date(), datetime.min.time(), tz).replace(hour=6, minute=50)
-    after = before.replace(hour=7, minute=4)
     assert "morning" not in core.due(db, before)
     assert "morning" in core.due(db, after)
     for kind in core.due(db, after):
