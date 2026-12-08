@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
+import { fmtDateTimeAr } from "../../lib/i18n";
 import "../../styles/export.css";
 
 export type FactCheck = { checked_at: string; configured: boolean; error: string; note?: string;
@@ -34,7 +35,7 @@ export function FactCheckPanel({ cid, fc, can, onDone }: { cid: number; fc: Fact
         <h3>في سجل البرنامج</h3>
         {!fc.local.length && <span className="mu">لا ادّعاء مشابه بحكم معتمد.</span>}
         {fc.local.map((l) => <div key={l.claim_id} className="row"><Link className="f" to={l.link}>{l.text}</Link><span className="pill p-ac">{l.label}</span></div>)}
-        <span className="mu" style={{ fontSize: 11 }}>آخر بحث: {new Date(fc.checked_at).toLocaleString("ar")}</span>
+        <span className="mu" style={{ fontSize: 11 }}>آخر بحث: {fmtDateTimeAr(fc.checked_at)}</span>
       </>)}
     </section>
   );
@@ -225,7 +226,7 @@ export function WorkflowPanel({ c, onDone }: { c: { id: number; status: string; 
           <select className="inp" value={c.priority} disabled={!open} onChange={(e) => put({ priority: e.target.value })}>
             {Object.entries(PRI).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
       </div>
-      {c.due_at && <span className={overdue ? "msg err" : "mu"}>المهلة: {new Date(c.due_at).toLocaleString("ar", { dateStyle: "short", timeStyle: "short" })}{overdue ? " — تجاوزها" : ""}</span>}
+      {c.due_at && <span className={overdue ? "msg err" : "mu"}>المهلة: {fmtDateTimeAr(c.due_at)}{overdue ? " — تجاوزها" : ""}</span>}
       {c.assignee_id && <span className="mu">الاعتماد بمراجع ثانٍ غير كاتب الحكم.</span>}
       {["new", "assigned"].includes(c.status) && <button className="btn sm" onClick={() => act(() => api(`/api/claims/${c.id}/workflow/start`, { method: "POST" }), "بدأ التحقق.")}>ابدأ التحقق</button>}
       {editor && open && (

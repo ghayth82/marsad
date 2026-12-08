@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { api } from "../../api";
+import { matchAr } from "../../lib/arabic";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
 import { apiDetail, ErrorBox, ResultList, SourceImportPreview, type DetailError, type ImportResult } from "../../components/SmartInput";
-import { countAr, fmtDateTimeAr, W } from "../../lib/i18n";
+import { countAr, durationAr, fmtDateTimeAr, W } from "../../lib/i18n";
 
 type Src = { id: number; url: string; kind: string; kind_ar: string; read_url: string; title: string; tags: string[]; check_minutes: number;
   active: boolean; status: "new" | "ok" | "error" | "paused"; last_checked_at: string | null; last_item_at: string | null; last_error: string; silent: boolean; checking?: boolean };
@@ -29,7 +31,9 @@ export function Sources() {
   const can = useCan();
   const manage = can("sources.manage");
   const [outlets, setOutlets] = useState<Outlet[]>([]);
-  const [filter, setFilter] = useState("");
+  const [params] = useSearchParams();
+  const [filter, setFilter] = useState(params.get("q") ?? "");
+  const openOutlet = Number(params.get("outlet")) || 0;
   const [msg, setMsg] = useState<{ kind: "ok" | "err" | "warn"; text: string } | null>(null);
   const load = useCallback(() => api<Outlet[]>("/api/outlets").then(setOutlets).catch((e) => setMsg({ kind: "err", text: e.message })), []);
   useEffect(() => { load(); }, [load]);
@@ -45,7 +49,8 @@ export function Sources() {
     try { await fn(); await load(); setMsg({ kind: "ok", text: ok }); } catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
   };
   const all = outlets.flatMap((o) => o.sources);
-  const shown = outlets.filter((o) => !filter || o.name.includes(filter) || o.tags.some((t) => t.includes(filter)) || o.sources.some((s) => s.url.includes(filter)));
+  const shown = outlets.filter((o) => (!openOutlet || filter || o.id === openOutlet)
+    && (!filter || matchAr([o.name, ...o.tags, ...o.sources.flatMap((s) => [s.url, s.title ?? ""])].join(" "), filter)));
 
   return (
     <div className="cols">
@@ -61,7 +66,7 @@ export function Sources() {
           </div>
           {!outlets.length && <span className="mu">لا توجد مصادر بعد. الصق رابطًا أعلاه، أو أضف القائمة المقترحة.</span>}
           {shown.map((o) => (
-            <details key={o.id} className="row" style={{ display: "block" }}>
+            <details key={o.id} className="row" style={{ display: "block" }} open={o.id === openOutlet || undefined}>
               <summary style={{ cursor: "pointer", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
                 <b>{o.name}</b>
                 {o.country ? <span className="mu">{o.country}</span> : <span className="pill p-warn" title="يُفترض توقيت الأردن لوقت النشر">البلد غير محدد</span>}
@@ -92,8 +97,8 @@ export function Sources() {
                       <td>{manage ? (
                         <select className="inp" style={{ height: 30, width: 110 }} value={s.check_minutes} aria-label="تواتر الفحص"
                           onChange={(e) => run(() => api(`/api/sources/${s.id}`, { method: "PUT", body: { check_minutes: Number(e.target.value) } }), "حُفظ التواتر.")}>
-                          {[5, 15, 30, 60, 180, 720, 1440].map((m) => <option key={m} value={m}>{m < 60 ? `${m} دقيقة` : `${m / 60} ساعة`}</option>)}
-                        </select>) : `${s.check_minutes} د`}</td>
+                          {[5, 15, 30, 60, 180, 720, 1440].map((m) => <option key={m} value={m}>{m < 60 ? countAr(m, W.minute) : countAr(m / 60, W.hour)}</option>)}
+                        </select>) : durationAr(s.check_minutes / 60)}</td>
                       {manage && <td style={{ whiteSpace: "nowrap" }}>
                         <button className="btn sm" disabled={s.checking} onClick={() => run(async () => {
                           const r = await api<{ already?: boolean }>(`/api/sources/${s.id}/check`, { method: "POST" });
@@ -155,7 +160,7 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
       const r = await apiDetail<{ also: unknown[]; skipped?: { url: string; reason: string }[] }>("/api/sources", { method: "POST", body: { url: d.url, outlet_name: name, country, tags: tagList(), also } });
       setD(null); setUrl(""); setTags("");
       onAdded(`أُضيف المصدر${r.also.length ? ` و${countAr(r.also.length, { one: "صفحة", two: "صفحتان", few: "صفحات", many: "صفحة", fem: true })} من صفحاته` : ""}، وبدأ رصده الآن.` +
-        (r.skipped?.length ? ` لم تُضف ${r.skipped.length} صفحة: ${r.skipped.map((x) => `${x.url} (${x.reason})`).join("، ")}` : ""));
+        (r.skipped?.length ? ` لم يُضف منها (${r.skipped.length}): ${r.skipped.map((x) => `${x.url} (${x.reason})`).join("، ")}` : ""));
     } catch (x) { setErr(x as DetailError); } finally { setBusy(false); }
   };
   return (
@@ -207,7 +212,7 @@ function ImportExport({ onDone }: { onDone: (t: string) => void }) {
   const [seedRes, setSeedRes] = useState<ImportResult | null>(null);
   const seed = async () => {
     setErr(""); setBusy(true); setSeedRes(null);
-    try { const r = await api<ImportResult>("/api/sources/seed", { method: "POST" }); setSeedRes(r); onDone(`أُضيف ${countAr(r.added, W.source)}.`); }
+    try { const r = await api<ImportResult>("/api/sources/seed", { method: "POST" }); setSeedRes(r); onDone(r.added ? `أُضيف ${countAr(r.added, W.source)}.` : "لم يُضف أي مصدر: القائمة المقترحة مضافة من قبل."); }
     catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   };
   const finished = (r: ImportResult) => onDone(r.added ? `أُضيف ${countAr(r.added, W.source)} من القائمة.` : "لم يُضف أي مصدر من القائمة.");

@@ -164,7 +164,7 @@ function Figures() {
               <input type="file" accept=".csv,text/csv" onChange={async (e) => {
                 const file = e.target.files?.[0]; if (!file) return;
                 const fd = new FormData(); fd.append("file", file);
-                try { const r = await apiForm<{ added: number; errors: string[] }>("/api/figures/import", fd); setM({ k: r.errors.length ? "warn" : "ok", t: `أُضيف ${countAr(r.added, { one: "رقم", two: "رقمان", few: "أرقام", many: "رقمًا", zero: "لم يُضف أي رقم" })}. ${r.errors.join(" · ")}` }); load(); }
+                try { const r = await apiForm<{ added: number; errors: string[] }>("/api/figures/import", fd); setM({ k: r.errors.length ? "warn" : "ok", t: (r.added ? `أُضيف ${countAr(r.added, { one: "رقم", two: "رقمان", few: "أرقام", many: "رقمًا", zero: "لم يُضف أي رقم" })}. ${r.errors.join(" · ")}` : "لم يُضف أي رقم") }); load(); }
                 catch (x) { setM({ k: "err", t: (x as Error).message }); }
                 e.target.value = "";
               }} /></label>

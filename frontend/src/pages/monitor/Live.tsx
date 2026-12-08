@@ -117,7 +117,7 @@ export function Live() {
       <div className="row"><span className="f">مواد جديدة</span><b>{st.items_24h}</b></div>
       <div className="row"><span className="f">عُدّلت</span><b>{st.edited_24h}</b></div>
       <div className="row"><span className="f">حُذفت</span><b>{st.deleted_24h}</b></div>
-      <div className="row"><span className="f">مصادر تعمل</span><span className={`pill ${st.error ? "p-bad" : "p-ok"}`}>{st.ok} من {countAr(st.sources, W.source)}{st.error ? ` · ${st.error} بخطأ` : ""}</span></div>
+      <div className="row"><span className="f">مصادر تعمل</span><span className={`pill ${st.error ? "p-bad" : "p-ok"}`}>{st.sources ? `${st.ok} من ${st.sources}` : "لا مصادر بعد"}{st.error ? ` · بخطأ: ${st.error}` : ""}</span></div>
     </section>
   );
 

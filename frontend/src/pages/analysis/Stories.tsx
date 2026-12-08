@@ -5,6 +5,7 @@ import { useReader } from "../../components/Reader";
 import { api } from "../../api";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
+import { countAr, W, fmtDateTimeAr } from "../../lib/i18n";
 
 type S = { id: number; title: string; item_count: number; source_count: number; updated_at: string };
 type TL = { item_id: number; title: string; outlet: string; url: string; time: string; basis: string; published_at: string | null; published_date_only?: boolean; captured_at: string; published_tz?: string; published_tz_label?: string; published_tz_assumed?: boolean; archive_sha256: string; status: string };
@@ -14,7 +15,7 @@ type View = { story: S & { locked: boolean }; first: TL | null; timeline: TL[]; 
     names: { name: string; outlets: string[]; share: string }[]; attributions: { outlet: string; attributed_to: string }[];
     anonymous_sources: string[]; disagreements: unknown[] } };
 
-const fmt = (iso: string) => new Date(iso).toLocaleString("ar", { dateStyle: "short", timeStyle: "short" });
+const fmt = (iso: string) => fmtDateTimeAr(iso);
 const REL: Record<string, string> = { "نقل مع نسبة": "p-ok", "نسخ دون نسبة": "p-bad", "ينسب لمصدر آخر": "p-n", "تغطية خاصة": "p-ac", "من الموقع نفسه": "p-n" };
 
 export function Stories() {
@@ -41,7 +42,7 @@ function List() {
       {rows.map((s) => (
         <div key={s.id} className="row">
           <span className="f"><Link to={`/stories/${s.id}`}>{s.title}</Link><br /><span className="mu">آخر تحديث {fmt(s.updated_at)}</span></span>
-          <span className="pill p-ac">{s.item_count} مادة · {s.source_count} مصدر</span>
+          <span className="pill p-ac">{countAr(s.item_count, W.item)} · {countAr(s.source_count, W.source)}</span>
         </div>
       ))}
     </section>
@@ -68,9 +69,9 @@ function StoryPage() {
       r.from_story_id ? () => api(`/api/items/${itemId}/story`, { method: "PUT", body: { story_id: r.from_story_id } }) : null);
   };
   const merge = async (other: S) => {
-    if (!confirm(`ستنتقل مواد القصة «${other.title}» (${other.item_count} مادة) إلى هذه القصة «${v.story.title}»، وتبقيان قصة واحدة.\nيمكنك التراجع بعدها مباشرة. متابعة؟`)) return;
+    if (!confirm(`ستنتقل مواد القصة «${other.title}» (${countAr(other.item_count, W.item)}) إلى هذه القصة «${v.story.title}»، وتبقيان قصة واحدة.\nيمكنك التراجع بعدها مباشرة. متابعة؟`)) return;
     const r = await api<{ moved: number[]; from_story_id: number }>(`/api/stories/${id}/merge`, { method: "POST", body: { other_id: other.id } });
-    done(`دُمجت «${other.title}» في هذه القصة (${r.moved.length} مادة). سُجّل التعديل.`,
+    done(`دُمجت «${other.title}» في هذه القصة (${countAr(r.moved.length, W.item)}). سُجّل التعديل.`,
       () => api("/api/stories/move-items", { method: "POST", body: { item_ids: r.moved, story_id: r.from_story_id } }));
   };
   return (
@@ -82,7 +83,7 @@ function StoryPage() {
             <ExportMenu href={`/api/export/story/${id}`} title="الخط الزمني للقصة"
               formats={can("data.export") ? ["xlsx", "print", "csv", "text"] : ["print", "text"]} />
           </div>
-          <div className="tabs"><span className="pill p-ac">{v.story.item_count} مادة</span><span className="pill p-n">{v.story.source_count} مصدر</span>
+          <div className="tabs"><span className="pill p-ac">{countAr(v.story.item_count, W.item)}</span><span className="pill p-n">{countAr(v.story.source_count, W.source)}</span>
             {v.story.locked && <span className="pill p-warn">عدّلها صحفي يدويًا</span>}</div>
           {v.first && (
             <div className="msg ok">
@@ -174,7 +175,7 @@ function StoryPicker({ exclude, hint, onPick, onCancel }: { exclude: number; hin
       {!rows.length && <span className="mu">لا قصص مطابقة.</span>}
       {rows.map((r) => (
         <div key={r.id} className="row clickable" role="button" tabIndex={0} onClick={() => onPick(r)} onKeyDown={(e) => e.key === "Enter" && onPick(r)}>
-          <span className="f">{r.title}<br /><span className="mu">{r.item_count} مادة · {r.source_count} مصدر · آخر تحديث {fmt(r.updated_at)}</span></span>
+          <span className="f">{r.title}<br /><span className="mu">{countAr(r.item_count, W.item)} · {countAr(r.source_count, W.source)} · آخر تحديث {fmt(r.updated_at)}</span></span>
           <span className="btn sm">اختر</span>
         </div>
       ))}

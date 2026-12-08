@@ -1,7 +1,7 @@
 // البند 14: الواجهة البرمجية — رموز الوصول بصلاحيات وتاريخ انتهاء، إشعارات Webhook موقّعة، وتوثيق المسارات.
 import { useEffect, useState } from "react";
 import { api } from "../../api";
-import { fmtDateAr } from "../../lib/i18n";
+import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 
 type Token = { id: number; name: string; prefix: string; scopes: string[]; expires_at: string | null; revoked: boolean; expired: boolean; last_used_at: string | null; uses: number };
 type Hook = { id: number; url: string; events: string[]; active: boolean; deliveries: { id: number; event: string; status: string; attempts: number; last_code: number; last_error: string; created_at: string }[] };
@@ -63,7 +63,7 @@ export function ApiAccess() {
               <span className="mu">{w.events.map((e) => d.events[e] ?? e).join("، ")}</span>
               {w.deliveries.slice(0, 5).map((x) => (
                 <div key={x.id} className="row" style={{ fontSize: 12 }}>
-                  <span className="f">{x.event} · {new Date(x.created_at).toLocaleString("ar")}{x.last_error ? ` · ${x.last_error}` : ""}</span>
+                  <span className="f">{x.event} · {fmtDateTimeAr(x.created_at)}{x.last_error ? ` · ${x.last_error}` : ""}</span>
                   <span className={`pill ${x.status === "sent" ? "p-ok" : x.status === "failed" ? "p-bad" : "p-warn"}`}>{x.status === "sent" ? "أُرسل" : x.status === "failed" ? "فشل" : `محاولة ${x.attempts}`}{x.last_code ? ` (${x.last_code})` : ""}</span>
                 </div>
               ))}

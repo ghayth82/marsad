@@ -109,13 +109,14 @@ function SetupCard({ data, reload }: { data: EnginesPayload; reload: () => Promi
       <div className="as-head">
         <h2 id="as-h">المساعد الذكي</h2>
         <button className={`as-switch${on ? " on" : ""}`} role="switch" aria-checked={on} aria-label="تشغيل المساعد الذكي" onClick={flip}>
-          <span className="as-knob" aria-hidden="true" /><span>{on ? "يعمل" : "متوقف"}</span>
+          <span className="as-knob" aria-hidden="true" /><span>{!on ? "متوقف" : ready ? "يعمل" : "مفعّل"}</span>
         </button>
       </div>
       <p className="as-lead">يقترح حكمًا على ادّعاء، ويستخرج الادّعاءات من نص، ويلخّص الأخبار. اقتراحاته للاستئناس، <b>والقرار لك دائمًا</b>.</p>
       {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
       {!on ? <span className="mu">المساعد متوقف: لا يُرسل أي نص ولا يعمل أي نموذج. البرنامج كله يعمل دونه.</span> : (<>
-        {ready && <div className="msg ok" role="status">يعمل الآن بـ «{ready.name}» {ready.local ? "على هذا الجهاز" : "عبر خدمة سحابية"}.</div>}
+        {ready ? <div className="msg ok" role="status">يعمل الآن بـ «{ready.name}» {ready.local ? "على هذا الجهاز" : "عبر خدمة سحابية"}.</div>
+          : <div className="msg warn" role="status" data-assistant-state="no-engine">مفعّل، لكن لم تُضبط خدمة بعد، فلا يعمل شيء الآن. الخطوة التالية: اختر أدناه «على جهازي» أو «خدمة سحابية».</div>}
         <div className="as-choices" role="radiogroup" aria-label="أين يعمل المساعد؟">
           <button role="radio" aria-checked={choice === "local"} className={`as-choice${choice === "local" ? " on" : ""}`} onClick={() => setChoice("local")}>
             <b>على جهازي (مجاني وخاص)</b>

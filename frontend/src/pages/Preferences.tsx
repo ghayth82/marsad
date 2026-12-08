@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, DEFAULT_APPEARANCE, type Appearance, type Prefs } from "../api";
 import { DASHBOARD_CARDS } from "./Dashboard";
 import { useSession } from "../session";
+import { fmtDateAr } from "../lib/i18n";
 
 const ACCENTS: [Appearance["accent"], string, string][] = [
   ["teal", "أخضر مزرق (الافتراضي)", "#0F766E"], ["blue", "أزرق", "#1F4FD1"], ["indigo", "نيلي", "#4F46E5"],
@@ -190,7 +191,7 @@ export function Preferences() {
           <h2>أدواري وصلاحياتي</h2>
           {me.access.roles.map((r) => (
             <div className="row" key={r.key}>
-              <span className="f">{r.name_ar}{r.expires_at && <span className="mu"> · حتى {new Date(r.expires_at).toLocaleDateString("ar")}</span>}</span>
+              <span className="f">{r.name_ar}{r.expires_at && <span className="mu"> · حتى {fmtDateAr(r.expires_at)}</span>}</span>
               {!r.active && <span className="pill p-n">منتهٍ</span>}
             </div>
           ))}

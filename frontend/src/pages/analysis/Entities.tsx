@@ -4,6 +4,7 @@ import { useReader } from "../../components/Reader";
 import { api } from "../../api";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
+import { countAr, W, fmtDateAr } from "../../lib/i18n";
 
 type E = { id: number; name: string; kind: string; mentions: number; aliases: string[] };
 type St = { id: number; quote: string; said_at: string | null; is_promise: boolean; item_id: number; item_title: string; url: string };
@@ -11,7 +12,7 @@ type Full = E & { tone_by_outlet: { outlet: string; mentions: number; tone: numb
   contradictions: { reason: string; a: St; b: St }[]; recent_items: { id: number; title: string; outlet: string; captured_at: string }[] };
 
 const KIND: Record<string, string> = { person: "شخص أو منصب", org: "مؤسسة", place: "مكان" };
-const day = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("ar") : "—");
+const day = (iso: string | null) => (iso ? fmtDateAr(iso) : "—");
 
 export function Entities() {
   return (
@@ -41,7 +42,7 @@ function List() {
       </div>
       {rows.map((e) => (
         <div key={e.id} className="row"><span className="f"><Link to={`/entities/${e.id}`}>{e.name}</Link> <span className="mu">· {KIND[e.kind]}</span></span>
-          <span className="pill p-n">{e.mentions} مادة</span></div>
+          <span className="pill p-n">{countAr(e.mentions, W.item)}</span></div>
       ))}
       {!rows.length && <div className="empty"><span>لا أسماء بعد. يستخرج البرنامج أسماء الأشخاص والجهات تلقائيًا من الأخبار المرصودة.</span><Link className="btn pri" to="/sources">أضف مصدرًا</Link></div>}
     </section>
@@ -70,7 +71,7 @@ function EntityPage() {
       <div className="grow">
         <section className="card">
           <h2>{e.name} <span className="mu">· {KIND[e.kind]}</span></h2>
-          <div className="tabs"><span className="pill p-n">{e.mentions} مادة</span><span className="pill p-n">{e.statements.length} تصريح</span>
+          <div className="tabs"><span className="pill p-n">{countAr(e.mentions, W.item)}</span><span className="pill p-n">{countAr(e.statements.length, { one: "تصريح", two: "تصريحان", few: "تصريحات", many: "تصريحًا", zero: "لا تصريحات" })}</span>
             {e.promises > 0 && <span className="pill p-ac">{e.promises} وعد</span>}{e.contradictions.length > 0 && <span className="pill p-bad">{e.contradictions.length} تناقض محتمل</span>}</div>
           {!!e.aliases.length && <span className="mu">يُكتب أيضًا: {e.aliases.join("، ")}</span>}
         </section>

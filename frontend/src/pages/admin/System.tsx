@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, apiForm } from "../../api";
-import { fmtDateTimeAr } from "../../lib/i18n";
+import { W, countAr, fmtDateTimeAr, sizeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 
 // داخل برنامج سطح المكتب: نافذة اختيار مجلد وإعادة تشغيل فورية
@@ -123,7 +123,7 @@ function FilesCard() {
     setBusy(true); setMsg("");
     try {
       const r = await api<{ converted: number }>("/api/admin/storage/case-encryption", { method: "PUT", body: { on } });
-      setMsg(`${on ? "فُعّل التشفير" : "أُلغي التشفير"}. حُوّلت ${r.converted} وثيقة.`); await load();
+      setMsg(`${on ? "فُعّل التشفير" : "أُلغي التشفير"}. حُوّل منها: ${r.converted}.`); await load();
     } catch (x) { setMsg((x as Error).message); } finally { setBusy(false); }
   };
   return (
@@ -205,13 +205,13 @@ function PlatformRow({ p, providers, reload }: { p: Platform; providers: Record<
   };
   const test = async () => {
     const r = await api<{ ok: boolean; count?: number; error?: string }>(`/api/social/providers/${p.platform}/test`, { method: "POST", body: { handle } });
-    setMsg(r.ok ? `يعمل: ${r.count} منشورًا من @${handle}` : r.error ?? "تعذّر");
+    setMsg(r.ok ? `يعمل: ${countAr(r.count ?? 0, W.post)} من @${handle}` : r.error ?? "تعذّر");
   };
   return (
     <div className="row" style={{ flexDirection: "column", alignItems: "stretch" }} data-platform={p.platform}>
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <b style={{ flex: 1 }}>{p.ar}</b>
-        <span className="mu" style={{ fontSize: 12 }}>{p.sources} مصدر</span>
+        <span className="mu" style={{ fontSize: 12 }}>{countAr(p.sources, W.source)}</span>
         <span className={`pill ${p.provider ? "p-ok" : "p-warn"}`}>{p.provider ? providers[p.provider] : "ينتظر مزوّدًا"}</span>
       </div>
       <select className="inp" value={prov} onChange={(e) => setProv(e.target.value)} aria-label={`مزوّد ${p.ar}`}>
@@ -321,7 +321,7 @@ function Transfer() {
       <input className="inp" type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="عبارة مرور (8 أحرف على الأقل)" aria-label="عبارة مرور ملف النقل" />
       <button className="btn sm" disabled={busy || pass.length < 8} onClick={go}>{busy ? "يجري التصدير…" : "أنشئ ملف النقل"}</button>
       {err && <div className="msg err">{err}</div>}
-      {r && <div className="msg" role="status">{r.records} سجلًا و{r.files} ملفًا ({(r.size / 1048576).toFixed(1)} م.ب) · <a href={`/api/admin/transfer/${r.name}`}>تنزيل</a><br /><span dir="ltr" style={{ fontSize: 11 }}>{r.path}</span></div>}
+      {r && <div className="msg" role="status">{countAr(r.records, { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا" })} و{countAr(r.files, W.file)} ({sizeAr(r.size)}) · <a href={`/api/admin/transfer/${r.name}`}>تنزيل</a><br /><span dir="ltr" style={{ fontSize: 11 }}>{r.path}</span></div>}
     </section>
   );
 }

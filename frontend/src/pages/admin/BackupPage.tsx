@@ -188,8 +188,8 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
         "/api/admin/backup/restore", { method: "POST", body: { path: info.path, items: picked, mode, passphrase: pass || null } });
       const s = r.summary;
       const rec = { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا" };
-      setMsg({ ok: true, text: `تمّ الاسترداد: أُضيف ${countAr(s.added, { ...rec, zero: "لم يُضف شيء" })}` + (mode === "replace" ? `، وحُدّث ${countAr(s.updated, rec)}، وحُذف ${countAr(s.removed, rec)}` : "")
-        + (s.skipped ? `، وتُرك ${countAr(s.skipped, rec)} لأن عندك نسخة أحدث منه` : "") + `، وأُعيد ${countAr(s.files, W.file)}.`
+      setMsg({ ok: true, text: `تمّ الاسترداد: ${s.added ? `أُضيف ${countAr(s.added, rec)}` : "لم يُضف شيء"}` + (mode === "replace" ? `، المحدَّث: ${s.updated}، المحذوف: ${s.removed}` : "")
+        + (s.skipped ? `، وتُرك ${countAr(s.skipped, rec)} لأن عندك نسخة أحدث منه` : "") + (s.files ? `، وأُعيد ${countAr(s.files, W.file)}.` : ".")
         + (r.safety_backup ? ` نسخة الأمان قبل الاسترداد في مجلد «النسخ الاحتياطي / قبل الاسترداد».` : "") });
     } catch (x) { err(x); } finally { setBusy(false); }
   };

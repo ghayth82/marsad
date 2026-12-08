@@ -89,22 +89,47 @@ export const tzAr = (zone: string | null | undefined) => (zone ? TZ_AR[zone] ?? 
 
 const pad = (x: number) => String(x).padStart(2, "0");
 
-/** «8/12/2026» بتوقيت الجهاز. فارغ أو غير صالح: «—». */
-export function fmtDateAr(iso: string | Date | null | undefined): string {
-  if (!iso) return "—";
-  const d = iso instanceof Date ? iso : new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  return `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
+type Parts = { y: number; m: number; d: number; h: number; min: number };
+
+/** مكوّنات الوقت بتوقيت الجهاز، أو بمنطقة زمنية محددة (مثل توقيت بلد الموقع). */
+function parts(d: Date, tz?: string): Parts {
+  if (!tz) return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate(), h: d.getHours(), min: d.getMinutes() };
+  try {
+    const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, year: "numeric", month: "numeric", day: "numeric",
+      hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
+    return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour % 24, min: +p.minute };
+  } catch {
+    return parts(d);
+  }
 }
 
-/** «8/12/2026، 3:05 م» بتوقيت الجهاز. */
-export function fmtDateTimeAr(iso: string | Date | null | undefined): string {
-  if (!iso) return "—";
+const toDate = (iso: string | Date | null | undefined) => {
+  if (!iso) return null;
   const d = iso instanceof Date ? iso : new Date(iso);
-  if (Number.isNaN(d.getTime())) return "—";
-  const h = d.getHours();
-  const h12 = h % 12 || 12;
-  return `${fmtDateAr(d)}، ${h12}:${pad(d.getMinutes())} ${h < 12 ? "ص" : "م"}`;
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+/** «8/12/2026» بتوقيت الجهاز (أو بمنطقة tz). فارغ أو غير صالح: «—». */
+export function fmtDateAr(iso: string | Date | null | undefined, tz?: string): string {
+  const d = toDate(iso);
+  if (!d) return "—";
+  const p = parts(d, tz);
+  return `${p.d}/${p.m}/${p.y}`;
+}
+
+/** «3:05 م» بتوقيت الجهاز (أو بمنطقة tz). */
+export function fmtTimeAr(iso: string | Date | null | undefined, tz?: string): string {
+  const d = toDate(iso);
+  if (!d) return "—";
+  const p = parts(d, tz);
+  return `${p.h % 12 || 12}:${pad(p.min)} ${p.h < 12 ? "ص" : "م"}`;
+}
+
+/** «8/12/2026، 3:05 م» بتوقيت الجهاز (أو بمنطقة tz): الترتيب نفسه في كل الشاشات. */
+export function fmtDateTimeAr(iso: string | Date | null | undefined, tz?: string): string {
+  const d = toDate(iso);
+  if (!d) return "—";
+  return `${fmtDateAr(d, tz)}، ${fmtTimeAr(d, tz)}`;
 }
 
 /** بداية اليوم بتوقيت الجهاز، مزاحًا بعدد أيام (0 اليوم، 1 أمس). */

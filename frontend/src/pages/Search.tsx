@@ -36,7 +36,7 @@ export function Search() {
         <button className="btn pri" disabled={!text.trim()}>ابحث</button>
         {res && res.groups.length > 0 && <span className="mu" aria-live="polite">{countAr(res.total, W.result)}</span>}
       </form>
-      {!q && <p className="mu">ابحث في الأخبار والشائعات والتحقيقات والأشخاص والجهات والقصص والملفات المفحوصة معًا. البحث يتجاهل الهمزات والتشكيل.</p>}
+      {!q && <p className="mu">ابحث في الأخبار والشائعات والتحقيقات والمصادر والأشخاص والجهات والقصص والملفات المفحوصة معًا. البحث يتجاهل الهمزات والتشكيل و«ال» وما يلتصق بالكلمة: «المدارس» تجد «للمدارس» و«بالمدارس».</p>}
       {busy && <span className="mu">يُبحث…</span>}
       {err && <div className="msg err">{err}</div>}
       {res && !busy && res.groups.length === 0 && (

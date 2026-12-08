@@ -1,6 +1,7 @@
 // رسوم بيانية خفيفة بـ SVG وألوان النمط الحالي: أشرطة أفقية، خط زمني بعلامة، وخريطة حرارية.
 // سلسلة واحدة في كل رسم (لون التمييز)، والقيم مكتوبة نصًا فلا يعتمد شيء على اللون وحده.
 import { useState, type ReactNode } from "react";
+import { countAr, W as F, fmtDateAr, fmtDateTimeAr } from "../lib/i18n";
 
 export type Drill = { kind: "claims" | "items"; ids: number[] };
 export type Metric = { n: number; drill: Drill };
@@ -58,7 +59,7 @@ export function Timeline({ points, marker, height = 160, compact = false, onPick
   const x = (t: number) => W - pad - ((t - t0) / span) * (W - 2 * pad);
   const y = (v: number) => H - pad - (v / max) * (H - 2 * pad);
   const d = points.map((p, i) => `${i ? "L" : "M"}${x(Date.parse(p.t)).toFixed(1)},${y(p.items).toFixed(1)}`).join(" ");
-  const fmt = (t: string) => new Date(t).toLocaleString("ar", bucket === "hour" ? { day: "numeric", month: "short", hour: "2-digit" } : { day: "numeric", month: "short" });
+  const fmt = (t: string) => (bucket === "hour" ? fmtDateTimeAr(t) : fmtDateAr(t));
   const mx = marker ? x(Date.parse(marker)) : null;
   return (
     <div style={{ position: "relative" }}>
@@ -72,7 +73,7 @@ export function Timeline({ points, marker, height = 160, compact = false, onPick
         {!compact && points.map((p, i) => {
           const cx = x(Date.parse(p.t)), w = Math.max(6, (W - 2 * pad) / points.length);
           return <rect key={i} x={cx - w / 2} y={0} width={w} height={H} fill="transparent" style={{ cursor: p.items && onPick ? "pointer" : "default" }}
-            onMouseMove={(e) => { setHover(i); setTip({ x: e.clientX, y: e.clientY, text: `${fmt(p.t)}\n${p.items} مادة من ${p.sources} مصدر` }); }}
+            onMouseMove={(e) => { setHover(i); setTip({ x: e.clientX, y: e.clientY, text: `${fmt(p.t)}\n${countAr(p.items, F.item)} من ${countAr(p.sources, F.source)}` }); }}
             onClick={() => p.items && onPick?.(`مواد ${fmt(p.t)}`, { kind: "items", ids: p.ids })} />;
         })}
       </svg>
@@ -106,8 +107,8 @@ export function Heatmap({ cells, onPick }: { cells: { day: number; hour: number;
           ...Array.from({ length: 24 }, (_, h) => {
             const c = at(d, h);
             const n = c?.n ?? 0;
-            return <button key={`${d}-${h}`} type="button" aria-label={`${name} الساعة ${h}: ${n} مادة`}
-              onMouseMove={(e) => setTip({ x: e.clientX, y: e.clientY, text: `${name} ${String(h).padStart(2, "0")}:00\n${n} مادة` })}
+            return <button key={`${d}-${h}`} type="button" aria-label={`${name} الساعة ${h}: ${countAr(n, F.item)}`}
+              onMouseMove={(e) => setTip({ x: e.clientX, y: e.clientY, text: `${name} ${String(h).padStart(2, "0")}:00\n${countAr(n, F.item)}` })}
               onClick={() => c && n && onPick?.(`${name} الساعة ${h}`, c.drill)}
               style={{ height: 18, border: "none", borderRadius: 3, padding: 0, cursor: n ? "pointer" : "default",
                 background: n ? `color-mix(in srgb, var(--ac) ${Math.round(15 + 85 * (n / max))}%, var(--sf2))` : "var(--sf2)" }} />;

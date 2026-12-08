@@ -205,6 +205,15 @@ def doc_file(d: CaseDocument) -> Path:
     return data_file(d.path)
 
 
+def _now_ar(db: Session) -> str:
+    """«8/12/2026 14:05 بتوقيت عمّان» للمستندات التي يقرؤها الناس."""
+    from marsad.core import exports
+    from marsad.core.arabic import tz_ar
+
+    ctx = exports.context(db)
+    return f"{exports.fmt_dt(utcnow(), ctx.tz)} بتوقيت {tz_ar(ctx.tz.key)}"
+
+
 def add_document(db: Session, c: Case, user: User, raw: bytes, filename: str) -> CaseDocument:
     if not raw:
         raise CaseError("الملف فارغ")
@@ -709,12 +718,16 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
             if p.get("relation") and b.get("relation") == "ذُكرا معًا":  # جدول الحركات يبيّن نوع الصلة
                 b["relation"] = p["relation"]
                 changed = True
+            if p.get("relation") == "تحويل مالي" and r.status == "suggested":  # صف جدول حركات: الصلة مؤكدة كالحركة نفسها
+                r.status = "confirmed"
             if changed:
                 r.body_enc = enc(c, b)
             continue
         body = {"a": names[p["a"]]["name"], "a_norm": p["a"], "a_kind": names[p["a"]]["kind"], "b": names[p["b"]]["name"],
                 "b_norm": p["b"], "b_kind": names[p["b"]]["kind"], "relation": p.get("relation", "ذُكرا معًا"), "sources": [src]}
-        r = CaseRecord(case_id=c.id, kind="link", status="suggested", doc_id=d.id, body_enc=enc(c, body))
+        # الصلة من صف جدول حركات مؤكدة (خط متصل على الخريطة)، ومن نص الوثيقة مقترحة (متقطع) حتى يؤكدها الصحفي
+        r = CaseRecord(case_id=c.id, kind="link", status="confirmed" if p.get("relation") == "تحويل مالي" else "suggested",
+                       doc_id=d.id, body_enc=enc(c, body))
         db.add(r)
         existing[key] = (r, body)
     for x in meta["dates"]:
@@ -1015,7 +1028,7 @@ def export_docx(db: Session, c: Case, d: Draft, author: User) -> bytes:
         rtl(out.add_heading("أسئلة مفتوحة", level=2))
         for q in content["questions"]:
             rtl(out.add_paragraph(q, style="List Bullet"))
-    rtl(out.add_paragraph(f"مسودة داخلية · الإصدار {d.version} · {author.full_name or author.email} · {utcnow().strftime('%Y-%m-%d %H:%M')} UTC"))
+    rtl(out.add_paragraph(f"مسودة داخلية · الإصدار {d.version} · {author.full_name or author.email} · {_now_ar(db)}"))
     buf = io.BytesIO()
     out.save(buf)
     return buf.getvalue()

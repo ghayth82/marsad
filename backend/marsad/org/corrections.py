@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from marsad.models.claims import Claim, Verdict
 from marsad.models.org import Correction
 from marsad.rbac.service import get_setting
+from marsad.core.arabic import date_ar
 
 PUBLIC_KEY = "corrections.public"
 
@@ -51,7 +52,7 @@ def public_html(db: Session) -> str:
     rows = []
     for k in listing(db, public_only=True):
         c = db.get(Claim, k.claim_id)
-        rows.append(f"""<article><time>{k.at.astimezone(tz).date().isoformat()}</time><h2>«{escape(c.text if c else '')}»</h2>
+        rows.append(f"""<article><time datetime="{k.at.astimezone(tz).date().isoformat()}">{date_ar(k.at.astimezone(tz))}</time><h2>«{escape(c.text if c else '')}»</h2>
 <p><b>كان الحكم:</b> {escape(k.before.get('label', ''))} · <b>صار:</b> {escape(k.after.get('label', ''))}</p>
 <p><b>سبب التصحيح:</b> {escape(k.reason or '—')}</p>
 <p class="m">{escape(k.after.get('explanation') or '')}</p></article>""")

@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
+import { countAr, tzAr, W } from "../../lib/i18n";
 import { ExportMenu } from "../../components/ExportMenu";
 import "../../styles/export.css";
 
@@ -32,7 +33,7 @@ export function Reports() {
 function ReportList() {
   const can = useCan();
   const nav = useNavigate();
-  const [d, setD] = useState<{ schedule: { morning: string; weekly: string; weekly_day: number; tz: string }; rows: Row[] } | null>(null);
+  const [d, setD] = useState<{ schedule: { morning: string; weekly: string; weekly_day: number; tz: string; tz_label?: string }; rows: Row[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const week = new Date(); week.setDate(week.getDate() - 6);
@@ -51,7 +52,7 @@ function ReportList() {
     <div className="cols">
       <section className="card grow">
         <h2>الموجزات والتقارير</h2>
-        <span className="mu" style={{ fontSize: 13 }}>الموجز الصباحي يُنشأ تلقائيًا كل يوم الساعة {d.schedule.morning}، والتقرير الأسبوعي يوم {DAYS[d.schedule.weekly_day]} الساعة {d.schedule.weekly} (بتوقيت {d.schedule.tz}). يصل ملخصهما على تيليغرام لمن ربط حسابه.</span>
+        <span className="mu" style={{ fontSize: 13 }}>الموجز الصباحي يُنشأ تلقائيًا كل يوم الساعة {d.schedule.morning}، والتقرير الأسبوعي يوم {DAYS[d.schedule.weekly_day]} الساعة {d.schedule.weekly} (بتوقيت {d.schedule.tz_label || tzAr(d.schedule.tz)}). يصل ملخصهما على تيليغرام لمن ربط حسابه.</span>
         {!d.rows.length && <p className="mu">لا تقارير بعد.</p>}
         {d.rows.map((r) => (
           <div key={r.id} className="row">
@@ -82,10 +83,11 @@ function Trend({ label, now, before }: { label: string; now: number; before: num
   const diff = now - before;
   const cls = diff === 0 ? "mgr-same" : diff > 0 ? "mgr-up" : "mgr-down";
   const txt = diff === 0 ? "كما في الفترة السابقة" : `${diff > 0 ? "أكثر" : "أقل"} بـ${Math.abs(diff)} من الفترة السابقة (${before})`;
-  return <div><b>{now}</b>{label}<br /><small className={cls}>{txt}</small></div>;
+  return <div><span className="mu">{label}</span><br /><b>{now}</b><br /><small className={cls}>{txt}</small></div>;
 }
 
 function ReportView({ id }: { id: number }) {
+  const can = useCan();
   const [r, setR] = useState<(Row & { content: Content }) | null>(null);
   useEffect(() => { api<typeof r>(`/api/reports/${id}`).then(setR); }, [id]);
   if (!r) return null;
@@ -103,9 +105,9 @@ function ReportView({ id }: { id: number }) {
             <Link className="btn sm" to="/reports">كل التقارير</Link>
           </div>
           <div className="g4">
-            <div><b style={{ fontSize: 22 }}>{c.items}</b><br /><span className="mu">مادة جديدة</span></div>
-            <div><b style={{ fontSize: 22 }}>{c.claims.new_count}</b><br /><span className="mu">ادّعاء جديد</span></div>
-            <div><b style={{ fontSize: 22 }}>{c.claims.verdicts.length}</b><br /><span className="mu">حكم معتمد</span></div>
+            <div><b style={{ fontSize: 22 }}>{c.items}</b><br /><span className="mu">مواد جديدة</span></div>
+            <div><b style={{ fontSize: 22 }}>{c.claims.new_count}</b><br /><span className="mu">ادّعاءات جديدة</span></div>
+            <div><b style={{ fontSize: 22 }}>{c.claims.verdicts.length}</b><br /><span className="mu">أحكام معتمدة</span></div>
             <div><b style={{ fontSize: 22 }}>{c.edited_or_deleted}</b><br /><span className="mu">عُدّلت أو حُذفت</span></div>
           </div>
         </section>
@@ -113,9 +115,9 @@ function ReportView({ id }: { id: number }) {
           <section className="card" aria-label="ملخص للمدير">
             <h2>ملخص للمدير: هذه الفترة مقارنة بالسابقة</h2>
             <div className="mgr-grid">
-              <Trend label=" ادّعاء جديد" now={c.compare.now.new_claims} before={c.compare.before.new_claims} />
-              <Trend label=" حكم معتمد" now={c.compare.now.verdicts} before={c.compare.before.verdicts} />
-              <Trend label=" شائعة عادت" now={c.compare.now.returns} before={c.compare.before.returns} />
+              <Trend label="ادّعاءات جديدة" now={c.compare.now.new_claims} before={c.compare.before.new_claims} />
+              <Trend label="أحكام معتمدة" now={c.compare.now.verdicts} before={c.compare.before.verdicts} />
+              <Trend label="شائعات عادت" now={c.compare.now.returns} before={c.compare.before.returns} />
             </div>
           </section>
         )}
@@ -130,7 +132,7 @@ function ReportView({ id }: { id: number }) {
             )) : <span className="mu">لا أحكام تنتظر اعتمادك الآن.</span>}
           </section>
         )}
-        <section className="card"><h2>القصص الصاعدة</h2>{list(c.rising_stories.map((s) => ({ link: s.link, text: `${s.title} — ${s.outlets} مصادر` })), "لا قصص صاعدة.")}</section>
+        <section className="card"><h2>القصص الصاعدة</h2>{list(c.rising_stories.map((s) => ({ link: s.link, text: `${s.title} — ${countAr(s.outlets, W.source)}` })), "لا قصص صاعدة.")}</section>
         <section className="card"><h2>شائعات عادت</h2>{list(c.claims.returns, "لم تعد شائعة مكشوفة.")}</section>
         <section className="card"><h2>أحكام معتمدة</h2>{list(c.claims.verdicts.map((v) => ({ link: v.link, text: `${v.label} (${v.grade})${v.corrected ? " — حكم مصحَّح" : ""}: ${v.text}` })), "لا أحكام جديدة.")}</section>
         <section className="card"><h2>ادّعاءات جديدة</h2>{list(c.claims.new, "لا ادّعاءات جديدة.")}</section>
@@ -138,10 +140,10 @@ function ReportView({ id }: { id: number }) {
       <div className="side">
         <section className="card"><h2>أكثر الجهات نشرًا</h2>{c.top_outlets.length ? c.top_outlets.map((o) => <div key={o.name} className="row"><span className="f">{o.name}</span><b>{o.items}</b></div>) : <span className="mu">لا مواد في الفترة.</span>}</section>
         <section className="card"><h2>المصادر</h2>
-          <span>{c.sources_line ?? `من ${src.total} مصدرًا مفعّلًا: ${src.ok} تعمل · ${src.error} متوقفة · ${waiting} بانتظار أول فحص`}</span>
+          <span>{c.sources_line ?? `المصادر المفعّلة ${countAr(src.total, W.source)}. تعمل: ${src.ok} · متوقفة: ${src.error} · بانتظار أول فحص: ${waiting}`}</span>
           {src.broken.map((s) => <div key={s.id} className="row"><span className="f mu" style={{ fontSize: 12 }}>{s.title}: {s.error}</span></div>)}</section>
         {c.alerts.length > 0 && <section className="card"><h2>تنبيهات عاجلة</h2>{c.alerts.map((a, i) => <div key={i} className="row"><span className="f" style={{ fontSize: 13 }}>{a.text}</span></div>)}</section>}
-        {c.engine_cost_usd != null && <section className="card"><h2>محركات الذكاء الاصطناعي</h2><span>أُنفق عليها في هذه الفترة <b>{c.engine_cost_usd.toFixed(2)}</b> دولار أمريكي.</span></section>}
+        {c.engine_cost_usd != null && can("engines.manage") && <section className="card"><h2>محركات الذكاء الاصطناعي</h2><span>أُنفق عليها في هذه الفترة <b>{c.engine_cost_usd.toFixed(2)}</b> دولار أمريكي.</span></section>}
       </div>
     </div>
   );

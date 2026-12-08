@@ -9,9 +9,11 @@ import { countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 import "../../styles/evidence.css";
 
+type TableReport = { rows: number; used: number; skipped: { sheet: number; row: number; reason: string; partial?: boolean }[]; duplicates?: number; duplicate_rows?: number[] };
 type Doc = { id: number; number: number; filename: string; kind: string; size: number; sha256: string; status: string; method: string;
-  pages: number; error: string; added_at: string; entities: { name: string; kind: string; count: number }[]; entity_count: number; text?: string[] };
-type Overview = { id: number; title: string; status: string; summary: string; access: string; members: { user_id: number; email: string; name: string; access: string }[];
+  pages: number; error: string; added_at: string; entities: { name: string; kind: string; count: number }[]; entity_count: number; text?: string[];
+  table_report?: TableReport | null };
+type Overview = { id: number; title: string; status: string; summary: string; access: string; members: { user_id: number; email: string; name: string; access: string; access_ar?: string }[];
   documents: Doc[]; counts: Record<string, number>; open_tasks: number; custody: { ok: boolean; entries: number; note: string };
   drafts: { id: number; title: string; status: string; updated_at: string }[] };
 type Rec = { id: number; kind: string; status: string; date: string | null; amount: number | null; doc: number | null; [k: string]: any };
@@ -21,7 +23,23 @@ const KIND_AR: Record<string, string> = { pdf: "PDF", docx: "Word", xlsx: "Excel
 const METHOD_AR: Record<string, string> = { text: "نص مباشر", ocr: "مسح ضوئي · استُخرج النص", mixed: "نص ومسح ضوئي", sawti: "تفريغ «صوتي»" };
 const fmtD = (s: string | null | undefined) => fmtDateAr(s);
 const DOC = { one: "وثيقة", two: "وثيقتان", few: "وثائق", many: "وثيقة", fem: true };
-const ENT = { one: "كيان", two: "كيانان", few: "كيانات", many: "كيانًا" };
+const ENT = { one: "اسم", two: "اسمان", few: "أسماء", many: "اسمًا" };
+const ROW = { one: "صف", two: "صفان", few: "صفوف", many: "صفًا" };
+const ACCESS_AR: Record<string, string> = { owner: "مالك", edit: "تعديل", view: "اطلاع" };
+/** الجدول (Excel/CSV) يُحال إليه بالصف لا بالصفحة. */
+const isTable = (d?: { kind: string; filename: string }) => !!d && (d.kind === "xlsx" || /\.(csv|tsv)$/i.test(d.filename));
+/** الأرقام كما يكتبها الناس: ١٢٬٥٠٠٫٧٥ أو 12,500.75 ← 12500.75؛ وNaN إن لم تُفهم. */
+export function parseAmount(s: string): number {
+  let t = s.replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/٬/g, ",").replace(/٫/g, ".").replace(/[^\d.,-]/g, "");
+  if (!/\d/.test(t)) return NaN;
+  const dots = (t.match(/\./g) ?? []).length, commas = (t.match(/,/g) ?? []).length;
+  if (dots && commas) t = t.lastIndexOf(".") > t.lastIndexOf(",") ? t.replace(/,/g, "") : t.replace(/\./g, "").replace(",", ".");
+  else if (commas) t = commas > 1 || /,\d{3}$/.test(t) ? t.replace(/,/g, "") : t.replace(",", ".");
+  else if (dots > 1) t = t.replace(/\./g, "");
+  const n = Number(t);
+  return Number.isFinite(n) ? n : NaN;
+}
 const MOVE = { one: "حركة", two: "حركتان", few: "حركات", many: "حركة", fem: true };
 const PAGE = { one: "صفحة", two: "صفحتان", few: "صفحات", many: "صفحة", fem: true };
 const money = (n: number | null | undefined) => (n == null ? "" : n.toLocaleString("en-US", { maximumFractionDigits: 2 }));
@@ -43,7 +61,8 @@ function CaseList() {
   const [rows, setRows] = useState<{ id: number; title: string; status: string; access: string; documents: number; updated_at: string; private: boolean }[]>([]);
   const [f, setF] = useState({ title: "", summary: "" });
   const [err, setErr] = useState("");
-  useEffect(() => { api<typeof rows>("/api/cases").then(setRows).catch(() => {}); }, []);
+  const [info, setInfo] = useState<{ encrypt_files: boolean; can_change: boolean } | null>(null);
+  useEffect(() => { api<typeof rows>("/api/cases").then(setRows).catch(() => {}); api<NonNullable<typeof info>>("/api/cases-info").then(setInfo).catch(() => {}); }, []);
   const create = async (e: React.FormEvent) => {
     e.preventDefault(); setErr("");
     try { const r = await api<{ id: number }>("/api/cases", { method: "POST", body: f }); nav(`/cases/${r.id}`); } catch (x) { setErr((x as Error).message); }
@@ -52,12 +71,14 @@ function CaseList() {
     <div className="cols">
       <section className="card grow">
         <h2>التحقيقات</h2>
-        <span className="mu" style={{ fontSize: 12 }}>ترى التحقيقات التي أنت عضو فيها فقط. محتوى كل تحقيق محفوظ بمفتاح خاص به.</span>
+        <span className="mu" style={{ fontSize: 12 }}>ترى التحقيقات التي أنت عضو فيها فقط، ولو كان غيرك مديرًا للبرنامج. {info && (info.encrypt_files
+          ? "ملفات الوثائق مشفّرة على القرص بمفتاح خاص بكل تحقيق."
+          : <>ملفات الوثائق محفوظة على القرص دون تشفير، فتُفتح من مجلد البيانات مباشرة.{info.can_change ? <> <Link to="/admin/settings">فعّل تشفيرها من الإعدادات</Link>.</> : " يستطيع المدير تفعيل تشفيرها."}</>)}</span>
         {!rows.length && <span className="mu">لا تحقيقات بعد. اكتب عنوان تحقيقك في «تحقيق جديد» لتفتح أول ملف.</span>}
         {rows.map((c) => (
           <div key={c.id} className="row">
             <span className="f"><Link to={`/cases/${c.id}`}><b>تحقيق #{c.id}: {c.title}</b></Link><br />
-              <span className="mu" style={{ fontSize: 12 }}>{countAr(c.documents, { ...DOC, zero: "لا وثائق" })} · {c.private ? "خاصة بك" : "فريق"} · {c.access === "owner" ? "مالك" : c.access === "edit" ? "تعديل" : "قراءة"} · {fmtD(c.updated_at)}</span></span>
+              <span className="mu" style={{ fontSize: 12 }}>{countAr(c.documents, { ...DOC, zero: "لا وثائق" })} · {c.private ? "خاصة بك" : "فريق"} · {ACCESS_AR[c.access] ?? c.access} · {fmtD(c.updated_at)}</span></span>
             <span className={`pill ${c.status === "open" ? "p-ac" : "p-n"}`}>{c.status === "open" ? "مفتوح" : "مغلق"}</span>
           </div>
         ))}
@@ -98,9 +119,9 @@ function Room() {
   const newDraft = async () => { const d = await api<{ id: number }>(`/api/cases/${o.id}/drafts`, { method: "POST", body: {} }); nav(`/story-builder/${d.id}`); };
   return (
     <>
-      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
-        <span className="mu"><Link to="/cases">التحقيقات</Link> › تحقيق #{o.id} · {o.members.length === 1 ? "خاص بك" : countAr(o.members.length, { one: "عضو", two: "عضوان", few: "أعضاء", many: "عضوًا" })}</span>
-        <h2 style={{ flex: 1, margin: 0 }}>غرفة التحقيق: {o.title}</h2>
+      <div className="case-head" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 10 }}>
+        <span className="mu" style={{ flex: "1 1 100%" }}><Link to="/cases">التحقيقات</Link> › تحقيق #{o.id} · {o.members.length === 1 ? "خاص بك" : countAr(o.members.length, { one: "عضو", two: "عضوان", few: "أعضاء", many: "عضوًا" })}</span>
+        <h2 style={{ flex: "1 1 260px", minWidth: 0, margin: 0, overflowWrap: "anywhere" }}>غرفة التحقيق: {o.title}</h2>
         <ExportMenu href={`/api/export/case/${o.id}`} title="ملف التحقيق" formats={["docx", "print", "xlsx"]} />
         <span className={`pill ${o.custody.ok ? "p-ok" : "p-bad"}`} title={o.custody.note}>{o.custody.ok ? "سلسلة الحفظ سليمة" : "سلسلة الحفظ مكسورة"}</span>
         {can("stories.write") && edit && <button className="btn pri" onClick={newDraft}>ابنِ القصة من الأدلة</button>}
@@ -162,12 +183,12 @@ function MapTab({ o, edit }: { o: Overview; edit: boolean }) {
   const color = (k: string) => (k === "person" ? "var(--ac)" : k === "org" ? "var(--warn)" : "var(--mu)");
   return (
     <div className="cols">
-      <section className="card grow">
+      <section className="card grow" style={{ minWidth: 0 }}>
         <h2>خريطة العلاقات</h2>
         {!g.nodes.length && <span className="mu">تظهر الكيانات والصلات بعد رفع الوثائق، أو أضف صلة يدويًا.</span>}
         {g.nodes.length > 0 && (
           <div className="map-wrap">
-          <svg viewBox="0 0 660 480" style={{ width: "100%", minWidth: 520, maxHeight: 520 }} role="img" aria-label="خريطة العلاقات">
+          <svg viewBox="0 0 660 480" style={{ width: "100%", minWidth: "min(520px, 100%)", maxHeight: 520 }} role="img" aria-label="خريطة العلاقات">
             {g.edges.map((e) => (
               <g key={e.id} onClick={() => setSel(e.id)} style={{ cursor: "pointer" }}>
                 <line x1={pos[e.a][0]} y1={pos[e.a][1]} x2={pos[e.b][0]} y2={pos[e.b][1]} stroke="transparent" strokeWidth={14} />
@@ -203,7 +224,7 @@ function MapTab({ o, edit }: { o: Overview; edit: boolean }) {
           <section className="card" aria-label="الصلة المختارة">
             <h2>{name(edge.a)} ↔ {name(edge.b)}</h2>
             <p>{edge.relation}{edge.status === "suggested" ? " · صلة مقترحة تحتاج تأكيدك" : ""}</p>
-            {edge.sources.map((s, i) => <div key={i} className="row"><span className="f mu" style={{ fontSize: 12 }}>وثيقة {s.doc} ص {s.page}: «{s.snippet}»</span></div>)}
+            {edge.sources.map((s, i) => <div key={i} className="row"><span className="f mu" style={{ fontSize: 12 }}>وثيقة {s.doc}{isTable(o.documents.find((x) => x.number === s.doc)) ? " (جدول)" : ` ص ${s.page}`}: «{s.snippet}»</span></div>)}
             {edit && edge.status !== "confirmed" && <button className="btn" onClick={() => decide("confirmed")}>تأكيد الصلة</button>}
             {edit && edge.status !== "rejected" && <button className="btn" onClick={() => decide("rejected")}>رفض</button>}
           </section>
@@ -233,7 +254,8 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
     const f = new FormData(); files.forEach((x) => f.append("files", x));
     setMsg({ t: "يجري الرفع…" }); setBusy(true);
     try { const r = await apiForm<{ added: unknown[]; errors: { file: string; error: string }[] }>(`/api/cases/${o.id}/documents`, f);
-      setMsg({ t: `أُضيفت ${countAr(r.added.length, { ...DOC, zero: "0 وثائق" })}${r.errors.length ? ` · ${r.errors.map((e) => `${e.file}: ${e.error}`).join("، ")}` : ""}`, err: !r.added.length }); reload(); }
+      setMsg({ t: `${r.added.length ? `أُضيفت ${countAr(r.added.length, DOC)}` : "لم تُضف أي وثيقة"}${r.errors.length ? ` · ${r.errors.map((e) => `${e.file}: ${e.error}`).join("، ")}` : ""}`
+        + (r.added.length ? ". إن كان فيها جدول حركات، يظهر تحت الوثيقة ما أُخذ من صفوفه وما تُرك ولماذا." : ""), err: !r.added.length }); reload(); }
     catch (x) { setMsg({ t: (x as Error).message, err: true }); } finally { setBusy(false); }
   };
   return (
@@ -244,7 +266,8 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
           <div key={d.id} className="row" data-doc={d.number}>
             <span className="f"><Link to={`/cases/${o.id}/docs/${d.number}`}><b>وثيقة {d.number}: {d.filename}</b></Link><br />
               <span className="mu" style={{ fontSize: 12 }}>{KIND_AR[d.kind]} · {d.status === "processing" ? "يجري استخراج النص…" : d.status === "failed" ? d.error : `${METHOD_AR[d.method] ?? ""} · ${countAr(d.pages, PAGE)}`} · <span dir="ltr">{d.sha256.slice(0, 8)}…</span></span></span>
-            {d.status === "ready" && <span className="pill p-n">{countAr(d.entity_count, { ...ENT, zero: "لا كيانات" })}</span>}
+            {d.status === "ready" && <span className="pill p-n">{countAr(d.entity_count, { ...ENT, zero: "لا أسماء" })}</span>}
+            {d.status === "ready" && d.table_report && <TableReportView r={d.table_report} />}
           </div>
         ))}
         {edit && (
@@ -263,7 +286,7 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
           </div>
           <span className="mu" dir="ltr" style={{ fontSize: 11, wordBreak: "break-all" }}>SHA-256 {doc.sha256}</span>
           {doc.entities.length > 0 && <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{doc.entities.map((e) => <span key={e.name} className="pill p-n">{e.name}</span>)}</div>}
-          {(doc.text ?? []).map((t, i) => <div key={i}><b className="mu" style={{ fontSize: 12 }}>ص {i + 1}</b><p style={{ whiteSpace: "pre-wrap", margin: "4px 0 10px" }}>{t}</p></div>)}
+          {(doc.text ?? []).map((t, i) => <div key={i}><b className="mu" style={{ fontSize: 12 }}>{isTable(doc) ? (doc.kind === "xlsx" ? `ورقة ${i + 1}` : "الجدول") : `ص ${i + 1}`}</b><p style={{ whiteSpace: "pre-wrap", margin: "4px 0 10px" }}>{t}</p></div>)}
         </section>
       )}
     </div>
@@ -290,7 +313,7 @@ function RecordsTab({ o, kind, edit }: { o: Overview; kind: "event" | "task" | "
       {!shown.length && <span className="mu">لا شيء بعد.</span>}
       {shown.map((r) => (
         <div key={r.id} className="row">
-          {kind === "event" && <b style={{ width: 96 }}>{fmtD(r.date)}</b>}
+          {kind === "event" && <b style={{ width: 96 }}>{r.precision === "month" ? r.date_label : fmtD(r.date)}</b>}
           {kind === "task" && <input type="checkbox" checked={r.status === "done"} disabled={!edit} aria-label={r.title} onChange={(e) => patch(r, { status: e.target.checked ? "done" : "open" })} />}
           <span className="f">{kind === "note" ? <span style={{ whiteSpace: "pre-wrap" }}>{r.text}</span> : r.title}
             {r.doc && <span className="mu" style={{ fontSize: 12 }}> · <Link to={`/cases/${o.id}/docs/${r.doc}`}>وثيقة {r.doc}</Link>{r.source === "table" ? ` صف ${r.row}` : r.page ? ` ص ${r.page}` : ""}</span>}</span>

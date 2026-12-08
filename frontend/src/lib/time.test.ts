@@ -8,7 +8,8 @@ describe("وقت النشر بتوقيت بلد الموقع", () => {
   it("يذكر البلد مع الوقت", () => {
     const s = fmtPublished(ISO, false, { published_tz: "Africa/Cairo", published_tz_label: "مصر" });
     expect(s).toContain("بتوقيت مصر");
-    expect(s).toMatch(/[8٨]:[4٤][5٥]/);
+    expect(s).toContain("24/11/2026، 8:45 م بتوقيت مصر");
+    expect(s).not.toMatch(/[\u200f\u200e]/); // لا علامات اتجاه تقلب الترتيب
   });
   it("يضيف وقت جهازك حين يختلف", () => {
     const s = fmtPublished(ISO, false, { published_tz: "Africa/Cairo", published_tz_label: "مصر" });
@@ -22,6 +23,6 @@ describe("وقت النشر بتوقيت بلد الموقع", () => {
       .not.toContain("غير مسجّل");
   });
   it("التاريخ دون ساعة لا يخترع ساعة", () => {
-    expect(fmtPublished("2026-11-24T00:00:00Z", true, { published_tz: "Africa/Cairo", published_tz_label: "مصر" })).toContain("الساعة غير معلنة");
+    expect(fmtPublished("2026-11-24T00:00:00Z", true, { published_tz: "Africa/Cairo", published_tz_label: "مصر" })).toBe("24/11/2026 (الساعة غير معلنة)");
   });
 });

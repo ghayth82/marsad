@@ -4,6 +4,7 @@ import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
+import { countAr, fmtDateAr, W } from "../../lib/i18n";
 
 type Ind = { key?: string; ar: string; how?: string; value: number | null; ci: [number, number] | null; sample: number; min_sample: number;
   enough: boolean; good: number; bad: number; examples_bad?: Ex[]; examples_good?: Ex[]; anonymous?: number; anonymous_share?: number | null;
@@ -45,7 +46,7 @@ function Ranking() {
     <div className="cols">
       <section className="card grow">
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <h2 style={{ flex: 1 }}>الترتيب · آخر {d.period_days} يومًا</h2>
+          <h2 style={{ flex: 1 }}>الترتيب · آخر {countAr(d.period_days, W.day)}</h2>
           <Link className="btn sm" to="methodology">المنهجية (الإصدار {d.methodology_version})</Link>
           <Link className="btn sm" to="review">المراجعة البشرية</Link>
           <ExportMenu dataset="ratings" title="تقييم المواقع (داخلي فقط)" />
@@ -94,7 +95,7 @@ function OutletCard() {
             <h2 style={{ flex: 1 }}>بطاقة: {c.outlet.name}</h2>
             <span className="pill p-ac" style={{ fontSize: 15, height: 30 }}>المؤشر {c.composite ?? "—"}</span>
           </div>
-          <p className="mu" style={{ fontSize: 12 }}>{c.items} مادة · {new Date(c.period.start).toLocaleDateString("ar")} – {new Date(c.period.end).toLocaleDateString("ar")} · المنهجية الإصدار {c.methodology_version}
+          <p className="mu" style={{ fontSize: 12 }}>{countAr(c.items, W.item)} · {fmtDateAr(c.period.start)} – {fmtDateAr(c.period.end)} · المنهجية الإصدار {c.methodology_version}
             {c.composite == null ? " · المؤشر المركّب يحتاج 4 مؤشرات بعيّنة كافية" : ` · مبني على: ${c.composite_basis.map((k) => c.indicators[k].ar).join("، ")}`}</p>
           {Object.entries(c.indicators).map(([k, v]) => (
             <div key={k} className="row" data-indicator={k}>
@@ -103,7 +104,7 @@ function OutletCard() {
               <span style={{ minWidth: 150, textAlign: "end" }}>
                 <b style={{ fontSize: 17 }}>{pct(v.value)}</b>
                 <br /><span className="mu" style={{ fontSize: 12 }}>
-                  {v.enough ? (v.ci ? `هامش الثقة ${pct(v.ci[0])}–${pct(v.ci[1])} · ${v.sample} مادة` : `${v.good} من ${v.sample}`) : `عيّنة ${v.sample} من ${v.min_sample} المطلوبة`}
+                  {v.enough ? (v.ci ? `هامش الثقة ${pct(v.ci[0])}–${pct(v.ci[1])} · ${countAr(v.sample, W.item)}` : `${v.good} من ${v.sample}`) : `عيّنة ${v.sample} من ${v.min_sample} المطلوبة`}
                 </span>
               </span>
             </div>
@@ -158,7 +159,7 @@ function OutletCard() {
           <h2>اللقطات المحفوظة</h2>
           <button className="btn sm" onClick={() => run(() => api(`/api/ratings/outlets/${c.outlet.id}/snapshot`, { method: "POST" }), "حُفظت لقطة.")}>احفظ لقطة الآن</button>
           {c.snapshots.map((s) => (
-            <div key={s.id} className="row"><span className="f">{new Date(s.end).toLocaleDateString("ar")} · الإصدار {s.methodology_version} · {s.composite ?? "—"}</span>
+            <div key={s.id} className="row"><span className="f">{fmtDateAr(s.end)} · الإصدار {s.methodology_version} · {s.composite ?? "—"}</span>
               {s.status === "approved" ? <span className="pill p-ok">معتمد داخليًا</span> : can("ratings.approve") && <button className="btn sm" onClick={() => run(() => api(`/api/ratings/scores/${s.id}/approve`, { method: "POST" }), "اعتُمدت داخليًا.")}>اعتماد</button>}
             </div>
           ))}
@@ -170,14 +171,14 @@ function OutletCard() {
 }
 
 function ExRow({ x }: { x: Ex }) {
-  return <div className="row"><span className="f"><a href={x.url} target="_blank" rel="noreferrer noopener">{x.title || `مادة #${x.item_id}`}</a><br /><span className="mu" style={{ fontSize: 12 }}>#{x.item_id} · {new Date(x.time).toLocaleDateString("ar")}{x.note ? ` · ${x.note}` : ""}</span></span></div>;
+  return <div className="row"><span className="f"><a href={x.url} target="_blank" rel="noreferrer noopener">{x.title || `مادة #${x.item_id}`}</a><br /><span className="mu" style={{ fontSize: 12 }}>#{x.item_id} · {fmtDateAr(x.time)}{x.note ? ` · ${x.note}` : ""}</span></span></div>;
 }
 
 function ReplyRow({ r, canDecide, onDecide }: { r: Reply; canDecide: boolean; onDecide: (s: string, why: string) => void }) {
   const [why, setWhy] = useState("");
   return (
     <div className="row" style={{ flexDirection: "column", alignItems: "stretch" }}>
-      <span>{r.text}<br /><span className="mu" style={{ fontSize: 12 }}>{r.item_id ? `المادة #${r.item_id} · ` : ""}{r.channel} · {new Date(r.received_at).toLocaleDateString("ar")}</span></span>
+      <span>{r.text}<br /><span className="mu" style={{ fontSize: 12 }}>{r.item_id ? `المادة #${r.item_id} · ` : ""}{r.channel} · {fmtDateAr(r.received_at)}</span></span>
       {r.status === "open" ? (canDecide ? (
         <div style={{ display: "flex", gap: 6 }}>
           <input className="inp" value={why} onChange={(e) => setWhy(e.target.value)} placeholder="سبب القرار" aria-label="سبب القرار" />
@@ -233,7 +234,7 @@ function Methodology() {
       <div className="side">
         <section className="card">
           <h2>سجل الإصدارات</h2>
-          {m.history.map((h) => <div key={h.version} className="row"><span className="f"><b>الإصدار {h.version}</b> · {new Date(h.created_at).toLocaleDateString("ar")}<br /><span className="mu">{h.note}</span></span></div>)}
+          {m.history.map((h) => <div key={h.version} className="row"><span className="f"><b>الإصدار {h.version}</b> · {fmtDateAr(h.created_at)}<br /><span className="mu">{h.note}</span></span></div>)}
         </section>
         <section className="card">
           <h2>المرجعيات</h2>
@@ -286,7 +287,7 @@ function Review() {
       <section className="card side" aria-label="الاتفاق">
         <h2>نسبة الاتفاق (كوهين كابا)</h2>
         {ag && Object.entries(ag).map(([k, v]) => (
-          <div key={k} className="row"><span className="f"><b>{v.ar}</b><br /><span className="mu" style={{ fontSize: 12 }}>{v.reading} · {v.reviewed_items} مادة</span></span>
+          <div key={k} className="row"><span className="f"><b>{v.ar}</b><br /><span className="mu" style={{ fontSize: 12 }}>{v.reading} · {countAr(v.reviewed_items, { ...W.item, zero: "لم تُراجع مواد بعد" })}</span></span>
             <span>الآلة/الإنسان {v.kappa_machine_human ?? "—"}<br />بين المراجعين {v.kappa_human_human ?? "—"}</span></div>
         ))}
       </section>

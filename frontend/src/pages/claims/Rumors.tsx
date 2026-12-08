@@ -3,7 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
-import { countAr, fmtDateAr } from "../../lib/i18n";
+import { countAr, durationAr, fmtDateAr, W } from "../../lib/i18n";
+
+const ACCOUNTS = { one: "حساب", two: "حسابان", few: "حسابات", many: "حسابًا" };
 import "../../styles/intake.css";
 
 type Sim = { clean: string; length: number; removed: string[]; whatsapp: { sender: string; time: string | null } | null; links: string[]; phones: string[];
@@ -138,11 +140,11 @@ export function Campaigns() {
     <section className="card" aria-label="الحملات المنسّقة">
       <h2>مؤشرات الحملات المنسّقة · 24 ساعة</h2>
       <span className="mu" style={{ fontSize: 12 }}>{d.note}</span>
-      {!d.clusters.length && <span className="mu">لا مؤشرات في {d.items} منشورًا من المنصات وتيليغرام.</span>}
+      {!d.clusters.length && <span className="mu">{d.items ? `لا مؤشرات في ${countAr(d.items, W.post)} من المنصات وتيليغرام.` : "لم يصل أي منشور من المنصات وتيليغرام في آخر 24 ساعة."}</span>}
       {d.clusters.map((c, i) => (
         <div key={i} className="row" style={{ flexDirection: "column", alignItems: "stretch" }}>
           <button className="btn sm" style={{ justifyContent: "space-between", display: "flex" }} onClick={() => setOpen(open === i ? null : i)}>
-            <span>{c.kind}</span><span className="pill p-warn">{c.accounts.length} حساب · {Math.round(c.span_minutes)} د</span>
+            <span>{c.kind}</span><span className="pill p-warn">{countAr(c.accounts.length, ACCOUNTS)} · {durationAr(c.span_minutes / 60)}</span>
           </button>
           {open === i && <>
             <span className="mu" style={{ fontSize: 12 }}>{c.note}</span>
