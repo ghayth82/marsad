@@ -9,6 +9,8 @@ import { DATA_CHANGED } from "../lib/events";
 import { NeedsDecision } from "../components/NeedsDecision";
 import { ExpectedCard } from "./observatory/Seasons";
 import { LoadError } from "../ui/LoadState";
+import { isLearner, visiblePermissions } from "../nav";
+import { TrainingHome } from "./training/TrainingHome";
 
 type Task = { id: number; text: string; priority: string; priority_ar: string; overdue: boolean; due_at: string | null };
 
@@ -46,14 +48,19 @@ export function Dashboard() {
   const nav = useNavigate();
   const [d, setD] = useState<Dash | null>(null);
   const [err, setErr] = useState("");
-  const load = () => api<Dash>("/api/dashboard").then((x) => { setD(x); setErr(""); }).catch((e) => setErr((e as Error).message));
+  const learner = !!me && isLearner(me.access, me.preferences.view_as_role);
+  const load = () => (learner ? Promise.resolve(null) : api<Dash>("/api/dashboard")).then((x) => { setD(x); setErr(""); }).catch((e) => setErr((e as Error).message));
   useEffect(() => {
     load();
     const t = setInterval(load, 60000);
     addEventListener(DATA_CHANGED, load); // ما يُضاف من «ابدأ بما لديك» يظهر في البطاقات فورًا
     return () => { clearInterval(t); removeEventListener(DATA_CHANGED, load); };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [learner]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!me) return null;
+  // المتدرّب والمدرّس: رئيسية التدريب، دون بطاقات العمل الصحفي ولا صندوق اللصق
+  if (learner) return <TrainingHome name={me.full_name} />;
+  const perms = visiblePermissions(me.access, me.preferences.view_as_role);
+  const canSeasons = ["monitor.view", "claims.create", "verdicts.propose", "verdicts.approve"].some((x) => perms.has(x));
   const cards = me.preferences.dashboard;
   const body = (k: string) => {
     if (!d) return <Empty t={err ? "تعذّر التحميل." : "جارٍ التحميل…"} />;
@@ -106,7 +113,7 @@ export function Dashboard() {
       <SmartInput />
       {err && <LoadError text={`تعذّر تحديث بطاقات الرئيسية. ${err}`} onRetry={load} />}
       <NeedsDecision />
-      <ExpectedCard />
+      {canSeasons && <ExpectedCard />}
       <GetStarted onTour={() => nav("/?tour=1")} />
       <Goals />
       {cards.length === 0 && <div className="card"><span className="mu">لوحتك فارغة. أضف بطاقات من «تفضيلاتي».</span></div>}

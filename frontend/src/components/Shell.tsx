@@ -68,7 +68,7 @@ export function Shell() {
   const setAp = (c: Partial<typeof ap>) => savePrefs({ appearance: c } as unknown as Partial<Prefs>);
   const intro = PAGE_INTRO.find(([path]) => (path === "/" ? loc.pathname === "/" : loc.pathname.startsWith(path)));
   const tab = activeTab(loc.pathname);
-  const destKey = activeDestination(loc.pathname)?.key;
+  const destKey = activeDestination(loc.pathname, dests)?.key;
   const dest = dests.find((d) => d.key === destKey);
   const activeRoles = me.access.roles.filter((r) => r.active);
   const dark = p.theme === "dark" || (p.theme === "system" && (p.pattern === "a" || !!window.matchMedia?.("(prefers-color-scheme: dark)").matches));

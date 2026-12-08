@@ -3,7 +3,7 @@
 import type { Access } from "./api";
 
 export type Section = { path: string; ar: string; en: string; any: string[]; icon: string; hidden?: boolean };
-export type DestKey = "home" | "news" | "verify" | "investigate" | "reports" | "settings";
+export type DestKey = "home" | "training" | "news" | "verify" | "investigate" | "reports" | "settings";
 export type Destination = { key: DestKey; ar: string; en: string; icon: string; tabs: string[] };
 export type VisibleDestination = Destination & { sections: Section[]; to: string };
 
@@ -69,10 +69,27 @@ export function navSections(access: Access, viewAsRole: string | null): Section[
   return visibleSections(access, viewAsRole).filter((x) => !x.hidden);
 }
 
+// صلاحيات العمل الصحفي: من لا يملك أيًا منها ويملك التدريب فهو متدرّب أو مدرّس، فيصير «التدريب» وجهة رئيسية له
+const NEWSROOM_PERMS = ["monitor.view", "sources.view", "claims.create", "verdicts.propose", "verdicts.approve", "labs.use", "cases.create",
+  "stories.write", "stories.approve", "ratings.view", "stats.view", "engines.use", "engines.manage", "users.manage", "system.manage"];
+const TRAINING_PERMS = ["training.participate", "training.manage", "classes.teach"];
+
+/** متدرّب أو مدرّس فقط (لا عمل صحفي): رئيسيته عن التدريب، والتدريب وجهة رئيسية لا تبويبًا تحت «الإعدادات». */
+export function isLearner(access: Access, viewAsRole: string | null): boolean {
+  const perms = visiblePermissions(access, viewAsRole);
+  return TRAINING_PERMS.some((p) => perms.has(p)) && !NEWSROOM_PERMS.some((p) => perms.has(p));
+}
+
+const TRAINING_DEST: Destination = { key: "training", ar: "التدريب", en: "Training", icon: "training", tabs: ["/training"] };
+
 /** الوجهات الظاهرة في القائمة، ولكل وجهة تبويباتها المسموحة وأول تبويب يُفتح عند اختيارها. */
 export function navDestinations(access: Access, viewAsRole: string | null): VisibleDestination[] {
   const byPath = new Map(navSections(access, viewAsRole).map((s) => [s.path, s]));
-  return DESTINATIONS.map((d) => {
+  const learner = isLearner(access, viewAsRole);
+  const list = learner
+    ? [DESTINATIONS[0], TRAINING_DEST, ...DESTINATIONS.slice(1).map((d) => ({ ...d, tabs: d.tabs.filter((t) => t !== "/training") }))]
+    : DESTINATIONS;
+  return list.map((d) => {
     const sections = d.tabs.map((p) => byPath.get(p)).filter((s): s is Section => !!s);
     return { ...d, sections, to: sections[0]?.path ?? "/" };
   }).filter((d) => d.sections.length > 0);
@@ -89,10 +106,10 @@ export function activeTab(pathname: string): string {
   return s?.path ?? "";
 }
 
-/** الوجهة التي ينتمي إليها المسار (أو لا شيء: الدليل والبحث). */
-export function activeDestination(pathname: string): Destination | undefined {
+/** الوجهة التي ينتمي إليها المسار (أو لا شيء: الدليل والبحث). إن أُعطيت الوجهات الظاهرة فمنها (التدريب وجهة للمتدرّب). */
+export function activeDestination(pathname: string, visible?: Destination[]): Destination | undefined {
   const tab = activeTab(pathname);
-  return DESTINATIONS.find((d) => d.tabs.includes(tab));
+  return (visible ?? DESTINATIONS).find((d) => d.tabs.includes(tab)) ?? DESTINATIONS.find((d) => d.tabs.includes(tab));
 }
 
 export function sectionTitle(pathname: string, en: boolean): string {

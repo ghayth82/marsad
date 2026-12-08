@@ -61,7 +61,7 @@ export function Bell({ en }: { en?: boolean }) {
     <div className="bell" ref={box}>
       <button className="mode-btn bell-btn" aria-label={unread ? `${label}: ${unreadText(unread)}` : label}
         aria-expanded={open} aria-haspopup="true" onClick={() => { setOpen(!open); if (!open) load(); }}
-        data-hint="تنبيهاتك: ما أُسند إليك، وما يخص عملك من تعطّل المصادر أو عودة الشائعات.">
+        data-hint={open ? undefined : "تنبيهاتك: ما أُسند إليك، وما يخص عملك من تعطّل المصادر أو عودة الشائعات."}>
         <svg className="ic" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M6 16V11a6 6 0 0112 0v5l2 2H4zM10 20a2 2 0 004 0" />
         </svg>

@@ -21,6 +21,16 @@ describe("نتيجة الطالب", () => {
   });
 });
 
+describe("إعادة التصحيح وغير المسلَّم", () => {
+  it("الدرجة السابقة ظاهرة مع «يُعاد التصحيح»", () =>
+    expect(resultText({ status: "regrade", percent: 52.5, late: false, answered: 2, total: 2 })).toBe("52.5 / 100 · يُعاد التصحيح"));
+  it("انتهى الموعد دون تسليم: صفر", () => {
+    const r = { status: "zero" as const, percent: 0, late: false, answered: 0, total: 1, unsubmitted: true };
+    expect(resultText(r)).toBe("0 / 100 · لم يُسلَّم");
+    expect(resultPill(r)).toBe("p-bad");
+  });
+});
+
 describe("الرمز والموعد", () => {
   it("الرمز بأحرف صغيرة ومسافات", () => expect(normalizeCode(" ab3-k9z ")).toBe("AB3K9Z"));
   it("الموعد ذهابًا وإيابًا بالتوقيت المحلي", () => {

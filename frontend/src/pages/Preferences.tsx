@@ -12,6 +12,32 @@ const ACCENTS: [Appearance["accent"], string, string][] = [
   ["purple", "بنفسجي", "#7E22CE"], ["graphite", "رمادي داكن", "#334155"],
 ];
 
+/** الاسم الظاهر: يكتبه المستخدم بنفسه، ويظهر في الشهادة وقوائم الصف وسجل العمل. */
+function NameCard() {
+  const { me, setMe } = useSession();
+  const [name, setName] = useState(me?.full_name ?? "");
+  const [m, setM] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (!me) return null;
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setM(null); setBusy(true);
+    try { setMe(await api<typeof me>("/api/me/name", { method: "PUT", body: { full_name: name } })); setM({ kind: "ok", text: "حُفظ اسمك." }); }
+    catch (x) { setM({ kind: "err", text: (x as Error).message }); }
+    finally { setBusy(false); }
+  };
+  return (
+    <form className="card" id="name" aria-labelledby="nm-h" onSubmit={save}>
+      <h2 id="nm-h">اسمي</h2>
+      <span className="mu" style={{ fontSize: 14 }}>اسمك الكامل كما تريد أن يظهر في الشهادة وقوائم الصف وسجل العمل.</span>
+      {!me.full_name && <div className="msg" role="note">لم تكتب اسمك بعد، فيظهر بدلًا منه جزء من بريدك.</div>}
+      <label className="fld">الاسم الكامل<input className="inp" value={name} maxLength={200} autoComplete="name" onChange={(e) => setName(e.target.value)} /></label>
+      <button className="btn pri" style={{ alignSelf: "flex-start" }} disabled={busy || name.trim().length < 2 || name.trim() === me.full_name}>{busy ? "يُحفظ…" : "احفظ الاسم"}</button>
+      {m && <div className={`msg ${m.kind}`} role="status">{m.text}</div>}
+    </form>
+  );
+}
+
 export function Preferences() {
   const { me, savePrefs, logout, refresh, setMe } = useSession();
   const [params] = useSearchParams();
@@ -56,6 +82,7 @@ export function Preferences() {
       <div className="grow">
         {params.get("welcome") && <div className="msg ok">أهلًا بك. اختر مظهر واجهتك؛ يمكنك تغييره متى شئت من هنا.</div>}
         {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
+        <NameCard />
         <section className="card" aria-labelledby="ap-h">
           <h2 id="ap-h">مظهر الواجهة</h2>
           <span className="mu">يخصك وحدك، ويتبعك إلى أي جهاز تدخل منه. يتغير المثال أدناه فورًا.</span>

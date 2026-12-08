@@ -29,3 +29,12 @@
 .leaderboard li.me{outline:2px solid var(--ac)}
 .join-code{font-size:20px;letter-spacing:3px;font-family:ui-monospace,monospace}
 @media (max-width:600px){.rubric-row{grid-template-columns:1fr 72px}.rubric-row select{grid-column:1/-1}}
+/* مراجعة التجهيل: الأصل بجانب المُجهّل، وإبراز ما يُشتبه أنه بقي */
+.compare{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+.compare-col{display:flex;flex-direction:column;gap:6px;min-width:0}
+.material.orig,p.orig{border-inline-start:4px solid var(--warn,#b45309);max-height:420px;overflow:auto}
+.hl-preview{white-space:pre-wrap;line-height:1.9}
+mark.suspect{background:#fde68a;color:inherit;border-radius:3px;padding:0 2px;box-shadow:0 0 0 1px #d97706 inset}
+.suspects{margin:0;padding-inline-start:18px;font-size:14px;line-height:1.9}
+.review-check{background:var(--sf2);border-radius:8px;padding:8px}
+@media (max-width:900px){.compare{grid-template-columns:1fr}}

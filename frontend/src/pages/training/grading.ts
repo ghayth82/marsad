@@ -1,7 +1,8 @@
 // منطق صغير مشترك بين شاشات الصفوف: معايير التصحيح، حالة الطالب في الواجب، ورمز الانضمام.
 
 export type Criterion = { key?: string; name: string; max: number; auto: "verdict" | "evidence" | null };
-export type Result = { status: "graded" | "pending" | "partial" | "missing"; percent: number | null; late: boolean; answered: number; total: number };
+export type Result = { status: "graded" | "regrade" | "pending" | "partial" | "missing" | "zero"; percent: number | null; late: boolean;
+  answered: number; total: number; unsubmitted?: boolean };
 
 export const DEFAULT_RUBRIC: Criterion[] = [
   { key: "verdict", name: "صحة الحكم", max: 40, auto: "verdict" },
@@ -12,7 +13,7 @@ export const DEFAULT_RUBRIC: Criterion[] = [
 export const AUTO_AR: Record<string, string> = { verdict: "آلي: يطابق الحكم", evidence: "آلي: يطابق درجة الدليل" };
 
 export const STATUS_AR: Record<Result["status"], string> = {
-  graded: "مصحّح", pending: "بانتظار التصحيح", partial: "سلّم بعضه", missing: "لم يسلّم",
+  graded: "مصحّح", regrade: "يُعاد التصحيح", pending: "بانتظار التصحيح", partial: "سلّم بعضه", missing: "لم يسلّم", zero: "لم يُسلَّم",
 };
 
 export function rubricTotal(r: Criterion[]): number {
@@ -34,12 +35,14 @@ export function rubricError(r: Criterion[]): string {
 
 export function resultText(r: Result | null | undefined): string {
   if (!r) return "";
-  const base = r.percent != null ? `${r.percent} / 100` : STATUS_AR[r.status];
+  let base = r.percent != null ? `${r.percent} / 100` : STATUS_AR[r.status];
+  if (r.status === "regrade") base += " · يُعاد التصحيح";
+  else if (r.status === "zero" || r.unsubmitted) base += " · لم يُسلَّم";
   return r.late ? `${base} · متأخر` : base;
 }
 
 export function resultPill(r: Result | null | undefined): string {
-  if (!r || r.status === "missing") return "p-bad";
+  if (!r || r.status === "missing" || r.status === "zero") return "p-bad";
   if (r.status !== "graded") return "p-warn";
   return (r.percent ?? 0) >= 75 ? "p-ok" : (r.percent ?? 0) >= 50 ? "p-warn" : "p-bad";
 }

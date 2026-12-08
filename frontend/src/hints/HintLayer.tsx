@@ -76,6 +76,7 @@ export function HintLayer({ on }: { on: boolean }) {
     document.addEventListener("focusin", over, true);
     document.addEventListener("focusout", hide, true);
     document.addEventListener("keydown", key, true);
+    document.addEventListener("click", hide, true);  // الضغط يفتح شيئًا (قائمة التنبيهات مثلًا): التلميح لا يغطيه
     addEventListener("scroll", hide, true);
     return () => {
       document.removeEventListener("pointerover", over, true);
@@ -83,6 +84,7 @@ export function HintLayer({ on }: { on: boolean }) {
       document.removeEventListener("focusin", over, true);
       document.removeEventListener("focusout", hide, true);
       document.removeEventListener("keydown", key, true);
+      document.removeEventListener("click", hide, true);
       removeEventListener("scroll", hide, true);
     };
   }, [on]);

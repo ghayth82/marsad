@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeDestination, activeTab, navDestinations, navSections, visibleSections } from "./nav";
+import { activeDestination, activeTab, isLearner, navDestinations, navSections, visibleSections } from "./nav";
 import type { Access } from "./api";
 
 const role = (key: string, permissions: string[], active = true) => ({ key, name_ar: key, expires_at: null, active, permissions });
@@ -7,10 +7,18 @@ const dests = (a: Access, as: string | null = null) => navDestinations(a, as).ma
 const tabs = (a: Access, key: string, as: string | null = null) => navDestinations(a, as).find((d) => d.key === key)?.sections.map((s) => s.ar) ?? [];
 
 describe("الوجهات والتبويبات حسب الأدوار", () => {
-  it("المتدرّب يرى الرئيسية والإعدادات (التدريب وتفضيلاتي) فقط؛ الدليل زر «؟» لا بند", () => {
+  it("المدرّس: التدريب وجهة رئيسية", () => {
+    const t = ["training.participate", "training.manage", "classes.teach"];
+    const a: Access = { roles: [role("teacher", t)], overrides: [], effective: t };
+    expect(isLearner(a, null)).toBe(true);
+    expect(dests(a)).toEqual(["الرئيسية", "التدريب", "الإعدادات"]);
+  });
+
+  it("المتدرّب يرى الرئيسية والتدريب وجهةً رئيسية والإعدادات (تفضيلاتي)؛ الدليل زر «؟» لا بند", () => {
     const a: Access = { roles: [role("trainee", ["training.participate"])], overrides: [], effective: ["training.participate"] };
-    expect(dests(a)).toEqual(["الرئيسية", "الإعدادات"]);
-    expect(tabs(a, "settings")).toEqual(["التدريب", "تفضيلاتي"]);
+    expect(dests(a)).toEqual(["الرئيسية", "التدريب", "الإعدادات"]);
+    expect(tabs(a, "settings")).toEqual(["تفضيلاتي"]);
+    expect(activeDestination("/training/lessons", navDestinations(a, null))?.key).toBe("training");
     expect(visibleSections(a, null).map((s) => s.path)).toContain("/help");
     expect(navSections(a, null).map((s) => s.path)).not.toContain("/help");
   });
@@ -26,6 +34,7 @@ describe("الوجهات والتبويبات حسب الأدوار", () => {
     expect(tabs(a, "investigate")).toEqual(["التحقيق", "بناء القصة", "الأشخاص والجهات"]);
     expect(tabs(a, "reports")).toEqual(["التقارير", "المرصد العام", "الإحصاءات", "تقييم المواقع"]);
     expect(tabs(a, "settings")).toEqual(["المساعد الذكي", "التدريب", "الإدارة", "تفضيلاتي"]);
+    expect(isLearner(a, null)).toBe(false);
     expect(navDestinations(a, null).find((d) => d.key === "news")?.to).toBe("/live");
   });
 
