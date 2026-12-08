@@ -2,7 +2,7 @@
 // لا تمنع شيئًا منعًا صارمًا: تنبّه، وتطلب «أكملتُ القائمة» أو «تجاوز مع سبب» حسب إعداد المدير.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
-import { fmtDateTimeAr } from "../lib/i18n";
+import { countAr, fmtDateTimeAr, W } from "../lib/i18n";
 import { useCan } from "../session";
 import { useSubmit } from "../ui/LoadState";
 import "../styles/desk.css";
@@ -53,7 +53,38 @@ export function gatedDownload(kind: Kind, id: number, href: string, onBlocked: (
   };
 }
 
-export function PrepublishPanel({ kind, id, title = "قبل النشر" }: { kind: Kind; id: number; title?: string }) {
+
+/** نص زر «أكملتُ القائمة» حين لا يُضغط بعد: ما بقي ظاهرًا لا في تلميح فقط. */
+export function remainingText(done: number, total: number): string {
+  return `علّم البنود كلها أولًا (${done} من ${total})`;
+}
+
+/** بعد الاعتماد: سجل مختصر للقراءة فقط (من أكمل القائمة أو تجاوزها ومتى، ومن علّم كل بند). */
+export function PrepublishRecord({ kind, id }: { kind: Kind; id: number }) {
+  const [c, setC] = useState<Check | null>(null);
+  useEffect(() => { api<Check>(`/api/prepublish/${kind}/${id}`).then(setC).catch(() => setC(null)); }, [kind, id]);
+  if (!c) return null;
+  const done = c.items.filter((i) => i.done).length;
+  return (
+    <section className="prepub ready" aria-label="سجل قائمة قبل النشر" data-prepublish-record={kind}>
+      <div className="desk-head">
+        <h3 style={{ flex: 1 }}>قبل النشر</h3>
+        {c.outcome === "completed" ? <span className="pill p-ok">أُكملت</span> : c.outcome === "override" ? <span className="pill p-warn">تُجووزت بسبب</span>
+          : <span className="pill p-n">{done} من {c.items.length}</span>}
+      </div>
+      <span className="mu" style={{ fontSize: 13 }}>
+        {c.outcome ? `${c.outcome === "completed" ? "أكملها" : "تجاوزها"} ${c.decided_by} · ${fmtDateTimeAr(c.decided_at)}${c.reason ? ` — السبب: ${c.reason}` : ""}` : "لم تُستعمل القائمة قبل اعتماد هذا الحكم."}
+      </span>
+      {done > 0 && (
+        <details><summary className="mu">من علّم كل بند</summary>
+          {c.items.map((i) => <div key={i.key} className="mu" style={{ fontSize: 13 }}>{i.done ? "✓" : "—"} {i.label}{i.done && i.by ? ` — ${i.by} · ${fmtDateTimeAr(i.at)}` : ""}</div>)}
+        </details>
+      )}
+    </section>
+  );
+}
+
+export function PrepublishPanel({ kind, id, title = "قبل النشر", collapsed = false }: { kind: Kind; id: number; title?: string; collapsed?: boolean }) {
   const can = useCan();
   const [c, setC] = useState<Check | null>(null);
   const [err, setErr] = useState("");
@@ -87,11 +118,21 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر" }: { kin
   const state = c.outcome === "completed" ? <span className="pill p-ok">أُكملت</span>
     : c.outcome === "override" ? <span className="pill p-warn">تُجووزت بسبب</span>
       : <span className="pill p-n">{c.items.filter((i) => i.done).length} من {c.items.length}</span>;
-  const isOpen = open ?? !c.ready;
+  // مطوية على البطاقة ما لم تكن فيها تنبيهات آلية؛ وتنفتح وحدها حين يُطلب إكمالها قبل الاعتماد
+  const isOpen = open ?? (collapsed ? c.hint_count > 0 && !c.ready : !c.ready);
+  const doneN = c.items.filter((i) => i.done).length;
+  const tickAll = () => submit(async () => {
+    setErr("");
+    try {
+      let last: Check | null = null;
+      for (const i of c.items.filter((x) => !x.done)) last = await api<Check>(`/api/prepublish/${kind}/${id}/tick`, { method: "POST", body: { key: i.key, done: true } });
+      if (last) setC(last);
+    } catch (x) { setErr((x as Error).message); }
+  });
   return (
     <section ref={box} className={`prepub${c.ready && c.outcome ? " ready" : ""}${attn ? " attn" : ""}`} aria-labelledby={`pp-${kind}-${id}`} data-prepublish={kind}>
       <div className="desk-head">
-        <h3 id={`pp-${kind}-${id}`} style={{ flex: 1 }}>{title} {c.hint_count > 0 && <span className="pill p-warn" title="تنبيهات آلية">{c.hint_count} تنبيه</span>}</h3>
+        <h3 id={`pp-${kind}-${id}`} style={{ flex: 1 }}>{title} {c.hint_count > 0 && <span className="pill p-warn" title="تنبيهات آلية">{countAr(c.hint_count, W.alert)}</span>}</h3>
         {state}
         <button type="button" className="btn sm" onClick={() => setOpen(!isOpen)} aria-expanded={isOpen}>{isOpen ? "طيّ" : "افتح القائمة"}</button>
       </div>
@@ -109,10 +150,11 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر" }: { kin
         ))}
         {c.other_hints.map((h, k) => <div key={k} className="prepub-hint" role="note">⚠ {h.text}</div>)}
         {err && <div className="msg err" role="alert">{err}</div>}
+        {!allDone && !overriding && <span className="mu" style={{ fontSize: 13 }} data-remaining>{remainingText(doneN, c.items.length)}، ثم اضغط «أكملتُ القائمة».</span>}
         {!overriding ? (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-            <button type="button" className="btn sm pri" disabled={busy || !allDone || c.outcome === "completed"} onClick={() => post("complete")}
-              title={allDone ? "" : "علّم كل البنود أولًا"}>أكملتُ القائمة</button>
+            <button type="button" className="btn sm pri" disabled={busy || !allDone || c.outcome === "completed"} onClick={() => post("complete")}>أكملتُ القائمة</button>
+            {!allDone && <button type="button" className="btn sm" disabled={busy} onClick={tickAll}>علّم الكل</button>}
             <button type="button" className="btn sm" disabled={busy} onClick={() => setOverriding(true)}>تجاوز مع سبب</button>
             {can("users.manage") && <button type="button" className="btn sm" onClick={() => setEditing(true)}>تعديل البنود</button>}
           </div>

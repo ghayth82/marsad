@@ -60,6 +60,7 @@ def main() -> int:
 
         # 1) بطاقة الادّعاء: المكان والموضوع، و«كيف تحققنا»
         page.goto(f"{BASE}/claims/{cid}")
+        page.get_by_role("tab", name="العمل").click()  # «المزيد» في بطاقة الادّعاء
         place = page.get_by_role("region", name="المكان والموضوع")
         expect(place.get_by_label("المحافظة")).to_have_value("الزرقاء")
         expect(place.get_by_label("الموضوع")).to_have_value("الخدمات")

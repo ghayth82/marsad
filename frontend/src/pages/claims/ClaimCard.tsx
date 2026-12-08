@@ -4,7 +4,7 @@ import { api, apiForm, ApiError } from "../../api";
 import { DropZone, MEDIA_LIMITS } from "../../components/DropZone";
 import { Presence } from "../../components/Presence";
 import { countAr, fmtDateTimeAr } from "../../lib/i18n";
-import { useCan } from "../../session";
+import { useCan, useSession } from "../../session";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 import { useDialog } from "../../ui/useDialog";
 import "../../styles/evidence.css";
@@ -14,8 +14,8 @@ import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { RumorReturn } from "../../components/RumorReturn";
 import { CopyToTraining } from "../training/Sandbox";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
-import { ObservatoryPanels } from "./ObservatoryPanels";
-import { PrepublishPanel, prepublishGate, prepublishRefused } from "../../components/Prepublish";
+import { ClaimPlace, HowWeVerified } from "./ObservatoryPanels";
+import { PrepublishPanel, PrepublishRecord, prepublishGate, prepublishRefused } from "../../components/Prepublish";
 import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
 
@@ -70,6 +70,7 @@ function Card() {
   const [ev, setEv] = useState({ kind: "note", title: "", url: "", grade: "", note: "", is_conclusive: false });
   const [vf, setVf] = useState({ label: "", evidence_grade: "", explanation: "", correction_reason: "" });
   const [edit, setEdit] = useState<{ text: string; speaker: string } | null>(null);
+  const [correcting, setCorrecting] = useState(false);
   const load = l.reload;
   const [saving, submit] = useSubmit();
   const run = async (fn: () => Promise<unknown>, ok: string, at: Where) => {
@@ -79,6 +80,11 @@ function Card() {
   };
   if (l.notFound || !/^\d+$/.test(id ?? "")) return <NotFound what="الادّعاء" back="/rumors" backLabel="إلى الشائعات" />;
   if (!c) return <LoadState l={l} what="الادّعاء" />;
+  // بعد الاعتماد: الحكم ملخّصًا، ونموذج التصحيح خلف «صحّح الحكم»، وسير العمل تحت «المزيد»
+  const approvedV = [...c.history].reverse().find((v) => v.status === "approved") ?? null;
+  const approved = !!approvedV;
+  // بطاقة النتيجة وأسماء سير العمل لمن يعمل على الادّعاءات فقط (المطّلع لا يطلبها فلا أخطاء 403)
+  const worker = can("claims.create") || can("verdicts.propose") || can("verdicts.approve");
 
   return (
     <div className="cols">
@@ -98,13 +104,13 @@ function Card() {
                 catch (x) { setMsg({ kind: "err", text: (x as Error).message, at: "title" }); if (x instanceof ApiError && x.status === 409) await load(); }
               });
             }} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <label className="fld">نص الادّعاء<textarea className="inp" rows={2} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} /></label>
+              <label className="fld">نص الادّعاء<textarea className="inp" rows={2} dir="auto" value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} /></label>
               <label className="fld">القائل<input className="inp" value={edit.speaker} onChange={(e) => setEdit({ ...edit, speaker: e.target.value })} /></label>
               <div style={{ display: "flex", gap: 6 }}><button className="btn sm pri" disabled={saving}>{saving ? "يُحفظ…" : "حفظ"}</button><button type="button" className="btn sm" onClick={() => setEdit(null)}>إلغاء</button></div>
             </form>
           ) : (
             <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}>
-              <h2 style={{ fontSize: 18, flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>«{c.text}»</h2>
+              <h2 style={{ fontSize: 18, flex: 1, minWidth: 0, overflowWrap: "anywhere" }} dir="auto">«{c.text}»</h2>
               <ClaimReport cid={c.id} />
               {can("claims.create") && <button className="btn sm" onClick={() => setEdit({ text: c.text, speaker: c.speaker ?? "" })}>تعديل</button>}
             </div>
@@ -120,21 +126,6 @@ function Card() {
           <RumorReturn claimId={c.id} />
         </section>
 
-        <section className="card">
-          <h2>شجرة الانتشار</h2>
-          {c.spread.coordination.map((x, k) => <div key={k} className="msg warn">مؤشر تنسيق: {x.note} ({x.outlets.join("، ")}). مؤشر لا حكم.</div>)}
-          {!c.spread.nodes.length && <span className="mu">لا ظهورات مرصودة بعد.</span>}
-          {c.spread.nodes.map((n) => {
-            const depth = depthOf(c.spread.nodes, n);
-            return (
-              <div key={n.item_id} className="row" style={{ paddingInlineStart: depth * 22 }}>
-                <span className="f">{depth > 0 && "↳ "}<b>{n.outlet}</b> · {fmt(n.time)}<br /><a href={n.url} target="_blank" rel="noreferrer noopener" className="mu">{n.title}</a></span>
-                {n.kind === "first" && <span className="pill p-ok">الأصل</span>}{n.kind === "return" && <span className="pill p-bad">عودة</span>}
-              </div>
-            );
-          })}
-        </section>
-
         <section className="card" aria-label="الأدلة">
           <h2>الأدلة</h2>
           {!c.evidence.length && <span className="mu">لا أدلة بعد. أرفق صورة أو فيديو أو تسجيلًا، أو رابطًا، أو اكتب الدليل.</span>}
@@ -146,7 +137,7 @@ function Card() {
                   <option value="note">ملاحظة</option><option value="official">بيان رسمي</option><option value="check">نتيجة فحص</option><option value="link">رابط</option>
                 </select></label>
               <label className="fld" htmlFor="ev-title">ما الذي وجدته وما الذي يثبته؟
-                <textarea id="ev-title" aria-label="ما الذي وجدته وما الذي يثبته؟" className="inp" rows={3} style={{ height: "auto", padding: 10 }} value={ev.title} onChange={(x) => setEv({ ...ev, title: x.target.value })}
+                <textarea id="ev-title" aria-label="ما الذي وجدته وما الذي يثبته؟" className="inp" rows={3} dir="auto" style={{ height: "auto", padding: 10 }} value={ev.title} onChange={(x) => setEv({ ...ev, title: x.target.value })}
                   placeholder="مثال: اتصلت بالناطق باسم الوزارة فنفى صدور أي قرار بهذا الشأن." /></label>
               <label className="fld" htmlFor="ev-url">رابط (اختياري)
                 <input id="ev-url" aria-label="رابط الدليل (اختياري)" className="inp" dir="ltr" value={ev.url} onChange={(x) => setEv({ ...ev, url: x.target.value })} placeholder="https://…" /></label>
@@ -163,60 +154,124 @@ function Card() {
           } />}
         </section>
         <ConsultedSources claimId={c.id} />
+
+        <section className="card">
+          <h2>شجرة الانتشار</h2>
+          {c.spread.coordination.map((x, k) => <div key={k} className="msg warn">مؤشر تنسيق: {x.note} ({x.outlets.join("، ")}). مؤشر لا حكم.</div>)}
+          {!c.spread.nodes.length && <span className="mu">لا ظهورات مرصودة بعد.</span>}
+          {c.spread.nodes.map((n) => {
+            const depth = depthOf(c.spread.nodes, n);
+            return (
+              <div key={n.item_id} className="row" style={{ paddingInlineStart: depth * 22 }}>
+                <span className="f">{depth > 0 && "↳ "}<b>{n.outlet}</b> · {fmt(n.time)}<br /><a href={n.url} target="_blank" rel="noreferrer noopener" className="mu" dir="auto">{n.title}</a></span>
+                {n.kind === "first" && <span className="pill p-ok">الأصل</span>}{n.kind === "return" && <span className="pill p-bad">عودة</span>}
+              </div>
+            );
+          })}
+        </section>
+        {approved && <HowWeVerified cid={c.id} key={c.history.length} />}
       </div>
 
       <div className="side">
-        <section className="card">
+        <section className="card" aria-label="قرار الصحفي">
           <h2>قرار الصحفي</h2>
-          <span className="mu">الاقتراحات للاستئناس. الحكم لك، ويعتمده محرّر.</span>
-          {can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, evidence_grade: o.evidence, explanation: o.reasoning })} />}
-          {can("verdicts.propose") && (
-            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="اقتراح الحكم" onSubmit={(x) => { x.preventDefault(); submit(() => run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), "اقتُرح الحكم، وينتظر اعتماد محرّر.", "verdict")); }}>
-              <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" aria-label="الحكم" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
-              <label className="fld" htmlFor="vf-grade">درجة الدليل<select id="vf-grade" aria-label="درجة الدليل" className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></label>
-              <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" aria-label="الشرح" className="inp" rows={4} style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
-              {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر في سجل التصحيحات)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
-              <button className="btn pri" disabled={saving || !vf.label || !vf.evidence_grade || (c.has_approved && vf.correction_reason.trim().length < 5)}>{c.has_approved ? "اقتراح تصحيح" : "اقتراح الحكم"}</button>
-              <ActionMsg msg={msg} at="verdict" />
-            </form>
-          )}
-          {(c.proposals?.length ?? 0) > 0 && <PrepublishPanel kind="claim" id={c.id} />}
+          {approvedV && !correcting ? (
+            <div className="verdict-done" data-verdict-done>
+              <span>الحكم المعتمد: <span className={`pill ${labelPill(approvedV.label)}`}>{approvedV.label} · {approvedV.evidence_grade}</span></span>
+              {approvedV.approved_at && <span className="mu" style={{ fontSize: 13 }}>اعتُمد {fmt(approvedV.approved_at)}</span>}
+              {approvedV.explanation && <p className="mu verdict-expl" dir="auto">{approvedV.explanation}</p>}
+              {can("verdicts.propose") && !(c.proposals?.length) && <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setCorrecting(true)}>صحّح الحكم</button>}
+            </div>
+          ) : <>
+            <span className="mu">الاقتراحات للاستئناس. الحكم لك، ويعتمده محرّر.</span>
+            {can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, evidence_grade: o.evidence, explanation: o.reasoning })} />}
+            {can("verdicts.propose") && (
+              <form style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="اقتراح الحكم" onSubmit={(x) => { x.preventDefault(); submit(async () => { if (await run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), c.has_approved ? "اقتُرح التصحيح، وينتظر اعتماد محرّر." : "اقتُرح الحكم، وينتظر اعتماد محرّر.", "verdict")) setCorrecting(false); }); }}>
+                <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" aria-label="الحكم" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
+                <label className="fld" htmlFor="vf-grade">درجة الدليل<select id="vf-grade" aria-label="درجة الدليل" className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></label>
+                <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" aria-label="الشرح" className="inp" rows={4} dir="auto" style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
+                {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر في سجل التصحيحات)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="btn pri" disabled={saving || !vf.label || !vf.evidence_grade || (c.has_approved && vf.correction_reason.trim().length < 5)}>{c.has_approved ? "اقتراح تصحيح" : "اقتراح الحكم"}</button>
+                  {correcting && <button type="button" className="btn" onClick={() => setCorrecting(false)}>إلغاء</button>}
+                </div>
+              </form>
+            )}
+          </>}
+          <ActionMsg msg={msg} at="verdict" />
+          {(c.proposals?.length ?? 0) > 0 && <PrepublishPanel kind="claim" id={c.id} collapsed />}
+          {!(c.proposals?.length) && approved && <PrepublishRecord kind="claim" id={c.id} />}
           {can("verdicts.approve") && (c.proposals?.length ?? 0) > 0 && (
             <Approvals c={c} onDone={load} setMsg={(m) => setMsg(m && { ...m, at: "approve" })} />
           )}
           <ActionMsg msg={msg} at="approve" />
         </section>
-        <section className="card">
-          <h2>البيان الرسمي</h2>
-          {c.official_item ? <a href={c.official_item.url} target="_blank" rel="noreferrer noopener">{c.official_item.title}</a> : <span className="mu">لم يُربط بيان.</span>}
-          {c.official_suggestions.map((s) => (
-            <div key={s.item_id} className="row"><span className="f">{s.title}<br /><span className="mu">{s.outlet}{s.denial ? " · ينفي" : ""}</span></span>
-              {can("claims.create") && <button className="btn sm" onClick={() => run(() => api(`/api/claims/${c.id}`, { method: "PUT", body: { official_item_id: s.item_id } }), "رُبط البيان.", "official")}>ربط</button>}</div>
-          ))}
-          <ActionMsg msg={msg} at="official" />
-        </section>
-        <WorkflowPanel c={c} onDone={load} />
-        <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
-        <FiguresPanel cid={c.id} />
-        <ObservatoryPanels c={c} />
-        {c.history.some((v) => v.status === "approved") && <ResultCard cid={c.id} />}
-        {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
-        <section className="card">
-          <h2>سجل الحكم</h2>
-          {c.history.map((v) => <div key={v.id} className="row"><span className="f">{v.label} · {v.evidence_grade}<br /><span className="mu">{fmt(v.created_at)}</span></span><span className="pill p-n">{v.status === "approved" ? "معتمد" : v.status === "rejected" ? "مرفوض" : "مقترح"}</span></div>)}
-          {!c.history.length && <span className="mu">لا أحكام بعد.</span>}
-          {c.claimreview && <>
-            <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => {
-              const a = document.createElement("a");
-              a.href = URL.createObjectURL(new Blob([JSON.stringify(c.claimreview, null, 1)], { type: "application/json" }));
-              a.download = `تصدير لمواقع التحقق - ادعاء ${c.id}.json`; a.click(); URL.revokeObjectURL(a.href);
-            }}>تصدير لمواقع التحقق (ClaimReview)</button>
-            <Tech><code className="blk">{JSON.stringify(c.claimreview, null, 1)}</code></Tech>
-          </>}
-        </section>
-        <Link className="btn" to="/claims">كل الادّعاءات</Link>
+        {worker && !approved && <WorkflowPanel c={c} onDone={load} />}
+        <MoreTabs tabs={[
+          { key: "work", label: "العمل", body: <>
+            <section className="card">
+              <h2>البيان الرسمي</h2>
+              {c.official_item ? <a href={c.official_item.url} target="_blank" rel="noreferrer noopener">{c.official_item.title}</a> : <span className="mu">لم يُربط بيان.</span>}
+              {c.official_suggestions.map((s) => (
+                <div key={s.item_id} className="row"><span className="f">{s.title}<br /><span className="mu">{s.outlet}{s.denial ? " · ينفي" : ""}</span></span>
+                  {can("claims.create") && <button className="btn sm" onClick={() => run(() => api(`/api/claims/${c.id}`, { method: "PUT", body: { official_item_id: s.item_id } }), "رُبط البيان.", "official")}>ربط</button>}</div>
+              ))}
+              <ActionMsg msg={msg} at="official" />
+            </section>
+            {worker && approved && <WorkflowPanel c={c} onDone={load} />}
+            <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
+            <FiguresPanel cid={c.id} />
+            <ClaimPlace cid={c.id} />
+            {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
+          </> },
+          { key: "publish", label: "النشر", body: <>
+            {approved && worker ? <ResultCard cid={c.id} /> : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
+            {c.claimreview && (
+              <section className="card">
+                <h2>لمواقع التحقق</h2>
+                <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => {
+                  const a = document.createElement("a");
+                  a.href = URL.createObjectURL(new Blob([JSON.stringify(c.claimreview, null, 1)], { type: "application/json" }));
+                  a.download = `تصدير لمواقع التحقق - ادعاء ${c.id}.json`; a.click(); URL.revokeObjectURL(a.href);
+                }}>تصدير لمواقع التحقق (ClaimReview)</button>
+                <Tech><code className="blk">{JSON.stringify(c.claimreview, null, 1)}</code></Tech>
+              </section>
+            )}
+          </> },
+          { key: "log", label: "السجل", body: (
+            <section className="card">
+              <h2>سجل الحكم</h2>
+              {c.history.map((v) => <div key={v.id} className="row"><span className="f">{v.label} · {v.evidence_grade}<br /><span className="mu">{fmt(v.created_at)}</span></span><span className="pill p-n">{v.status === "approved" ? "معتمد" : v.status === "rejected" ? "مرفوض" : v.status === "superseded" ? "مستبدَل" : "مقترح"}</span></div>)}
+              {!c.history.length && <span className="mu">لا أحكام بعد.</span>}
+            </section>
+          ) },
+        ]} />
+        <Link className="btn" to="/rumors">كل الشائعات</Link>
       </div>
     </div>
+  );
+}
+
+type MoreTab = { key: string; label: string; body: React.ReactNode };
+
+/** «المزيد»: ما لا يحتاجه الصحفي في كل خطوة، في تبويبات صغيرة (العمل / النشر / السجل) بدل عشر لوحات متتالية. */
+function MoreTabs({ tabs }: { tabs: MoreTab[] }) {
+  const [on, setOn] = useState(() => localStorage.getItem("marsad.claimMore") || tabs[0].key);
+  const cur = tabs.find((t) => t.key === on) ?? tabs[0];
+  const pick = (k: string) => { setOn(k); try { localStorage.setItem("marsad.claimMore", k); } catch { /* لا تخزين */ } };
+  return (
+    <>
+      <section className="card more-tabs" aria-label="المزيد">
+        <h2>المزيد</h2>
+        <div className="seg" role="tablist" aria-label="المزيد">
+          {tabs.map((t) => (
+            <button key={t.key} type="button" role="tab" id={`more-${t.key}`} aria-selected={cur.key === t.key} aria-controls={`more-p-${t.key}`}
+              className={cur.key === t.key ? "on" : ""} onClick={() => pick(t.key)}>{t.label}</button>
+          ))}
+        </div>
+      </section>
+      <div role="tabpanel" id={`more-p-${cur.key}`} aria-labelledby={`more-${cur.key}`} className="more-panel">{cur.body}</div>
+    </>
   );
 }
 
@@ -227,6 +282,7 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
   const [rejecting, setRejecting] = useState<Proposal | null>(null);
   const [warning, setWarning] = useState("");
   const [busy, submit] = useSubmit();
+  const { me } = useSession();
   const props = list ?? c.proposals;
   const disagree = differ || c.disagreement;
   const many = props.length > 1;
@@ -257,6 +313,7 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
           <span className="f" style={{ minWidth: 160 }}>
             <b>{p.label}</b> ({p.evidence_grade}){p.explanation && <> — {p.explanation}</>}
             {(p.created_at || p.note) && <><br /><span className="mu" style={{ fontSize: 12 }}>{p.created_at ? fmt(p.created_at) : ""}{p.note ? ` · ${p.note}` : ""}</span></>}
+            {me && p.author_id === me.id && <><br /><span className="self-approve" role="note">أنت كاتب هذا الاقتراح: اعتمادك له اعتماد ذاتي يُسجَّل مع تنبيه، ويرفضه البرنامج إن كانت «المراجعة الثنائية» مفعّلة ويوجد محرّر آخر.</span></>}
           </span>
           <span style={{ display: "flex", gap: 6 }}>
             <button type="button" className="btn sm pri" disabled={busy} onClick={() => approve(p)} aria-label={many ? `اعتماد «${p.label}»` : "اعتماد"}>{many ? "اعتماد هذا" : "اعتماد"}</button>
@@ -312,12 +369,12 @@ function EvidenceRow({ e, cid }: { e: Ev; cid: number }) {
   const d = e.data ?? {};
   return (
     <div className="row" data-evidence={e.id}>
-      <span className="f"><b>{e.title || KIND_AR[e.kind] || e.kind}</b>{e.url && <> · <a href={e.url} target="_blank" rel="noreferrer noopener">الرابط</a></>}
+      <span className="f"><b dir="auto">{e.title || KIND_AR[e.kind] || e.kind}</b>{e.url && <> · <a href={e.url} target="_blank" rel="noreferrer noopener">الرابط</a></>}
         {d.media_id && <> · <Link to={labPath({ kind: d.media_kind ?? "image", id: d.media_id })}>افتح في المختبر</Link></>}
         {e.has_file && !d.media_id && e.kind === "file" && <> · <a href={`/api/claims/${cid}/evidence/${e.id}/file`} download>نزّل الملف</a></>}
         {d.gps && <> · <a href={mapUrl(d.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a></>}
         {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>
-          : e.note && <><br /><span className="mu">{e.note}</span></>}
+          : e.note && <><br /><span className="mu" dir="auto">{e.note}</span></>}
         <EvidenceExtras e={e} />
         {e.sha256 && <Tech><span className="mu" style={{ fontSize: 12 }}>بصمة الملف (تثبت أنه لم يتغيّر): <bdi dir="ltr">{e.sha256.slice(0, 16)}…</bdi></span></Tech>}
         <TranslatePanel kind="evidence" id={e.id} compact /></span>

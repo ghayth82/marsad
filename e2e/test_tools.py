@@ -52,6 +52,7 @@ def main() -> int:
         # ادّعاء برقم مختلف: المقارنة تظهر على بطاقته
         cid = ctx.request.post(f"{BASE}/api/claims", data={"text": "نسبة الفقر في المملكة تجاوزت 40٪ هذا العام"}, headers=H).json()["id"]
         page.goto(f"{BASE}/claims/{cid}")
+        page.get_by_role("tab", name="العمل").click()  # «المزيد» في بطاقة الادّعاء
         expect(page.get_by_role("heading", name="الأرقام الرسمية")).to_be_visible()
         expect(page.get_by_text("فرق +66")).to_be_visible()
         expect(page.get_by_role("heading", name="بطاقة النتيجة للنشر")).to_have_count(0)  # قبل الاعتماد
@@ -61,6 +62,7 @@ def main() -> int:
         rv.request.post(f"{BASE}/api/prepublish/claim/{cid}/override", data={"reason": "تهيئة الفحص الآلي"}, headers=H)  # «قبل النشر» يفرضها الخادم
         assert rv.request.post(f"{BASE}/api/claims/{cid}/approve", data={"approve": True}, headers=H).ok
         page.reload()
+        page.get_by_role("tab", name="النشر").click()
         expect(page.get_by_role("img", name="بطاقة: مضلل")).to_be_visible()
         page.get_by_role("button", name="عمودية").click()
         size = page.evaluate("() => { const c = document.querySelector('canvas'); return [c.width, c.height]; }")

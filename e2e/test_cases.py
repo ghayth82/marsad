@@ -69,6 +69,7 @@ def main() -> int:
         page.get_by_label("رفع وثائق").set_input_files(str(tmp / "حركات.csv"))
         expect(page.get_by_role("status")).to_contain_text("أُضيفت وثيقة واحدة")
         expect(page.locator("[data-doc='4']")).to_contain_text("جدول CSV", timeout=60000)
+        page.get_by_role("tab", name="الأشخاص والمال").click()  # غرفة التحقيق: أربع مجموعات وتحتها تبويباتها
         page.get_by_role("tab", name="تتبّع المال").click()
         flows = page.locator("[data-flow]")
         expect(flows.filter(has_text="وزارة الأشغال العامة ← شركة الأفق للمقاولات")).to_contain_text("2,400,000 د.أ")
@@ -87,12 +88,13 @@ def main() -> int:
         page.get_by_role("button", name="تأكيد الصلة").click()
         page.screenshot(path=SHOTS / "61-case-map.png", full_page=True)
 
+        page.get_by_role("tab", name="الوثائق", exact=False).click()
         page.get_by_role("tab", name="الخط الزمني").click()
         expect(page.get_by_text("20/3/2024")).to_be_visible()
         expect(page.get_by_role("button", name="تصدير الخط الزمني")).to_be_visible()
         page.get_by_role("button", name="تأكيد").first.click()
         expect(page.get_by_text("مؤكد").first).to_be_visible()
-        page.get_by_role("tab", name="المهام", exact=False).click()
+        page.get_by_role("tab", name="المهام والملاحظات", exact=False).click()
         page.get_by_label("مهمة جديدة").fill("طلب نسخة محضر الإحالة")
         page.get_by_role("button", name="إضافة").click()
         expect(page.get_by_text("طلب نسخة محضر الإحالة")).to_be_visible()

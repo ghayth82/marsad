@@ -36,7 +36,7 @@ def main() -> int:
         first.locator("a").click()
         expect(page.get_by_role("heading", name=f"بطاقة: {name}")).to_be_visible()
         page.get_by_role("button", name="أمثلة خلو العناوين من الإثارة").click()
-        expect(page.get_by_label("المواد خلف الرقم")).to_contain_text("ترفع المؤشر")
+        expect(page.get_by_label("الأخبار خلف الرقم")).to_contain_text("ترفع المؤشر")
         page.get_by_label("نص الاعتراض").fill("العنوان مطابق لبيان الجهة الرسمية")
         page.get_by_label("قناة الرد").fill("بريد")
         page.get_by_role("button", name="تسجيل الرد").click()

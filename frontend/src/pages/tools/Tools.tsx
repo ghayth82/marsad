@@ -12,15 +12,20 @@ const fmt = (iso: string | null) => fmtDateTimeAr(iso);
 export function Tools() {
   const can = useCan();
   const work = can("claims.create") || can("verdicts.propose") || can("verdicts.approve");
-  const tabs = [
+  const all = [
     { to: "workflow", ar: "سير العمل", what: "رتّب الادّعاءات حسب مرحلتها، وتابع من يعمل على ماذا ومتى موعده.", ok: work },
     { to: "tips", ar: "البلاغات", what: "استقبل ما يرسله الجمهور، وحوّل المهم منه إلى ادّعاء تتحقق منه.", ok: can("claims.create") },
     { to: "figures", ar: "الأرقام الرسمية", what: "احفظ الأرقام الرسمية، وقارن بها أي رقم يرد في خبر أو ادّعاء.", ok: can("monitor.view") || can("claims.create") },
-    { to: "promises", ar: "الوعود", what: "تابع وعود المسؤولين، وذكّرك البرنامج حين يحين موعدها.", ok: can("monitor.view") || can("claims.create") },
+    { to: "promises", ar: "الوعود", what: "تابع وعود المسؤولين، ويذكّرك البرنامج حين يحين موعدها.", ok: can("monitor.view") || can("claims.create") },
     { to: "transcripts", ar: "تفريغ التسجيلات", what: "حوّل تسجيل مؤتمر إلى نص، وأبرز الجمل التي فيها أرقام ووقائع.", ok: can("labs.use") },
     { to: "archive", ar: "الأرشفة الفورية", what: "احفظ نسخة من صفحة قبل أن تُحذف أو تُعدَّل، مع لقطة لها.", ok: can("monitor.view") || can("claims.create") || can("cases.create") },
     { to: "corrections", ar: "سجل التصحيحات", what: "راجع كل حكم عُدّل بعد اعتماده: ما كان، وما صار، ولماذا.", ok: work },
-  ].filter((t) => t.ok);
+  ];
+  const tabs = all.filter((t) => t.ok);
+  /** أداة لا يملكها المستخدم: رسالة واضحة بدل صفحة فارغة وطلبات مرفوضة. */
+  const guard = (to: string, el: React.ReactNode) => (all.find((t) => t.to === to)?.ok ? el : (
+    <section className="card" role="alert"><h2>لا تملك صلاحية هذه الأداة</h2>
+      <span className="mu">اطلبها من المدير، أو اختر من <Link to="/tools">الأدوات المتاحة لك</Link>.</span></section>));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <nav className="tabs" aria-label="الأدوات">
@@ -34,13 +39,13 @@ export function Tools() {
             <span className="mu">اختر ما تريد فعله:</span>
             <ul className="tl-list">{tabs.map((t) => <li key={t.to}><Link to={`/tools/${t.to}`}><b>{t.ar}</b><span>{t.what}</span></Link></li>)}</ul>
           </section>) : <Navigate to="/" replace />} />
-        <Route path="workflow" element={<Board />} />
-        <Route path="corrections" element={<Corrections />} />
-        <Route path="tips" element={<Tips />} />
-        <Route path="figures" element={<Figures />} />
-        <Route path="promises" element={<Promises />} />
-        <Route path="transcripts/:id?" element={<Transcripts />} />
-        <Route path="archive" element={<Archive />} />
+        <Route path="workflow" element={guard("workflow", <Board />)} />
+        <Route path="corrections" element={guard("corrections", <Corrections />)} />
+        <Route path="tips" element={guard("tips", <Tips />)} />
+        <Route path="figures" element={guard("figures", <Figures />)} />
+        <Route path="promises" element={guard("promises", <Promises />)} />
+        <Route path="transcripts/:id?" element={guard("transcripts", <Transcripts />)} />
+        <Route path="archive" element={guard("archive", <Archive />)} />
       </Routes>
     </div>
   );

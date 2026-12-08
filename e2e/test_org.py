@@ -75,6 +75,7 @@ def main() -> int:
         rv.request.post(f"{BASE}/api/prepublish/claim/{c2}/override", data={"reason": "تهيئة الفحص الآلي"}, headers=H)  # «قبل النشر» يفرضها الخادم
         assert rv.request.post(f"{BASE}/api/claims/{c2}/approve", data={"approve": True}, headers=H).ok
         page.goto(f"{BASE}/claims/{c2}")
+        page.get_by_role("button", name="صحّح الحكم").click()  # بعد الاعتماد: نموذج التصحيح خلف الزر
         fld = lambda t: page.locator("label.fld").filter(has_text=re.compile(rf"^{t}"))  # noqa: E731
         fld("الحكم").locator("select").select_option("صحيح جزئيًا")
         fld("درجة الدليل").locator("select").select_option("مؤشر قوي")
@@ -82,7 +83,7 @@ def main() -> int:
         expect(page.get_by_role("button", name="اقتراح تصحيح")).to_be_disabled()
         page.get_by_label("سبب التصحيح (يظهر في سجل التصحيحات)").fill("وصلت صورة أصلية من الدفاع المدني")
         page.get_by_role("button", name="اقتراح تصحيح").click()
-        expect(page.get_by_text("اقتُرح الحكم، وينتظر اعتماد محرّر.")).to_be_visible()
+        expect(page.get_by_text("اقتُرح التصحيح، وينتظر اعتماد محرّر.")).to_be_visible()
         # غيث لا يعتمد تصحيحه بنفسه (العينان الأربع): يعتمده المراجع من البطاقة نفسها
         rp = rv.new_page()
         rp.on("pageerror", lambda e: errors.append(str(e)))

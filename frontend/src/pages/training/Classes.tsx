@@ -213,7 +213,7 @@ function TeacherWork({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
     <div className="cols">
       <section className="card grow" aria-labelledby="tw-h">
         <h2 id="tw-h">الواجبات</h2>
-        {!c.assignments.length && <span className="mu">لا واجبات بعد. أنشئ واجبًا من تمارين البيئة التجريبية، ثم انشره لطلابك.</span>}
+        {!c.assignments.length && <span className="mu">لا واجبات بعد. أنشئ واجبًا من تمارين «حالات للتدريب»، ثم انشره لطلابك.</span>}
         {c.assignments.map((a) => (
           <div key={a.id} className="row">
             <span className="f"><Link to={`/training/assignments/${a.id}`}><b>{a.title}</b></Link><br />
@@ -263,7 +263,7 @@ export function AssignmentEditor({ cid, a, onDone, onCancel }: { cid: number; a?
       <fieldset className="pick">
         <legend><b>التمارين ({ids.length})</b></legend>
         <LoadState l={ex} what="التمارين" />
-        {ex.data && !usable.length && <span className="mu">لا تمارين منشورة. أضف تمرينًا من «البيئة التجريبية».</span>}
+        {ex.data && !usable.length && <span className="mu">لا تمارين منشورة. أضف تمرينًا من «حالات للتدريب».</span>}
         <div className="pick-list">
           {usable.map((e) => (
             <label key={e.id} className="chk">
@@ -623,9 +623,9 @@ function Challenge({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
     <div className="cols">
       <section className="card grow" aria-labelledby="ch-h">
         <h2 id="ch-h">تحدي الأسبوع</h2>
-        {!ch && <span className="mu">لا تمارين منشورة بعد في البيئة التجريبية.</span>}
+        {!ch && <span className="mu">لا تمارين منشورة بعد في «حالات للتدريب».</span>}
         {ch && <>
-          <span className="mu" style={{ fontSize: 14 }}>{d.chosen ? "اختاره المدرّس" : "اختير عشوائيًا من البيئة التجريبية"} · محاولة واحدة لكل طالب، والترتيب داخل الصف فقط.</span>
+          <span className="mu" style={{ fontSize: 14 }}>{d.chosen ? "اختاره المدرّس" : "اختير عشوائيًا من «حالات للتدريب»"} · محاولة واحدة لكل طالب، والترتيب داخل الصف فقط.</span>
           {c.is_teacher && d.open_scope && <div className="msg" role="note">هذا تمرين عام: يستطيع الطلاب فتحه في «التمارين» ورؤية حله قبل التحدي. اختر تمرينًا «للصفوف فقط» إن أمكن.</div>}
           <h3>{ch.title}</h3>
           {ch.instructions && <p>{ch.instructions}</p>}

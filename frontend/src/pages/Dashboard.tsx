@@ -115,6 +115,7 @@ export function Dashboard() {
       <NeedsDecision />
       {canSeasons && <ExpectedCard />}
       <GetStarted onTour={() => nav("/?tour=1")} />
+      {perms.has("claims.create") && <SendCard />}
       <Goals />
       {cards.length === 0 && <div className="card"><span className="mu">لوحتك فارغة. أضف بطاقات من «تفضيلاتي».</span></div>}
       <div className="g4">
@@ -126,6 +127,25 @@ export function Dashboard() {
         ))}
       </div>
     </>
+  );
+}
+
+/** «أرسل إلى المرصد»: من الهاتف («مشاركة») أو إضافة المتصفح، لمن يسجّل الادّعاءات. تُخفى بزر ولا تعود. */
+function SendCard() {
+  const [hidden, setHidden] = useState(() => localStorage.getItem("marsad.sendCard") === "0");
+  if (hidden) return null;
+  return (
+    <section className="card send-card" aria-labelledby="send-h" data-card="send">
+      <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+        <h2 id="send-h" style={{ flex: 1 }}>أرسل إلى المرصد من هاتفك أو متصفحك</h2>
+        <button type="button" className="linkish" onClick={() => { localStorage.setItem("marsad.sendCard", "0"); setHidden(true); }}>إخفاء</button>
+      </div>
+      <span>رأيت منشورًا أو صورة تحتاج تحققًا؟ من الهاتف: «مشاركة» ← «المرصد». ومن الحاسوب: انقر بالزر الأيمن ← «أرسل إلى المرصد». يصل ما ترسله إلى الإدخال الذكي أو ادّعاءً جديدًا باسمك.</span>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <Link className="btn sm pri" to="/help?topic=send-to-marsad">كيف أفعّله؟</Link>
+        <Link className="btn sm" to="/me">رمز الإرسال (تفضيلاتي)</Link>
+      </div>
+    </section>
   );
 }
 

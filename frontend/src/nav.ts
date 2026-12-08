@@ -80,15 +80,18 @@ export function isLearner(access: Access, viewAsRole: string | null): boolean {
   return TRAINING_PERMS.some((p) => perms.has(p)) && !NEWSROOM_PERMS.some((p) => perms.has(p));
 }
 
-const TRAINING_DEST: Destination = { key: "training", ar: "التدريب", en: "Training", icon: "training", tabs: ["/training"] };
+// «تعلّم»: الدروس والصفوف والتمارين وجهة مستقلة لكل من يملك التدريب (لا تبويبًا مخفيًا تحت «الإعدادات»)
+const TRAINING_DEST: Destination = { key: "training", ar: "تعلّم", en: "Learn", icon: "training", tabs: ["/training"] };
 
 /** الوجهات الظاهرة في القائمة، ولكل وجهة تبويباتها المسموحة وأول تبويب يُفتح عند اختيارها. */
 export function navDestinations(access: Access, viewAsRole: string | null): VisibleDestination[] {
   const byPath = new Map(navSections(access, viewAsRole).map((s) => [s.path, s]));
   const learner = isLearner(access, viewAsRole);
-  const list = learner
-    ? [DESTINATIONS[0], TRAINING_DEST, ...DESTINATIONS.slice(1).map((d) => ({ ...d, tabs: d.tabs.filter((t) => t !== "/training") }))]
-    : DESTINATIONS;
+  const rest = DESTINATIONS.slice(1).map((d) => ({ ...d, tabs: d.tabs.filter((t) => t !== "/training") }));
+  // المتدرّب والمدرّس: «تعلّم» بعد الرئيسية؛ الصحفي وغيره: قبل «الإعدادات»
+  const list = !byPath.has("/training") ? DESTINATIONS
+    : learner ? [DESTINATIONS[0], TRAINING_DEST, ...rest]
+      : [DESTINATIONS[0], ...rest.slice(0, -1), TRAINING_DEST, rest[rest.length - 1]];
   return list.map((d) => {
     const sections = d.tabs.map((p) => byPath.get(p)).filter((s): s is Section => !!s);
     return { ...d, sections, to: sections[0]?.path ?? "/" };

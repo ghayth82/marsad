@@ -136,6 +136,10 @@ def main() -> int:
         assert req.post(f"{BASE}/api/prepublish/claim/{cid}/override", data={"reason": "الدليل قاطع (فحص آلي)"}, headers=H).ok  # قائمة «قبل النشر»
         page.get_by_role("button", name="اعتماد", exact=True).click()
         expect(page.get_by_text("حكم معتمد")).to_be_visible()
+        expect(page.locator("[data-verdict-done]")).to_contain_text("مضلل")  # بعد الاعتماد: الحكم ملخّصًا ونموذج التصحيح مطوي
+        expect(page.get_by_role("button", name="اقتراح تصحيح")).to_have_count(0)
+        expect(page.locator("[data-prepublish-record]")).to_contain_text("تجاوزها")  # سجل «قبل النشر» يبقى للقراءة
+        page.get_by_role("tab", name="النشر").click()
         expect(page.get_by_role("button", name="تصدير لمواقع التحقق (ClaimReview)")).to_be_visible()
         page.screenshot(path=SHOTS / "30-claim-card.png", full_page=True)
         # بطاقة النتيجة بلون الحكم: «مضلل» أحمر لا أخضر

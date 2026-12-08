@@ -22,7 +22,7 @@ export function Training() {
     { to: "/training/lessons", ar: "الدروس", ok: true },
     { to: "/training/classes", ar: "الصفوف", ok: true },
     { to: "/training/grades", ar: "درجاتي", ok: !can("classes.teach") },
-    { to: "/training/sandbox", ar: "البيئة التجريبية", ok: can("training.manage") },
+    { to: "/training/sandbox", ar: "حالات للتدريب", ok: can("training.manage") },
   ].filter((t) => t.ok);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>

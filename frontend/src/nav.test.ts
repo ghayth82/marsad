@@ -11,29 +11,30 @@ describe("الوجهات والتبويبات حسب الأدوار", () => {
     const t = ["training.participate", "training.manage", "classes.teach"];
     const a: Access = { roles: [role("teacher", t)], overrides: [], effective: t };
     expect(isLearner(a, null)).toBe(true);
-    expect(dests(a)).toEqual(["الرئيسية", "التدريب", "الإعدادات"]);
+    expect(dests(a)).toEqual(["الرئيسية", "تعلّم", "الإعدادات"]);
   });
 
   it("المتدرّب يرى الرئيسية والتدريب وجهةً رئيسية والإعدادات (تفضيلاتي)؛ الدليل زر «؟» لا بند", () => {
     const a: Access = { roles: [role("trainee", ["training.participate"])], overrides: [], effective: ["training.participate"] };
-    expect(dests(a)).toEqual(["الرئيسية", "التدريب", "الإعدادات"]);
+    expect(dests(a)).toEqual(["الرئيسية", "تعلّم", "الإعدادات"]);
     expect(tabs(a, "settings")).toEqual(["تفضيلاتي"]);
     expect(activeDestination("/training/lessons", navDestinations(a, null))?.key).toBe("training");
     expect(visibleSections(a, null).map((s) => s.path)).toContain("/help");
     expect(navSections(a, null).map((s) => s.path)).not.toContain("/help");
   });
 
-  it("المدير يرى الوجهات السبع (الرئيسية وست غيرها) بتبويباتها", () => {
+  it("المدير يرى الوجهات (الرئيسية وست غيرها و«تعلّم») بتبويباتها", () => {
     const all = ["sources.view", "sources.manage", "monitor.view", "claims.create", "verdicts.propose", "verdicts.approve", "labs.use",
       "cases.create", "stories.write", "stories.approve", "ratings.view", "stats.view", "engines.use", "engines.manage",
       "training.participate", "users.manage", "system.manage"];
     const a: Access = { roles: [], overrides: [], effective: all };
-    expect(dests(a)).toEqual(["الرئيسية", "الأخبار", "التحقق", "التحقيقات", "التقارير", "الإعدادات"]);
+    expect(dests(a)).toEqual(["الرئيسية", "الأخبار", "التحقق", "التحقيقات", "التقارير", "تعلّم", "الإعدادات"]);
     expect(tabs(a, "news")).toEqual(["الرصد", "القصص", "المصادر"]);
     expect(tabs(a, "verify")).toEqual(["الشائعات", "الحملات المنسّقة", "الصور والفيديو", "الصوت", "أدوات التحقق"]);
     expect(tabs(a, "investigate")).toEqual(["التحقيق", "بناء القصة", "الأشخاص والجهات"]);
     expect(tabs(a, "reports")).toEqual(["التقارير", "المرصد العام", "الإحصاءات", "تقييم المواقع"]);
-    expect(tabs(a, "settings")).toEqual(["المساعد الذكي", "التدريب", "الإدارة", "تفضيلاتي"]);
+    expect(tabs(a, "settings")).toEqual(["المساعد الذكي", "الإدارة", "تفضيلاتي"]);
+    expect(tabs(a, "training")).toEqual(["التدريب"]);
     expect(isLearner(a, null)).toBe(false);
     expect(navDestinations(a, null).find((d) => d.key === "news")?.to).toBe("/live");
   });
@@ -78,6 +79,14 @@ describe("الوجهات والتبويبات حسب الأدوار", () => {
     expect(activeTab("/help")).toBe("/help");
     expect(activeDestination("/help")).toBeUndefined();
     expect(activeDestination("/me")?.key).toBe("settings");
+  });
+
+  it("الصحفي الذي يملك التدريب: «تعلّم» وجهة قبل الإعدادات", () => {
+    const j = ["sources.view", "monitor.view", "claims.create", "labs.use", "training.participate"];
+    const a: Access = { roles: [role("journalist", j)], overrides: [], effective: j };
+    const d = dests(a);
+    expect(d.indexOf("تعلّم")).toBe(d.indexOf("الإعدادات") - 1);
+    expect(tabs(a, "settings")).not.toContain("التدريب");
   });
 
   it("الإدارة تظهر لمن يملك إدارة المستخدمين وحدها", () => {

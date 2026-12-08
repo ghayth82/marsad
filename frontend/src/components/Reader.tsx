@@ -122,12 +122,13 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
   if (!it) return <span className="mu">يُحمَّل…</span>;
   return (
     <article className="reader-body">
-      <h2 className="reader-title">{it.title || "(دون عنوان)"}</h2>
+      <h2 className="reader-title" dir="auto">{it.title || "(دون عنوان)"}</h2>
       <ItemActions it={it} />
       <span className="mu">
-        {it.source_title}{it.author ? ` · ${it.author}` : ""} · رُصد {fmtDateTimeAr(it.captured_at)}
+        {it.source_title}{it.author ? ` · ${it.author}` : ""}
         {it.published_at ? ` · نُشر ${fmtPublished(it.published_at, it.published_date_only, it)}` : " · وقت النشر غير معلن"}
-        {it.published_source ? <span title="من أين قرأ البرنامج وقت النشر"> (الوقت من: {it.published_source})</span> : null} ·{" "}
+        {it.published_at && it.published_source ? <span title="من أين قرأ البرنامج وقت النشر"> ({pubSourceText(it.published_source)})</span> : null}
+        {" · "}رُصد {fmtDateTimeAr(it.captured_at)} ·{" "}
         <a href={it.url} target="_blank" rel="noreferrer noopener">الرابط الأصلي</a>
       </span>
       {it.status === "deleted" && <div className="msg err">حذف الموقع هذا الخبر. ما تراه آخر نسخة رصدناها قبل الحذف.</div>}
@@ -138,7 +139,7 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
           {d.text.map((x, k) => <span key={k}>{x.before && <del>{x.before}</del>}{x.before && x.after && " ← "}{x.after && <ins>{x.after}</ins>}</span>)}
         </div>
       ))}
-      <div className="reader-text">{it.text || "لا نص محفوظ لهذا الخبر؛ افتح الرابط الأصلي."}</div>
+      <div className="reader-text" dir="auto">{it.text || "لا نص محفوظ لهذا الخبر؛ افتح الرابط الأصلي."}</div>
       <TranslatePanel kind="item" id={it.id} />
       <ItemImages media={it.media} />
       <section className="reader-versions" aria-labelledby={`v-${it.id}`}>
@@ -157,17 +158,22 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
   );
 }
 
+/** مصدر وقت النشر بلغة الصحفي: «وقت النشر كما يعلنه الموقع» بدل «(الوقت من: ما يعلنه الموقع أو المنصة)». */
+export function pubSourceText(src: string): string {
+  if (src.startsWith("ما يعلنه")) return "وقت النشر كما يعلنه الموقع";
+  if (src === "وقت رصدنا") return "لم يُعلن وقت النشر؛ المعروض وقت رصدنا";
+  return `وقت النشر من ${src}`;
+}
+
 /** أزرار القارئ ومحتواه: يُستعمل في اللوحة العائمة وفي اللوحة الملتصقة بجانب قائمة الرصد. */
 function ReaderInner({ id, full, setFull, close }: { id: number; full: boolean; setFull: (v: boolean) => void; close: () => void }) {
-  const nav = useNavigate();
   const scroller = useRef<HTMLDivElement>(null);
   useEffect(() => { scroller.current?.scrollTo({ top: 0 }); }, [id]);
   return (
     <div className="reader-scroll" ref={scroller}>
       <div className="reader-bar">
         <button className="btn sm" onClick={() => setFull(!full)} aria-pressed={full}>{full ? "تصغير" : "ملء الشاشة"}</button>
-        <button className="btn sm" onClick={() => nav(`/item/${id}`)}>صفحة مستقلة</button>
-        <button className="btn sm hide-phone" onClick={() => openItemWindow(id)}>نافذة مستقلة</button>
+        <button className="btn sm" onClick={() => openItemWindow(id)} title="للقراءة الطويلة أو للمقارنة بجانب خبر آخر">افتح في لسان جديد</button>
         <span style={{ flex: 1 }} />
         <button className="btn sm" onClick={close} aria-label="إغلاق (Esc)" title="إغلاق (Esc)">✕ إغلاق</button>
       </div>
@@ -247,7 +253,7 @@ export function ItemPage() {
   return (
     <section className="card reader-page">
       <div className="reader-bar">
-        <button className="btn sm" onClick={() => openItemWindow(Number(id))}>نافذة مستقلة</button>
+        <button className="btn sm" onClick={() => openItemWindow(Number(id))}>افتح في لسان جديد</button>
       </div>
       <ItemView id={Number(id)} />
     </section>

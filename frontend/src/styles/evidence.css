@@ -34,3 +34,15 @@
 details.tech { font-size: 13px; margin-top: 2px; }
 details.tech > summary { cursor: pointer; font-size: 12.5px; }
 details.tech code.blk { max-height: 240px; overflow: auto; }
+
+/* بطاقة الادّعاء: الحكم المعتمد ملخّصًا، و«المزيد» بتبويبات */
+.verdict-done{display:flex;flex-direction:column;gap:6px}
+.verdict-expl{margin:0;font-size:14px;line-height:1.8;white-space:pre-wrap}
+.more-tabs .seg{align-self:flex-start;max-width:100%}
+.more-tabs .seg button{flex:1 1 auto}
+.more-panel{display:contents}
+.self-approve{display:inline-block;margin-top:4px;font-size:13px;color:var(--warn)}
+/* غرفة التحقيق: أربع مجموعات، وتحت كل مجموعة تبويباتها */
+.case-sub a{display:inline-flex;align-items:center;height:36px;padding:0 14px;color:var(--mu);text-decoration:none;font-size:14px;white-space:nowrap;background:var(--sf)}
+.case-sub a.on{background:var(--ac);color:var(--onac);font-weight:700}
+.case-sub a:hover{text-decoration:none}

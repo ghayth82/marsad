@@ -177,7 +177,7 @@ export function ResultCard({ cid }: { cid: number }) {
         <button className={!tall ? "on" : ""} onClick={() => setTall(false)}>مربعة</button>
         <button className={tall ? "on" : ""} onClick={() => setTall(true)}>عمودية</button>
       </div>
-      <input className="inp" dir="ltr" placeholder="رابط مختصر لمادتك المنشورة (اختياري)" value={link} onChange={(e) => setLink(e.target.value.slice(0, 40))} aria-label="الرابط على البطاقة" />
+      <input className="inp" dir="ltr" placeholder="رابط مختصر لما نشرته (اختياري)" value={link} onChange={(e) => setLink(e.target.value.slice(0, 40))} aria-label="الرابط على البطاقة" />
       <canvas ref={ref} role="img" aria-label={`بطاقة: ${d.label}`} style={{ width: "100%", maxWidth: tall ? 240 : 360, border: "1px solid var(--bd)", borderRadius: 8, alignSelf: "center" }} />
       <button className="btn sm pri" onClick={() => { const a = document.createElement("a"); a.download = (tall ? d.files?.story : d.files?.square) ?? `بطاقة نتيجة ${tall ? "عمودية" : "مربعة"} - ادعاء ${cid}.png`; a.href = ref.current!.toDataURL("image/png"); a.click(); }}>تنزيل الصورة</button>
       <button className="btn sm" onClick={async () => {

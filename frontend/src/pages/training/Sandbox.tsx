@@ -48,7 +48,7 @@ export function Sandbox() {
         </section>
       </div>
       <aside className="card side" aria-labelledby="sb-h">
-        <h2 id="sb-h">ما البيئة التجريبية؟</h2>
+        <h2 id="sb-h">ما «حالات للتدريب»؟</h2>
         <p>مساحة تدريب منفصلة: لا يظهر شيء منها في البحث ولا التقارير ولا الإحصاءات ولا تقييم المواقع، ولا تصل تنبيهاتها إلى الصحفيين.</p>
         <p>منها تُبنى الواجبات وتحدي الأسبوع.</p>
       </aside>
@@ -59,7 +59,7 @@ export function Sandbox() {
 export function SandboxEdit() {
   const { id = "" } = useParams();
   const l = useLoad(() => api<Full>(`/api/classroom/exercises/${id}`), [id], { notFound: true });
-  if (!/^\d+$/.test(id) || l.notFound) return <NotFound what="التمرين" back="/training/sandbox" backLabel="البيئة التجريبية" />;
+  if (!/^\d+$/.test(id) || l.notFound) return <NotFound what="التمرين" back="/training/sandbox" backLabel="حالات للتدريب" />;
   if (!l.data) return <LoadState l={l} what="التمرين" />;
   return <Editor key={l.data.id} e={l.data} />;
 }
@@ -116,7 +116,7 @@ function Editor({ e }: { e: Full }) {
   return (
     <form className="cols" onSubmit={(ev) => { ev.preventDefault(); save(true); }}>
       <section className="card grow" aria-labelledby="ed-h" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <span className="mu"><Link to="/training/sandbox">البيئة التجريبية</Link> › {e.from_case ? "حالة منسوخة" : "تمرين"}</span>
+        <span className="mu"><Link to="/training/sandbox">حالات للتدريب</Link> › {e.from_case ? "حالة منسوخة" : "تمرين"}</span>
         <h2 id="ed-h">{e.from_case && !e.reviewed ? "راجع الحالة قبل نشرها" : "تعديل التمرين"}</h2>
         {e.from_case && <div className="msg">جُهّل آليًا: {e.anonymized}. اقرأ النص كاملًا وقارنه بالأصل: إن بقي اسم شخص أو جهة أو رقم أو حساب فاستبدله بـ «الشخص (د)» ونحوه.</div>}
         {nSus > 0 && <div className="msg err" role="alert">{countAr(nSus, SUSPECTS)} قد تكون اسمًا أو رقمًا بقي دون تجهيل، وهي مُبرزة بالأصفر أدناه. راجعها قبل النشر.</div>}

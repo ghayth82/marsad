@@ -104,8 +104,15 @@ function CaseList() {
   );
 }
 
-const TABS: [string, string][] = [["", "خريطة العلاقات"], ["docs", "الوثائق"], ["timeline", "الخط الزمني"], ["money", "تتبّع المال"], ["tasks", "المهام"],
-  ["notes", "الملاحظات"], ["sanctions", "العقوبات"], ["team", "الفريق"], ["custody", "سلسلة الحفظ"]];
+// غرفة التحقيق تُفتح على الوثائق، والتبويبات أربع مجموعات بدل تسعة أزرار متجاورة
+type CaseTab = { k: string; label: string };
+const GROUPS: { key: string; label: string; tabs: CaseTab[] }[] = [
+  { key: "docs", label: "الوثائق", tabs: [{ k: "docs", label: "الملفات" }, { k: "timeline", label: "الخط الزمني" }] },
+  { key: "people", label: "الأشخاص والمال", tabs: [{ k: "map", label: "خريطة العلاقات" }, { k: "money", label: "تتبّع المال" }, { k: "sanctions", label: "العقوبات" }] },
+  { key: "work", label: "المهام والملاحظات", tabs: [{ k: "tasks", label: "المهام" }, { k: "notes", label: "الملاحظات" }] },
+  { key: "team", label: "الفريق والسجل", tabs: [{ k: "team", label: "الفريق" }, { k: "custody", label: "سجل الوثائق" }] },
+];
+const caseGroupOf = (tab: string) => GROUPS.find((g) => g.tabs.some((t) => t.k === (tab || "docs"))) ?? GROUPS[0];
 
 function Room() {
   const [, guardDraft] = useSubmit();
@@ -125,6 +132,7 @@ function Room() {
   if (missing || !/^\d+$/.test(id ?? "")) return <NotFound what="التحقيق" back="/cases" backLabel="كل التحقيقات" />;
   if (!o) return <LoadState l={{ data: o, error: err || null, loading: !err, reload: load }} what="التحقيق" />;
   const tab = loc.pathname.split("/")[3] ?? "";
+  const group = caseGroupOf(tab);
   const edit = o.access !== "view";
   const newDraft = () => guardDraft(async () => { const d = await api<{ id: number }>(`/api/cases/${o.id}/drafts`, { method: "POST", body: {} }); nav(`/story-builder/${d.id}`); });
   return (
@@ -133,19 +141,27 @@ function Room() {
         <span className="mu" style={{ flex: "1 1 100%" }}><Link to="/cases">التحقيقات</Link> › تحقيق #{o.id} · {o.members.length === 1 ? "خاص بك" : countAr(o.members.length, { one: "عضو", two: "عضوان", few: "أعضاء", many: "عضوًا" })}</span>
         <h2 style={{ flex: "1 1 260px", minWidth: 0, margin: 0, overflowWrap: "anywhere" }}>غرفة التحقيق: {o.title}</h2>
         <ExportMenu href={`/api/export/case/${o.id}`} title="ملف التحقيق" formats={["docx", "print", "xlsx"]} />
-        <span className={`pill ${o.custody.ok ? "p-ok" : "p-bad"}`} title={o.custody.note}>{o.custody.ok ? "سلسلة الحفظ سليمة" : "سلسلة الحفظ مكسورة"}</span>
+        <span className={`pill ${o.custody.ok ? "p-ok" : "p-bad"}`} title={o.custody.note}>{o.custody.ok ? "سجل الوثائق سليم" : "سجل الوثائق فيه خلل"}</span>
         {can("stories.write") && edit && <button className="btn pri" onClick={newDraft}>ابنِ القصة من الأدلة</button>}
       </div>
       <Presence path={`/cases/${o.id}`} />
-      <nav className="tabs" role="tablist" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 12 }}>
-        {TABS.map(([k, label]) => (
-          <Link key={k} role="tab" aria-selected={tab === k} className={`btn sm ${tab === k ? "pri" : ""}`} to={`/cases/${o.id}${k ? "/" + k : ""}`}>
-            {label}{k === "docs" ? ` (${o.documents.length.toLocaleString("en-US")})` : k === "tasks" ? ` (${o.open_tasks.toLocaleString("en-US")})` : ""}
+      <nav className="tabs case-groups" role="tablist" aria-label="أقسام التحقيق" style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+        {GROUPS.map((g) => (
+          <Link key={g.key} role="tab" aria-selected={group.key === g.key} className={`btn sm ${group.key === g.key ? "pri" : ""}`}
+            to={`/cases/${o.id}${g.key === "docs" ? "" : "/" + g.tabs[0].k}`}>
+            {g.label}{g.key === "docs" ? ` (${o.documents.length.toLocaleString("en-US")})` : g.key === "work" && o.open_tasks ? ` (${o.open_tasks.toLocaleString("en-US")})` : ""}
           </Link>
         ))}
       </nav>
+      <nav className="seg case-sub" role="tablist" aria-label={group.label} style={{ marginBottom: 12, alignSelf: "flex-start", width: "fit-content", maxWidth: "100%", overflowX: "auto" }}>
+        {group.tabs.map((t) => {
+          const on = (tab || "docs") === t.k;
+          return <Link key={t.k} role="tab" aria-selected={on} className={on ? "on" : ""} to={`/cases/${o.id}/${t.k}`}>{t.label}</Link>;
+        })}
+      </nav>
       <Routes>
-        <Route index element={<MapTab o={o} edit={edit} />} />
+        <Route index element={<DocsTab o={o} edit={edit} reload={load} />} />
+        <Route path="map" element={<MapTab o={o} edit={edit} />} />
         <Route path="docs/:num?" element={<DocsTab o={o} edit={edit} reload={load} />} />
         <Route path="timeline" element={<RecordsTab o={o} kind="event" edit={edit} />} />
         <Route path="money" element={<MoneyTab o={o} edit={edit} />} />
@@ -286,7 +302,7 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
                     limits="PDF، Word، Excel، CSV، صور، تسجيلات · حتى 200 ميغابايت للملف" onFiles={up} />
         )}
         {msg && <div className={`msg ${msg.err ? "err" : ""}`} role="status">{msg.t}</div>}
-        <span className="mu" style={{ fontSize: 12 }}>جدول حركات (Excel أو CSV) بأعمدة مثل التاريخ، الجهة، المستفيد، المبلغ، العملة: كل صف يصير حركة مال وحدثًا في الخط الزمني، بإحالة إلى الوثيقة. نص الممسوح ضوئيًا يُستخرج. كل ملف يُحفظ ببصمته، وكل فتح وتنزيل يُسجَّل.</span>
+        <span className="mu" style={{ fontSize: 12 }}>جدول حركات (Excel أو CSV) بأعمدة مثل التاريخ، الجهة، المستفيد، المبلغ، العملة: كل صف يصير حركة مال وحدثًا في الخط الزمني، بإحالة إلى الوثيقة. يُستخرج نص الوثائق الممسوحة ضوئيًا. كل ملف يُحفظ ببصمته، وكل فتح وتنزيل يُسجَّل في «سجل الوثائق».</span>
       </section>
       {doc && (
         <section className="card side" style={{ maxWidth: 560 }} aria-label="نص الوثيقة">
@@ -511,9 +527,11 @@ function CustodyTab({ o }: { o: Overview }) {
   if (!d) return null;
   return (
     <section className="card">
-      <h2>سلسلة الحفظ</h2>
+      <h2>سجل الوثائق</h2>
+      <span className="mu">من رفع كل وثيقة أو فتحها أو نزّلها ومتى. لا يُمحى، ويثبت أن الأدلة لم تُمس.</span>
       <div className={`msg ${d.verify.ok ? "" : "err"}`} role="status">{d.verify.note} · {countAr(d.verify.entries, { one: "قيد", two: "قيدان", few: "قيود", many: "قيدًا" })}</div>
-      {d.rows.map((r, i) => <div key={i} className="row"><span className="mu" style={{ width: 150, fontSize: 12 }}>{fmtDateTimeAr(r.at)}</span><span className="f">{r.text ?? `${r.user} · ${r.detail || r.action}`}</span>{r.sha256 && <span className="mu" dir="ltr" style={{ fontSize: 11 }} title="بصمة الملف: تثبت أنه لم يتغيّر">{r.sha256.slice(0, 10)}…</span>}</div>)}
+      {d.rows.map((r, i) => <div key={i} className="row"><span className="mu" style={{ width: 150, fontSize: 12 }}>{fmtDateTimeAr(r.at)}</span><span className="f">{r.text ?? `${r.user} · ${r.detail || r.action}`}
+        {r.sha256 && <details className="tech"><summary className="mu">تفاصيل تقنية</summary><span className="mu" style={{ fontSize: 11 }}>بصمة الملف (تثبت أنه لم يتغيّر): <bdi dir="ltr">{r.sha256}</bdi></span></details>}</span></div>)}
     </section>
   );
 }

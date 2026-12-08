@@ -111,7 +111,7 @@ export function Live() {
         {data?.items.map((i) => (
           <div key={i.id} className={`row clickable${reader.id === i.id ? " on" : ""}`}
             onClick={() => reader.open(i.id)} onKeyDown={(e) => e.key === "Enter" && reader.open(i.id)} tabIndex={0} role="button" aria-pressed={reader.id === i.id}>
-            <span className="f"><b className="clamp2">{i.title || "(دون عنوان)"}</b><span className="mu">{i.source_title} · {by === "captured"
+            <span className="f"><b className="clamp2" dir="auto">{i.title || "(دون عنوان)"}</b><span className="mu">{i.source_title} · {by === "captured"
               ? <>رُصد {fmtDateTimeAr(i.captured_at)}{i.published_at ? <small> · نُشر {fmtPublished(i.published_at, i.published_date_only, i, true)}</small> : null}</>
               : <>{i.published_at ? <>نُشر {fmtPublished(i.published_at, i.published_date_only, i, true)}</> : <>رُصد {fmtDateTimeAr(i.captured_at)} (وقت النشر غير معلن)</>}{i.published_at && <small> · رُصد {fmtDateTimeAr(i.captured_at)}</small>}</>}</span></span>
             {i.status === "edited" && <span className="pill p-warn">عُدّل ({i.version - 1})</span>}

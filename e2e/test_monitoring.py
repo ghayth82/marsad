@@ -82,7 +82,7 @@ def main() -> int:
         expect(page.get_by_text("خبر رقم 3 عن أسعار الأدوية")).to_be_visible()
         page.get_by_label("بحث في الأخبار").fill("اسعار الادويه")  # دون همزات وبهاء بدل التاء المربوطة
         page.get_by_role("button", name="بحث", exact=True).click()
-        expect(page.get_by_text("3 مواد")).to_be_visible()
+        expect(page.get_by_text("3 أخبار")).to_be_visible()
         page.get_by_text("خبر رقم 2 عن أسعار الأدوية").click()
         reader = page.get_by_role("complementary", name="قارئ الخبر")
         expect(reader.get_by_text("المؤسسة العامة للغذاء والدواء").first).to_be_visible()
@@ -93,20 +93,22 @@ def main() -> int:
         expect(reader.get_by_role("button", name="تصغير")).to_be_visible()
         page.keyboard.press("Escape")  # يغلق القارئ ويعود للقائمة بالبحث نفسه
         expect(reader).to_have_count(0)
-        expect(page.get_by_text("3 مواد")).to_be_visible()
+        expect(page.get_by_text("3 أخبار")).to_be_visible()
         page.get_by_text("خبر رقم 2 عن أسعار الأدوية").click()
-        page.get_by_role("complementary", name="قارئ الخبر").get_by_role("button", name="صفحة مستقلة").click()
-        expect(page).to_have_url(re.compile(r"/item/\d+$"))
-        expect(page.get_by_role("heading", name="تعديلات الخبر")).to_be_visible()
-        page.get_by_role("button", name="رجوع").click()  # سهم الرجوع يعيد القائمة والقارئ كما كانا
-        expect(page.get_by_role("complementary", name="قارئ الخبر")).to_be_visible()
+        with page.context.expect_page() as newp:  # «افتح في لسان جديد» (نافذة في برنامج الجهاز)
+            page.get_by_role("complementary", name="قارئ الخبر").get_by_role("button", name="افتح في لسان جديد").click()
+        tabp = newp.value
+        expect(tabp).to_have_url(re.compile(r"/item/\d+$"))
+        expect(tabp.get_by_role("heading", name="تعديلات الخبر")).to_be_visible()
+        tabp.close()
+        expect(page.get_by_role("complementary", name="قارئ الخبر")).to_be_visible()  # القائمة والقارئ باقيان كما كانا
 
         # البند 4: المواد الثلاث عن الحدث نفسه في قصة واحدة، بأول ناشر
         page.goto(f"{BASE}/stories")
         # المرشّح الافتراضي «أكثر من مصدر» يعدّ الجهات: قصة جهة واحدة لا تظهر فيه
         expect(page.get_by_text("لا قصة نشرتها جهتان أو أكثر بعد")).to_be_visible()
         page.get_by_label("التي نشرها أكثر من مصدر فقط").uncheck()
-        expect(page.get_by_text("3 مواد · مصدر واحد")).to_be_visible()
+        expect(page.get_by_text("3 أخبار · مصدر واحد")).to_be_visible()
         page.locator("a[href^=\x27/stories/\x27]").first.click()
         expect(page.get_by_text("أول ناشر: صحيفة المتصفح")).to_be_visible()
         expect(page.get_by_role("heading", name="مقارنة الروايات")).to_be_visible()

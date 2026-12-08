@@ -295,3 +295,30 @@ a{overflow-wrap:break-word}
 }
 .field-err{color:var(--bad,#b42318);font-size:13.5px;font-weight:500}
 .inp[aria-invalid="true"]{border-color:var(--bad,#b42318)}
+
+/* ف7: نص الإرشاد في الحقول بتباين كافٍ (AA)، لا الرمادي الباهت الافتراضي */
+.inp::placeholder,textarea::placeholder,input::placeholder,.search::placeholder{color:var(--mu);opacity:1}
+.path-ltr{word-break:break-all;unicode-bidi:isolate}
+/* 1024px: الشريط العلوي في سطر واحد (لا تسقط الصورة الرمزية إلى سطر ثانٍ) */
+@media (min-width:721px) and (max-width:1180px){
+  .top{flex-wrap:nowrap;gap:6px;padding:8px 12px}
+  .top-title{flex:1 1 90px}
+  .top-title .crumb{display:none}
+  .top h1{font-size:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .top-search{flex:0 1 220px;min-width:120px}
+  .view-as > span{display:none}
+}
+/* الهاتف: التبويبات الفرعية تُسحب جانبًا، وحافتها باهتة تدل على أن بعدها المزيد */
+@media (max-width:720px){
+  .subtabs{-webkit-mask-image:linear-gradient(to left,transparent 0,#000 28px);mask-image:linear-gradient(to left,transparent 0,#000 28px);padding-inline-end:28px}
+  [dir="ltr"] .subtabs{-webkit-mask-image:linear-gradient(to right,transparent 0,#000 28px);mask-image:linear-gradient(to right,transparent 0,#000 28px)}
+}
+/* الشاشات القصيرة (تكبير 200٪ أو هاتف أفقي): لا يأكل الرأس والتبويبات والشريط السفلي نصف الشاشة */
+@media (max-height:560px){
+  .page-intro{display:none}
+  .subtabs{position:static}
+}
+@media (max-height:560px) and (max-width:720px){
+  .nav,.nav.collapsed{position:static;order:10}
+  .main{padding-bottom:0}
+}
