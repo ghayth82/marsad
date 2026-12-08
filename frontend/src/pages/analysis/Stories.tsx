@@ -93,7 +93,7 @@ function StoryPage() {
           {msg && (
             <div className="msg ok" role="status" style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
               <span style={{ flex: 1 }}>{msg}</span>
-              {undo && <button className="btn sm" onClick={async () => { await undo(); setUndo(null); setMsg("تُراجع عن آخر تعديل. سُجّل في سجل التدقيق."); load(); }}>تراجع</button>}
+              {undo && <button className="btn sm" onClick={async () => { await undo(); setUndo(null); setMsg("تُراجع عن آخر تعديل. سُجّل في سجل العمليات."); load(); }}>تراجع</button>}
             </div>
           )}
           {can("claims.create") && (

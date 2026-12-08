@@ -16,7 +16,7 @@ export function Admin() {
     { to: "roles", label: "الأدوار", ok: can("users.manage") },
     { to: "settings", label: "التخزين والإعدادات", ok: can("system.manage") || can("users.manage") },
     { to: "backup", label: "النسخ الاحتياطي", ok: can("system.manage") },
-    { to: "audit", label: "سجل التدقيق", ok: can("audit.view") },
+    { to: "audit", label: "سجل العمليات", ok: can("audit.view") },
     { to: "api", label: "الواجهة البرمجية", ok: can("api.manage") },
   ].filter((t) => t.ok);
   if (!tabs.length) return <div className="msg err">لا تملك صلاحية لهذه الصفحة. اطلبها من المدير.</div>;
@@ -53,7 +53,7 @@ function Audit() {
   useEffect(() => { api<A[]>("/api/admin/audit").then(setRows); }, []);
   return (
     <section className="card">
-      <h2>سجل التدقيق</h2>
+      <h2>سجل العمليات</h2>
       <div className="tw">
         <table>
           <thead><tr><th>الوقت</th><th>الحدث</th><th>المنفّذ</th><th>الهدف</th><th>التفاصيل</th></tr></thead>
