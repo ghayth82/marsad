@@ -186,7 +186,9 @@ def main() -> int:
         expect(sara.locator(".app")).to_have_attribute("data-accent", "teal")
 
         # 5) «عرض كـ» الباحث يخفي أقسام الصحفي
-        sara.get_by_label("عرض كـ").select_option("researcher")
+        # يُحفظ الاختيار على الخادم؛ ننتظر الحفظ قبل الانتقال حتى لا يُلغى الطلب بالانتقال
+        with sara.expect_response(lambda r: "/api/me/preferences" in r.url and r.request.method == "PATCH"):
+            sara.get_by_label("عرض كـ").select_option("researcher")
         expect(sara.get_by_label("عرض كـ")).to_have_value("researcher")
         # «عرض كـ» يُحفظ في تفضيلات الخادم ثم يُطبَّق؛ ننتظر تطبيقه بدل قراءة التبويبات فورًا (أبطأ على الخادم)
         sub_tabs(sara, "/rumors")
@@ -194,7 +196,8 @@ def main() -> int:
         sub_tabs(sara, "/reports")
         expect(sara.get_by_role("navigation", name="الأقسام الفرعية").get_by_role("link", name="تقييم المواقع")).to_have_count(1)
         sara.screenshot(path=SHOTS / "04-sara-view-as-researcher.png", full_page=True)
-        sara.get_by_label("عرض كـ").select_option("")
+        with sara.expect_response(lambda r: "/api/me/preferences" in r.url and r.request.method == "PATCH"):
+            sara.get_by_label("عرض كـ").select_option("")
 
         # 6) المدير يسحب صلاحية «عرض تقييم المواقع» من سارة فرديًا
         admin.goto(f"{BASE}/admin/users")
