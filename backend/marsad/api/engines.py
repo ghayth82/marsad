@@ -132,11 +132,18 @@ def tasks(_: User = Depends(use)):
         {"key": "labels", "verdicts": prompts.VERDICT_LABELS, "evidence": prompts.EVIDENCE_GRADES}]
 
 
+MONEY_FIELDS = ("price_in", "price_out", "monthly_limit_usd", "effective_limit_usd", "spent_usd")
+
+
 @router.get("")
-def list_engines(_: User = Depends(use), db: Session = Depends(get_db)):
+def list_engines(user: User = Depends(use), db: Session = Depends(get_db)):
     acc = svc.accuracy(db)
-    return {"engines": [svc.engine_public(db, e, acc) for e in db.scalars(select(Engine).order_by(Engine.id))],
-            "settings": svc.get_engine_settings(db), "accuracy": acc}
+    engines = [svc.engine_public(db, e, acc) for e in db.scalars(select(Engine).order_by(Engine.id))]
+    st = svc.get_engine_settings(db)
+    if not has_permission(user, "engines.manage"):  # الكلفة وحدود الإنفاق لمن يدير المحركات فقط
+        engines = [{k: v for k, v in e.items() if k not in MONEY_FIELDS} for e in engines]
+        st = {k: v for k, v in st.items() if k != "default_limit_usd"}
+    return {"engines": engines, "settings": st, "accuracy": acc}
 
 
 class EngineIn(BaseModel):
@@ -272,13 +279,27 @@ _QUICK_FAIL = {
 }
 
 
+NETWORK_MSG = ("تعذّر الوصول إلى الخدمة من هذا الجهاز (الشبكة أو الوكيل). لم نتحقق من المفتاح بعد؛ "
+               "اطلب من مسؤول الشبكة السماح بعنوان الخدمة ثم حاول ثانية.")
+
+
+def _is_network(t: str) -> bool:
+    """نفس علامات الأرشفة (monitor.fetch.classify): وكيل، 407، اسم لا يُحل، اتصال مرفوض أو مقطوع، مهلة."""
+    low = t.lower()
+    return any(x in low for x in ("proxy", "407", "الشبكة أو الوكيل", "connecterror", "connecttimeout", "readtimeout",
+                                  "timeout", "name resolution", "getaddrinfo", "refused", "unreachable",
+                                  "remoteprotocolerror", "ssl", "certificate"))
+
+
 def _plain_provider_error(e: Exception) -> str:
     t = str(e)
+    if _is_network(t):  # قبل رموز 401/403: ردّ الوكيل ليس حكمًا على المفتاح
+        return NETWORK_MSG
     for code, msg in _QUICK_FAIL.items():
         if f"({code})" in t:
             return msg
     if "تعذّر الاتصال" in t:
-        return "لم نستطع الوصول إلى الخدمة. تأكد من اتصال الإنترنت ثم حاول ثانية."
+        return NETWORK_MSG
     return "لم تقبل الخدمة المفتاح. تأكد منه ثم حاول ثانية."
 
 

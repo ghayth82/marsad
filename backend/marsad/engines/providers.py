@@ -45,11 +45,33 @@ class Completion:
 LOCAL_TIMEOUT = httpx.Timeout(900.0, connect=15.0)  # نموذج محلي على المعالج قد يحتاج دقائق
 
 
+NETWORK_BLOCKED = "الشبكة أو الوكيل منع الاتصال"
+
+
+def _network_block(r: httpx.Response) -> bool:
+    """ردّ لم يأتِ من المزوّد بل من وكيل أو جدار حماية في الطريق: 407، أو 403/405 بصفحة ليست JSON المزوّد.
+    بدون هذا يُقرأ 403 الوكيل على أنه «المفتاح صحيح لكنه لا يملك صلاحية»."""
+    if r.status_code == 407:
+        return True
+    if r.status_code in (403, 405, 502, 503):
+        ctype = r.headers.get("content-type", "")
+        if "json" not in ctype:
+            return True
+        try:
+            body = r.json()
+        except ValueError:
+            return True
+        return isinstance(body, dict) and "proxy" in str(body).lower() and "error" not in body
+    return False
+
+
 def _post(url: str, headers: dict, body: dict, timeout: httpx.Timeout = TIMEOUT) -> dict:
     try:
         r = httpx.post(url, headers=headers, json=body, timeout=timeout)
     except httpx.HTTPError as e:
         raise ProviderError(f"تعذّر الاتصال بالمحرك: {e.__class__.__name__}") from None
+    if r.status_code >= 400 and _network_block(r):
+        raise ProviderError(f"{NETWORK_BLOCKED} (proxy {r.status_code})")
     if r.status_code >= 400:
         try:
             detail = r.json()
@@ -150,6 +172,8 @@ def _get(url: str, headers: dict) -> dict:
         r = httpx.get(url, headers=headers, timeout=httpx.Timeout(30.0, connect=10.0))
     except httpx.HTTPError as e:
         raise ProviderError(f"تعذّر الاتصال بالمزوّد: {e.__class__.__name__}") from None
+    if r.status_code >= 400 and _network_block(r):
+        raise ProviderError(f"{NETWORK_BLOCKED} (proxy {r.status_code})")
     if r.status_code >= 400:
         hint = {401: "المفتاح غير صحيح", 403: "المفتاح لا يملك صلاحية", 404: "العنوان غير صحيح"}.get(r.status_code, "خطأ من المزوّد")
         raise ProviderError(f"{hint} ({r.status_code})")
