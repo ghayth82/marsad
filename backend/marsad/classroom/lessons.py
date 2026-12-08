@@ -25,6 +25,9 @@ DIR = Path(__file__).with_name("lessons")
 REQUIRED = ("key", "title", "explain", "example", "practice")
 
 
+REVEAL_AFTER = 2  # يُكشف الجواب بعد محاولتين خاطئتين
+
+
 class LessonError(ValueError):
     pass
 
@@ -86,20 +89,36 @@ def check(db: Session, user: User, key: str, qi: int, choice: int) -> dict:
         db.add(p)
     correct = choice == q["answer"]
     answers = dict(p.answers or {})
-    prev = answers.get(str(qi))
-    answers[str(qi)] = {"first": prev["first"] if prev else correct, "solved": bool(prev and prev["solved"]) or correct}
+    prev = answers.get(str(qi)) or {}
+    if prev.get("solved") or prev.get("revealed"):
+        # حُلّ أو كُشف جوابه من قبل: التحقق يُعرض دون أن يغيّر الدرجة
+        return {"correct": correct, "answer": q["answer"], "why": q["why"], "revealed": True,
+                "completed": p.completed_at is not None, "solved": _solved(answers), "total": len(d["practice"]), "tries": prev.get("tries", 0)}
+    tries = int(prev.get("tries", 0)) + 1
+    revealed = not correct and tries >= REVEAL_AFTER
+    answers[str(qi)] = {"first": prev["first"] if prev else correct, "solved": correct, "revealed": revealed, "tries": tries}
     p.answers = answers
-    done = all(answers.get(str(i), {}).get("solved") for i in range(len(d["practice"])))
+    done = all(answers.get(str(i), {}).get("solved") or answers.get(str(i), {}).get("revealed") for i in range(len(d["practice"])))
     if done and p.completed_at is None:
         p.completed_at = utcnow()
     db.flush()
-    return {"correct": correct, "answer": q["answer"], "why": q["why"], "completed": p.completed_at is not None,
-            "solved": sum(1 for a in answers.values() if a.get("solved")), "total": len(d["practice"])}
+    out = {"correct": correct, "completed": p.completed_at is not None, "solved": _solved(answers), "total": len(d["practice"]),
+           "tries": tries, "revealed": revealed or correct}
+    if correct or revealed:  # الجواب وتعليله بعد إصابة أو بعد محاولتين خاطئتين، لا من أول خطأ
+        out.update({"answer": q["answer"], "why": q["why"]})
+    else:
+        out["hint"] = "ليس هذا. فكّر مرة أخرى؛ ستظهر الإجابة وتعليلها بعد المحاولة الثانية."
+    return out
+
+
+def _solved(answers: dict) -> int:
+    return sum(1 for a in answers.values() if a.get("solved"))
 
 
 def summary(p: LessonProgress | None, d: dict) -> dict:
+    """solved: ما أصابه (ولو بعد محاولة)؛ first_try: ما أصابه من أول محاولة، وهو درجة الدرس في الشهادة."""
     answers = (p.answers if p else None) or {}
     total = len(d["practice"])
     first = sum(1 for a in answers.values() if a.get("first"))
-    return {"solved": sum(1 for a in answers.values() if a.get("solved")), "total": total,
+    return {"solved": _solved(answers), "total": total, "answered": sum(1 for a in answers.values() if a.get("solved") or a.get("revealed")),
             "first_try": first, "completed_at": p.completed_at.isoformat() if p and p.completed_at else None}

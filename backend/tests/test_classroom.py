@@ -134,7 +134,9 @@ def test_assignment_grading_gradebook_and_notifications(admin, make_client):
     view = st.get(f"/api/classroom/assignments/{a['id']}").json()
     assert view["exercises"][0]["mine"]["total"] == 90 and view["exercises"][0]["answer"]["label"] == correct["label"]
     mine = st.get("/api/classroom/my-grades").json()
-    assert mine[0]["assignments"][0]["percent"] == 52.5 and "راجع المصادر" in mine[0]["assignments"][0]["comments"]
+    cm = mine[0]["assignments"][0]["comments"]
+    assert mine[0]["assignments"][0]["percent"] == 52.5 and [x["text"] for x in cm] == ["تعليل جيد", "راجع المصادر"]
+    assert cm[0]["n"] == 1 and cm[0]["exercise"]  # كل ملاحظة مع تمرينها
     # جدول الدرجات للمدرّس وحده، وتصدير Excel
     assert st.get(f"/api/classroom/classes/{c['id']}/gradebook").status_code == 403
     gb = t.get(f"/api/classroom/classes/{c['id']}/gradebook").json()
@@ -146,11 +148,28 @@ def test_assignment_grading_gradebook_and_notifications(admin, make_client):
     values = [[c.value for c in row] for row in ws.iter_rows()]
     assert any("الواجب الأول (من 100)" in [str(v) for v in r] for r in values)
     assert any(52.5 in r for r in values) and any("لم يسلّم" in r for r in values)
-    # تعديل المعايير بعد التصحيح: الآلي يُعاد، والمعيار اليدوي الجديد يعيد الإجابة إلى «بانتظار التصحيح»
+    # طباعة الجدول: «عدد الطلاب» لا «عدد الصفوف»، والملاحظة تظهر
+    pr = t.get(f"/api/classroom/classes/{c['id']}/gradebook/export", params={"fmt": "print"}).text
+    assert "عدد الطلاب: 2" in pr and "عدد الصفوف" not in pr and "يُحسب في المعدل صفرًا" in pr
+    assert any("يُحسب في المعدل صفرًا" in str(v) for r in values for v in r)
+    # تعديل المعايير بعد التصحيح: المدرّس يعرف كم إجابة صُحّحت، والإجابة تبقى مصحّحة ومقفلة بدرجتها السابقة مع «يُعاد التصحيح»
+    assert t.get(f"/api/classroom/assignments/{a['id']}").json()["graded_count"] == 2
     r = t.put(f"/api/classroom/assignments/{a['id']}", json={"title": "الواجب الأول", "exercise_ids": ids, "due_at": due,
                                                             "rubric": rubric + [{"name": "اللغة", "max": 10}]})
-    assert r.status_code == 200
-    assert st.get("/api/classroom/my-grades").json()[0]["assignments"][0]["status"] == "pending"
+    assert r.status_code == 200 and r.json()["regrade"] == 2
+    row = st.get("/api/classroom/my-grades").json()[0]["assignments"][0]
+    assert row["status"] == "regrade" and row["percent"] == 52.5 and len(row["comments"]) == 2
+    assert st.post(f"/api/classroom/assignments/{a['id']}/answers", json={"exercise_id": ids[0], "label": correct["label"],
+                                                                          "grade": correct["grade"]}).status_code == 422  # رأى الحل: مقفلة
+    view = st.get(f"/api/classroom/assignments/{a['id']}").json()
+    assert view["exercises"][0]["mine"]["needs_regrade"] and view["exercises"][0]["answer"]  # الحل والدرجة يبقيان ظاهرين
+    ans = t.get(f"/api/classroom/assignments/{a['id']}/answers").json()["answers"]
+    assert all(x["needs_regrade"] for x in ans if x["user_id"] == sid)
+    g = t.post(f"/api/classroom/answers/{first['id']}/grade", json={"scores": {"c2": 25, "c3": 15, "c4": 10}, "comment": "تعليل جيد"}).json()
+    assert g["needs_regrade"] is False and g["total"] == 100
+    t.post(f"/api/classroom/answers/{second['id']}/grade", json={"scores": {"c2": 10, "c3": 5, "c4": 5}, "comment": "راجع المصادر"})
+    row = st.get("/api/classroom/my-grades").json()[0]["assignments"][0]
+    assert row["status"] == "graded" and row["percent"] == 54.5  # (100 + 20) من 220
 
 
 def test_late_submission_flag(admin, make_client):
@@ -168,6 +187,76 @@ def test_late_submission_flag(admin, make_client):
     assert st.post(f"/api/classroom/assignments/{a['id']}/answers", json={"exercise_id": ids[0], "label": "صحيح", "grade": "قاطع"}).status_code == 422
     gb = t.get(f"/api/classroom/classes/{c['id']}/gradebook").json()
     assert gb["rows"][0]["cells"][str(a["id"])]["late"] is True
+
+
+def test_gradebook_counts_missing_past_due_as_zero_and_sorts_by_name(admin, make_client):
+    t, _ = _teacher(admin, make_client)
+    c = _class(t)
+    st, sid = invite_user(admin, make_client, "zz@example.com", ["trainee"])
+    st2, sid2 = invite_user(admin, make_client, "aa@example.com", ["trainee"])
+    st.put("/api/me/name", json={"full_name": "أحمد علي"})
+    st2.put("/api/me/name", json={"full_name": "يوسف سالم"})
+    for s in (st, st2):
+        s.post("/api/classroom/join", json={"code": c["join_code"]})
+    ids = _exercise_ids(t)
+    rubric = [{"name": "صحة الحكم", "max": 100, "auto": "verdict"}]
+    past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    a1 = t.post(f"/api/classroom/classes/{c['id']}/assignments", json={"title": "مفتوح", "exercise_ids": ids[:1], "rubric": rubric}).json()
+    a2 = t.post(f"/api/classroom/classes/{c['id']}/assignments", json={"title": "انتهى", "exercise_ids": ids[:1], "rubric": rubric,
+                                                                        "due_at": past}).json()
+    for a in (a1, a2):
+        t.post(f"/api/classroom/assignments/{a['id']}/publish")
+    correct = t.get(f"/api/classroom/exercises/{ids[0]}").json()["answer"]
+    st.post(f"/api/classroom/assignments/{a1['id']}/answers", json={"exercise_id": ids[0], "label": correct["label"], "grade": correct["grade"]})
+    gb = t.get(f"/api/classroom/classes/{c['id']}/gradebook").json()
+    assert [r["name"] for r in gb["rows"]] == ["أحمد علي", "يوسف سالم"]
+    me = gb["rows"][0]
+    assert me["cells"][str(a2["id"])]["status"] == "zero" and me["average"] == 50.0  # 100 و0
+    other = gb["rows"][1]
+    assert other["cells"][str(a1["id"])]["status"] == "missing" and other["average"] == 0.0  # المفتوح لا يُحسب، والمنتهي صفر
+    x = t.get(f"/api/classroom/classes/{c['id']}/gradebook/export", params={"fmt": "csv"}).text
+    assert "لم يُسلَّم" in x
+
+
+def test_reinvite_link_and_activation_badge(admin, make_client):
+    t, _ = _teacher(admin, make_client)
+    c = _class(t)
+    r = t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "new@example.com"}).json()
+    uid = r["user_id"]
+    m = t.get(f"/api/classroom/classes/{c['id']}").json()["members"][0]
+    assert m["activated"] is False
+    again = t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "new@example.com"}).json()
+    assert again["status"] == "reinvite" and again["invite_token"] and again["invite_token"] != r["invite_token"]
+    link = t.post(f"/api/classroom/classes/{c['id']}/members/{uid}/invite-link")
+    assert link.status_code == 200 and link.json()["invite_token"]
+    s = make_client()
+    ok = s.post("/api/invite/accept", json={"token": link.json()["invite_token"], "password": "student-pass-1", "full_name": "  سلمى   خالد "})
+    assert ok.status_code == 200 and ok.json()["full_name"] == "سلمى خالد"
+    m = t.get(f"/api/classroom/classes/{c['id']}").json()["members"][0]
+    assert m["activated"] is True and m["name"] == "سلمى خالد"
+    assert t.post(f"/api/classroom/classes/{c['id']}/members/{uid}/invite-link").status_code == 422  # فعّل حسابه
+    assert t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "new@example.com"}).json()["status"] == "already"
+    # مدرّس آخر لا يطلب رابطًا لطالب غير صفه، ولا لحساب له أدوار أخرى
+    t2, _ = invite_user(admin, make_client, "t2@example.com", ["teacher"])
+    assert t2.post(f"/api/classroom/classes/{c['id']}/members/{uid}/invite-link").status_code == 403
+    # الاسم من التفضيلات
+    assert s.put("/api/me/name", json={"full_name": " "}).status_code == 422
+    assert s.put("/api/me/name", json={"full_name": "سلمى خالد العلي"}).json()["full_name"] == "سلمى خالد العلي"
+
+
+def test_outsider_gets_not_your_class(admin, make_client):
+    t, _ = _teacher(admin, make_client)
+    c = _class(t)
+    st, _ = invite_user(admin, make_client, "s1@example.com", ["trainee"])
+    r = st.get(f"/api/classroom/classes/{c['id']}")
+    assert r.status_code == 403 and "ليس من صفوفك" in r.json()["detail"]
+
+
+def test_teacher_cannot_copy_claims():
+    from marsad.rbac.permissions import BUILTIN_ROLES
+
+    teacher = next(r for r in BUILTIN_ROLES if r["key"] == "teacher")
+    assert "training.copy" not in teacher["permissions"] and "training.manage" in teacher["permissions"]
 
 
 def _approved_claim(admin, make_client):
@@ -212,10 +301,24 @@ def test_copy_to_training_anonymizes_and_needs_review(admin, make_client):
     c = _class(t)
     assert t.post(f"/api/classroom/classes/{c['id']}/assignments", json={"title": "و", "exercise_ids": [eid]}).status_code == 422
     assert t.get("/api/classroom/overview").json()["drafts"] == 1
-    # المراجعة والنشر للصفوف فقط
+    # نقاط التعليل مفاهيم تحقق لا كلمات من عناوين الأدلة
+    assert e["answer"]["key_points"] and all("الخرابشة" not in k for k in e["answer"]["key_points"])
+    assert any(k.startswith("الرجوع إلى المصدر الرسمي") for k in e["answer"]["key_points"])
+    # المدرّس يرى الأصل للمقارنة ما دام مسودة، ويفحص ما يُشتبه أنه بقي
+    orig = t.get(f"/api/classroom/exercises/{eid}/original").json()
+    assert "الخرابشة" in orig["text"]
+    assert st.get(f"/api/classroom/exercises/{eid}/original").status_code == 403
+    sus = t.post("/api/classroom/anonymize/check", json={"texts": ["قال John إن أبو سليم نشر 0791234567"]}).json()["suspects"][0]
+    assert {"John", "أبو سليم", "0791234567"} <= {x["text"] for x in sus}
+    # حالة الزر بعد النسخ
+    assert ed.get(f"/api/claims/{cid}/to-training").json() == {"copied": True, "id": eid, "published": False, "can_review": False}
+    # المراجعة والنشر للصفوف فقط، بعد «راجعتُ التجهيل»
     body = {"title": "حالة انقطاع الكهرباء", "level": "متوسط", "instructions": e["instructions"], "text": e["material"]["text"],
             "answer": e["answer"], "scope": "class", "published": True}
-    assert t.put(f"/api/classroom/exercises/{eid}", json=body).json()["reviewed"] is True
+    r = t.put(f"/api/classroom/exercises/{eid}", json=body)
+    assert r.status_code == 422 and "راجعتُ التجهيل" in r.json()["detail"]
+    assert t.put(f"/api/classroom/exercises/{eid}", json={**body, "anonymization_checked": True}).json()["reviewed"] is True
+    assert t.get(f"/api/classroom/exercises/{eid}/original").status_code == 410
     assert t.post(f"/api/classroom/classes/{c['id']}/assignments", json={"title": "و", "exercise_ids": [eid]}).status_code == 200
     # نطاق الصف: لا يظهر في قائمة التمارين العامة للطالب
     assert eid not in [x["id"] for x in st.get("/api/training").json()]
@@ -232,7 +335,7 @@ def test_sandbox_stays_out_of_real_data(admin, make_client):
     e = t.get(f"/api/classroom/exercises/{eid}").json()
     t.put(f"/api/classroom/exercises/{eid}", json={"title": "تمرين صندوق الرمل الفريد", "level": "متوسط", "instructions": "",
                                                     "text": "نص تدريبي فريد جدا عن قمر صناعي برتقالي", "answer": e["answer"],
-                                                    "scope": "open", "published": True})
+                                                    "scope": "open", "published": True, "anonymization_checked": True})
     claims_before = len(admin.get("/api/claims").json())
     res = admin.get("/api/search/all", params={"q": "برتقالي"}).json()
     assert all(g.get("items") == [] or not any("برتقالي" in str(i) for i in g.get("items", [])) for g in res["groups"])
@@ -243,7 +346,10 @@ def test_sandbox_stays_out_of_real_data(admin, make_client):
 
 
 def test_lessons_instant_feedback_progress_and_certificate(admin, make_client):
-    st, _ = invite_user(admin, make_client, "s1@example.com", ["trainee"])
+    t, _ = _teacher(admin, make_client)
+    tok = t.post(f"/api/classroom/classes/{_class(t)['id']}/invite", json={"email": "s1@example.com"}).json()["invite_token"]
+    st = make_client()
+    assert st.post("/api/invite/accept", json={"token": tok, "password": "student-pass-1"}).status_code == 200  # دون اسم
     ls = st.get("/api/classroom/lessons").json()
     assert [x["key"] for x in ls] == ["sift", "lateral", "images", "numbers", "quotes", "deepfakes"]
     assert st.get("/api/classroom/certificate").status_code == 422  # لا شهادة قبل أي درس
@@ -256,18 +362,32 @@ def test_lessons_instant_feedback_progress_and_certificate(admin, make_client):
     for i, q in enumerate(full["practice"]):
         wrong = (q["answer"] + 1) % len(q["choices"])
         r = st.post("/api/classroom/lessons/sift/check", json={"question": i, "choice": wrong}).json()
-        assert r["correct"] is False and r["why"] and r["answer"] == q["answer"]
-        r = st.post("/api/classroom/lessons/sift/check", json={"question": i, "choice": q["answer"]}).json()
-        assert r["correct"] is True
+        assert r["correct"] is False and "answer" not in r and "why" not in r and r["hint"]  # لا يُكشف الجواب من أول خطأ
+        if i == 0:
+            r = st.post("/api/classroom/lessons/sift/check", json={"question": i, "choice": wrong}).json()
+            assert r["correct"] is False and r["answer"] == q["answer"] and r["why"] and r["revealed"]  # بعد خطأين
+        else:
+            r = st.post("/api/classroom/lessons/sift/check", json={"question": i, "choice": q["answer"]}).json()
+            assert r["correct"] is True and r["why"]
     assert r["completed"] is True
     assert st.post("/api/classroom/lessons/sift/check", json={"question": 99, "choice": 0}).status_code == 404
     assert st.get("/api/classroom/lessons/nope").status_code == 404
     row = next(x for x in st.get("/api/classroom/lessons").json() if x["key"] == "sift")
-    assert row["completed_at"] and row["first_try"] == 0 and row["solved"] == row["total"]
+    assert row["completed_at"] and row["first_try"] == 0 and row["solved"] == row["total"] - 1
+    # الشهادة تطلب الاسم الكامل أولًا (لا بادئة البريد)
     html = st.get("/api/classroom/certificate").text
-    assert "شهادة إتمام" in html and "s1" in html and "منهج SIFT" in html and "مرصد التحقق" in html
-    for banned in ("مؤتة", "مؤته", "معهد الإعلام", "Mutah", "Jordan Media"):
+    assert "اكتب اسمك الكامل" in html and "s1" not in html
+    st.put("/api/me/name", json={"full_name": "سلمى خالد"})
+    html = st.get("/api/classroom/certificate").text
+    assert "شهادة مشاركة" in html and "سلمى خالد" in html and "منهج SIFT" in html and "مرصد التحقق" in html
+    assert "أكمل درسًا واحدًا من أصل 6 دروس" in html and "0 من 3 من أول محاولة" in html
+    for banned in ("مؤتة", "مؤته", "معهد الإعلام", "Mutah", "Jordan Media", "أتمّ"):
         assert banned not in html
+    for d2 in lessons.all_lessons():
+        for i, q in enumerate(d2["practice"]):
+            st.post(f"/api/classroom/lessons/{d2['key']}/check", json={"question": i, "choice": q["answer"]})
+    html = st.get("/api/classroom/certificate").text
+    assert "شهادة إتمام" in html and "أكمل جميع دروس التحقق التفاعلية" in html
     j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
     assert j.get("/api/classroom/lessons").status_code == 403
 
@@ -280,7 +400,14 @@ def test_lesson_files_are_valid():
         assert d["title"] and d["explain"] and d["steps"] and d["example"]["result"]
         for q in d["practice"]:
             lens = [len(c) for c in q["choices"]]
-            assert len(q["choices"]) == 4 and max(lens) - min(lens) <= 12, (d["key"], q["q"])
+            assert len(q["choices"]) == 4 and max(lens) - min(lens) <= 5, (d["key"], q["q"])  # خيارات متقاربة الطول
+            assert len(set(q["choices"])) == 4
+            for c in q["choices"]:  # لا كلمات مطلقة تكشف الخيار الخاطئ
+                assert not any(w in c for w in ("بالتأكيد", "دائمًا", "دائما", "أبدًا", "بلا أي شك", "تمامًا", "كليًا", "فقط")), c
+    # الصحيح ليس الأطول عادةً (يُعرف الجواب من طوله)
+    longest = sum(1 for d in lessons.all_lessons() for q in d["practice"]
+                  if len(q["choices"][q["answer"]]) == max(map(len, q["choices"])) and [len(c) for c in q["choices"]].count(max(map(len, q["choices"]))) == 1)
+    assert longest <= 4
 
 
 def test_weekly_challenge_and_leaderboard(admin, make_client):

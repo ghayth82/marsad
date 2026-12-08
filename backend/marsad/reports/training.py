@@ -60,12 +60,12 @@ def grade(ex: Exercise, response: dict) -> tuple[float, dict]:
     score = 0.0
     if response.get("label") == ans["label"]:
         score += WEIGHTS["label"]
-        fb["label"] = "الحكم صحيح."
+        fb["label"] = "أصبت في الحكم."
     else:
-        fb["label"] = f"الحكم «{response.get('label') or '—'}» والصحيح «{ans['label']}»."
+        fb["label"] = f"اخترت الحكم «{response.get('label') or '—'}»، والصحيح «{ans['label']}»."
     if response.get("grade") == ans["grade"]:
         score += WEIGHTS["grade"]
-        fb["grade"] = "درجة الدليل صحيحة."
+        fb["grade"] = "أصبت في درجة الدليل."
     else:
         fb["grade"] = f"درجة الدليل «{response.get('grade') or '—'}» والصحيحة «{ans['grade']}»."
     text = normalize_ar(response.get("reasoning", ""))

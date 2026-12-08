@@ -85,7 +85,7 @@ class Table:
     title: str
     columns: list[tuple]
     rows: list[dict]
-    meta: dict = field(default_factory=dict)  # period: (من، إلى)، notice، subtitle، note
+    meta: dict = field(default_factory=dict)  # period: (من، إلى)، notice، subtitle، note، count_label (بدل «عدد الصفوف» في الطباعة)
 
     def cols(self) -> list[tuple[str, str, str]]:
         return [(c[0], c[1], c[2] if len(c) > 2 else "") for c in self.columns]
@@ -212,6 +212,8 @@ def _head_lines(obj: Table | Doc, ctx: Ctx) -> list[str]:
         out.append(f"الفترة: {p}")
     if meta.get("filters"):
         out.append(f"التصفية: {meta['filters']}")
+    if meta.get("note"):
+        out.append(meta["note"])
     out.append(f"أُنشئ في: {fmt_long(ctx.generated, ctx.tz)}")
     if ctx.org:
         out.append(ctx.org)
@@ -624,7 +626,7 @@ def _table_html(t: Table, ctx: Ctx) -> str:
 def to_print(obj: Table | Doc, ctx: Ctx, autoprint: bool = False) -> bytes:
     parts = []
     if isinstance(obj, Table):
-        parts.append(f'<p class="more">عدد الصفوف: {len(obj.rows):,}</p>' if obj.rows else "")
+        parts.append(f'<p class="more">{escape(obj.meta.get("count_label") or "عدد الصفوف")}: {len(obj.rows):,}</p>' if obj.rows else "")
         parts.append(_table_html(obj, ctx))
     else:
         prev = ""

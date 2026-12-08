@@ -18,7 +18,7 @@ from marsad.api.deps import current_user, require
 from marsad.audit import record
 from marsad.auth import service as auth
 from marsad.classroom import core, lessons
-from marsad.classroom.anonymize import summary_ar
+from marsad.classroom.anonymize import leftovers, summary_ar
 from marsad.core import exports as ex
 from marsad.db import get_db, utcnow
 from marsad.engines.prompts import EVIDENCE_GRADES, VERDICT_LABELS
@@ -167,7 +167,8 @@ def class_detail(cid: int, user: User = Depends(participant), db: Session = Depe
         rows.append(r)
     out["assignments"] = rows
     if teacher:
-        out["members"] = [{"user_id": u.id, "name": core.name_of(u), "email": u.email, "joined_at": _iso(m.joined_at)}
+        out["members"] = [{"user_id": u.id, "name": core.name_of(u), "email": u.email, "joined_at": _iso(m.joined_at),
+                           "activated": bool(u.password_hash), "has_name": bool(u.full_name)}
                           for m, u in core.members(db, c)]
     else:
         m = core.member(db, c, user)
@@ -222,8 +223,12 @@ def invite(cid: int, body: InviteIn, user: User = Depends(current_user), db: Ses
             raise HTTPException(409, "لهذا البريد حساب لا يملك التدريب. اطلب من المدير أن يضيف له دور «المتدرّب».")
         added = core.add_member(db, c, existing)
         record(db, user, "class.invite", "class", c.id, None, {"user_id": existing.id, "new_account": False})
+        out = {"status": "added" if added else "already", "name": core.name_of(existing), "user_id": existing.id}
+        if not existing.password_hash and existing.is_active:
+            # لم يفعّل حسابه بعد: رابط جديد يرسله المدرّس بنفسه (الرابط القديم يبقى صالحًا حتى ينتهي)
+            out.update({"status": "added" if added else "reinvite", "invite_token": _student_invite(db, user, existing)})
         db.commit()
-        return {"status": "added" if added else "already", "name": core.name_of(existing)}
+        return out
     role = db.scalar(select(Role).where(Role.key == "trainee"))
     if role is None:
         raise HTTPException(422, "دور «المتدرّب» غير موجود. اطلب من المدير إعادته.")
@@ -231,12 +236,40 @@ def invite(cid: int, body: InviteIn, user: User = Depends(current_user), db: Ses
     db.add(student)
     db.flush()
     rbac.assign_role(db, user, student, role)  # دور المتدرّب وحده: المدرّس لا يمنح غيره
-    token = auth.create_invite(db, user, student)
+    token = _student_invite(db, user, student)
     core.add_member(db, c, student)
     record(db, user, "class.invite", "class", c.id, None, {"user_id": student.id, "new_account": True})
     db.commit()
     # الرابط يُعرض للمدرّس ليرسله بنفسه؛ البرنامج لا يرسل بريدًا باسم أحد
-    return {"status": "invited", "invite_token": token, "name": core.name_of(student)}
+    return {"status": "invited", "invite_token": token, "name": core.name_of(student), "user_id": student.id}
+
+
+def _student_invite(db: Session, actor: User, student: User) -> str:
+    """رابط دعوة لطالب لم يفعّل حسابه. لا يُمنح إلا لحساب يملك دور المتدرّب وحده (فلا يصير المدرّس بابًا لحسابات أخرى)."""
+    role = db.scalar(select(Role).where(Role.key == "trainee"))
+    allowed = {p.permission for p in role.permissions} if role else set()
+    if effective_permissions(student) - allowed:
+        raise HTTPException(409, "لهذا الحساب أدوار غير التدريب. اطلب رابط الدعوة من المدير.")
+    return auth.create_invite(db, actor, student)
+
+
+@router.post("/classroom/classes/{cid}/members/{uid}/invite-link")
+def member_invite_link(cid: int, uid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """رابط دعوة جديد لطالب في الصف لم يفعّل حسابه بعد (يُعرض للمدرّس لينسخه ويرسله بنفسه)."""
+    c = _class(db, cid)
+    _teacher(user, c)
+    m = db.scalar(select(ClassMember).where(ClassMember.class_id == c.id, ClassMember.user_id == uid))
+    student = db.get(User, uid) if m else None
+    if student is None:
+        raise HTTPException(404, "ليس عضوًا في الصف")
+    if student.password_hash:
+        raise HTTPException(422, "فعّل هذا الطالب حسابه من قبل؛ يدخل ببريده وكلمة مروره.")
+    if not student.is_active:
+        raise HTTPException(422, "هذا الحساب موقوف. اطلب من المدير إعادته.")
+    token = _student_invite(db, user, student)
+    record(db, user, "class.invite", "class", c.id, None, {"user_id": uid, "new_account": False})
+    db.commit()
+    return {"invite_token": token, "name": core.name_of(student)}
 
 
 # ---------- الواجبات ----------
@@ -256,8 +289,9 @@ def _assignment(db: Session, aid: int) -> tuple[Assignment, TrainingClass]:
     return a, db.get(TrainingClass, a.class_id)
 
 
-def _a_row(a: Assignment) -> dict:
-    return {"id": a.id, "class_id": a.class_id, "title": a.title, "instructions": a.instructions, "exercise_ids": a.exercise_ids,
+def _a_row(a: Assignment, db: Session | None = None) -> dict:
+    extra = {"graded_count": core.graded_count(db, a)} if db is not None else {}
+    return {**extra, "id": a.id, "class_id": a.class_id, "title": a.title, "instructions": a.instructions, "exercise_ids": a.exercise_ids,
             "rubric": a.rubric, "due_at": _iso(a.due_at), "published": a.published, "overdue": core.is_late(a),
             "rubric_total": core.rubric_total(a.rubric or [])}
 
@@ -283,7 +317,7 @@ def update_assignment(aid: int, body: AssignmentIn, user: User = Depends(current
     except core.ClassError as e:
         _fail(e)
     db.commit()
-    return _a_row(a)
+    return {**_a_row(a, db), "regrade": getattr(a, "regrade_count", 0)}
 
 
 @router.post("/classroom/assignments/{aid}/publish")
@@ -306,7 +340,7 @@ def _ex_public(e: Exercise, show_answer: bool) -> dict:
 
 def _ans_row(x: AssignmentAnswer, a: Assignment, reveal: bool) -> dict:
     out = {"id": x.id, "exercise_id": x.exercise_id, "response": x.response, "late": x.late, "submitted_at": _iso(x.submitted_at),
-           "graded": x.graded_at is not None, "graded_at": _iso(x.graded_at)}
+           "graded": x.graded_at is not None, "graded_at": _iso(x.graded_at), "needs_regrade": bool(x.needs_regrade)}
     if reveal:
         out.update({"scores": x.scores, "total": core.answer_total(x, a.rubric), "comment": x.comment})
     return out
@@ -319,7 +353,7 @@ def assignment(aid: int, user: User = Depends(participant), db: Session = Depend
     if not teacher and not a.published:
         raise HTTPException(404, "الواجب غير موجود")
     exs = {e.id: e for e in db.scalars(select(Exercise).where(Exercise.id.in_(a.exercise_ids or [0])))}
-    out = {**_a_row(a), "class_name": c.name, "is_teacher": teacher, "labels": VERDICT_LABELS, "grades": EVIDENCE_GRADES}
+    out = {**_a_row(a, db if teacher else None), "class_name": c.name, "is_teacher": teacher, "labels": VERDICT_LABELS, "grades": EVIDENCE_GRADES}
     if teacher:
         out["exercises"] = [_ex_public(exs[i], True) for i in a.exercise_ids if i in exs]
         return out
@@ -403,8 +437,11 @@ def my_grades(user: User = Depends(participant), db: Session = Depends(get_db)):
         rows = []
         for a in db.scalars(select(Assignment).where(Assignment.class_id == c.id, Assignment.published.is_(True)).order_by(Assignment.id)):
             mine = list(db.scalars(select(AssignmentAnswer).where(AssignmentAnswer.assignment_id == a.id, AssignmentAnswer.user_id == user.id)))
+            titles = {e.id: e.title for e in db.scalars(select(Exercise).where(Exercise.id.in_(a.exercise_ids or [0])))}
+            order = {eid: i for i, eid in enumerate(a.exercise_ids or [])}
             rows.append({"id": a.id, "title": a.title, "due_at": _iso(a.due_at), **core.student_result(a, mine),
-                         "comments": [x.comment for x in mine if x.graded_at and x.comment]})
+                         "comments": [{"exercise": titles.get(x.exercise_id, "تمرين"), "n": order.get(x.exercise_id, 0) + 1, "text": x.comment}
+                                      for x in sorted(mine, key=lambda y: order.get(y.exercise_id, 0)) if x.graded_at and x.comment]})
         out.append({"class_id": c.id, "class_name": c.name, "assignments": rows})
     return out
 
@@ -419,6 +456,10 @@ def gradebook(cid: int, user: User = Depends(current_user), db: Session = Depend
 
 
 def _cell_text(x: dict) -> str | float:
+    if x.get("unsubmitted") and x["status"] == "zero":
+        return "0 (لم يُسلَّم)"
+    if x["status"] == "regrade" and x["percent"] is not None:
+        return f"{x['percent']:g} (يُعاد التصحيح)"
     if x["percent"] is not None:
         return x["percent"]
     return core.STATUS_AR[x["status"]] + (" (متأخر)" if x["late"] else "")
@@ -442,7 +483,9 @@ def gradebook_export(cid: int, fmt: str = "xlsx", auto: bool = False, user: User
             row[f"a{a['id']}"] = _cell_text(r["cells"][a["id"]])
         rows.append(row)
     t = ex.Table(title=f"درجات صف {c.name}", columns=cols, rows=rows,
-                 meta={"note": "الدرجة نسبة مئوية لكل واجب مصحّح بالكامل. «بانتظار التصحيح»: سلّم الطالب ولم يُصحَّح تعليله بعد."})
+                 meta={"count_label": "عدد الطلاب",
+                       "note": "الدرجة نسبة مئوية لكل واجب مصحّح بالكامل. «بانتظار التصحيح»: سلّم الطالب ولم يُصحَّح تعليله بعد. "
+                               "الواجب الذي انتهى موعده دون تسليم يُحسب في المعدل صفرًا."})
     return ex.respond(t, fmt, ex.context(db), key="training", label="درجات صف", title=c.name, autoprint=auto)
 
 
@@ -453,7 +496,7 @@ def _challenge_out(db: Session, user: User, c: TrainingClass, ch: WeeklyChalleng
         return {"challenge": None, "is_teacher": teacher}
     e = db.get(Exercise, ch.exercise_id)
     mine = db.scalar(select(ChallengeEntry).where(ChallengeEntry.challenge_id == ch.id, ChallengeEntry.user_id == user.id))
-    return {"is_teacher": teacher, "week": ch.week, "chosen": ch.chosen_by is not None,
+    return {"is_teacher": teacher, "week": ch.week, "chosen": ch.chosen_by is not None, "open_scope": e.scope == "open",
             "challenge": {**_ex_public(e, teacher or mine is not None), "challenge_id": ch.id},
             "labels": VERDICT_LABELS, "grades": EVIDENCE_GRADES,
             "mine": {"score": mine.score, "response": mine.response, "feedback": training.grade(e, mine.response)[1]} if mine else None,
@@ -542,6 +585,7 @@ class ExerciseEdit(BaseModel):
     answer: dict
     scope: str = "class"
     published: bool = False
+    anonymization_checked: bool = False  # «راجعتُ التجهيل»: مطلوب لنشر حالة منسوخة أول مرة
 
 
 @router.put("/classroom/exercises/{eid}")
@@ -559,6 +603,9 @@ def edit_exercise(eid: int, body: ExerciseEdit, user: User = Depends(require("tr
     except ValueError as x:
         raise HTTPException(422, str(x)) from None
     was = e.published
+    meta0 = e.meta or {}
+    if body.published and meta0.get("origin") == "claim" and not meta0.get("reviewed") and not body.anonymization_checked:
+        raise HTTPException(422, "أكّد أنك راجعت التجهيل: اقرأ النص كاملًا وقارنه بالأصل، ثم ضع علامة «راجعتُ التجهيل».")
     e.title, e.level, e.instructions = body.title.strip(), body.level, body.instructions.strip()
     e.material = {**(e.material or {}), "text": body.text.strip()}
     e.answer, e.scope, e.published = ans, body.scope, body.published
@@ -570,6 +617,48 @@ def edit_exercise(eid: int, body: ExerciseEdit, user: User = Depends(require("tr
         record(db, user, "training.review", "exercise", e.id, None, {"scope": e.scope})
     db.commit()
     return _ex_full(e)
+
+
+@router.get("/classroom/exercises/{eid}/original")
+def exercise_original(eid: int, user: User = Depends(require("training.manage")), db: Session = Depends(get_db)):
+    """النص الأصلي قبل التجهيل، ليقارنه المدرّس بالمُجهّل. متاح للمسودة وحدها (قبل النشر)؛ ولا يُحفظ مع التمرين."""
+    from marsad.claims.core import current_verdict
+    from marsad.models import Claim
+
+    e = db.get(Exercise, eid)
+    meta = (e.meta or {}) if e else {}
+    if e is None or meta.get("origin") != "claim":
+        raise HTTPException(404, "لا أصل لهذا التمرين")
+    if meta.get("reviewed"):
+        raise HTTPException(410, "نُشر التمرين بعد المراجعة، فلم يعد الأصل يُعرض هنا.")
+    claim = db.get(Claim, meta.get("claim_id"))
+    if claim is None:
+        raise HTTPException(404, "حُذفت الحالة الأصلية")
+    v = current_verdict(claim, approved_only=True)
+    ev = [x for x in claim.evidence if x.kind != "note" or x.note]
+    lines = [" — ".join(p for p in (x.title, x.note) if p) for x in ev]
+    text = claim.text + ("\n\nما وجده الفريق أثناء التحقق:\n" + "\n".join(f"• {t}" for t in lines if t) if lines else "")
+    return {"text": text, "explanation": v.explanation if v else "", "speaker": claim.speaker or ""}
+
+
+class CheckTexts(BaseModel):
+    texts: list[str] = Field(default_factory=list, max_length=10)
+
+
+@router.post("/classroom/anonymize/check")
+def anonymize_check(body: CheckTexts, user: User = Depends(require("training.manage"))):
+    """ما يُشتبه أنه بقي من أسماء أو أرقام في نصوص التمرين (لإبرازه في شاشة المراجعة)."""
+    return {"suspects": [leftovers(t[:30000]) for t in body.texts]}
+
+
+@router.get("/claims/{cid}/to-training")
+def copy_state(cid: int, user: User = Depends(require("training.copy")), db: Session = Depends(get_db)):
+    """هل نُسخت هذه الحالة إلى التدريب؟ فيظهر الزر «نُسخ إلى التدريب» معطّلًا مع رابط المسودة."""
+    for e in db.scalars(select(Exercise).where(Exercise.meta.is_not(None))):
+        if (e.meta or {}).get("claim_id") == cid and (e.meta or {}).get("origin") == "claim":
+            return {"copied": True, "id": e.id, "published": e.published,
+                    "can_review": "training.manage" in effective_permissions(user)}
+    return {"copied": False}
 
 
 @router.post("/claims/{cid}/to-training")
@@ -616,9 +705,9 @@ def lesson(key: str, user: User = Depends(participant), db: Session = Depends(ge
     # ما حُلّ من قبل يُعرض بجوابه وتعليله
     solved = {}
     for qi, a in ((p.answers if p else None) or {}).items():
-        if a.get("solved"):
+        if a.get("solved") or a.get("revealed"):
             q = d["practice"][int(qi)]
-            solved[qi] = {"answer": q["answer"], "why": q["why"]}
+            solved[qi] = {"answer": q["answer"], "why": q["why"], "revealed": not a.get("solved")}
     return {**lessons.public(d), **lessons.summary(p, d), "solved_items": solved,
             "next": keys[i + 1] if i + 1 < len(keys) else None, "prev": keys[i - 1] if i else None}
 
@@ -639,35 +728,58 @@ def lesson_check(key: str, body: CheckIn, user: User = Depends(participant), db:
 
 
 CERT_CSS = """@page{size:A4 landscape;margin:0}*{box-sizing:border-box}body{margin:0;font-family:'Marsad','Noto Naskh Arabic','Tahoma',sans-serif;color:#1d2433;background:#f3f1ec}
-.bar{padding:12px 20px;display:flex;gap:12px;align-items:center;background:#fff;border-bottom:1px solid #ddd}.bar button{font:inherit;padding:8px 18px;border-radius:8px;border:0;background:#0f5c4d;color:#fff;cursor:pointer}
-.cert{width:277mm;min-height:190mm;margin:16px auto;background:#fff;border:3px double #0f5c4d;padding:18mm 22mm;text-align:center;display:flex;flex-direction:column;gap:6mm}
+.bar{padding:12px 20px;display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:#fff;border-bottom:1px solid #ddd}.bar button,.bar a.b{font:inherit;padding:8px 18px;border-radius:8px;border:0;background:#0f5c4d;color:#fff;cursor:pointer;text-decoration:none}
+.wrap{padding:16px 0;overflow:hidden}.cert{width:277mm;min-height:190mm;margin:0 auto;background:#fff;border:3px double #0f5c4d;padding:16mm 22mm;text-align:center;display:flex;flex-direction:column;gap:5mm;transform-origin:top center}
 .brand{font-size:15pt;color:#0f5c4d;letter-spacing:.5px}h1{font-size:30pt;margin:0}.name{font-size:26pt;font-weight:700;border-bottom:1px solid #c9c2b0;display:inline-block;padding:0 12mm 2mm}
-p{font-size:14pt;line-height:1.9;margin:0}ul{list-style:none;padding:0;margin:0;columns:2;font-size:13pt;line-height:2}.foot{margin-top:auto;display:flex;justify-content:space-between;font-size:12pt;color:#555}
-@media print{.bar{display:none}body{background:#fff}.cert{margin:0 auto;border-color:#0f5c4d}}"""
+p{font-size:14pt;line-height:1.9;margin:0}table{margin:0 auto;border-collapse:collapse;font-size:12.5pt}td{padding:1.2mm 6mm;border-bottom:1px solid #eee;text-align:right}td.s{color:#0f5c4d;white-space:nowrap}
+.foot{margin-top:auto;display:flex;justify-content:space-between;font-size:12pt;color:#555}.need{max-width:560px;margin:40px auto;background:#fff;border:1px solid #ddd;border-radius:12px;padding:24px;font-size:17px;line-height:1.9}
+@media screen and (max-width:1100px){.cert{transform:scale(var(--k,1))}}
+@media print{.bar{display:none}body{background:#fff}.wrap{padding:0}.cert{margin:0 auto;border-color:#0f5c4d;transform:none!important}}"""
+# على الشاشة الصغيرة تُصغَّر الشهادة لتُرى كاملة (الطباعة تبقى A4 بالعرض)
+CERT_FIT = ("<script>(function(){function fit(){var c=document.querySelector('.cert');if(!c)return;var w=c.offsetWidth,"
+            "k=Math.min(1,(window.innerWidth-16)/w);c.style.setProperty('--k',k);c.parentNode.style.height=(c.offsetHeight*k+32)+'px'}"
+            "window.addEventListener('resize',fit);window.addEventListener('load',fit);fit()})()</script>")
 
 
 @router.get("/classroom/certificate", response_class=HTMLResponse)
 def certificate(auto: bool = False, user: User = Depends(participant), db: Session = Depends(get_db)):
-    """شهادة إتمام للطباعة أو الحفظ PDF. علامة «مرصد التحقق» وحدها: لا اسم جامعة ولا معهد ولا شعار."""
+    """شهادة للطباعة أو الحفظ PDF: «شهادة إتمام» بعد الدروس كلها، و«شهادة مشاركة» قبل ذلك، مع درجة كل درس
+    (ما أُصيب من أول محاولة). علامة «مرصد التحقق» وحدها: لا اسم جامعة ولا معهد ولا شعار."""
+    from marsad.core.arabic import count_ar
+
     prog = lessons.progress(db, user)
-    done = [(d, prog[d["key"]].completed_at) for d in lessons.all_lessons() if d["key"] in prog and prog[d["key"]].completed_at]
+    done = [(d, prog[d["key"]]) for d in lessons.all_lessons() if d["key"] in prog and prog[d["key"]].completed_at]
     if not done:
         raise HTTPException(422, "أتمم درسًا واحدًا على الأقل لتظهر شهادتك.")
+    head = f"<style>{ex.font_faces()}{CERT_CSS}</style>"
+    if not (user.full_name or "").strip():
+        html = f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>اكتب اسمك أولًا</title>{head}</head><body><div class="need" role="alert"><b>اكتب اسمك الكامل أولًا.</b><br>
+تُكتب الشهادة باسمك كما تريد أن يظهر. اكتبه في صفحة «تفضيلاتي» ثم افتح الشهادة من جديد.<br><br>
+<a class="b" href="/preferences#name">اكتب اسمي</a></div></body></html>"""
+        return HTMLResponse(html, headers={"Content-Security-Policy": ex.PRINT_CSP})
     ctx = ex.context(db)
-    last = max(t for _d, t in done)
+    last = max(p.completed_at for _d, p in done)
     total = len(lessons.all_lessons())
     full = len(done) == total
-    items = "".join(f"<li>✓ {escape(d['title'])}</li>" for d, _t in done)
+    rows = "".join(f"<tr><td>✓ {escape(d['title'])}</td><td class=\"s\">{lessons.summary(p, d)['first_try']} من {len(d['practice'])} من أول محاولة</td></tr>"
+                   for d, p in done)
     script = ("<script>window.addEventListener('load',function(){(document.fonts?document.fonts.ready:Promise.resolve())"
               ".then(function(){setTimeout(function(){window.print()},150)})})</script>") if auto else ""
-    what = "أتمّ جميع دروس التحقق التفاعلية" if full else f"أتمّ {len(done)} من {total} دروس التحقق التفاعلية"
+    kind = "شهادة إتمام" if full else "شهادة مشاركة"
+    forms = ("درس", "درسين", "دروس", "درسًا", False)
+    n = len(done)
+    did = "درسًا واحدًا" if n == 1 else "درسين" if n == 2 else count_ar(n, forms)
+    what = (f"أكمل جميع دروس التحقق التفاعلية ({count_ar(total, forms)})" if full
+            else f"أكمل {did} من أصل {count_ar(total, forms)} في دروس التحقق التفاعلية")
+    name = escape(user.full_name.strip())
     html = f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>شهادة إتمام — {escape(core.name_of(user))}</title><style>{ex.font_faces()}{CERT_CSS}</style></head><body>
+<title>{kind} — {name}</title>{head}</head><body>
 <div class="bar"><button type="button" onclick="window.print()">اطبع أو احفظ PDF</button><span>اختر «حفظ بتنسيق PDF» في نافذة الطباعة لحفظ الشهادة ملفًا.</span></div>
-<main class="cert" aria-label="شهادة إتمام"><div class="brand">مرصد التحقق</div><h1>شهادة إتمام</h1>
-<p>تشهد هذه الوثيقة بأن</p><div><span class="name">{escape(core.name_of(user))}</span></div>
-<p>{what}:</p><ul>{items}</ul>
-<div class="foot"><span>تاريخ الإتمام: {ex.fmt_date(last, ctx.tz)}</span><span>مرصد التحقق — التدريب على التحقق من المعلومات</span></div></main>{script}</body></html>"""
+<div class="wrap"><main class="cert" aria-label="{kind}"><div class="brand">مرصد التحقق</div><h1>{kind}</h1>
+<p>تشهد هذه الوثيقة بأن</p><div><span class="name">{name}</span></div>
+<p>{what}:</p><table>{rows}</table>
+<div class="foot"><span>تاريخ آخر درس: {ex.fmt_date(last, ctx.tz)}</span><span>مرصد التحقق — التدريب على التحقق من المعلومات</span></div></main></div>{CERT_FIT}{script}</body></html>"""
     return HTMLResponse(html, headers={"Content-Security-Policy": ex.PRINT_CSP})
 
 
@@ -689,5 +801,25 @@ def overview(user: User = Depends(participant), db: Session = Depends(get_db)):
     if "training.manage" in effective_permissions(user):
         drafts = sum(1 for e in db.scalars(select(Exercise).where(Exercise.published.is_(False)))
                      if (e.meta or {}).get("origin") == "claim" and not (e.meta or {}).get("reviewed"))
+    teaching = [] if not core.can_teach(user) else list(db.scalars(select(TrainingClass).where(
+        TrainingClass.teacher_id == user.id, TrainingClass.archived.is_(False)).order_by(TrainingClass.id.desc())))
+    to_grade = []
+    for c in teaching:
+        for a in db.scalars(select(Assignment).where(Assignment.class_id == c.id, Assignment.published.is_(True))):
+            n = sum(1 for x in db.scalars(select(AssignmentAnswer).where(AssignmentAnswer.assignment_id == a.id))
+                    if not core.is_graded(x, a.rubric))
+            if n:
+                to_grade.append({"id": a.id, "title": a.title, "class_name": c.name, "count": n})
+    week = core.current_week(db)
+    challenges = []
+    for c in classes:
+        if c.archived:
+            continue
+        ch = db.scalar(select(WeeklyChallenge).where(WeeklyChallenge.class_id == c.id, WeeklyChallenge.week == week))
+        done_ch = bool(ch and db.scalar(select(ChallengeEntry.id).where(ChallengeEntry.challenge_id == ch.id, ChallengeEntry.user_id == user.id)))
+        challenges.append({"class_id": c.id, "class_name": c.name, "done": done_ch})
     return {"lessons_done": done, "lessons_total": total, "open_assignments": open_, "drafts": drafts,
-            "can_teach": core.can_teach(user) or core.is_admin(user)}
+            "can_teach": core.can_teach(user) or core.is_admin(user),
+            "classes": [{"id": c.id, "name": c.name, "students": len(core.members(db, c)), "teaching": True} for c in teaching]
+                       + [{"id": c.id, "name": c.name, "teaching": False} for c in classes if not c.archived],
+            "to_grade": to_grade, "challenges": challenges}

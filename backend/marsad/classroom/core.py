@@ -75,7 +75,7 @@ def require_access(db: Session, user: User, c: TrainingClass) -> bool:
     if teaches(user, c):
         return True
     if member(db, c, user) is None:
-        raise Forbidden("لست عضوًا في هذا الصف.")
+        raise Forbidden("هذا الصف ليس من صفوفك. صفوفك في صفحة «صفوفي».")
     return False
 
 
@@ -199,7 +199,13 @@ def answer_total(a: AssignmentAnswer, rubric: list[dict]) -> float:
 
 
 def is_graded(a: AssignmentAnswer, rubric: list[dict]) -> bool:
-    return a.graded_at is not None or not manual_keys(rubric)
+    return (a.graded_at is not None or not manual_keys(rubric)) and not a.needs_regrade
+
+
+def scored_part(a: AssignmentAnswer, rubric: list[dict]) -> tuple[float, float]:
+    """(الدرجة، الحد) على المعايير التي لها درجة فعلًا: الدرجة السابقة لإجابة تنتظر إعادة التصحيح."""
+    got = [r for r in rubric if r["key"] in (a.scores or {})]
+    return sum(min(float(a.scores[r["key"]] or 0), r["max"]) for r in got), sum(r["max"] for r in got)
 
 
 # ---------- الواجبات ----------
@@ -236,22 +242,31 @@ def save_assignment(db: Session, user: User, c: TrainingClass, data: dict, a: As
     old_rubric = a.rubric or []
     a.rubric = rubric
     db.flush()
-    if old_rubric and old_rubric != rubric:
-        rescore(db, a)
+    a.regrade_count = rescore(db, a) if old_rubric and old_rubric != rubric else 0
     return a
 
 
-def rescore(db: Session, a: Assignment) -> None:
-    """بعد تعديل المعايير: يُعاد التصحيح الآلي، وتُحذف درجات المعايير المحذوفة، ولا تتجاوز درجة حدّها الجديد."""
+def rescore(db: Session, a: Assignment) -> int:
+    """بعد تعديل المعايير: يُعاد التصحيح الآلي، وتُحذف درجات المعايير المحذوفة، ولا تتجاوز درجة حدّها الجديد.
+    الإجابة المصحّحة تبقى مصحّحة ومقفلة (رأى صاحبها الحل النموذجي)؛ إن أُضيف معيار يدوي تُعلَّم «يُعاد التصحيح»
+    وتبقى درجتها السابقة ظاهرة حتى يكمل المدرّس تصحيحها. يُرجع عدد الإجابات التي تحتاج إعادة تصحيح."""
     exs = {e.id: e for e in db.scalars(select(Exercise).where(Exercise.id.in_(a.exercise_ids or [0])))}
     keys = {r["key"]: r for r in a.rubric}
+    n = 0
     for ans in db.scalars(select(AssignmentAnswer).where(AssignmentAnswer.assignment_id == a.id)):
         scores = {k: min(float(v or 0), keys[k]["max"]) for k, v in (ans.scores or {}).items() if k in keys and not keys[k]["auto"]}
         if ans.exercise_id in exs:
             scores.update(auto_scores(exs[ans.exercise_id], a.rubric, ans.response or {}))
         ans.scores = scores
         if ans.graded_at and any(k not in scores for k in manual_keys(a.rubric)):
-            ans.graded_at = None  # معيار يدوي جديد لم يُصحَّح بعد
+            ans.needs_regrade = True
+            n += 1
+    return n
+
+
+def graded_count(db: Session, a: Assignment) -> int:
+    return len(list(db.scalars(select(AssignmentAnswer.id).where(AssignmentAnswer.assignment_id == a.id,
+                                                                 AssignmentAnswer.graded_at.is_not(None)))))
 
 
 def publish_assignment(db: Session, c: TrainingClass, a: Assignment) -> int:
@@ -289,8 +304,8 @@ def submit_answer(db: Session, user: User, a: Assignment, exercise_id: int, resp
         raise ClassError("التمرين غير موجود")
     ans = db.scalar(select(AssignmentAnswer).where(AssignmentAnswer.assignment_id == a.id, AssignmentAnswer.user_id == user.id,
                                                    AssignmentAnswer.exercise_id == exercise_id))
-    if ans is not None and ans.graded_at is not None:
-        raise ClassError("صُحّحت إجابتك عن هذا التمرين، فلا تُعدَّل.")
+    if ans is not None and (ans.graded_at is not None or ans.needs_regrade):
+        raise ClassError("صُحّحت إجابتك عن هذا التمرين ورأيت الحل النموذجي، فلا تُعدَّل.")
     if ans is not None and is_late(a):
         raise ClassError("انتهى موعد التسليم، فلا تُعدَّل الإجابة بعده.")
     resp = {"label": response["label"], "grade": response["grade"], "reasoning": reasoning}
@@ -324,7 +339,7 @@ def grade_answer(db: Session, user: User, a: Assignment, ans: AssignmentAnswer, 
     if missing:
         raise ClassError(f"ضع درجة «{missing[0]}»")
     ans.scores, ans.comment = new, (comment or "").strip()[:3000]
-    ans.graded_by, ans.graded_at = user.id, utcnow()
+    ans.graded_by, ans.graded_at, ans.needs_regrade = user.id, utcnow(), False
     db.flush()
     mine = list(db.scalars(select(AssignmentAnswer).where(AssignmentAnswer.assignment_id == a.id, AssignmentAnswer.user_id == ans.user_id)))
     done = len(mine) >= len(a.exercise_ids or []) and all(is_graded(x, a.rubric) for x in mine)
@@ -336,7 +351,8 @@ def grade_answer(db: Session, user: User, a: Assignment, ans: AssignmentAnswer, 
 
 
 def student_result(a: Assignment, answers: list[AssignmentAnswer]) -> dict:
-    """نتيجة طالب في واجب: graded (كله مصحّح) | pending (سلّم وينتظر) | partial (سلّم بعضه) | missing."""
+    """نتيجة طالب في واجب: graded (كله مصحّح) | regrade (مصحّح ويُعاد تصحيح بعضه بعد تغيير المعايير، والدرجة السابقة ظاهرة)
+    | pending (سلّم وينتظر) | partial (سلّم بعضه) | missing."""
     n = len(a.exercise_ids or [])
     total_max = rubric_total(a.rubric) * n
     late = any(x.late for x in answers)
@@ -346,16 +362,26 @@ def student_result(a: Assignment, answers: list[AssignmentAnswer]) -> dict:
         status = "partial"
     elif all(is_graded(x, a.rubric) for x in answers):
         status = "graded"
+    elif all(x.graded_at is not None or is_graded(x, a.rubric) for x in answers) and any(x.needs_regrade for x in answers):
+        status = "regrade"
     else:
         status = "pending"
-    pct = round(100 * sum(answer_total(x, a.rubric) for x in answers) / total_max, 1) if status == "graded" and total_max else None
+    pct = None
+    if status == "graded" and total_max:
+        pct = round(100 * sum(answer_total(x, a.rubric) for x in answers) / total_max, 1)
+    elif status == "regrade":
+        got = [scored_part(x, a.rubric) for x in answers]
+        mx = sum(m for _g, m in got)
+        pct = round(100 * sum(g for g, _m in got) / mx, 1) if mx else None
     return {"status": status, "percent": pct, "late": late, "answered": len(answers), "total": n}
 
 
-STATUS_AR = {"graded": "مصحّح", "pending": "بانتظار التصحيح", "partial": "سلّم بعضه", "missing": "لم يسلّم"}
+STATUS_AR = {"graded": "مصحّح", "regrade": "يُعاد التصحيح", "pending": "بانتظار التصحيح", "partial": "سلّم بعضه",
+             "missing": "لم يسلّم", "zero": "لم يُسلَّم (صفر)"}
 
 
 def gradebook(db: Session, c: TrainingClass) -> dict:
+    """المعدل يحسب الواجب الذي انتهى موعده ولم يُسلَّم صفرًا (ويُكتب «لم يُسلَّم»)، والطلاب مرتّبون بالاسم الظاهر."""
     assignments = list(db.scalars(select(Assignment).where(Assignment.class_id == c.id, Assignment.published.is_(True)).order_by(Assignment.id)))
     ms = members(db, c)
     by = {}
@@ -364,10 +390,23 @@ def gradebook(db: Session, c: TrainingClass) -> dict:
             by.setdefault((ans.assignment_id, ans.user_id), []).append(ans)
     rows = []
     for m, u in ms:
-        cells = {a.id: student_result(a, by.get((a.id, u.id), [])) for a in assignments}
-        graded = [x["percent"] for x in cells.values() if x["percent"] is not None]
+        cells = {}
+        counted = []
+        for a in assignments:
+            mine = by.get((a.id, u.id), [])
+            x = student_result(a, mine)
+            if x["percent"] is None and is_late(a) and x["status"] in ("missing", "partial"):
+                n = len(a.exercise_ids or [])
+                if x["status"] == "missing" or all(is_graded(y, a.rubric) for y in mine):
+                    tm = rubric_total(a.rubric) * n
+                    x = {**x, "percent": round(100 * sum(answer_total(y, a.rubric) for y in mine) / tm, 1) if tm else 0.0,
+                         "status": "zero" if x["status"] == "missing" else x["status"], "unsubmitted": True}
+            cells[a.id] = x
+            if x["percent"] is not None:
+                counted.append(x["percent"])
         rows.append({"user_id": u.id, "name": name_of(u), "email": u.email, "cells": cells,
-                     "average": round(sum(graded) / len(graded), 1) if graded else None})
+                     "average": round(sum(counted) / len(counted), 1) if counted else None})
+    rows.sort(key=lambda r: (r["name"].casefold(), r["email"]))
     return {"assignments": [{"id": a.id, "title": a.title, "due_at": a.due_at.isoformat() if a.due_at else None} for a in assignments],
             "rows": rows}
 
@@ -391,12 +430,18 @@ def pool(db: Session) -> list[Exercise]:
     return list(db.scalars(select(Exercise).where(Exercise.published.is_(True)).order_by(Exercise.id)))
 
 
+def challenge_pool(db: Session) -> list[Exercise]:
+    """للتحدي: تمارين «للصفوف فقط» أولًا، لأن حل التمرين العام يراه الطالب في صفحة التمارين؛ والعامة إن لم يوجد غيرها."""
+    exs = pool(db)
+    return [e for e in exs if e.scope == "class"] or exs
+
+
 def challenge_for(db: Session, c: TrainingClass, week: str | None = None) -> WeeklyChallenge | None:
     week = week or current_week(db)
     ch = db.scalar(select(WeeklyChallenge).where(WeeklyChallenge.class_id == c.id, WeeklyChallenge.week == week))
     if ch is not None:
         return ch
-    candidates = pool(db)
+    candidates = challenge_pool(db)
     if not candidates:
         return None
     used = set(db.scalars(select(WeeklyChallenge.exercise_id).where(WeeklyChallenge.class_id == c.id)))

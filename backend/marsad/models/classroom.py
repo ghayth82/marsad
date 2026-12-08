@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from sqlalchemy import false as sa_false
 from sqlalchemy import JSON, Boolean, Float, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -72,6 +73,8 @@ class AssignmentAnswer(Base):
     submitted_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     graded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     graded_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # صُحّحت ثم أُضيف إلى الواجب معيار يدوي: تبقى مصحّحة ومقفلة بدرجتها السابقة حتى يكمل المدرّس تصحيحها
+    needs_regrade: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
 
 
 class LessonProgress(Base):

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -176,6 +176,7 @@ def totp_confirm(body: CodeIn, user: User = Depends(current_user), db: Session =
 class AcceptIn(BaseModel):
     token: str
     password: str
+    full_name: str = Field("", max_length=200)
 
 
 @router.post("/invite/accept")
@@ -184,9 +185,27 @@ def accept_invite(body: AcceptIn, request: Request, response: Response, db: Sess
         user = auth.accept_invite(db, body.token, body.password)
     except auth.AuthError as e:
         raise HTTPException(400, str(e)) from None
+    name = " ".join(body.full_name.split())
+    if name:
+        user.full_name = name  # الاسم الكامل كما يريد أن يظهر (في الشهادة وقوائم الصف)
     token = auth.create_session(db, user, client_ip(request), request.headers.get("user-agent", ""))
     db.commit()
     _set_cookie(response, token)
+    return me_payload(db, user)
+
+
+class NameIn(BaseModel):
+    full_name: str = Field(max_length=200)
+
+
+@router.put("/me/name")
+def set_name(body: NameIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """يعدّل المستخدم اسمه الظاهر بنفسه (في الشهادة وقوائم الصف وسجل العمل)."""
+    name = " ".join(body.full_name.split())
+    if len(name) < 2:
+        raise HTTPException(422, "اكتب اسمك الكامل")
+    user.full_name = name
+    db.commit()
     return me_payload(db, user)
 
 

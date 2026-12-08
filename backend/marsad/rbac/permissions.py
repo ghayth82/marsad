@@ -70,5 +70,5 @@ BUILTIN_ROLES: list[dict] = [
      "permissions": ["training.participate"]},
     {"key": "teacher", "name_ar": "المدرّس", "name_en": "Teacher", "priority": 45,
      "description": "صفوفه الدراسية: الطلاب والواجبات والتصحيح والدرجات، والتمارين والدروس",
-     "permissions": ["training.participate", "training.manage", "classes.teach", "training.copy"]},
+     "permissions": ["training.participate", "training.manage", "classes.teach"]},  # المحرّر ينسخ، والمدرّس يراجع
 ]
