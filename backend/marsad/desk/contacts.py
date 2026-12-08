@@ -129,9 +129,9 @@ def names(db: Session, ids) -> dict[int, str]:
 
 
 def view(db: Session, user: User, c: Contact, full: bool = False,
-         shares: list | None = None, who: dict[int, str] | None = None) -> dict:
-    """shares/who: محمّلة مسبقًا للقائمة كلها (استعلامان بدل استعلامين لكل مصدر)."""
-    d = data_of(c)
+         shares: list | None = None, who: dict[int, str] | None = None, data: dict | None = None) -> dict:
+    """shares/who: محمّلة مسبقًا للقائمة كلها (استعلامان بدل استعلامين لكل مصدر). data: ما فُك تشفيره سلفًا."""
+    d = data if data is not None else data_of(c)
     if shares is None:
         shares = list(db.scalars(select(ContactShare).where(ContactShare.contact_id == c.id)))
     out = {"id": c.id, **d, "reliability_ar": RELIABILITY.get(d.get("reliability") or 0, ""),
@@ -153,14 +153,14 @@ def view(db: Session, user: User, c: Contact, full: bool = False,
     return out
 
 
-def view_many(db: Session, user: User, contacts: list[Contact]) -> list[dict]:
+def view_many(db: Session, user: User, contacts: list[Contact], data: dict[int, dict] | None = None) -> list[dict]:
     ids = [c.id for c in contacts]
     by: dict[int, list] = {i: [] for i in ids}
     for k in range(0, len(ids), 500):
         for s in db.scalars(select(ContactShare).where(ContactShare.contact_id.in_(ids[k:k + 500]))):
             by[s.contact_id].append(s)
     who = names(db, [c.owner_id for c in contacts] + [s.user_id for v in by.values() for s in v])
-    return [view(db, user, c, shares=by[c.id], who=who) for c in contacts]
+    return [view(db, user, c, shares=by[c.id], who=who, data=(data or {}).get(c.id)) for c in contacts]
 
 
 def links_view(db: Session, c: Contact) -> list[dict]:

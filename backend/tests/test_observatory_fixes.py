@@ -493,3 +493,40 @@ def test_sqlite_locked_is_plain_503(tmp_path, app_env):
 
     r = Client(app, raise_server_exceptions=False).get("/api/_locked_probe")
     assert r.status_code == 503 and "مشغول" in r.json()["detail"]
+
+
+def test_bulletin_draft_export_only_for_editors(admin, make_client):
+    r_, _ = invite_user(admin, make_client, "r@example.com", ["researcher"])
+    j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
+    b = admin.post("/api/observatory/bulletins", json={}).json()
+    for fmt in ("text", "docx", "print"):
+        assert r_.get(f"/api/observatory/bulletins/{b['id']}/export", params={"fmt": fmt}).status_code == 403
+    assert j.get(f"/api/observatory/bulletins/{b['id']}/export", params={"fmt": "text"}).status_code == 200
+    admin.post(f"/api/observatory/bulletins/{b['id']}/approve", json={})
+    assert r_.get(f"/api/observatory/bulletins/{b['id']}/export", params={"fmt": "text"}).status_code == 200
+
+
+def test_share_token_name_cleaned(admin):
+    r = admin.post("/api/me/share-tokens", json={"name": "هاتفي\x00‮ المكتب", "expires_days": 30})
+    assert r.status_code == 200 and r.json()["name"] == "هاتفي المكتب"
+
+
+def test_contacts_list_2000_fast(admin):
+    import time
+
+    from marsad.desk.contacts import enc
+    from marsad.models import User
+    from marsad.models.desk import Contact
+
+    db = _db()
+    uid = db.query(User).order_by(User.id).first().id
+    for i in range(2002):
+        db.add(Contact(owner_id=uid, data_enc=enc({"name": f"سامي {i}", "field": "الصحة", "methods": [], "notes": "ملاحظة", "reliability": 3})))
+    db.commit()
+    db.close()
+    admin.get("/api/contacts", params={"limit": 50})
+    t = time.time()
+    r = admin.get("/api/contacts", params={"limit": 50, "q": "سامي 19"})
+    took = time.time() - t
+    assert r.status_code == 200 and r.json()["total"] > 100 and len(r.json()["contacts"]) == 50
+    assert took < 2.5, took

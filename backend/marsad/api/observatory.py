@@ -201,6 +201,10 @@ def export_bulletin(bid: int, fmt: str = "docx", auto: bool = False, user: User 
     if fmt not in ("docx", "print", "text"):
         raise HTTPException(422, "الصيغة غير متاحة هنا. المتاح: docx، print، text")
     b = _bulletin(db, bid)
+    from marsad.api.exports import rule_allows
+
+    if not rule_allows("bulletin_approved" if b.status == "approved" else "bulletin_draft", effective_permissions(user)):
+        raise HTTPException(403, "مسودة النشرة لمن يحرّرها. تُصدَّر بعد أن يعتمدها المحرر.")
     if fmt == "text":
         from fastapi.responses import PlainTextResponse
 

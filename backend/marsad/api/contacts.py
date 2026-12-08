@@ -67,9 +67,9 @@ def meta(_: User = Depends(use)):
 @router.get("/contacts")
 def listing(response: Response, q: str = "", field: str = "", min_reliability: int = 0, scope: str = "all",
             limit: int = 500, offset: int = 0, user: User = Depends(use), db: Session = Depends(get_db)):
-    out, fields = [], set()
+    out, fields, plain = [], set(), {}
     for c in svc.visible(db, user):
-        d = svc.data_of(c)
+        d = plain[c.id] = svc.data_of(c)  # يُفك تشفير كل مصدر مرة واحدة للتصفية والعرض معًا
         if d.get("field"):
             fields.add(d["field"])
         if scope == "mine" and c.owner_id != user.id or scope == "shared" and c.owner_id == user.id:
@@ -84,7 +84,7 @@ def listing(response: Response, q: str = "", field: str = "", min_reliability: i
     total = len(out)
     limit, offset = max(1, min(limit, 2000)), max(0, offset)
     response.headers["X-Total-Count"] = str(total)
-    return {"contacts": svc.view_many(db, user, out[offset:offset + limit]), "total": total, "fields": sorted(fields)}
+    return {"contacts": svc.view_many(db, user, out[offset:offset + limit], plain), "total": total, "fields": sorted(fields)}
 
 
 @router.post("/contacts")

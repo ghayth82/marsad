@@ -68,7 +68,9 @@ def view(t: ApiToken) -> dict:
 def create(db: Session, user: User, name: str, expires_days: int) -> tuple[ApiToken, str]:
     if not has_permission(user, "claims.create"):
         raise ShareForbidden("الإرسال إلى المرصد يحتاج صلاحية «إنشاء ادّعاء». اطلبها من المدير.")
-    name = " ".join((name or "").split())[:120]
+    from marsad.text import clean_input
+
+    name = clean_input(name)[:120]  # دون محارف التحكم وقلب الاتجاه
     if not name:
         raise ShareError("اكتب اسمًا يذكّرك بمكان الرمز، مثل: «متصفح المكتب»")
     if expires_days not in EXPIRY_DAYS:
