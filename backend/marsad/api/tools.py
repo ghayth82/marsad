@@ -188,8 +188,10 @@ def delete_figure(fid: int, user: User = Depends(require("figures.manage")), db:
 
 
 @router.post("/figures/import")
-async def import_figures(file: UploadFile = File(...), user: User = Depends(require("figures.manage")), db: Session = Depends(get_db)):
-    raw = await file.read()
+def import_figures(file: UploadFile = File(...), user: User = Depends(require("figures.manage")), db: Session = Depends(get_db)):
+    from marsad.api.deps import read_upload
+
+    raw = read_upload(file, 5 * 1024 * 1024, "الملف أكبر من 5 ميغابايت")
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(422, "الملف أكبر من 5 ميغابايت")
     r = figures.import_csv(db, user, raw)

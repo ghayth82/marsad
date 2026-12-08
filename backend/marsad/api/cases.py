@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from datetime import datetime, timezone
 
@@ -18,6 +19,9 @@ from marsad.db import get_db, utcnow
 from marsad.models import User
 from marsad.models.cases import Case, CaseDocument, CaseMember, CaseRecord, CustodyLog, Draft, SanctionEntry
 from marsad.rbac.service import effective_permissions
+
+MAX_FILES = 50
+MAX_UPLOAD = 500 * 1024 * 1024  # مجموع ملفات الطلب الواحد
 
 router = APIRouter(prefix="/api", tags=["cases"])
 creator = require("cases.create")
@@ -175,25 +179,79 @@ def _process(cid: int, doc_ids: list[int]) -> None:
         c = db.get(Case, cid)
         for did in doc_ids:
             d = db.get(CaseDocument, did)
-            if d and d.status == "processing":
+            if not (c and d and d.status == "processing"):
+                continue
+            try:
                 core.process_document(db, c, d)
                 db.commit()
+            except Exception:  # noqa: BLE001 — وثيقة واحدة لا تعلق «قيد القراءة» إلى الأبد ولا توقف البقية
+                logging.getLogger(__name__).exception("case document %s failed", did)
+                db.rollback()
+                d = db.get(CaseDocument, did)
+                if d is not None:
+                    d.status, d.error = "failed", "تعذّرت قراءة الملف بسبب خطأ داخلي. اضغط «أعد القراءة» للمحاولة ثانية."
+                    db.commit()
     finally:
         db.close()
 
 
+def recover_stuck_documents() -> int:
+    """عند بدء الخادم: وثائق بقيت «قيد القراءة» لأن الخادم توقف أثناءها تُعاد قراءتها في الخلفية."""
+    import threading
+
+    from marsad.db import get_db as _g
+
+    db = next(_g())
+    try:
+        stuck = db.execute(select(CaseDocument.case_id, CaseDocument.id).where(CaseDocument.status == "processing")).all()
+    finally:
+        db.close()
+    by_case: dict[int, list[int]] = defaultdict(list)
+    for cid, did in stuck:
+        by_case[cid].append(did)
+    if by_case:
+        def run():
+            for cid, ids in by_case.items():
+                _process(cid, ids)
+
+        threading.Thread(target=run, name="case-docs-recover", daemon=True).start()
+    return len(stuck)
+
+
 @router.post("/cases/{cid}/documents")
-async def upload(cid: int, bg: BackgroundTasks, files: list[UploadFile] = File(...), user: User = Depends(current_user),
-                 db: Session = Depends(get_db)):
+def upload(cid: int, bg: BackgroundTasks, files: list[UploadFile] = File(...), user: User = Depends(current_user),
+           db: Session = Depends(get_db)):
     c = _case(db, cid, user, "edit")
+    if len(files) > MAX_FILES:
+        raise HTTPException(422, f"ارفع {MAX_FILES} ملفًا على الأكثر في المرة الواحدة، ثم الباقي في مرة أخرى.")
+    total = 0
+    for f in files:
+        f.file.seek(0, 2)
+        total += f.file.tell()
+        f.file.seek(0)
+    if total > MAX_UPLOAD:
+        raise HTTPException(413, "مجموع الملفات أكبر من 500 ميغابايت في المرة الواحدة. ارفعها على دفعات أصغر.")
     made, errors = [], []
-    for f in files[:50]:
-        raw = await f.read(core.MAX_DOC + 1)
+    for f in files:
+        f.file.seek(0, 2)
+        size = f.file.tell()
+        f.file.seek(0)
+        if size > core.MAX_DOC:  # لا يُقرأ إلى الذاكرة ما سيُرفض
+            errors.append({"file": f.filename, "error": "الملف أكبر من الحد (200 ميغابايت). قسّمه أو اضغطه ثم ارفعه."})
+            continue
+        raw = f.file.read(core.MAX_DOC + 1)
         try:
             d = core.add_document(db, c, user, raw, f.filename or "")
+            db.commit()  # كل وثيقة تُحفظ وحدها: فشل واحدة لا يُضيع ما قبلها
             made.append(d)
         except core.CaseError as e:
+            db.rollback()
             errors.append({"file": f.filename, "error": str(e)})
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("case upload failed")
+            db.rollback()
+            errors.append({"file": f.filename, "error": "تعذّر حفظ هذا الملف. أعد المحاولة."})
+        del raw
     db.commit()
     if made:
         bg.add_task(_process, c.id, [d.id for d in made])
@@ -404,10 +462,13 @@ def sanctions(cid: int, user: User = Depends(current_user), db: Session = Depend
 
 
 @router.post("/sanctions/import")
-async def import_sanctions(list_name: str = Form(...), file: UploadFile = File(...), user: User = Depends(require("system.manage")),
-                           db: Session = Depends(get_db)):
+def import_sanctions(list_name: str = Form(...), file: UploadFile = File(...), user: User = Depends(require("system.manage")),
+                     db: Session = Depends(get_db)):
+    from marsad.api.deps import read_upload
+
+    raw = read_upload(file, 200 * 1024 * 1024, "الملف أكبر من 200 ميغابايت.")
     try:
-        n = core.import_sanctions(db, list_name.strip() or "قائمة", await file.read())
+        n = core.import_sanctions(db, list_name.strip() or "قائمة", raw)
     except core.CaseError as e:
         _err(e)
     record(db, user, "sanctions.import", "sanctions", list_name, after={"entries": n})

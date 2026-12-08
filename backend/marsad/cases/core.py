@@ -227,11 +227,18 @@ def add_document(db: Session, c: Case, user: User, raw: bytes, filename: str) ->
     if dup:
         raise CaseError(f"الوثيقة نفسها موجودة في القضية (وثيقة {dup.number})")
     n = (db.scalars(select(CaseDocument.number).where(CaseDocument.case_id == c.id).order_by(CaseDocument.number.desc())).first() or 0) + 1
-    rel = write_doc_file(db, c, n, filename, sha, utcnow(), raw)
+    # السجل أولًا ثم الملف: إن فشل حفظ السجل لا يبقى على القرص ملف بلا سجل
     d = CaseDocument(case_id=c.id, number=n, filename_enc=enc(c, Path(filename).name[:300]), kind=kind, size=len(raw), sha256=sha,
-                     path=rel, added_by=user.id)
+                     path="", added_by=user.id)
     db.add(d)
     db.flush()
+    try:
+        d.path = write_doc_file(db, c, n, filename, sha, utcnow(), raw)
+    except OSError as e:
+        db.delete(d)
+        db.flush()
+        raise CaseError("تعذّر حفظ الملف في مجلد البيانات (القرص ممتلئ أو المجلد للقراءة فقط). "
+                        "تأكد من مكان الحفظ في الإعدادات ثم أعد المحاولة.", 507) from e
     custody(db, c, user, "upload", d, detail=f"وثيقة {n} ({kind})")
     touch(c)
     return d
@@ -628,6 +635,20 @@ def _money_key(date, amount, payer, payee, code_or_label) -> tuple:
     return ((date or "")[:10], round(float(amount or 0), 2), normalize_ar(payer or ""), normalize_ar(payee or ""), code or label)
 
 
+def unreadable_message(kind: str, e: Exception) -> str:
+    """سبب تعذّر القراءة بكلمات بسيطة، دون أسماء أصناف برمجية (PdfiumError، BadZipFile)."""
+    name = e.__class__.__name__.lower()
+    low = str(e).lower()
+    if "password" in low or "encrypt" in low:
+        return "الملف محمي بكلمة سر، فلم نستطع قراءته. افتحه وأزل كلمة السر ثم ارفعه ثانية."
+    if kind == "pdf" or "pdfium" in name:
+        return "ملف PDF تالف أو لا يُقرأ. افتحه على جهازك للتأكد منه، أو احفظه PDF من جديد ثم ارفعه."
+    if kind == "docx" or kind == "xlsx" or "zip" in name or "package" in name:
+        what = "Word" if kind == "docx" else "Excel" if kind == "xlsx" else "Office"
+        return f"الملف تالف أو ليس ملف {what} صحيحًا. افتحه في {what} واحفظه من جديد ثم ارفعه."
+    return "تعذّرت قراءة الملف: قد يكون تالفًا أو بصيغة لا نقرؤها. يبقى محفوظًا في التحقيق كما هو."
+
+
 def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
     fname = dec(c, d.filename_enc, "")
     try:
@@ -638,7 +659,10 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
         d.status, d.error = "failed", str(e)
         return d
     except Exception as e:  # ملف تالف أو محمي بكلمة سر
-        d.status, d.error = "failed", f"تعذّرت قراءة الملف: {e.__class__.__name__}"
+        import logging
+
+        logging.getLogger(__name__).info("document %s unreadable: %r", d.id, e)
+        d.status, d.error = "failed", unreadable_message(d.kind, e)
         return d
     meta = analyze_text(pages)
     if tables:
@@ -987,6 +1011,14 @@ def export_docx(db: Session, c: Case, d: Draft, author: User) -> bytes:
     st.font.size = Pt(12)
     st.element.rPr.rFonts.set(qn("w:cs"), "Arial")
 
+    from marsad.core.exports import xml_safe
+
+    def _para(text, **kw):  # محارف التحكم تكسر ملف Word
+        return out.add_paragraph(xml_safe(str(text)), **kw)
+
+    def _head(text, **kw):
+        return out.add_heading(xml_safe(str(text)), **kw)
+
     def rtl(p):
         pPr = p._p.get_or_add_pPr()
         b = OxmlElement("w:bidi")
@@ -1000,9 +1032,9 @@ def export_docx(db: Session, c: Case, d: Draft, author: User) -> bytes:
             rPr.append(x)
         return p
 
-    rtl(out.add_heading(d.title or c.title, level=1))
+    rtl(_head(d.title or c.title, level=1))
     if content.get("angle"):
-        rtl(out.add_paragraph(f"الزاوية: {content['angle']}"))
+        rtl(_para(f"الزاوية: {content['angle']}"))
     check = draft_check(db, c, content.get("body", ""))
     order: list[tuple[str, int, str | None]] = []
     for para in [p for p in content.get("body", "").split("\n") if p.strip()]:
@@ -1012,23 +1044,23 @@ def export_docx(db: Session, c: Case, d: Draft, author: User) -> bytes:
                 order.append(key)
             return f"[{order.index(key) + 1}]"
 
-        rtl(out.add_paragraph(CITE.sub(num, para)))
+        rtl(_para(CITE.sub(num, para)))
     if check["unsourced"]:
-        p = rtl(out.add_paragraph(f"تنبيه: {len(check['unsourced'])} جملة فيها معلومة بلا مصدر."))
+        p = rtl(_para(f"تنبيه: {len(check['unsourced'])} جملة فيها معلومة بلا مصدر."))
         p.runs[0].bold = True
-    rtl(out.add_heading("المصادر", level=2))
+    rtl(_head("المصادر", level=2))
     for n, (kind, number, page) in enumerate(order, 1):
         if kind == "وثيقة" and number in docs:
             x = docs[number]
             line = f"[{n}] وثيقة {number}: {dec(c, x.filename_enc, '')}" + (f"، ص {page}" if page else "") + f" — SHA-256: {x.sha256}"
         else:
             line = f"[{n}] {kind} {number}" + (f"، ص {page}" if page else "")
-        rtl(out.add_paragraph(line))
+        rtl(_para(line))
     if content.get("questions"):
-        rtl(out.add_heading("أسئلة مفتوحة", level=2))
+        rtl(_head("أسئلة مفتوحة", level=2))
         for q in content["questions"]:
-            rtl(out.add_paragraph(q, style="List Bullet"))
-    rtl(out.add_paragraph(f"مسودة داخلية · الإصدار {d.version} · {author.full_name or author.email} · {_now_ar(db)}"))
+            rtl(_para(q, style="List Bullet"))
+    rtl(_para(f"مسودة داخلية · الإصدار {d.version} · {author.full_name or author.email} · {_now_ar(db)}"))
     buf = io.BytesIO()
     out.save(buf)
     return buf.getvalue()

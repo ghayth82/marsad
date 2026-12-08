@@ -33,3 +33,15 @@ def require(*permissions: str):
         return user
 
     return dep
+
+
+def read_upload(f, limit: int, too_big: str) -> bytes:
+    """يقرأ ملفًا مرفوعًا من مكانه المؤقت (يكتبه الخادم على القرص أثناء الرفع) دون تجاوز الحد،
+    ويرفض الأكبر برسالة too_big. للمسارات العادية (def) التي تعمل خارج حلقة الخادم."""
+    fh = f.file
+    fh.seek(0, 2)
+    size = fh.tell()
+    fh.seek(0)
+    if size > limit:
+        raise HTTPException(413, too_big)
+    return fh.read(limit + 1)

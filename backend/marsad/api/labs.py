@@ -60,8 +60,11 @@ def _get(db: Session, mid: int) -> MediaFile:
     return m
 
 
+URL_MAX = 200 * 1024 * 1024  # ملف يُنزَّل من رابط لفحصه (أكبر من هذا يُنزَّل يدويًا ثم يُرفع)
+
+
 @router.post("/media")
-async def upload(file: UploadFile | None = File(None), url: str = Form(""), claimed_at: str = Form(""), claim_id: int | None = Form(None),
+def upload(file: UploadFile | None = File(None), url: str = Form(""), claimed_at: str = Form(""), claim_id: int | None = Form(None),
                  note: str = Form(""), user: User = Depends(use), db: Session = Depends(get_db)):
     """يفحص ملفًا. مع claim_id (من بطاقة الادّعاء): يُقارن بتاريخ ظهور الادّعاء ويُرفق دليلًا في الخطوة نفسها."""
     claimed = _parse_when(claimed_at)
@@ -76,14 +79,19 @@ async def upload(file: UploadFile | None = File(None), url: str = Form(""), clai
             raise HTTPException(404, "الادّعاء غير موجود")
         claimed = claimed or claim.first_seen_at
     if file is not None:
-        raw = await file.read(lab.VIDEO_MAX + 1)
+        from marsad.api.deps import read_upload
+
+        raw = read_upload(file, lab.VIDEO_MAX,
+                          "الملف أكبر من الحد (600 ميغابايت). قصّ الفيديو أو التسجيل إلى الجزء المهم ثم أعد المحاولة.")
         name = file.filename or ""
     elif url.startswith(("http://", "https://")):
         from marsad.monitor.fetch import FetchError, get
 
         try:
-            r = get(url, check_robots=False)  # رابط يضعه الصحفي بنفسه لفحصه، لا زحف
+            r = get(url, check_robots=False, max_bytes=URL_MAX)  # رابط يضعه الصحفي بنفسه لفحصه، لا زحف
         except FetchError as e:
+            if e.code == "too_large":
+                raise HTTPException(422, "الملف في الرابط أكبر من 200 ميغابايت. نزّله على جهازك وقصّه إلى الجزء المهم ثم ارفعه.") from None
             raise HTTPException(422, str(e)) from None
         if r.status_code >= 400:
             raise HTTPException(422, f"الرابط أعاد الرمز {r.status_code}")
@@ -147,7 +155,7 @@ def sample(user: User = Depends(use), db: Session = Depends(get_db)):
 
 @router.get("/media")
 def recent(kind: str | None = None, limit: int = 30, _: User = Depends(use), db: Session = Depends(get_db)):
-    stmt = select(MediaFile).where(MediaFile.kind != "keyframe").order_by(MediaFile.id.desc()).limit(min(limit, 100))
+    stmt = select(MediaFile).where(MediaFile.kind != "keyframe").order_by(MediaFile.id.desc()).limit(max(1, min(limit, 100)))
     if kind:
         stmt = stmt.where(MediaFile.kind == kind)
     return [{"id": m.id, "kind": m.kind, "filename": m.filename, "seen_at": m.seen_at.isoformat(), "grade": lab.overall(m)["grade"]}
