@@ -198,15 +198,20 @@ def check_source(db: Session, src: Source, fetch_full: bool = True, commit_every
         db.add(Notification(kind="source.recovered", text=f"عاد رصد المصدر «{src.title or src.url}» للعمل."))
     src.meta = {**(src.meta or {}), **{k: v for k, v in meta.items() if v}}
     src.status, src.consecutive_errors, src.last_error, src.last_ok_at = "ok", 0, "", now
-    if commit_every:
+    # SQLite يقفل القاعدة كلها ما دامت الكتابة مفتوحة، وجلب المقال الكامل من الشبكة قد يطول؛
+    # فنحفظ بعد كل مادة هناك حتى لا ينتظر غيرنا (رفع ملف، اعتماد حكم) خلف فحص مصدر بطيء.
+    per_entry = db.get_bind().dialect.name == "sqlite"
+    if commit_every or per_entry:
         db.commit()  # تظهر الحالة فورًا قبل جلب المقالات
     new = 0
     for e in entries:
         if store_entry(db, src, e, fetch_full=fetch_full):
             new += 1
             src.last_item_at = now
-            if commit_every and new % commit_every == 0:
+            if per_entry or (commit_every and new % commit_every == 0):
                 db.commit()  # تظهر المواد تباعًا في الفحص الطويل
+        elif per_entry:
+            db.commit()
     return {"new": new, "error": ""}
 
 

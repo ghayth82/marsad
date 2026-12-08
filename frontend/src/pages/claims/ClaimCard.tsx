@@ -442,13 +442,12 @@ function AttachResult({ m, a }: { m: Media; a: Attached }) {
     <div className="ev-result" role="status" aria-label="نتيجة الفحص">
       <div className="hd">
         {m.kind === "image" && <img className="ev-thumb" src={`/api/labs/files/${m.sha256}`} alt="" />}
-        <b>{a.already ? "الملف مرفق بهذا الادّعاء من قبل." : a.summary || "فُحص الملف وأُرفق دليلًا."}</b>
+        <b>{a.already ? "الملف مرفق بهذا الادّعاء من قبل." : "فُحص الملف وأُرفق دليلًا."}</b>
         <span className={`pill ${a.grade === "قاطع" ? "p-ok" : a.grade === "مؤشر قوي" ? "p-warn" : a.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{a.grade_text}</span>
       </div>
-      {a.already && a.summary && <span>{a.summary}</span>}
+      {a.summary && <span>{a.summary}</span>}
       {a.date_check && <div className={`msg ${a.date_check.older ? "warn" : ""}`}>{a.date_check.text}</div>}
-      <Tech><span className="mu">{a.already ? "أُرفق من قبل" : "فُحص الملف وأُرفق دليلًا"}{m.reused ? "، وفُحص الملف نفسه من قبل" : ""}.
-        بصمة الملف: <bdi dir="ltr">{m.sha256.slice(0, 16)}…</bdi></span></Tech>
+      <Tech><span className="mu">{m.reused ? "فُحص الملف نفسه من قبل. " : ""}بصمة الملف: <bdi dir="ltr">{m.sha256.slice(0, 16)}…</bdi></span></Tech>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {a.gps && <a className="btn sm" href={mapUrl(a.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a>}
         <Link className="btn sm" to={labPath(m)}>التفاصيل في المختبر</Link>
