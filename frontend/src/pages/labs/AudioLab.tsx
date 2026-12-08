@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, apiForm } from "../../api";
-import { Checks, fileUrl, fmt, gradePill, gradeText, mmss, type Media, type Recent, UploadForm, Verdict } from "./common";
+import { Checks, fileUrl, fmt, gradePill, gradeText, labPath, mmss, type Media, type Recent, UploadForm, Verdict } from "./common";
 
 type Cmp = { similarity: number; offset_s: number; verdict: string; grade: string };
 
@@ -29,7 +29,7 @@ export function AudioLab() {
   return (
     <div className="cols">
       <div className="grow">
-        {!m && <UploadForm accept="audio/*,video/*" label="افحص تسجيلًا صوتيًا" onDone={(x) => nav(`/audio-lab/${x.id}`)} />}
+        {!m && <UploadForm accept="audio/*,video/*,image/*" label="افحص تسجيلًا صوتيًا" onDone={(x) => nav(labPath(x))} />}
         {m && (
           <>
             <section className="card">
@@ -50,11 +50,11 @@ export function AudioLab() {
               <p className="mu" style={{ fontSize: 12 }}>{mmss(m.duration)} · البصمة <span dir="ltr">{m.sha256.slice(0, 4)}…{m.sha256.slice(-3)}</span> · أُرشف {fmt(m.seen_at)}</p>
             </section>
             <section className="card">
-              <h2>التفريغ بمحركات «صوتي»</h2>
+              <h2>{tr?.result.available ? "تفريغ الكلام إلى نص" : "تفريغ الكلام إلى نص (غير مفعّل بعد)"}</h2>
               {tr?.result.segments?.length ? tr.result.segments.map((s: { start: number; speaker: string; text: string }, i: number) => (
                 <div key={i} className="row"><span className="mu" dir="ltr" style={{ width: 44 }}>{mmss(s.start)}</span>
                   <span className="f">{s.speaker && <b>المتحدث {s.speaker}: </b>}{s.text}</span></div>
-              )) : <span className="mu">{tr?.summary}</span>}
+              )) : <span className="mu">{tr?.result.available ? "لم يُعثر على كلام في التسجيل." : "يحوّل الكلام في التسجيل إلى نص بتوقيت كل جملة حين يضيف المدير محرك التفريغ. باقي الفحوص تعمل دونه."}</span>}
             </section>
             <Checks m={m} />
           </>

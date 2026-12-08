@@ -1,14 +1,19 @@
-import { useEffect, useState } from "react";
-import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
-import { api, ApiError } from "../../api";
+import { useEffect, useRef, useState } from "react";
+import { Link, Route, Routes, useParams } from "react-router-dom";
+import { api, apiForm, ApiError } from "../../api";
+import { DropZone, MEDIA_LIMITS } from "../../components/DropZone";
 import { Presence } from "../../components/Presence";
+import { countAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
+import "../../styles/evidence.css";
+import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/common";
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
-import { ArchivePanel, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
+import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
 
 type V = { id: number; label: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
 type Node = { item_id: number; parent_item_id: number | null; title: string; outlet: string; url: string; time: string; kind: string; source_kind: string };
-type Ev = { id: number; kind: string; title: string; url: string; sha256: string; grade: string; note: string; is_conclusive: boolean; added_at: string };
+type Ev = { id: number; kind: string; title: string; url: string; sha256: string; grade: string; note: string; is_conclusive: boolean; added_at: string;
+  data?: { media_id?: number; media_kind?: string; date_check?: { older: boolean; text: string } | null; gps?: { lat: number; lon: number } | null } };
 type Full = ClaimRow & { speaker: string; first_item: { id: number; title: string; url: string; outlet: string } | null;
   official_item: { id: number; title: string; url: string } | null; official_suggestions: { item_id: number; title: string; outlet: string; denial: boolean; url: string }[];
   spread: { nodes: Node[]; coordination: { start: string; outlets: string[]; note: string }[] }; evidence: Ev[]; history: V[]; claimreview: object | null;
@@ -16,7 +21,8 @@ type Full = ClaimRow & { speaker: string; first_item: { id: number; title: strin
 
 const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
 const GRADES = ["قاطع", "مؤشر قوي", "لا يكفي"];
-const fmt = (iso: string) => new Date(iso).toLocaleString("ar", { dateStyle: "short", timeStyle: "short" });
+const fmt = (iso: string) => fmtDateTimeAr(iso);
+const TIMES = { one: "مرة", two: "مرتين", few: "مرات", many: "مرة", fem: true };
 
 export function Claims() {
   return (
@@ -30,10 +36,9 @@ export function Claims() {
 function Card() {
   const { id } = useParams();
   const can = useCan();
-  const nav = useNavigate();
   const [c, setC] = useState<Full | null>(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
-  const [ev, setEv] = useState({ kind: "link", title: "", url: "", grade: "", note: "", is_conclusive: false });
+  const [ev, setEv] = useState({ kind: "official", title: "", url: "", grade: "", note: "", is_conclusive: false });
   const [vf, setVf] = useState({ label: "", evidence_grade: "", explanation: "", correction_reason: "" });
   const [edit, setEdit] = useState<{ text: string; speaker: string } | null>(null);
   const load = () => api<Full>(`/api/claims/${id}`).then(setC);
@@ -65,13 +70,14 @@ function Card() {
           ) : (
             <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
               <h2 style={{ fontSize: 18, flex: 1 }}>«{c.text}»</h2>
+              {!c.history.some((v) => v.status === "approved") && <ClaimReport cid={c.id} />}
               {can("claims.create") && <button className="btn sm" onClick={() => setEdit({ text: c.text, speaker: c.speaker ?? "" })}>تعديل</button>}
             </div>
           )}
           <div className="tabs">
             <span className={`pill ${STATUS[c.status]?.[0]}`}>{STATUS[c.status]?.[1]}</span>
             {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{c.verdict.label} · {c.verdict.evidence_grade}{c.verdict.status === "proposed" ? " (مقترح)" : ""}</span>}
-            <span className="pill p-n">{c.appearances} ظهور</span>{c.returns > 0 && <span className="pill p-bad">عاد {c.returns} مرة</span>}
+            <span className="pill p-n">{countAr(c.appearances, { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا", zero: "لا ظهور مرصود" })}</span>{c.returns > 0 && <span className="pill p-bad">عاد {countAr(c.returns, TIMES)}</span>}
           </div>
           {c.first_item && <span className="mu">أول ظهور: <a href={c.first_item.url} target="_blank" rel="noreferrer noopener">{c.first_item.outlet}</a>{c.first_seen_at && ` · ${fmt(c.first_seen_at)}`}</span>}
           {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
@@ -92,22 +98,19 @@ function Card() {
           })}
         </section>
 
-        <section className="card">
+        <section className="card" aria-label="الأدلة">
           <h2>الأدلة</h2>
-          {c.evidence.map((e) => (
-            <div key={e.id} className="row"><span className="f"><b>{e.title || e.kind}</b>{e.url && <> · <a href={e.url} target="_blank" rel="noreferrer noopener">الرابط</a></>}
-              {e.note && <><br /><span className="mu">{e.note}</span></>}{e.sha256 && <><br /><span className="mu" dir="ltr">SHA-256 {e.sha256.slice(0, 16)}…</span></>}</span>
-              {e.grade && <span className={`pill ${e.grade === "قاطع" ? "p-ok" : "p-n"}`}>{e.grade}</span>}</div>
-          ))}
-          {can("claims.create") && (
+          {!c.evidence.length && <span className="mu">لا أدلة بعد. أرفق صورة أو فيديو أو تسجيلًا، أو رابطًا، أو اكتب الدليل.</span>}
+          {c.evidence.map((e) => <EvidenceRow key={e.id} e={e} />)}
+          {can("claims.create") && <AddEvidence cid={c.id} canLab={can("labs.use")} onDone={load} manual={
             <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(x) => { x.preventDefault(); run(() => api(`/api/claims/${c.id}/evidence`, { method: "POST", body: ev }), "أُضيف الدليل.").then(() => setEv({ ...ev, title: "", url: "", note: "" })); }}>
               <div className="g4" style={{ gridTemplateColumns: "140px 1fr" }}>
-                <select className="inp" value={ev.kind} onChange={(x) => setEv({ ...ev, kind: x.target.value })} aria-label="نوع الدليل">
-                  <option value="link">رابط</option><option value="check">نتيجة فحص</option><option value="official">بيان رسمي</option>
+                <select className="inp" value={ev.kind} onChange={(x) => setEv({ ...ev, kind: x.target.value, is_conclusive: x.target.value === "check" && ev.is_conclusive })} aria-label="نوع الدليل">
+                  <option value="official">بيان رسمي</option><option value="check">نتيجة فحص</option><option value="link">رابط</option>
                 </select>
                 <input className="inp" value={ev.title} onChange={(x) => setEv({ ...ev, title: x.target.value })} placeholder="ما الذي يثبته الدليل" aria-label="عنوان الدليل" />
               </div>
-              <input className="inp" dir="ltr" value={ev.url} onChange={(x) => setEv({ ...ev, url: x.target.value })} placeholder="https://…" aria-label="رابط الدليل" />
+              <input className="inp" dir="ltr" value={ev.url} onChange={(x) => setEv({ ...ev, url: x.target.value })} placeholder="https://… (اختياري)" aria-label="رابط الدليل" />
               <div className="tabs">
                 <select className="inp" style={{ width: 160 }} value={ev.grade} onChange={(x) => setEv({ ...ev, grade: x.target.value })} aria-label="درجة الدليل">
                   <option value="">درجة الدليل…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}
@@ -116,7 +119,7 @@ function Card() {
                 <button className="btn" disabled={!ev.title.trim()}>إضافة دليل</button>
               </div>
             </form>
-          )}
+          } />}
         </section>
       </div>
 
@@ -124,9 +127,7 @@ function Card() {
         <section className="card">
           <h2>قرار الصحفي</h2>
           <span className="mu">الاقتراحات للاستئناس. الحكم لك، ويعتمده محرّر.</span>
-          {can("engines.use") && can("claims.create") && (
-            <button className="btn" onClick={() => run(async () => { const r = await api<{ batch_id: number }>(`/api/claims/${c.id}/engines`, { method: "POST", body: {} }); nav(`/engines/batch/${r.batch_id}`); }, "")}>اقتراح حكم بالمحركات</button>
-          )}
+          {can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, evidence_grade: o.evidence, explanation: o.reasoning })} />}
           {can("verdicts.propose") && (
             <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(x) => { x.preventDefault(); run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), "اقتُرح الحكم، وينتظر اعتماد محرّر."); }}>
               <label className="fld">الحكم<select className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
@@ -157,7 +158,6 @@ function Card() {
         <WorkflowPanel c={c} onDone={load} />
         <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
         <FiguresPanel cid={c.id} />
-        {(can("claims.create") || can("monitor.view")) && <ArchivePanel cid={c.id} onDone={load} />}
         {c.history.some((v) => v.status === "approved") && <ResultCard cid={c.id} />}
         <section className="card">
           <h2>سجل الحكم</h2>
@@ -176,3 +176,169 @@ function depthOf(nodes: Node[], n: Node): number {
   while (cur?.parent_item_id && d < 8) { cur = nodes.find((x) => x.item_id === cur!.parent_item_id); d++; }
   return d;
 }
+
+const KIND_AR: Record<string, string> = { link: "رابط", check: "نتيجة فحص", official: "بيان رسمي", item: "مادة مرصودة", file: "ملف" };
+
+function EvidenceRow({ e }: { e: Ev }) {
+  const d = e.data ?? {};
+  return (
+    <div className="row" data-evidence={e.id}>
+      <span className="f"><b>{e.title || KIND_AR[e.kind] || e.kind}</b>{e.url && <> · <a href={e.url} target="_blank" rel="noreferrer noopener">الرابط</a></>}
+        {d.media_id && <> · <Link to={labPath({ kind: d.media_kind ?? "image", id: d.media_id })}>افتح في المختبر</Link></>}
+        {d.gps && <> · <a href={mapUrl(d.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a></>}
+        {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>
+          : e.note && <><br /><span className="mu">{e.note}</span></>}
+        {e.sha256 && <><br /><span className="mu" dir="ltr" style={{ fontSize: 12 }}>SHA-256 {e.sha256.slice(0, 16)}…</span></>}</span>
+      {e.grade && <span className={`pill ${e.grade === "قاطع" ? "p-ok" : e.grade === "مؤشر قوي" ? "p-warn" : e.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{e.grade === "مؤشر" ? gradeText(e.grade) : e.grade}</span>}
+    </div>
+  );
+}
+
+type Mode = "file" | "link" | "manual";
+
+/** إضافة دليل من البطاقة نفسها: ملف يُفحص ويُرفق في خطوة، أو رابط يُؤرشف ويُرفق، أو دليل مكتوب. */
+function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boolean; onDone: () => Promise<unknown>; manual: React.ReactNode }) {
+  const [mode, setMode] = useState<Mode>(canLab ? "file" : "link");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const [res, setRes] = useState<{ m: Media; a: Attached } | null>(null);
+  const [url, setUrl] = useState("");
+  const [wb, setWb] = useState(false);
+  const [linkMsg, setLinkMsg] = useState("");
+  const upload = async (files: File[]) => {
+    setBusy(true); setErr(""); setRes(null);
+    const f = new FormData(); f.append("file", files[0]); f.append("claim_id", String(cid));
+    try { const r = await apiForm<Media & { attached: Attached }>("/api/labs/media", f); setRes({ m: r, a: r.attached }); await onDone(); }
+    catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  };
+  const archive = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setErr(""); setLinkMsg("");
+    try {
+      const s = await api<{ status: string; error: string; sha256: string }>("/api/snapshots", { method: "POST", body: { url: url.trim(), wayback: wb, claim_id: cid } });
+      if (s.status === "ok") { setLinkMsg(`أُرشفت الصفحة وأُرفقت دليلًا. البصمة: ${s.sha256.slice(0, 16)}…`); setUrl(""); await onDone(); }
+      else setErr(s.error || "تعذّرت أرشفة الصفحة");
+    } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  };
+  const modes: [Mode, string][] = [...(canLab ? [["file", "أرفق صورة أو فيديو أو تسجيلًا"] as [Mode, string]] : []), ["link", "أرفق رابطًا"], ["manual", "اكتب دليلًا"]];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10, marginTop: 6 }}>
+      <div className="ev-modes chips" role="tablist" aria-label="طريقة إضافة الدليل">
+        {modes.map(([k, l]) => <button key={k} type="button" role="tab" aria-selected={mode === k} className={`chip${mode === k ? " on" : ""}`} onClick={() => { setMode(k); setErr(""); }}>{l}</button>)}
+      </div>
+      {mode === "file" && (
+        <>
+          <DropZone accept="image/*,video/*,audio/*" busy={busy} pasteAnywhere limits={MEDIA_LIMITS} inputLabel="ملف الدليل"
+                    title="اسحب الصورة أو الفيديو أو التسجيل إلى هنا" onFiles={upload} />
+          <span className="mu" style={{ fontSize: 12 }}>يُفحص الملف في المختبر (الأرشيف، البيانات الوصفية، التوقيع، تحليل الضغط) ويُرفق دليلًا بدرجته كما هي. لا يُرسل إلى أي جهة خارجية.</span>
+          {res && <AttachResult m={res.m} a={res.a} />}
+        </>
+      )}
+      {mode === "link" && (
+        <form onSubmit={archive} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          <input className="inp" dir="ltr" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="رابط الصفحة" />
+          <label className="chk"><input type="checkbox" checked={wb} onChange={(e) => setWb(e.target.checked)} />اطلب حفظها في Wayback Machine أيضًا (يُرسل الرابط إلى جهة خارجية)</label>
+          <button className="btn" disabled={busy || !/^https?:\/\/\S+/.test(url.trim())}>{busy ? "يؤرشف…" : "أرشف الصفحة وأرفقها"}</button>
+          <span className="mu" style={{ fontSize: 12 }}>تُحفظ نسخة من الصفحة كما هي الآن مع بصمتها، فتبقى دليلًا ولو حُذفت.</span>
+          {linkMsg && <div className="msg ok" role="status">{linkMsg}</div>}
+        </form>
+      )}
+      {mode === "manual" && manual}
+      {err && <div className="msg err" role="alert">{err}</div>}
+    </div>
+  );
+}
+
+function AttachResult({ m, a }: { m: Media; a: Attached }) {
+  return (
+    <div className="ev-result" role="status" aria-label="نتيجة الفحص">
+      <div className="hd">
+        {m.kind === "image" && <img className="ev-thumb" src={`/api/labs/files/${m.sha256}`} alt="" />}
+        <b>{a.already ? "الملف مرفق بهذا الادّعاء من قبل" : "فُحص الملف وأُرفق دليلًا"}{m.reused ? " (فُحص الملف نفسه من قبل)" : ""}</b>
+        <span className={`pill ${a.grade === "قاطع" ? "p-ok" : a.grade === "مؤشر قوي" ? "p-warn" : a.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{a.grade_text}</span>
+      </div>
+      {a.summary && <span>{a.summary}</span>}
+      {a.date_check && <div className={`msg ${a.date_check.older ? "warn" : ""}`}>{a.date_check.text}</div>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        {a.gps && <a className="btn sm" href={mapUrl(a.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a>}
+        <Link className="btn sm" to={labPath(m)}>التفاصيل في المختبر</Link>
+      </div>
+    </div>
+  );
+}
+
+type Run = { id: number; engine: string; status: string; error: string; output: { label?: string; evidence?: string; reasoning?: string } | null };
+type Batch = { id: number; status: string; runs: Run[]; comparison: { succeeded?: number; votes?: Record<string, number>; unanimous?: boolean; suggested?: string | null } };
+type Suggestion = { label: string; evidence: string; reasoning: string };
+
+/** اقتراح الحكم داخل البطاقة: كل محرك باقتراحه بكلمات واضحة، والخلاف ظاهر، والقرار للصحفي. */
+function EngineSuggest({ cid, onUse }: { cid: number; onUse: (o: Suggestion) => void }) {
+  const key = `marsad.claimEngines.${cid}`;
+  const [b, setB] = useState<Batch | null>(null);
+  const [ready, setReady] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+  const poll = (id: number) => {
+    api<Batch>(`/api/engines/batches/${id}`).then((x) => {
+      setB(x);
+      if (x.status !== "done" && x.status !== "error") timer.current = window.setTimeout(() => poll(id), 1200);
+    }).catch(() => { localStorage.removeItem(key); setB(null); });
+  };
+  useEffect(() => {
+    api<{ engines: { enabled: boolean }[] }>("/api/engines").then((r) => setReady(r.engines.some((e) => e.enabled))).catch(() => setReady(null));
+    const last = Number(localStorage.getItem(key));
+    if (last) poll(last);
+    return () => window.clearTimeout(timer.current);
+  }, [cid]); // eslint-disable-line react-hooks/exhaustive-deps
+  const ask = async () => {
+    setBusy(true); setErr("");
+    try { const r = await api<{ batch_id: number }>(`/api/claims/${cid}/engines`, { method: "POST", body: {} }); localStorage.setItem(key, String(r.batch_id)); poll(r.batch_id); }
+    catch (x) { const m = (x as Error).message; if (m.includes("محرك")) setReady(false); setErr(m); }
+    finally { setBusy(false); }
+  };
+  if (ready === false) {
+    return (
+      <div className="msg warn" role="note">لم يُضف محرك ذكاء اصطناعي بعد، فلا اقتراحات. الحكم يبقى لك في كل الأحوال.{" "}
+        <Link to="/engines">افتح «المساعد الذكي»</Link> لإضافة محرك (يضيفه المدير).</div>
+    );
+  }
+  const running = !!b && b.status !== "done" && b.status !== "error";
+  const ok = (b?.runs ?? []).filter((r) => r.status === "ok" && r.output?.label);
+  const labels = Array.from(new Set(ok.map((r) => r.output!.label!)));
+  const grades = Array.from(new Set(ok.map((r) => r.output!.evidence!)));
+  const differ = labels.length > 1 || grades.length > 1;
+  return (
+    <div className="eng-panel" aria-label="اقتراحات المحركات">
+      <button className="btn" disabled={busy || running} onClick={ask}>{running ? "المحركات تعمل…" : b ? "اطلب اقتراحًا جديدًا" : "اقتراح حكم بالمحركات"}</button>
+      {err && <div className="msg err" role="alert">{err}</div>}
+      {b && !running && (
+        <>
+          {ok.length > 1 && (differ
+            ? <div className="msg warn" role="status"><b>المحركات مختلفة:</b> {ok.map((r) => `${r.engine} يقترح «${r.output!.label}» (${r.output!.evidence})`).join("، و")}. القرار لك.</div>
+            : <div className="msg" role="status">المحركات متفقة على «{labels[0]}» ({grades[0]}). اقتراح لا حكم: القرار لك.</div>)}
+          {ok.length === 1 && <div className="msg" role="status">اقتراح محرك واحد، لا حكم. القرار لك.</div>}
+          {!ok.length && <div className="msg err" role="status">لم يُعد أي محرك اقتراحًا صالحًا.</div>}
+          {b.runs.map((r) => (
+            <div key={r.id} className="eng-run">
+              <div className="hd"><b>{r.engine}</b>
+                {r.status === "ok" && r.output?.label ? <span className={`pill ${labelPill(r.output.label)}`}>{r.output.label} · {r.output.evidence}</span>
+                  : <span className="pill p-n">{r.status === "limit" ? "بلغ حد الإنفاق" : "تعذّر"}</span>}
+              </div>
+              {r.status === "ok" && r.output?.reasoning && <span style={{ fontSize: 14 }}>{r.output.reasoning}</span>}
+              {r.status !== "ok" && r.error && <span className="mu" style={{ fontSize: 13 }}>{plainError(r.error)}</span>}
+              {r.status === "ok" && r.output?.label && (
+                <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }}
+                        onClick={() => onUse({ label: r.output!.label!, evidence: r.output!.evidence ?? "", reasoning: r.output!.reasoning ?? "" })}>
+                  انقل اقتراح {r.engine} إلى النموذج
+                </button>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** رسالة العطل دون رموز تقنية (أسعار بالدولار أو أرقام إصدارات). */
+const plainError = (s: string) => s.replace(/\(?\s*[\d.,]+\s*\$\s*\)?/g, "").replace(/@[\w.]+/g, "").trim() || "تعذّر الاتصال بالمحرك";

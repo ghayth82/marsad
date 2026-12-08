@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import math
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -86,9 +87,13 @@ def main() -> int:
         expect(result).to_contain_text("دليل قاطع", timeout=60000)
         expect(page.locator("[data-check=archive]")).to_contain_text("نسخة أقدم في أرشيفنا")
         claim = ctx.request.post(f"{BASE}/api/claims", data={"text": "صورة اليوم لاحتفال في الساحة العامة"}, headers=H).json()
-        page.get_by_label("رقم الادّعاء").fill(str(claim["id"]))
+        # اختيار الادّعاء بالبحث في نصه بدل كتابة رقمه
+        page.get_by_label("اختر الادّعاء").fill("احتفال في الساحة")
+        page.get_by_role("option", name="صورة اليوم لاحتفال في الساحة العامة").first.click()
+        expect(page.get_by_label("الادّعاء المختار")).to_contain_text("صورة اليوم لاحتفال")
         page.get_by_role("button", name="أرفق بالادّعاء").click()
         expect(page.get_by_text(f"أُرفق بالادّعاء #{claim['id']} بدرجة «قاطع»")).to_be_visible()
+        page.get_by_text("خيارات متقدمة: الشمس والظل").click()
         page.get_by_label("خط العرض").fill("31.95")
         page.get_by_label("وقت الصورة المدّعى").fill("2026-06-21T12:40")
         page.get_by_role("button", name="احسب").click()
@@ -97,12 +102,31 @@ def main() -> int:
         rep = ctx.request.get(f"{BASE}{page.get_by_role('link', name='تقرير التحقق').get_attribute('href')}")
         assert rep.ok and "سلسلة الحفظ" in rep.text()
 
-        # 3) مختبر الصوت
-        page.goto(f"{BASE}/audio-lab")
+        # 3) صورة فيها موقع وتاريخ: تُعرض بالعربية، والموقع يملأ حاسبة الشمس بدل عمّان الافتراضية
+        page.goto(f"{BASE}/media-lab")
+        page.get_by_role("button", name="جرّب بمثال").click()
+        where = page.get_by_label("متى وأين التُقطت")
+        expect(where).to_contain_text("15/1/2026، 10:30 ص", timeout=60000)
+        expect(where.get_by_role("link", name="افتح في الخريطة")).to_be_visible()
+        expect(page.get_by_label("خط العرض")).to_have_value("31.95")
+        expect(page.get_by_label("خط الطول")).to_have_value("35.93")
+        expect(page.get_by_label("وقت الصورة المدّعى")).to_have_value("2026-01-15T10:30")
+        page.screenshot(path=SHOTS / "43-media-lab-gps.png", full_page=True)
+        # الملف نفسه مرة ثانية: السجل نفسه
+        first = page.url
+        page.get_by_role("button", name="ملف جديد").click()
+        page.get_by_role("button", name="جرّب بمثال").click()
+        page.wait_for_url(first)
+
+        # 4) مختبر الصور يقبل التسجيل الصوتي ويحوّله إلى مختبر الصوت
+        page.goto(f"{BASE}/media-lab")
         page.get_by_label("الملف", exact=True).set_input_files(str(tmp / "rec.wav"))
         page.get_by_role("button", name="افحص").click()
+        page.wait_for_url(re.compile(r".*/audio-lab/\d+"), timeout=60000)
         expect(page.get_by_role("img", name="موجة الصوت")).to_be_visible(timeout=60000)
-        expect(page.get_by_role("heading", name="التفريغ بمحركات «صوتي»")).to_be_visible()
+        expect(page.get_by_role("heading", name="تفريغ الكلام إلى نص (غير مفعّل بعد)")).to_be_visible()
+        expect(page.get_by_text("صوتي»")).to_have_count(0)
+        expect(page.get_by_text("تحليل الضغط والبيانات الوصفية")).to_have_count(0)
         expect(page.locator("[data-check=synthetic]")).to_contain_text("لا يُعطى حكم")
         page.screenshot(path=SHOTS / "42-audio-lab.png", full_page=True)
         browser.close()

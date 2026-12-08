@@ -1,0 +1,31 @@
+/* الأدلة والمختبرات والتحقيق (ب2). الألوان من متغيرات theme.css فقط. */
+.dropzone .dz-title{font-weight:700;color:var(--tx);font-size:15px}
+.dropzone .dz-btn{position:relative}
+.dropzone.busy{opacity:.7;cursor:progress}
+.dropzone .dz-or{font-size:13px}
+.ev-modes{display:flex;flex-wrap:wrap;gap:6px}
+.ev-result{border:1px solid var(--bd);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:6px;background:var(--sf2)}
+.ev-result .hd{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ev-result .hd b{flex:1;min-width:160px}
+.ev-thumb{width:84px;height:64px;object-fit:cover;border-radius:8px;border:1px solid var(--bd);flex:none}
+.grade-note{font-size:12.5px;color:var(--mu);font-weight:400}
+.picker{position:relative;display:flex;flex-direction:column;gap:6px;min-width:0}
+.picker .opts{display:flex;flex-direction:column;border:1px solid var(--bd);border-radius:10px;background:var(--sf);max-height:260px;overflow-y:auto}
+.picker .opt{display:block;width:100%;text-align:start;padding:8px 10px;border:0;border-bottom:1px solid var(--bd);background:none;color:var(--tx);font:inherit;font-size:14px;cursor:pointer;line-height:1.6}
+.picker .opt:last-child{border-bottom:0}
+.picker .opt:hover,.picker .opt[aria-selected="true"]{background:var(--acs);color:var(--act)}
+.picker .chosen{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--ac);border-radius:10px;background:var(--acs);color:var(--act)}
+.picker .chosen span{flex:1;min-width:0}
+.eng-panel{display:flex;flex-direction:column;gap:8px}
+.eng-run{border:1px solid var(--bd);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:4px}
+.eng-run .hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.eng-run .hd b{flex:1}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--mu);align-items:center}
+.legend i{display:inline-block;vertical-align:middle;margin-inline-end:6px}
+.legend .dot{width:12px;height:12px;border-radius:50%}
+.legend .ln{width:26px;height:0;border-top:2px solid var(--tx)}
+.legend .ln.sug{border-top:2px dashed var(--mu)}
+.cite-pick{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.cite-pick select{flex:1;min-width:180px}
+.map-wrap{overflow-x:auto}
+@media (max-width:640px){.ev-result .hd b{min-width:0}.cite-pick select{min-width:0;width:100%}}

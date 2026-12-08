@@ -1,8 +1,9 @@
-"""فحص المتصفح لبطاقة الادّعاء: تسجيل ← دليل قاطع ← اقتراح حكم ← اعتماد ← ClaimReview."""
+"""فحص المتصفح لبطاقة الادّعاء: تسجيل ← صورة تُرفق من البطاقة ← اقتراحات المحركات داخل البطاقة ← دليل قاطع ← اقتراح حكم ← اعتماد ← ClaimReview."""
 
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -22,8 +23,32 @@ def field(page, label):
     return page.locator("label.fld").filter(has_text=re.compile(rf"^\s*{label}"))
 
 
+def gps_jpeg(path: Path) -> None:
+    """صورة فيها تاريخ التقاط قديم وموقع (عمّان) في بياناتها الوصفية."""
+    from PIL import Image, ImageDraw
+
+    im = Image.new("RGB", (640, 420), (60, 110, 160))
+    d = ImageDraw.Draw(im)
+    for i in range(10):
+        d.ellipse((i * 53 % 540, i * 71 % 320, i * 53 % 540 + 90, i * 71 % 320 + 70), fill=(i * 25 % 255, 180 - i * 11, i * 37 % 255))
+    ex = Image.Exif()
+    ex[0x010F], ex[0x0110] = "TestCam", "X1"
+    ex.get_ifd(0x8769)[0x9003] = "2023:02:14 09:15:00"
+    g = ex.get_ifd(0x8825)
+    g[1], g[2], g[3], g[4] = "N", (31.0, 57.0, 0.0), "E", (35.0, 55.0, 48.0)
+    im.save(path, "JPEG", quality=90, exif=ex)
+
+
+def verdict(label, grade, why):
+    return {"label": label, "evidence": grade, "reasoning": why, "items": []}
+
+
 def main() -> int:
     SHOTS.mkdir(parents=True, exist_ok=True)
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp())
+    gps_jpeg(tmp / "طوابير.jpg")
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME) if CHROME else p.chromium.launch()
         ctx = browser.new_context(viewport={"width": 1440, "height": 900}, ignore_https_errors=INSECURE)
@@ -36,6 +61,53 @@ def main() -> int:
         page.get_by_label("نص الادّعاء").fill("صورة تُظهر طوابير طويلة أمام محطات الوقود صباح اليوم")
         page.get_by_role("button", name="تسجيل وفتح البطاقة").click()
         expect(page.get_by_text("«صورة تُظهر طوابير طويلة أمام محطات الوقود صباح اليوم»")).to_be_visible()
+        cid = int(page.url.rstrip("/").rsplit("/", 1)[-1])
+
+        # 1) صورة تُرفق من البطاقة نفسها: تُفحص وتُرفق في خطوة، بتاريخ التقاطها وموقعها
+        page.get_by_role("tab", name="أرفق صورة أو فيديو أو تسجيلًا").click()
+        expect(page.get_by_text("الصور حتى 30 ميغابايت", exact=False)).to_be_visible()
+        page.get_by_label("ملف الدليل").set_input_files(str(tmp / "طوابير.jpg"))
+        res = page.get_by_label("نتيجة الفحص")
+        expect(res).to_contain_text("فُحص الملف وأُرفق دليلًا", timeout=90000)
+        expect(res).to_contain_text("الصورة أقدم من الادّعاء بـ")
+        expect(res).to_contain_text("مؤشر (لا يكفي وحده للحكم)")
+        expect(res.get_by_role("link", name="موقع الالتقاط على الخريطة")).to_have_attribute("href", re.compile(r"openstreetmap\.org/\?mlat=31\.95&mlon=35\.93"))
+        ev = page.get_by_label("الأدلة")
+        expect(ev.locator("[data-evidence]")).to_have_count(1)
+        expect(ev.locator("[data-evidence]")).to_contain_text("مؤشر (لا يكفي وحده للحكم)")
+        page.screenshot(path=SHOTS / "33-claim-attach-image.png", full_page=True)
+        # الملف نفسه مرة ثانية: لا يُرفق مرتين
+        page.get_by_label("ملف الدليل").set_input_files(str(tmp / "طوابير.jpg"))
+        expect(res).to_contain_text("مرفق بهذا الادّعاء من قبل", timeout=60000)
+        expect(ev.locator("[data-evidence]")).to_have_count(1)
+
+        # 2) اقتراح الحكم داخل البطاقة: بلا محرك ← رسالة واضحة؛ بمحركين مختلفين ← الخلاف ظاهر والقرار للصحفي
+        expect(page.get_by_text("لم يُضف محرك ذكاء اصطناعي بعد")).to_be_visible()
+        expect(page.get_by_role("link", name="افتح «المساعد الذكي»")).to_have_attribute("href", "/engines")
+        req = ctx.request
+        before = req.get(f"{BASE}/api/engines").json()["settings"]
+        eids = [req.post(f"{BASE}/api/engines", headers=H, data={"name": n, "provider": "fake", "model": "fake", "options": {"fake_output": o}}).json()["id"]
+                for n, o in [("المحرك الأول", verdict("مضلل", "مؤشر قوي", "الصورة أقدم من التاريخ المدّعى.")),
+                             ("المحرك الثاني", verdict("صحيح", "لا يكفي", "لا دليل على أنها قديمة."))]]
+        assert req.put(f"{BASE}/api/engines/settings/current", headers=H, data={"mode": "multi", "multi_engine_ids": eids, "merge_engine_id": None}).ok
+        page.reload()
+        page.get_by_role("button", name="اقتراح حكم بالمحركات").click()
+        panel = page.get_by_label("اقتراحات المحركات")
+        expect(panel.get_by_role("status")).to_contain_text("المحركات مختلفة", timeout=30000)
+        expect(panel.get_by_role("status")).to_contain_text("القرار لك")
+        expect(panel).to_contain_text("المحرك الأول")
+        expect(panel).to_contain_text("المحرك الثاني")
+        assert "$" not in panel.inner_text() and "@1.0" not in panel.inner_text() and "fake" not in panel.inner_text()
+        assert page.url.endswith(f"/claims/{cid}")  # لم يغادر البطاقة
+        page.screenshot(path=SHOTS / "34-claim-engines.png", full_page=True)
+        panel.get_by_role("button", name="انقل اقتراح المحرك الأول إلى النموذج").click()
+        expect(field(page, "الحكم").locator("select")).to_have_value("مضلل")
+        assert req.put(f"{BASE}/api/engines/settings/current", headers=H, data=before).ok
+        for e in eids:
+            req.delete(f"{BASE}/api/engines/{e}", headers=H)
+
+        # 3) دليل مكتوب ثم الحكم
+        page.get_by_role("tab", name="اكتب دليلًا").click()
         page.get_by_label("عنوان الدليل").fill("البصمة البصرية تطابق صورة منشورة في مارس 2024")
         page.get_by_label("نوع الدليل").select_option("check")
         page.get_by_label("درجة الدليل", exact=True).select_option("قاطع")

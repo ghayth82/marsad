@@ -1,12 +1,15 @@
 // الشاشة 7: مختبر الصور والفيديو.
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
-import { Checks, fileUrl, fmt, gradePill, gradeText, mmss, type Media, type Recent, UploadForm, Verdict } from "./common";
+import { fmtDateTimeAr } from "../../lib/i18n";
+import { Checks, fileUrl, fmt, gradePill, gradeText, hasText, labPath, mapUrl, mmss, type Media, type Recent, UploadForm, Verdict } from "./common";
 
 export function MediaLab() {
   const { id } = useParams();
   const nav = useNavigate();
+  const loc = useLocation();
+  const reused = !!(loc.state as { reused?: boolean } | null)?.reused;
   const [m, setM] = useState<Media | null>(null);
   const [recent, setRecent] = useState<Recent[]>([]);
   const [heat, setHeat] = useState(false);
@@ -14,11 +17,16 @@ export function MediaLab() {
   useEffect(() => { if (id) api<Media>(`/api/labs/media/${id}`).then(setM).catch(() => setM(null)); else setM(null); }, [id]);
   const check = (k: string) => m?.checks.find((c) => c.check === k);
   const ela = check("ela"), kf = check("keyframes"), arch = check("archive"), ocr = check("ocr"), exif = check("exif");
+  const gps: { lat: number; lon: number } | null = exif?.result.gps?.lat != null ? exif.result.gps : null;
+  const taken: string | null = exif?.result.taken_at ?? null;
+  const tags = Object.entries(exif?.result.tags ?? {});
+  // الصوت مكانه مختبر الصوت: نحوّل إليه بدل رفض الملف
+  const done = (x: Media) => nav(labPath(x), { state: x.reused ? { reused: true } : undefined });
 
   return (
     <div className="cols">
       <div className="grow">
-        {!m && <UploadForm accept="image/*,video/*" label="افحص صورة أو فيديو" sample onDone={(x) => nav(`/media-lab/${x.id}`)} />}
+        {!m && <UploadForm accept="image/*,video/*,audio/*" label="افحص صورة أو فيديو أو تسجيلًا" sample onDone={done} />}
         {m && (
           <>
             <section className="card">
@@ -37,8 +45,22 @@ export function MediaLab() {
                 {m.kind === "video" ? `${mmss(m.duration)} · ` : ""}{m.width}×{m.height} · البصمة: <span dir="ltr">{m.sha256.slice(0, 4)}…{m.sha256.slice(-3)}</span> · أُرشف {fmt(m.seen_at)}
                 {m.url ? <> · المصدر: <a href={m.url} target="_blank" rel="noreferrer noopener">رابط</a></> : " · رفع يدوي"}
               </p>
+              {reused && <div className="msg" role="note">هذا الملف نفسه فُحص من قبل، فعُرضت نتيجته المحفوظة.</div>}
               {ela?.result.heatmap && <label style={{ fontSize: 13 }}><input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} /> اعرض خريطة تحليل الضغط</label>}
             </section>
+            {m.kind === "image" && (taken || gps) && (
+              <section className="card" aria-label="متى وأين التُقطت">
+                <h2>متى وأين التُقطت (حسب بيانات الصورة)</h2>
+                {taken && <div className="row"><span className="f">تاريخ الالتقاط</span><b>{fmtDateTimeAr(taken)}</b></div>}
+                {gps && (
+                  <div className="row">
+                    <span className="f">موقع الالتقاط<br /><span className="mu" dir="ltr" style={{ fontSize: 12 }}>{gps.lat}, {gps.lon}</span></span>
+                    <a className="btn sm" href={mapUrl(gps)} target="_blank" rel="noreferrer noopener">افتح في الخريطة</a>
+                  </div>
+                )}
+                <span className="mu" style={{ fontSize: 12 }}>البيانات الوصفية تُعدَّل بسهولة وتحذفها أغلب المنصات: مؤشر لا يكفي وحده للحكم.</span>
+              </section>
+            )}
             {(kf?.result.frames?.length ?? 0) > 0 && (
               <section className="card">
                 <h2>اللقطات المفتاحية</h2>
@@ -60,11 +82,14 @@ export function MediaLab() {
                 ))}
               </section>
             )}
-            {(ocr?.result.text || Object.keys(exif?.result.tags ?? {}).length > 0) && (
+            {(hasText(ocr?.result.text) || tags.length > 0) && (
               <section className="card">
-                {ocr?.result.text && <><h2>النص في الصورة</h2><p style={{ whiteSpace: "pre-wrap" }}>{ocr.result.text}</p></>}
-                {Object.keys(exif?.result.tags ?? {}).length > 0 && (
-                  <><h2>البيانات الوصفية</h2>{Object.entries(exif!.result.tags).map(([k, v]) => <div key={k} className="row"><span className="f mu" dir="ltr">{k}</span><span dir="ltr">{String(v)}</span></div>)}</>
+                {hasText(ocr?.result.text) && <><h2>النص في الصورة</h2><p style={{ whiteSpace: "pre-wrap" }}>{ocr!.result.text}</p></>}
+                {tags.length > 0 && (
+                  <details>
+                    <summary className="mu">كل البيانات الوصفية ({tags.length})</summary>
+                    {tags.map(([k, v]) => <div key={k} className="row"><span className="f mu" dir="ltr">{k}</span><span dir="ltr">{String(v)}</span></div>)}
+                  </details>
                 )}
               </section>
             )}
@@ -81,14 +106,17 @@ export function MediaLab() {
             <a className="btn sm" href="https://deepmind.google/technologies/synthid/" target="_blank" rel="noreferrer noopener">فحص SynthID (خارجي)</a>
           </section>
         )}
-        <SunCard />
+        <details className="card" open={!!gps}>
+          <summary style={{ cursor: "pointer", fontWeight: 700 }}>خيارات متقدمة: الشمس والظل</summary>
+          <SunCard key={`${m?.id ?? 0}`} gps={gps} taken={taken} />
+        </details>
         <section className="card">
           <h2>آخر الفحوص</h2>
           {!recent.length && <span className="mu">لا فحوص بعد. ارفع ملفًا، أو اضغط «جرّب بمثال» لترى كيف تظهر النتائج.</span>}
           {recent.map((r) => (
             <div key={r.id} className="row">
               <span className="f">{r.filename || r.kind}<br /><span className="mu">{fmt(r.seen_at)}</span></span>
-              <span className={`pill ${gradePill(r.grade)}`}>{gradeText(r.grade)}</span>
+              <span className={`pill ${gradePill(r.grade)}`}>{r.grade === "مؤشر" ? "مؤشر" : gradeText(r.grade)}</span>
               <button className="btn sm" onClick={() => nav(`/media-lab/${r.id}`)}>افتح</button>
             </div>
           ))}
@@ -100,8 +128,9 @@ export function MediaLab() {
 
 type Sun = { sun: { elevation: number; azimuth: number; shadow_azimuth: number; shadow_per_meter: number | null; daylight: boolean }; notes: string[]; consistent: boolean };
 
-function SunCard() {
-  const [f, setF] = useState({ lat: "31.95", lon: "35.93", when: "", az: "", ratio: "" });
+function SunCard({ gps, taken }: { gps: { lat: number; lon: number } | null; taken: string | null }) {
+  // من بيانات الصورة إن وُجدت، وإلا فعمّان مثالًا
+  const [f, setF] = useState({ lat: gps ? String(gps.lat) : "31.95", lon: gps ? String(gps.lon) : "35.93", when: taken ? taken.slice(0, 16) : "", az: "", ratio: "" });
   const [r, setR] = useState<Sun | null>(null);
   const [err, setErr] = useState("");
   const go = async (e: React.FormEvent) => {
@@ -112,13 +141,14 @@ function SunCard() {
     } catch (x) { setErr((x as Error).message); }
   };
   return (
-    <form className="card" onSubmit={go} style={{ display: "flex", flexDirection: "column", gap: 6 }} aria-label="حاسبة الشمس">
-      <h2>الشمس والظل</h2>
+    <form onSubmit={go} style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }} aria-label="حاسبة الشمس">
       <span className="mu">أين يجب أن يقع الظل في هذا المكان والوقت؟ قارن النتيجة بالظل الظاهر في الصورة.</span>
+      {gps ? <span className="msg" role="note">المكان والوقت من بيانات الصورة. غيّرهما إن كان الادّعاء يذكر غيرهما.</span>
+        : <span className="mu" style={{ fontSize: 12 }}>لا موقع في بيانات الصورة؛ المثال المكتوب: عمّان.</span>}
       <div style={{ display: "flex", gap: 6 }}>
-        <label className="fld" style={{ flex: 1 }} data-hint="خط العرض للمكان. انسخه من خرائط Google: اضغط المكان بالزر الأيمن فيظهر رقمان، الأول خط العرض. المثال: عمّان.">خط العرض
+        <label className="fld" style={{ flex: 1 }} data-hint="خط العرض للمكان. انسخه من خرائط Google: اضغط المكان بالزر الأيمن فيظهر رقمان، الأول خط العرض.">خط العرض
           <input className="inp" dir="ltr" value={f.lat} onChange={(e) => setF({ ...f, lat: e.target.value })} aria-label="خط العرض" placeholder="31.95" /></label>
-        <label className="fld" style={{ flex: 1 }} data-hint="خط الطول للمكان: الرقم الثاني في خرائط Google. المثال: عمّان.">خط الطول
+        <label className="fld" style={{ flex: 1 }} data-hint="خط الطول للمكان: الرقم الثاني في خرائط Google.">خط الطول
           <input className="inp" dir="ltr" value={f.lon} onChange={(e) => setF({ ...f, lon: e.target.value })} aria-label="خط الطول" placeholder="35.93" /></label>
       </div>
       <label className="fld" data-hint="اليوم والساعة التي يُقال إن الصورة التُقطت فيها.">وقت الصورة المدّعى
