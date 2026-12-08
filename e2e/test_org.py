@@ -85,6 +85,7 @@ def main() -> int:
         # غيث لا يعتمد تصحيحه بنفسه (العينان الأربع): يعتمده المراجع من البطاقة نفسها
         rp = rv.new_page()
         rp.on("pageerror", lambda e: errors.append(str(e)))
+        assert ctx.request.post(f"{BASE}/api/prepublish/claim/{c2}/override", data={"reason": "تصحيح راجعه المحرر"}, headers=H).ok  # قائمة «قبل النشر»
         rp.goto(f"{BASE}/claims/{c2}")
         rp.get_by_role("button", name="اعتماد", exact=True).click()
         expect(rp.get_by_text("اعتُمد الحكم وسُجّل اسمك ووقته.")).to_be_visible()

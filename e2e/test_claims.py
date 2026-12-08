@@ -133,6 +133,7 @@ def main() -> int:
         field(page, "الشرح").locator("textarea").fill("الصورة من مارس 2024، وأُعيد نشرها على أنها من اليوم.")
         page.get_by_role("button", name="اقتراح الحكم").click()
         expect(page.get_by_text("بانتظار الاعتماد")).to_be_visible()
+        assert req.post(f"{BASE}/api/prepublish/claim/{cid}/override", data={"reason": "الدليل قاطع (فحص آلي)"}, headers=H).ok  # قائمة «قبل النشر»
         page.get_by_role("button", name="اعتماد", exact=True).click()
         expect(page.get_by_text("حكم معتمد")).to_be_visible()
         expect(page.get_by_role("button", name="تصدير لمواقع التحقق (ClaimReview)")).to_be_visible()

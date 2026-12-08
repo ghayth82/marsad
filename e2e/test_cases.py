@@ -118,6 +118,8 @@ def main() -> int:
             page.get_by_label("قبل النشر").get_by_text(label).click()
             page.wait_for_timeout(300)
         expect(page.get_by_label("المصادر", exact=True)).to_contain_text("وثيقة 2")
+        did = page.url.rstrip("/").rsplit("/", 1)[-1]
+        assert page.request.post(f"{BASE}/api/prepublish/draft/{did}/override", data={"reason": "مسودة للفحص الآلي"}, headers=H).ok  # «قبل النشر»
         with page.expect_download() as dl:
             page.get_by_role("link", name="تصدير Word").click()
         path = dl.value.path()
