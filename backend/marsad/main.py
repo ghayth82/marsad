@@ -18,6 +18,42 @@ from marsad.db import get_db, get_engine, init_engine, migrate
 from marsad.rbac.service import seed_builtin_roles
 
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+MAX_REQUEST_BYTES = 650 * 1024 * 1024  # أكبر طلب: فيديو المختبر (600 ميغابايت) وهامش؛ تحقيقات: 500 ميغابايت للطلب الواحد
+TOO_LARGE = "الملفات أكبر من الحد المسموح في طلب واحد. ارفعها على دفعات أصغر."
+
+
+class BodyLimit:
+    """يرفض الطلب الأكبر من الحد قبل قراءته كله: من Content-Length إن وُجد، وإلا بعدّ ما يصل."""
+
+    def __init__(self, app, limit: int = MAX_REQUEST_BYTES):
+        self.app, self.limit = app, limit
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = dict(scope.get("headers") or [])
+        cl = headers.get(b"content-length", b"")
+        if cl.isdigit() and int(cl) > self.limit:
+            return await JSONResponse({"detail": TOO_LARGE}, status_code=413)(scope, receive, send)
+        seen = 0
+
+        async def counted():
+            nonlocal seen
+            msg = await receive()
+            if msg["type"] == "http.request":
+                seen += len(msg.get("body", b""))
+                if seen > self.limit:
+                    from fastapi import HTTPException
+
+                    raise HTTPException(413, TOO_LARGE)
+            return msg
+
+        return await self.app(scope, counted, send)
+
+
+def _big_int(request: Request, exc: Exception):
+    """رقم أكبر مما تحفظه قاعدة البيانات (/api/claims/99999999999999999999): لا يوجد شيء بهذا الرقم."""
+    return JSONResponse({"detail": "غير موجود"}, status_code=404)
 
 
 def _bootstrap() -> None:
@@ -34,6 +70,12 @@ def _bootstrap() -> None:
         ensure_daily(db)  # النسخة اليومية باقة قابلة للتعديل
         db.commit()
         _schedule_data_upgrades(db)
+        from marsad.api.cases import recover_stuck_documents
+
+        try:
+            recover_stuck_documents()
+        except Exception:  # noqa: BLE001 — لا يمنع البدء
+            logging.getLogger(__name__).exception("recover stuck case documents")
         from marsad import search
 
         search.rebuild_if_needed()
@@ -111,6 +153,31 @@ async def lifespan(app: FastAPI):
 
 def create_app(static_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="مرصد التحقق", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app.add_middleware(BodyLimit)
+    app.add_exception_handler(OverflowError, _big_int)
+
+    from sqlalchemy.exc import DataError
+
+    async def _data_error(request: Request, exc: DataError):
+        low = str(getattr(exc, "orig", exc)).lower()
+        if "out of range" in low or "too large" in low or "overflow" in low:
+            return _big_int(request, exc)
+        return JSONResponse({"detail": "قيمة غير مقبولة في الطلب."}, status_code=422)
+
+    app.add_exception_handler(DataError, _data_error)
+
+    from fastapi.exception_handlers import request_validation_exception_handler
+    from fastapi.exceptions import RequestValidationError
+
+    async def _validation(request: Request, exc: RequestValidationError):
+        # رسائلنا العربية في المدقّقات تصل نصًا تعرضه الواجهة كما هو؛ غيرها بالشكل المعتاد (قائمة)
+        for e in exc.errors():
+            msg = str(e.get("msg", "")).removeprefix("Value error, ")
+            if e.get("type") == "value_error" and any("\u0600" <= ch <= "\u06ff" for ch in msg):
+                return JSONResponse({"detail": msg}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
+
+    app.add_exception_handler(RequestValidationError, _validation)
 
     @app.middleware("http")
     async def csrf_guard(request: Request, call_next):

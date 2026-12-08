@@ -41,6 +41,12 @@ class SetupIn(BaseModel):
     password: str
 
 
+import threading  # noqa: E402
+
+_SETUP_LOCK = threading.Lock()
+SETUP_CLAIM = "setup.claimed"
+
+
 @router.get("/setup")
 def setup_status(request: Request, db: Session = Depends(get_db)):
     """حالة البدء دون خطأ: هل يحتاج البرنامج إعدادًا، وهل في المتصفح جلسة صالحة (فلا تطلب الواجهة /api/me لتتلقى 401)."""
@@ -52,8 +58,28 @@ def setup_status(request: Request, db: Session = Depends(get_db)):
 
 @router.post("/setup")
 def setup(body: SetupIn, request: Request, response: Response, db: Session = Depends(get_db)):
-    if db.scalar(select(func.count(User.id))) > 0:
-        raise HTTPException(409, "البرنامج مُعدّ مسبقًا")
+    from sqlalchemy.exc import IntegrityError, OperationalError
+
+    from marsad.db import utcnow
+    from marsad.models import SystemSetting
+
+    with _SETUP_LOCK:  # طلبان متزامنان في العملية نفسها: الثاني ينتظر ثم يجد المدير
+        if db.scalar(select(func.count(User.id))) > 0:
+            raise HTTPException(409, "البرنامج مُعدّ مسبقًا")
+        # حجز الإعداد في القاعدة نفسها (مفتاح فريد): من عمليتين أو خادمين لا يُنشأ مديران
+        try:
+            db.add(SystemSetting(key=SETUP_CLAIM, value=utcnow().isoformat()))
+            db.flush()
+        except (IntegrityError, OperationalError):
+            db.rollback()
+            raise HTTPException(409, "البرنامج مُعدّ مسبقًا") from None
+        if db.scalar(select(func.count(User.id))) > 0:
+            db.rollback()
+            raise HTTPException(409, "البرنامج مُعدّ مسبقًا")
+        return _setup_admin(body, request, response, db)
+
+
+def _setup_admin(body: "SetupIn", request: Request, response: Response, db: Session):
     rbac.seed_builtin_roles(db)
     try:
         user = User(email=auth.normalize_email(body.email), full_name=body.full_name,

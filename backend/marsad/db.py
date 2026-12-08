@@ -63,10 +63,29 @@ def init_engine(url: str | None = None) -> Engine:
         def _fk_on(dbapi_conn, _):  # فرض المفاتيح الأجنبية في SQLite، وتمكين SAVEPOINT
             dbapi_conn.isolation_level = None
             dbapi_conn.execute("PRAGMA foreign_keys=ON")
+            # طلبات متزامنة (الرصد والواجهة معًا): القارئ لا ينتظر الكاتب، والكاتب ينتظر دوره حتى 30 ثانية بدل «database is locked»
+            dbapi_conn.execute("PRAGMA busy_timeout=30000")
+            if ":memory:" not in url and "mode=memory" not in url:
+                try:
+                    dbapi_conn.execute("PRAGMA journal_mode=WAL")
+                except Exception:  # noqa: BLE001 — قرص لا يدعم WAL (مجلد شبكة): يبقى الوضع العادي
+                    pass
 
         @event.listens_for(_engine, "begin")
         def _begin(conn):
+            raw = conn.connection.dbapi_connection
+            if getattr(raw, "in_transaction", False):
+                # اتصال بقيت فيه معاملة مفتوحة من خطأ سابق: تُلغى بدل «cannot start a transaction within a transaction»
+                raw.execute("ROLLBACK")
             conn.exec_driver_sql("BEGIN")
+
+        @event.listens_for(_engine, "reset")
+        def _reset(dbapi_conn, record, reset_state=None):
+            if getattr(dbapi_conn, "in_transaction", False):
+                try:
+                    dbapi_conn.execute("ROLLBACK")
+                except Exception:  # noqa: BLE001
+                    pass
     _SessionLocal = sessionmaker(bind=_engine, autoflush=False, expire_on_commit=False)
     return _engine
 
