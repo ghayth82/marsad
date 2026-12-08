@@ -65,8 +65,10 @@ def authenticate(db: Session, header: str | None, scope: str) -> ApiToken:
         raise PermissionError("401|أرسل الرمز في الترويسة Authorization: Bearer <الرمز>")
     t = db.scalar(select(ApiToken).where(ApiToken.token_hash == _hash(header[7:].strip())))
     now = utcnow()
-    if t is None or t.revoked_at is not None:
+    if t is None:
         raise PermissionError("401|رمز غير صالح")
+    if t.revoked_at is not None:
+        raise PermissionError("401|الرمز ملغى. أنشئ رمزًا جديدًا من «تفضيلاتي» والصقه في الإضافة.")
     exp = t.expires_at if (t.expires_at is None or t.expires_at.tzinfo) else t.expires_at.replace(tzinfo=now.tzinfo)
     if exp is not None and exp <= now:
         raise PermissionError("401|انتهت صلاحية الرمز")

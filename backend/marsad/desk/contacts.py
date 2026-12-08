@@ -274,11 +274,39 @@ def _vunescape(v: str) -> str:
     return v.replace("\\n", "\n").replace("\\N", "\n").replace("\\,", ",").replace("\\;", ";").replace("\\\\", "\\")
 
 
+def _qp_join(text: str) -> str:
+    out: list[str] = []
+    joining = False
+    for line in text.split("\n"):
+        if joining and out:
+            out[-1] = out[-1][:-1] + line.lstrip()
+        else:
+            out.append(line)
+        head = out[-1].split(":", 1)[0].upper() if ":" in out[-1] else ""
+        joining = ("QUOTED-PRINTABLE" in head or joining) and out[-1].endswith("=")
+    return "\n".join(out)
+
+
+def _qp_decode(val: str, ptxt: str) -> str:
+    """قيمة QUOTED-PRINTABLE بترميزها (CHARSET=UTF-8 افتراضيًا، أو windows-1256 وغيره)."""
+    import quopri
+
+    m = re.search(r"CHARSET=([\w\-]+)", ptxt)
+    charset = (m.group(1) if m else "UTF-8").lower()
+    raw = quopri.decodestring(val.encode("latin-1", "ignore"))
+    try:
+        return raw.decode(charset)
+    except (LookupError, UnicodeDecodeError):
+        return raw.decode("utf-8", "replace")
+
+
 def parse_vcard(raw: bytes) -> list[dict]:
     from marsad.monitor.source_import import decode
 
     text, _enc = decode(raw)
-    text = re.sub(r"\r?\n[ \t]", "", text.replace("\r\n", "\n"))  # الأسطر المطوية
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = _qp_join(text)  # سطر QUOTED-PRINTABLE ينتهي بـ «=» يكمل في التالي
+    text = re.sub(r"\n[ \t]", "", text)  # الأسطر المطوية
     cards, cur, n = [], None, 0
     for line in text.split("\n"):
         n += 1
@@ -300,9 +328,12 @@ def parse_vcard(raw: bytes) -> list[dict]:
         prop, *params = key.split(";")
         prop = prop.split(".")[-1].upper()
         ptxt = ";".join(params).upper()
+        if "QUOTED-PRINTABLE" in ptxt:
+            val = _qp_decode(val, ptxt)
         val = _vunescape(val.strip())
         if not val:
             continue
+        kind_param = next((x.split("=", 1)[1].lower() for x in params if x.upper().startswith("X-MARSAD=")), "")
         if prop == "FN":
             cur["name"] = val
         elif prop == "N":
@@ -312,7 +343,11 @@ def parse_vcard(raw: bytes) -> list[dict]:
         elif prop == "ORG":
             cur["org"] = val.replace(";", " - ").strip(" -")
         elif prop == "TEL":
-            cur["methods"].append({"kind": "mobile" if "CELL" in ptxt else "phone", "value": val})
+            val = re.sub(r"^tel:", "", val, flags=re.I)  # TEL;VALUE=uri:tel:+962…
+            kind = kind_param if kind_param in METHODS else ("mobile" if "CELL" in ptxt else "phone")
+            cur["methods"].append({"kind": kind, "value": val})
+        elif prop.startswith("X-MARSAD-") and prop[9:].lower() in METHODS:  # ما لا مكان له في vCard (تيليغرام، إكس…)
+            cur["methods"].append({"kind": prop[9:].lower(), "value": val})
         elif prop == "EMAIL":
             cur["methods"].append({"kind": "email", "value": val})
         elif prop == "NOTE":
@@ -320,7 +355,7 @@ def parse_vcard(raw: bytes) -> list[dict]:
         elif prop == "CATEGORIES":
             cur["field"] = val.split(",")[0]
         elif prop == "ADR":
-            cur["methods"].append({"kind": "address", "value": " ".join(p for p in val.split(";") if p).strip()})
+            cur["methods"].append({"kind": "address", "value": " ".join(p.strip() for p in val.split(";") if p.strip()).strip()})
     if not cards:
         raise ContactError("لم نجد بطاقات اتصال في الملف (vCard). صدّرها من الهاتف أو البريد بصيغة ‎.vcf ثم أعد المحاولة.")
     return cards
@@ -369,10 +404,16 @@ def vcard(d: dict) -> str:
     if d.get("field"):
         lines.append(f"CATEGORIES:{esc(d['field'])}")
     for m in d.get("methods", []):
-        if m["kind"] in ("phone", "mobile", "whatsapp", "signal"):
-            lines.append(f"TEL;TYPE={'CELL' if m['kind'] != 'phone' else 'VOICE'}:{esc(m['value'])}")
+        if m["kind"] in ("phone", "mobile"):
+            lines.append(f"TEL;TYPE={'CELL' if m['kind'] == 'mobile' else 'VOICE'}:{esc(m['value'])}")
+        elif m["kind"] in ("whatsapp", "signal"):  # رقم يتصل به الهاتف، ونوعه محفوظ للاستيراد من جديد
+            lines.append(f"TEL;TYPE=CELL;X-MARSAD={m['kind']}:{esc(m['value'])}")
         elif m["kind"] == "email":
             lines.append(f"EMAIL:{esc(m['value'])}")
+        elif m["kind"] == "address":
+            lines.append(f"ADR:;;{esc(m['value'])};;;;")
+        elif m["kind"] in METHODS:
+            lines.append(f"X-MARSAD-{m['kind'].upper()}:{esc(m['value'])}")
     if d.get("notes"):
         lines.append(f"NOTE:{esc(d['notes'])}")
     lines.append("END:VCARD")

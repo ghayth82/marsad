@@ -295,3 +295,201 @@ def test_campaign_claim_uses_shared_text_and_export_note(admin):
     admin.put(f"/api/campaigns/{camp}/status", json={"status": "reviewed", "note": "حسابات حديثة كلها"})
     t = admin.get("/api/campaigns/export", params={"fmt": "csv"}).text
     assert "ملاحظة الصحفي" in t and "حسابات حديثة كلها" in t and f"رقم {cl['id']}" in t and f"/claims/{cl['id']}" in t
+
+
+# ---------- T6#2: اللقطات المفتاحية تغطي الفيديو كله مع تغيّرات مشهد كثيرة (تحقق من إصلاح ف4) ----------
+
+def test_keyframes_cover_hour_video_with_many_cuts(tmp_path):
+    import shutil
+    import subprocess
+
+    import pytest
+
+    from marsad.labs import keyframes
+
+    if not shutil.which("ffmpeg"):
+        pytest.skip("ffmpeg غير مثبت")
+    src = tmp_path / "cuts.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i",
+                    "nullsrc=s=32x32:r=2:d=3600,geq=lum='if(mod(N\\,2)\\,235\\,16)':cb=128:cr=128",
+                    "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(src)], check=True, timeout=240)
+    out = keyframes.extract(src, 3600, 0.5)
+    ts = [x["t"] for x in out]
+    assert len(out) == keyframes.CAP and ts[0] == 0 and ts[-1] >= 3600 * 0.9
+
+
+# ---------- الإرسال إلى المرصد (T1، T6) ----------
+
+def _share_token(c):
+    r = c.post("/api/me/share-tokens", json={"name": "متصفح", "expires_days": 90})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_share_files_keep_page_url_out_of_image_url_and_download(admin, make_client):
+    import io
+
+    from PIL import Image
+
+    t = _share_token(admin)
+    ext = make_client()
+    hdr = {"Authorization": f"Bearer {t['token']}"}
+    buf = io.BytesIO()
+    Image.new("RGB", (40, 30), (10, 200, 10)).save(buf, "PNG")
+    r = ext.post("/api/share/receive", headers=hdr, data={"kind": "image", "title": "صورة متداولة عن الفيضان في السوق",
+                                                         "url": "https://news.example/article/55"},
+                 files=[("files", ("a.png", buf.getvalue(), "image/png")), ("files", ("تقرير.pdf", b"%PDF-1.4 x", "application/pdf"))])
+    assert r.status_code == 201, r.text
+    cid = r.json()["id"]
+    ev = admin.get(f"/api/claims/{cid}").json()["evidence"]
+    img = next(e for e in ev if e["kind"] == "file" and (e["data"] or {}).get("media_kind") == "image")
+    assert img["url"] == "" and img["data"]["page_url"] == "https://news.example/article/55" and img["data"]["image_sha"] == img["sha256"]
+    pdf = next(e for e in ev if e["has_file"])
+    dl = admin.get(f"/api/claims/{cid}/evidence/{pdf['id']}/file")
+    assert dl.status_code == 200 and dl.content.startswith(b"%PDF") and "attachment" in dl.headers["content-disposition"]
+    assert dl.headers["x-content-type-options"] == "nosniff"
+    assert admin.get(f"/api/claims/{cid + 999}/evidence/{pdf['id']}/file").status_code == 404
+
+
+def test_share_duplicate_warning_type_validation_and_file_limit(admin, make_client):
+    t = _share_token(admin)
+    ext = make_client()
+    hdr = {"Authorization": f"Bearer {t['token']}"}
+    body = {"kind": "selection", "text": "الحكومة ترفع سعر الخبز إلى دينار للرغيف ابتداءً من الغد في كل المحافظات"}
+    first = ext.post("/api/share/receive", headers=hdr, json=body).json()
+    second = ext.post("/api/share/receive", headers=hdr, json=body).json()
+    assert second["similar"] and second["similar"][0]["id"] == first["id"] and "ادّعاء مشابه موجود" in second["message"]
+    assert first["similar"] == []
+    r = ext.post("/api/share/receive", headers=hdr, json={"kind": "selection", "text": {"x": "نص"}})
+    assert r.status_code == 422 and "نصًا" in r.json()["detail"]
+    files = [("files", (f"f{k}.txt", b"hello world text", "text/plain")) for k in range(7)]
+    r = ext.post("/api/share/receive", headers=hdr, data={"kind": "file", "title": "ملفات كثيرة جدًا للتجربة"}, files=files)
+    assert r.status_code == 413 and "5 ملفات" in r.json()["detail"]
+
+
+def test_revoked_token_has_its_own_message(admin, make_client):
+    t = _share_token(admin)
+    admin.delete(f"/api/me/share-tokens/{t['id']}")
+    r = make_client().get("/api/share/ping", headers={"Authorization": f"Bearer {t['token']}"})
+    assert r.status_code == 401 and "ملغى" in r.json()["detail"]
+    r = make_client().get("/api/share/ping", headers={"Authorization": "Bearer mrs_nothing"})
+    assert "غير صالح" in r.json()["detail"]
+
+
+def test_whatsapp_chain_junk_removed_original_kept(admin):
+    from marsad.claims.parse import parse
+
+    p = parse("عاجل جدا 🚨🚨 وزارة التربية تعلن تعطيل المدارس غدا. انشروها قبل ما تنحذف")
+    assert p["clean"] == "وزارة التربية تعلن تعطيل المدارس غدا" and "دعوة لإعادة النشر" in p["removed"]
+    assert parse("تحذير من منخفض جوي قوي يضرب المملكة غدًا")["clean"].startswith("تحذير من منخفض")
+    c = admin.post("/api/claims", json={"text": "هام جدا!! صرف منحة 100 دينار لكل أسرة، شارك الخبر لكل من تحب ولك الأجر"}).json()
+    assert c["text"] == "صرف منحة 100 دينار لكل أسرة"
+    from marsad.models.claims import Claim
+
+    db = _db()
+    assert "انشر" in db.get(Claim, c["id"]).meta["intake"]["original"] or "شارك" in db.get(Claim, c["id"]).meta["intake"]["original"]
+    db.close()
+
+
+def test_bidi_controls_stripped_from_claim_text(admin):
+    c = admin.post("/api/claims", json={"text": "قرار جديد ‮برفع‬ أسعار الخبز في عمّان غدًا"}).json()
+    assert "‮" not in c["text"] and "‬" not in c["text"]
+
+
+def test_head_requests_supported(make_client, tmp_path, monkeypatch):
+    from marsad.main import create_app
+    from tests.conftest import Client
+
+    d = tmp_path / "dist"
+    (d / "assets").mkdir(parents=True)
+    (d / "index.html").write_text("<!doctype html><title>x</title>", encoding="utf-8")
+    (d / "sw.js").write_text("// sw", encoding="utf-8")
+    c = Client(create_app(static_dir=d))
+    assert c.head("/").status_code == 200 and c.head("/sw.js").status_code == 200 and c.head("/claims/3").status_code == 200
+
+
+def test_pending_verdict_notifications_resolved_after_decision(admin, make_client):
+    j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
+    ed, _ = invite_user(admin, make_client, "ed@example.com", ["editor"])
+    cid = j.post("/api/claims", json={"text": "قرار بإغلاق جسر عبدون أسبوعًا كاملًا للصيانة"}).json()["id"]
+    _verdict(j, cid)
+
+    def pending(c):
+        return [n for n in c.get("/api/me/notifications").json()["items"]
+                if "ينتظر اعتمادك" in n["text"] and f"/claims/{cid}" in (n["text"] + str(n["link"]))]
+
+    assert pending(ed) and not pending(ed)[0]["read"]
+    assert ed.post(f"/api/claims/{cid}/approve", json={}).status_code == 200
+    left = pending(ed)
+    assert left and all(n["read"] for n in left)
+
+
+def test_radar_shows_surface_words():
+    from marsad.claims.core import radar
+    from marsad.models.monitoring import Item, Outlet, Source
+
+    db = _db()
+    o = Outlet(name="و")
+    db.add(o)
+    db.flush()
+    s = Source(outlet_id=o.id, url="https://r.example", kind="rss")
+    db.add(s)
+    db.flush()
+    now = utcnow()
+    for k in range(6):
+        db.add(Item(source_id=s.id, outlet_id=o.id, url=f"https://r.example/{k}", title=f"تعطيل دوام المدارس يوم الأحد {k}",
+                    text="", captured_at=now - timedelta(minutes=10 * k)))
+    db.commit()
+    rows = radar(db, now=now)
+    db.close()
+    labels = {r["label"] for r in rows}
+    assert labels and not any(lb in ("ترب دوام", "يوم احدا") for lb in labels)
+    assert any("دوام" in lb and " " in lb for lb in labels) or "المدارس" in labels or "دوام" in labels
+
+
+# ---------- دفتر المصادر وطلبات المعلومات ----------
+
+def test_vcard_quoted_printable_uri_tel_and_round_trip():
+    from marsad.desk.contacts import parse_vcard, vcard
+
+    raw = ("BEGIN:VCARD\r\nVERSION:2.1\r\nN;CHARSET=UTF-8;ENCODING=QUOTED-PRINTABLE:=D8=A3=D8=AD=D9=85=D8=AF;=D8=B3=\r\n=D8=A7=D9=85=D9=8A\r\n"
+           "TEL;VALUE=uri:tel:+962791234567\r\nEND:VCARD\r\n").encode()
+    c = parse_vcard(raw)[0]
+    assert c["name"] == "سامي أحمد" and c["methods"] == [{"kind": "phone", "value": "+962791234567"}]
+    d = {"name": "منى", "methods": [{"kind": "whatsapp", "value": "+962790000000"}, {"kind": "telegram", "value": "@mona"},
+                                   {"kind": "address", "value": "عمّان, الشميساني"}]}
+    back = parse_vcard(vcard(d).encode())[0]["methods"]
+    assert back == d["methods"]
+
+
+def test_contacts_csv_huge_cell_is_plain_422(admin):
+    big = "الاسم,ملاحظات\nسامي," + "ا" * 200_000 + "\n"
+    r = admin.post("/api/contacts/import", files={"file": ("c.csv", big.encode(), "text/csv")})
+    assert r.status_code in (200, 422) and r.status_code != 500
+    bad = 'الاسم,ملاحظات\nسامي,"' + "ب" * 9_000_000 + "\n"
+    r = admin.post("/api/contacts/import", files={"file": ("c.csv", bad.encode(), "text/csv")})
+    assert r.status_code in (413, 422) and any("؀" <= ch <= "ۿ" for ch in r.json()["detail"])
+
+
+def test_foi_attachment_rejects_executables(admin):
+    r = admin.post("/api/foi", json={"authority": "وزارة المالية", "subject": "بيانات الموازنة 2026", "submitted_at": utcnow().date().isoformat()})
+    assert r.status_code == 200, r.text
+    rid = r.json()["id"]
+    up = admin.post(f"/api/foi/{rid}/attachments", files={"file": ("setup.exe", b"MZ\x90\x00" + b"\x00" * 100, "application/octet-stream")})
+    assert up.status_code == 422 and "تنفيذي" in up.json()["detail"]
+
+
+def test_sqlite_locked_is_plain_503(tmp_path, app_env):
+    from sqlalchemy.exc import OperationalError
+
+    from marsad.main import create_app
+    from tests.conftest import Client
+
+    app = create_app(static_dir=tmp_path / "none")
+
+    @app.get("/api/_locked_probe")
+    def probe():
+        raise OperationalError("INSERT", {}, Exception("database is locked"))
+
+    r = Client(app, raise_server_exceptions=False).get("/api/_locked_probe")
+    assert r.status_code == 503 and "مشغول" in r.json()["detail"]

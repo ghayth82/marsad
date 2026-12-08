@@ -167,7 +167,12 @@ def read_text_table(text: str, enc: str = "") -> tuple[list[list[str]], dict]:
     if delim and all(looks_like_url(ln.strip()) for ln in lines[:20]) and not any(delim in ln for ln in lines[:20] if delim != ","):
         delim = ""  # قائمة روابط فقط: الفاصلة داخل الرابط ليست فاصل أعمدة
     if delim:
-        rows = [[_cell(c) for c in r] for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=delim)]
+        csv.field_size_limit(max(csv.field_size_limit(), 8 * 1024 * 1024))  # خلية طويلة (ملاحظات) حتى 8 ميغابايت
+        try:
+            rows = [[_cell(c) for c in r] for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=delim)]
+        except csv.Error:
+            raise ImportProblem("تعذّرت قراءة الملف جدولًا: فيه خلية طويلة جدًا أو علامات اقتباس غير مغلقة. "
+                                "افتحه في Excel واحفظه من جديد بصيغة CSV أو xlsx.") from None
     else:
         rows = [[_cell(ln)] for ln in lines]
     return rows, {"format": "CSV" if delim else "نص", "encoding": enc, "delimiter": DELIMS_AR.get(delim, delim)}

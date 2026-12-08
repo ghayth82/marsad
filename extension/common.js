@@ -3,11 +3,13 @@
 "use strict";
 
 const MARSAD = {
-  /** عنوان الخادم نظيفًا: https://marsad.example أو http://127.0.0.1:8000، دون شرطة في آخره. */
+  /** عنوان الخادم نظيفًا: https://marsad.example أو http://127.0.0.1:8000، دون شرطة في آخره.
+   * بروتوكول غير http/https (ftp:// مثلًا) يُرفض؛ وعنوان الجهاز أو الشبكة الداخلية دون بروتوكول يُفترض http. */
   cleanServer(raw) {
     let s = String(raw || "").trim();
     if (!s) return "";
-    if (!/^https?:\/\//i.test(s)) s = "https://" + s;
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s) && !/^https?:\/\//i.test(s)) return "";
+    if (!/^https?:\/\//i.test(s)) s = (MARSAD.isLocal(s) ? "http://" : "https://") + s;
     try {
       const u = new URL(s);
       if (u.protocol !== "https:" && u.protocol !== "http:") return "";
@@ -15,6 +17,13 @@ const MARSAD = {
     } catch (e) {
       return "";
     }
+  },
+
+  /** localhost و127.0.0.1 وعناوين الشبكة الداخلية (10.x و192.168.x و172.16–31.x) وأسماء ‎.local */
+  isLocal(hostish) {
+    const h = String(hostish || "").replace(/^\[/, "").split(/[/:\]]/)[0].toLowerCase();
+    return h === "localhost" || h === "::1" || h.endsWith(".local") || /^127\./.test(h) || /^10\./.test(h) || /^192\.168\./.test(h)
+      || /^172\.(1[6-9]|2\d|3[01])\./.test(h);
   },
 
   insecure(server) {
@@ -31,8 +40,8 @@ const MARSAD = {
     return { server: c.server || "", token: c.token || "", user: c.user || "" };
   },
 
-  async request(path, opts) {
-    const cfg = await MARSAD.config();
+  async request(path, opts, override) {
+    const cfg = override || await MARSAD.config();
     if (!cfg.server || !cfg.token) {
       const e = new Error("الإضافة غير مربوطة بالمرصد بعد. افتح «الإعدادات» وأدخل عنوان الخادم ورمزك الشخصي.");
       e.needsSetup = true;
@@ -50,7 +59,7 @@ const MARSAD = {
     if (!r.ok) {
       const detail = data && typeof data.detail === "string" ? data.detail : "";
       if (r.status === 401) {
-        const e = new Error("رمزك غير صالح أو انتهت صلاحيته" + (detail ? " (" + detail + ")" : "") + ". أنشئ رمزًا جديدًا من «تفضيلاتي» في المرصد وألصقه في «الإعدادات».");
+        const e = new Error((detail || "رمزك غير صالح أو انتهت صلاحيته") + " أنشئ رمزًا جديدًا من «تفضيلاتي» في المرصد وألصقه في «الإعدادات».");
         e.needsSetup = true;
         throw e;
       }
@@ -61,8 +70,9 @@ const MARSAD = {
     return data;
   },
 
-  ping() {
-    return MARSAD.request("/api/share/ping", { method: "GET" });
+  /** يفحص عنوانًا ورمزًا قبل حفظهما (override)، أو المحفوظين. */
+  ping(override) {
+    return MARSAD.request("/api/share/ping", { method: "GET" }, override);
   },
 
   /** يرسل ما اختاره المستخدم. الصورة المضمّنة في الصفحة (data:) تُرسل ملفًا، وغيرها رابطًا يجلبه الخادم. */

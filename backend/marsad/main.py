@@ -167,6 +167,17 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
 
     app.add_exception_handler(DataError, _data_error)
 
+    from sqlalchemy.exc import OperationalError
+
+    async def _busy(request: Request, exc: OperationalError):
+        # SQLite: كتابة أخرى (فحص مصدر في الخلفية مثلًا) تحجز القاعدة: رسالة واضحة لا «خطأ داخلي»
+        if "locked" in str(getattr(exc, "orig", exc)).lower():
+            return JSONResponse({"detail": "البرنامج مشغول بحفظ بيانات أخرى الآن. أعد المحاولة بعد ثوانٍ."}, status_code=503,
+                                headers={"Retry-After": "3"})
+        raise exc
+
+    app.add_exception_handler(OperationalError, _busy)
+
     from fastapi.exception_handlers import request_validation_exception_handler
     from fastapi.exceptions import RequestValidationError
 
@@ -243,7 +254,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     if static_dir.is_dir():
         app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
 
-        @app.get("/{path:path}", include_in_schema=False)
+        @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)  # HEAD لفاحصي التوفر وعامل الخدمة
         def spa(path: str):
             if path == "api" or path.startswith("api/"):  # مسار واجهة برمجية غير موجود: 404 لا صفحة الواجهة
                 return JSONResponse({"detail": "غير موجود"}, status_code=404)

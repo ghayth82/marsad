@@ -258,6 +258,10 @@ def attach(rid: int, file: UploadFile = File(...), user: User = Depends(use), db
     raw = read_upload(file, ATTACH_LIMIT, "المرفق أكبر من 50 ميغابايت.")
     if not raw:
         raise HTTPException(422, "الملف فارغ.")
+    from marsad.core.arabic import EXEC_MESSAGE, is_executable
+
+    if is_executable(raw, file.filename or ""):
+        raise HTTPException(422, EXEC_MESSAGE)
     sha = hashlib.sha256(raw).hexdigest()
     orig = naming.clean(file.filename or "مرفق", 120) or "مرفق"
     ext = ("." + orig.rsplit(".", 1)[1].lower()[:8]) if "." in orig else ""

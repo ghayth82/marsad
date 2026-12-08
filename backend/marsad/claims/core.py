@@ -222,6 +222,14 @@ def _notify(db: Session, user_ids, kind: str, text: str, c: Claim, skip: int | N
         db.add(Notification(user_id=uid, kind=kind, text=f"{text}\n/claims/{c.id}"))
 
 
+def resolve_pending_notes(db: Session, c: Claim) -> int:
+    from sqlalchemy import update
+
+    r = db.execute(update(Notification).where(Notification.kind == "verdict.pending", Notification.read_at.is_(None),
+                                              Notification.text.like(f"%\n/claims/{c.id}")).values(read_at=utcnow()))
+    return r.rowcount or 0
+
+
 def _short(c: Claim) -> str:
     t = " ".join(c.text.split())
     return t if len(t) <= 120 else t[:117] + "…"
@@ -317,6 +325,8 @@ def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, not
         _notify(db, [x.author_id], "verdict.rejected",
                 f"↺ لم يُعتمد اقتراحك «{x.label}»؛ اعتُمد اقتراح آخر («{v.label}»): «{_short(c)}»", c, skip=user.id)
     remaining = [x for x in pending_verdicts(c) if x.id != v.id] if not approve else []
+    if not remaining:  # لم يعد شيء ينتظر: «حكم مقترح … ينتظر اعتمادك» تُعلَّم مقروءة عند كل المعتمدين
+        resolve_pending_notes(db, c)
     if approve:
         c.status = "verdict"
     elif remaining:
@@ -449,11 +459,24 @@ def radar(db: Session, hours: int = 3, baseline_days: int = 7, top: int = 15, no
     recent_from, base_from = now - timedelta(hours=hours), now - timedelta(days=baseline_days)
     recent, base = Counter(), Counter()
     samples: dict[str, list[int]] = {}
+    surface: dict[str, Counter] = {}  # الجذع ← الكلمات كما كُتبت، فيُعرض «تربية دوام» لا «ترب دوام»
+    from marsad.analysis.core import STOP
+
     for it in db.scalars(select(Item).where(Item.captured_at >= base_from)):
-        terms = {_stem(t) for t in _tokens(it.title) if len(t) > 2}
-        toks = [_stem(t) for t in _tokens(it.title)]
-        terms |= {f"{a} {b}" for a, b in zip(toks, toks[1:])}
+        raw = re.findall(r"[\w\u0600-\u06FF]+", it.title or "")
+        kept = [(w, normalize_ar(w)) for w in raw]
+        kept = [(w, n) for w, n in kept if n not in STOP and len(n) > 1]
+        toks = [_stem(n) for _, n in kept]
+        words = [w for w, _ in kept]
+        terms = {st for st, (_, n) in zip(toks, kept) if len(n) > 2}
+        pairs = {f"{a} {b}": f"{wa} {wb}" for a, b, wa, wb in zip(toks, toks[1:], words, words[1:])}
+        terms |= set(pairs)
         bucket = recent if it.captured_at >= recent_from else base
+        if bucket is recent:
+            for st, w in zip(toks, words):
+                surface.setdefault(st, Counter())[w] += 1
+            for k, w in pairs.items():
+                surface.setdefault(k, Counter())[w] += 1
         for t in terms:
             bucket[t] += 1
             if bucket is recent:
@@ -466,7 +489,8 @@ def radar(db: Session, hours: int = 3, baseline_days: int = 7, top: int = 15, no
         expected = base[term] / base_hours * hours
         score = (n - expected) / math.sqrt(expected + 1)
         if score >= 2:
-            out.append({"term": term, "count": n, "expected": round(expected, 2), "score": round(score, 2),
+            label = surface[term].most_common(1)[0][0] if surface.get(term) else term
+            out.append({"term": term, "label": label, "count": n, "expected": round(expected, 2), "score": round(score, 2),
                         "items": samples[term][:10]})
     out.sort(key=lambda x: (-x["score"], -len(x["term"]), x["term"]))  # ترتيب ثابت عند التعادل
     # إزالة الكلمة المفردة إن ظهرت ضمن ثنائية أعلى منها

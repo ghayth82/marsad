@@ -143,6 +143,7 @@ def claim(cid: int, request: Request, _: User = Depends(viewer), db: Session = D
             "spread": core.spread_tree(db, c),
             "evidence": [{"id": e.id, "kind": e.kind, "title": e.title, "url": e.url, "item_id": e.item_id, "sha256": e.sha256,
                           "grade": e.grade, "note": e.note, "is_conclusive": e.is_conclusive, "data": e.data,
+                          "has_file": bool(e.file_path),
                           "added_by": e.added_by, "added_at": e.added_at.isoformat()} for e in c.evidence],
             "history": [_v(v, core.verdict_notes(c)) for v in c.verdicts],
             # كل الاقتراحات المنتظرة، وهل تختلف: الخلاف يُعرض على الصحفي والقرار له
@@ -151,6 +152,26 @@ def claim(cid: int, request: Request, _: User = Depends(viewer), db: Session = D
             "factcheck": (c.meta or {}).get("factcheck"), "tip": (c.meta or {}).get("tip"),
             "transcript": (c.meta or {}).get("transcript"),
             "claimreview": core.claimreview(db, c, str(request.base_url), _org(db))}
+
+
+@router.get("/claims/{cid}/evidence/{eid}/file")
+def evidence_file(cid: int, eid: int, _: User = Depends(viewer), db: Session = Depends(get_db)):
+    """ملف دليل محفوظ في مجلد البيانات (ملف أُرسل إلى المرصد: PDF أو صفحة أو نص) يُنزَّل مرفقًا لا يُفتح في المتصفح."""
+    from fastapi.responses import FileResponse
+
+    from marsad.core import naming
+    from marsad.core.paths import data_file
+
+    e = db.get(Evidence, eid)
+    if e is None or e.claim_id != cid or not e.file_path:
+        _404()
+    path = data_file(e.file_path)
+    if not path.is_file():
+        raise HTTPException(404, "الملف غير موجود في مجلد البيانات؛ ربما نُقل أو حُذف من خارج البرنامج.")
+    name = (e.data or {}).get("filename") or path.name  # قراءة فقط (كتنزيل مرفقات طلبات المعلومات)، دون كتابة في القاعدة
+    return FileResponse(path, media_type="application/octet-stream",
+                        headers={**naming.attachment(name), "X-Content-Type-Options": "nosniff",
+                                 "Content-Security-Policy": "default-src 'none'; sandbox"})
 
 
 def _org(db: Session) -> str:

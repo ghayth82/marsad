@@ -3,16 +3,34 @@
   "name": "أرسل إلى المرصد",
   "short_name": "المرصد",
   "description": "أرسل الصفحة أو الرابط أو الصورة أو النص المحدد إلى خادم «مرصد التحقق» ليصير ادّعاءً ينتظر التحقق.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "minimum_chrome_version": "102",
-  "icons": { "16": "icons/icon-16.png", "32": "icons/icon-32.png", "48": "icons/icon-48.png", "128": "icons/icon-128.png" },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "action": {
     "default_title": "أرسل إلى المرصد",
     "default_popup": "popup.html",
-    "default_icon": { "16": "icons/icon-16.png", "32": "icons/icon-32.png" }
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    }
   },
-  "background": { "service_worker": "background.js" },
-  "options_ui": { "page": "options.html", "open_in_tab": true },
-  "permissions": ["contextMenus", "storage", "activeTab", "scripting", "notifications"],
-  "optional_host_permissions": ["https://*/*", "http://*/*"]
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "scripting",
+    "notifications"
+  ]
 }

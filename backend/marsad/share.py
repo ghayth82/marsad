@@ -113,8 +113,11 @@ def _clean_url(u: str) -> str:
     return u if re.match(r"^https?://[^\s]+$", u, re.I) else ""
 
 
-def _store_file(db: Session, user: User, c: Claim, raw: bytes, filename: str, origin_url: str = "") -> Evidence:
-    """صورة أو فيديو أو صوت → المختبر (يُفحص هناك)، وغيرها يُحفظ في مجلد «المرسل إلى المرصد»."""
+def _store_file(db: Session, user: User, c: Claim, raw: bytes, filename: str, origin_url: str = "", page_url: str = "") -> Evidence:
+    """صورة أو فيديو أو صوت → المختبر (يُفحص هناك)، وغيرها يُحفظ في مجلد «المرسل إلى المرصد».
+
+    origin_url: رابط الملف نفسه (رابط الصورة) إن عُرف فقط؛ صفحة المقال التي أُرسل منها تُحفظ في page_url ولا تُعامل رابطَ صورة
+    (فلا يُرسل رابط المقال إلى محركات البحث العكسي على أنه صورة)."""
     from marsad.core import naming
     from marsad.labs import media
 
@@ -123,13 +126,15 @@ def _store_file(db: Session, user: User, c: Claim, raw: bytes, filename: str, or
         m = media.ingest(db, raw, name, origin="share", url=origin_url, user_id=user.id, run=False)
         label = {"image": "صورة", "video": "فيديو", "audio": "تسجيل"}.get(m.kind, "ملف")
         e = Evidence(claim_id=c.id, kind="file", title=f"{label} أُرسلت إلى المرصد: {name}"[:400], url=origin_url, sha256=m.sha256,
-                     note="الأصل كما وصل؛ افحصه في المختبر", added_by=user.id, data={"media_id": m.id, "media_kind": m.kind})
+                     note="الأصل كما وصل؛ افحصه في المختبر", added_by=user.id,
+                     data={"media_id": m.id, "media_kind": m.kind, **({"image_sha": m.sha256} if m.kind == "image" else {}),
+                           **({"page_url": page_url} if page_url else {})})
     except media.LabError:
         sha = hashlib.sha256(raw).hexdigest()
         ext = Path(name).suffix.lower()[:8] or ".bin"
         rel = naming.save("claims", FOLDER, name=naming.file_name("ملف مُرسل", Path(name).stem or "بدون اسم", sha, utcnow(), ext), raw=raw)
         e = Evidence(claim_id=c.id, kind="file", title=f"ملف أُرسل إلى المرصد: {name}"[:400], url=origin_url, file_path=rel, sha256=sha,
-                     note="الأصل كما وصل", added_by=user.id)
+                     note="الأصل كما وصل", added_by=user.id, data={"download": True, "filename": name, **({"page_url": page_url} if page_url else {})})
     db.add(e)
     return e
 
@@ -170,9 +175,15 @@ def receive(db: Session, token: ApiToken | None, user: User, *, kind: str = "pag
     if len(" ".join(body.split())) < 10:
         target = link or url or image_url
         what = {"image": "صورة", "link": "رابط"}.get(kind, "مادة")
-        body = f"{what} أُرسلت للتحقق: {title or target or (files[0][0] if files else '')}".strip()
+        what_it = title or target or (files[0][0] if files else "") or text.strip()
+        if not what_it:
+            raise ShareError("لم يصل شيء يمكن التحقق منه: أرسل نصًا أو رابطًا أو صورة")
+        body = f"{what} أُرسلت للتحقق: {what_it}".strip()
     if len(body) < 10:
         body = f"{body} — تحتاج كتابة نص الادّعاء"
+    from marsad.claims.core import similar_claims
+
+    similar = [x for x in similar_claims(db, body[:4000], limit=3, threshold=0.75) if x["status"] not in ("dismissed", "archived")]
     try:
         c = create_claim(db, user, body[:4000], origin="share")
     except ClaimError as e:
@@ -187,11 +198,11 @@ def receive(db: Session, token: ApiToken | None, user: User, *, kind: str = "pag
     if link and link != url:
         db.add(Evidence(claim_id=c.id, kind="link", title="الرابط المُرسل", url=link, note="أُرسل إلى المرصد", added_by=user.id))
     for name, raw in files:
-        _store_file(db, user, c, raw, name, url)
+        _store_file(db, user, c, raw, name, "", page_url=url)
     if image_url:
         raw = _fetch_image(image_url) if fetch_image else None
         if raw and len(raw) <= FILE_MAX:
-            _store_file(db, user, c, raw, Path(image_url.split("?")[0]).name or "صورة", image_url)
+            _store_file(db, user, c, raw, Path(image_url.split("?")[0]).name or "صورة", image_url, page_url=url)
         else:
             db.add(Evidence(claim_id=c.id, kind="link", title="رابط الصورة المُرسلة (تعذّر تنزيلها؛ افتحها من الرابط)", url=image_url,
                             added_by=user.id))
@@ -199,6 +210,8 @@ def receive(db: Session, token: ApiToken | None, user: User, *, kind: str = "pag
     hits = check_claim(db, c)
     record(db, user, "share.receive", "claim", str(c.id), None, {"kind": kind, "via": via, "token": token.name if token else "",
                                                                  "files": len(files), "url": url})
+    if similar:  # أُرسل من قبل: يُحفظ الجديد (لا يضيع شيء) ويُقال للمرسل إن ادّعاءً مشابهًا موجود
+        c.meta = {**(c.meta or {}), "similar_on_receive": [{"id": x["id"], "text": x["text"][:200], "link": x["link"]} for x in similar]}
     db.flush()
     return c, hits
 

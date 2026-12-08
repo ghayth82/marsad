@@ -94,7 +94,15 @@ async def receive(request: Request, authorization: str | None = Header(None), db
     ctype = (request.headers.get("content-type") or "").lower()
     files: list[tuple[str, bytes]] = []
     if ctype.startswith("multipart/form-data"):
-        form = await request.form(max_files=share.FILES_MAX, max_fields=20)
+        from starlette.exceptions import HTTPException as StarletteHTTPException
+        from starlette.formparsers import MultiPartException
+
+        try:
+            form = await request.form(max_files=share.FILES_MAX, max_fields=20)
+        except (MultiPartException, StarletteHTTPException) as e:  # «Too many files…» بالإنجليزية ← رسالة عربية
+            many = "files" in str(getattr(e, "detail", e)).lower()
+            raise HTTPException(413 if many else 422, f"أرسل {share.FILES_MAX} ملفات على الأكثر في المرة الواحدة." if many
+                                else "تعذّرت قراءة الطلب. أعد الإرسال.") from None
         fields = {k: v for k, v in form.items() if isinstance(v, str)}
         for _, v in form.multi_items():
             if not isinstance(v, str):
@@ -110,6 +118,9 @@ async def receive(request: Request, authorization: str | None = Header(None), db
             raise HTTPException(422, "صيغة الطلب غير مفهومة") from None
         if not isinstance(fields, dict):
             raise HTTPException(422, "صيغة الطلب غير مفهومة")
+    bad = [k for k in ("kind", "title", "text", "url", "link", "image_url", "via") if fields.get(k) is not None and not isinstance(fields.get(k), str)]
+    if bad:
+        raise HTTPException(422, "كل حقل يُرسل نصًا (العنوان والنص والرابط).")
     s = {k: str(fields.get(k) or "") for k in ("kind", "title", "text", "url", "link", "image_url", "via")}
     return await run_in_threadpool(_receive, db, t, owner, s, files)
 
@@ -123,8 +134,13 @@ def _receive(db: Session, t, owner: User, s: dict, files: list) -> dict:
         db.rollback()
         raise HTTPException(413 if "أكبر" in str(e) else 422, str(e)) from None
     db.commit()
-    return {"id": c.id, "text": c.text, "link": f"/claims/{c.id}", "rumor_return": hits,
-            "message": "وصل إلى المرصد، وصار ادّعاءً جديدًا ينتظر التحقق." + (" يشبه ادّعاءً حُكم عليه من قبل؛ افتحه لترى الحكم." if hits else "")}
+    similar = (c.meta or {}).get("similar_on_receive") or []
+    msg = "وصل إلى المرصد، وصار ادّعاءً جديدًا ينتظر التحقق."
+    if hits:
+        msg += " يشبه ادّعاءً حُكم عليه من قبل؛ افتحه لترى الحكم."
+    elif similar:
+        msg += " ادّعاء مشابه موجود في المرصد من قبل؛ افتحه قبل أن تبدأ."
+    return {"id": c.id, "text": c.text, "link": f"/claims/{c.id}", "rumor_return": hits, "similar": similar, "message": msg}
 
 
 def install(app) -> None:

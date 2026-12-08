@@ -308,25 +308,30 @@ def put_place(cid: int, body: PlaceIn, user: User = Depends(writer), db: Session
     from marsad.db import utcnow
 
     c = _claim(db, cid)
-    p = places.ensure(db, c)
-    before = {"governorate": p.governorate, "topic": p.topic}
-    if body.reset:
-        p.governorate, p.topic, p.manual = p.auto_governorate, p.auto_topic, False
-    else:
-        if body.governorate is not None:
-            g = places.canonical_governorate(body.governorate)  # «عمان» و«اربد» تُقبلان باسمهما في القائمة
-            if g is None:
-                raise HTTPException(422, "اختر محافظة من القائمة")
-            p.governorate = g
-        if body.topic is not None:
-            t = places.canonical_topic(body.topic)
-            if t is None:
-                raise HTTPException(422, "اختر موضوعًا من القائمة")
-            p.topic = t
-        p.manual = True
-    p.set_by, p.updated_at = user.id, utcnow()
-    record(db, user, "claim.place", "claim", str(c.id), before, {"governorate": p.governorate, "topic": p.topic, "manual": p.manual})
-    db.commit()
+    g = places.canonical_governorate(body.governorate)  # «عمان» و«اربد» تُقبلان باسمهما في القائمة
+    if body.governorate is not None and g is None:
+        raise HTTPException(422, "اختر محافظة من القائمة")
+    t = places.canonical_topic(body.topic)
+    if body.topic is not None and t is None:
+        raise HTTPException(422, "اختر موضوعًا من القائمة")
+
+    def write():
+        p = places.ensure(db, c)
+        before = {"governorate": p.governorate, "topic": p.topic}
+        if body.reset:
+            p.governorate, p.topic, p.manual = p.auto_governorate, p.auto_topic, False
+        else:
+            if g is not None:
+                p.governorate = g
+            if t is not None:
+                p.topic = t
+            p.manual = True
+        p.set_by, p.updated_at = user.id, utcnow()
+        record(db, user, "claim.place", "claim", str(c.id), before, {"governorate": p.governorate, "topic": p.topic, "manual": p.manual})
+        return p
+
+    # فتح البطاقة يكتب اقتراح المكان و«كيف تحققنا» في الوقت نفسه: على SQLite تُعاد المحاولة بدل «القاعدة مشغولة»
+    p = _persist(db, write)
     return {**places.view(p), "governorates": places.GOVERNORATES, "topics": places.TOPICS}
 
 

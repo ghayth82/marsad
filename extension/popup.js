@@ -4,15 +4,22 @@
 const $ = (id) => document.getElementById(id);
 const out = $("out");
 
-function show(kind, text, link) {
+function linkTo(text, link) {
+  const a = document.createElement("a");
+  a.textContent = text;
+  a.href = "#";
+  a.addEventListener("click", async (e) => { e.preventDefault(); chrome.tabs.create({ url: await MARSAD.claimUrl(link) }); });
+  return a;
+}
+
+function show(kind, text, link, similar) {
   out.className = "msg " + kind;
   out.textContent = text;
-  if (link) {
-    const a = document.createElement("a");
-    a.textContent = " افتحه في المرصد";
-    a.href = "#";
-    a.addEventListener("click", async (e) => { e.preventDefault(); chrome.tabs.create({ url: await MARSAD.claimUrl(link) }); });
-    out.appendChild(a);
+  if (link) out.appendChild(linkTo(" افتحه في المرصد", link));
+  if (similar && similar.link) {
+    out.appendChild(document.createElement("br"));
+    out.appendChild(document.createTextNode("ادّعاء مشابه موجود: "));
+    out.appendChild(linkTo("«" + String(similar.text || "").slice(0, 80) + "»", similar.link));
   }
 }
 
@@ -47,7 +54,11 @@ async function send(kind) {
       payload.text = [note, sel].filter(Boolean).join("\n\n");
     }
     const r = await new Promise((resolve) => chrome.runtime.sendMessage({ type: "send", payload }, resolve));
-    if (r && r.ok) { show("ok", r.r.message || "وصل إلى المرصد.", r.r.link); $("note").value = ""; }
+    if (r && r.ok) {
+      const sim = r.r.similar && r.r.similar.length ? r.r.similar[0] : null;
+      show(sim ? "warn" : "ok", r.r.message || "وصل إلى المرصد.", r.r.link, sim);
+      $("note").value = "";
+    }
     else {
       show("bad", (r && r.error) || "لم يُرسل.");
       if (r && r.needsSetup) setTimeout(() => chrome.runtime.openOptionsPage(), 1200);
