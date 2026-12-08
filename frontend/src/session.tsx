@@ -24,6 +24,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
+      // أولًا: هل في المتصفح جلسة؟ فلا يُطلب /api/me ليرجع 401 (خطأ أحمر في وحدة تحكم المتصفح عند كل بدء)
+      const st = await api<{ needs_setup: boolean; signed_in?: boolean }>("/api/setup").catch(() => null);
+      if (st && st.signed_in === false) { setMe(null); setNeedsSetup(st.needs_setup); return; }
       setMe(await api<Me>("/api/me"));
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {

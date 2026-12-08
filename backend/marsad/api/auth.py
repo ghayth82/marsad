@@ -42,8 +42,12 @@ class SetupIn(BaseModel):
 
 
 @router.get("/setup")
-def setup_status(db: Session = Depends(get_db)):
-    return {"needs_setup": db.scalar(select(func.count(User.id))) == 0, "mode": get_settings().mode}
+def setup_status(request: Request, db: Session = Depends(get_db)):
+    """حالة البدء دون خطأ: هل يحتاج البرنامج إعدادًا، وهل في المتصفح جلسة صالحة (فلا تطلب الواجهة /api/me لتتلقى 401)."""
+    from marsad.api.deps import SESSION_COOKIE, user_from_session
+
+    return {"needs_setup": db.scalar(select(func.count(User.id))) == 0, "mode": get_settings().mode,
+            "signed_in": user_from_session(db, request.cookies.get(SESSION_COOKIE)) is not None}
 
 
 @router.post("/setup")
