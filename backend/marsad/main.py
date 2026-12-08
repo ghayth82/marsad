@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import weakref
 import logging
 import os
 from contextlib import asynccontextmanager, suppress
@@ -50,6 +51,84 @@ class BodyLimit:
             return msg
 
         return await self.app(scope, counted, send)
+
+
+class RetryWhenBusy:
+    """SQLite وحده (التطوير والفحص الآلي): معاملة قرأت ثم أرادت أن تكتب بعد أن كتب غيرها تفشل فورًا («database is locked»)
+    دون انتظار. لذلك تمر طلبات الكتابة في SQLite واحدًا بعد واحد (القراءة تبقى متزامنة)، ويُعاد الطلب نفسه حتى ثلاث مرات
+    إن اصطدم بكتابة في الخلفية (فحص مصدر)، بدل أن يرى المستخدم «البرنامج مشغول». الطلبات الكبيرة لا تُعاد.
+    PostgreSQL (الجهاز والخادم) لا يمر بشيء من هذا."""
+
+    MAX_BODY = 50 * 1024 * 1024
+    _turns: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
+    # قراءات تكتب أول مرة تُفتح (اقتراح المكان والموضوع، مسودة «كيف تحققنا»): تُعامل معاملة الكتابة
+    WRITING_READS = ("/place", "/howwe")
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or not _sqlite():
+            return await self.app(scope, receive, send)
+        safe = scope.get("method") in SAFE_METHODS
+        if safe and not scope.get("path", "").endswith(self.WRITING_READS):
+            return await self.app(scope, receive, send)
+        headers = dict(scope.get("headers") or [])
+        cl = headers.get(b"content-length", b"0" if safe else b"")
+        if not cl.isdigit() or int(cl) > self.MAX_BODY:
+            return await self.app(scope, receive, send)
+        chunks = []
+        while True:
+            msg = await receive()
+            chunks.append(msg)
+            if msg["type"] != "http.request" or not msg.get("more_body"):
+                break
+        # قفل لكل حلقة أحداث (الخادم حلقة واحدة؛ عملاء الفحص الآلي لكل منهم حلقته)
+        loop = asyncio.get_running_loop()
+        turn = RetryWhenBusy._turns.get(loop)
+        if turn is None:
+            turn = RetryWhenBusy._turns[loop] = asyncio.Lock()
+        for attempt in range(4):
+            replay = iter(list(chunks))
+
+            async def again():
+                try:
+                    return next(replay)
+                except StopIteration:
+                    return await receive()
+
+            state = {"busy": False, "passed": False, "held": True}
+
+            async def relay(msg):
+                # الرد يُمرَّر فور بدئه (لا يُحبس)، والدور يُترك حين يكتمل الرد: المهام الخلفية بعده لا تحجز غيرها
+                if msg["type"] == "http.response.start":
+                    state["busy"] = (attempt < 3 and msg["status"] == 503
+                                     and any(k == b"x-marsad-busy" for k, _ in msg.get("headers", [])))
+                    state["passed"] = not state["busy"]
+                if msg["type"] == "http.response.body" and not msg.get("more_body") and state["held"]:
+                    state["held"] = False
+                    turn.release()
+                if state["passed"]:
+                    await send(msg)
+
+            await turn.acquire()
+            try:
+                await self.app(scope, again, relay)
+            finally:
+                if state["held"]:
+                    state["held"] = False
+                    turn.release()
+            if not state["busy"]:
+                return
+            await asyncio.sleep(0.2 * (attempt + 1))
+
+def _sqlite() -> bool:
+    from marsad.db import get_engine
+
+    try:
+        return get_engine().dialect.name == "sqlite"
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _big_int(request: Request, exc: Exception):
@@ -154,6 +233,7 @@ async def lifespan(app: FastAPI):
 
 def create_app(static_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="مرصد التحقق", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+    app.add_middleware(RetryWhenBusy)
     app.add_middleware(BodyLimit)
     app.add_exception_handler(OverflowError, _big_int)
 
@@ -173,7 +253,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
         # SQLite: كتابة أخرى (فحص مصدر في الخلفية مثلًا) تحجز القاعدة: رسالة واضحة لا «خطأ داخلي»
         if "locked" in str(getattr(exc, "orig", exc)).lower():
             return JSONResponse({"detail": "البرنامج مشغول بحفظ بيانات أخرى الآن. أعد المحاولة بعد ثوانٍ."}, status_code=503,
-                                headers={"Retry-After": "3"})
+                                headers={"Retry-After": "3", "X-Marsad-Busy": "1"})
         raise exc
 
     app.add_exception_handler(OperationalError, _busy)
