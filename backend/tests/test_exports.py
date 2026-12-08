@@ -141,12 +141,11 @@ def test_dataset_permissions(admin, make_client, feed):  # noqa: F811
     j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
     rs, _ = invite_user(admin, make_client, "r@example.com", ["researcher"])
     tr, _ = invite_user(admin, make_client, "t@example.com", ["trainee"])
-    # الصحفي بلا «تصدير البيانات»: لا جداول كاملة، لكن تقييم المواقع (عرضه) وتحقيقاته متاحة
-    for ds in ("claims", "items", "sources", "entities", "stories", "impact"):
+    # الصحفي بلا «تصدير البيانات»: لا جداول كاملة ولا تقييم المواقع (يراه ولا يصدّره)، وتحقيقاته متاحة
+    for ds in ("claims", "items", "sources", "entities", "stories", "impact", "ratings"):
         assert j.get(f"/api/export/{ds}").status_code == 403, ds
-    assert j.get("/api/export/ratings").status_code == 200
     assert j.get("/api/export/cases").status_code == 200
-    assert set(j.get("/api/export/datasets").json()) == {"ratings", "cases"}
+    assert set(j.get("/api/export/datasets").json()) == {"cases"}
     # الباحث: يصدّر ما يراه، ولا تحقيقات له
     assert rs.get("/api/export/items").status_code == 200
     assert rs.get("/api/export/claims").status_code == 200  # يرى الادّعاءات بصلاحية الرصد
