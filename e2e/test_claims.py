@@ -173,6 +173,19 @@ def main() -> int:
         pv.close()
         dlg.get_by_role("button", name="إغلاق").last.click()
         expect(dlg).to_be_hidden()
+
+        # تفاصيل لا وجود لها ومسار مجهول: صفحة تقول ذلك وطريق للعودة، دون أخطاء في الصفحة
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(f"{BASE}/claims/99999999")
+        expect(page.get_by_role("heading", name="الادّعاء غير موجود")).to_be_visible()
+        expect(page.get_by_role("link", name="إلى الشائعات")).to_have_attribute("href", "/rumors")
+        page.goto(f"{BASE}/item/abc")
+        expect(page.get_by_role("heading", name="الخبر غير موجود")).to_be_visible()
+        page.goto(f"{BASE}/no-such-page")
+        expect(page.get_by_role("heading", name="الصفحة غير موجودة")).to_be_visible()
+        expect(page.get_by_role("link", name="إلى الرئيسية")).to_be_visible()
+        assert not errors, errors
         browser.close()
     print("E2E الادّعاء: كل الخطوات نجحت")
     return 0

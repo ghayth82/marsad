@@ -86,7 +86,7 @@ def main() -> int:
         page.get_by_label("نص الادّعاء").fill(WA)
         expect(page.get_by_text("سيُحفظ هكذا")).to_be_visible()
         expect(page.locator(".smart-clean")).not_to_contain_text("تمت إعادة التوجيه")
-        expect(page.locator(".smart-clean")).not_to_contain_text("🚨")
+        expect(page.locator(".smart-clean")).to_contain_text("🚨")  # الرموز التعبيرية جزء من الرسالة كما وصلت فتبقى (7f98f9c)
         page.get_by_role("button", name="تسجيل وفتح البطاقة").click()
         expect(page).to_have_url(re.compile(r"/claims/\d+$"))
         first = page.url

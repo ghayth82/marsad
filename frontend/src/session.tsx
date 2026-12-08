@@ -106,12 +106,13 @@ export function useCan() {
 /** شريط ظاهر فوق كل شيء حين لا يُجيب الخادم؛ المستخدم يبقى في مكانه وما كتبه لا يضيع. */
 function OfflineBanner({ onRetry }: { onRetry: () => void }) {
   return (
-    <div role="alert" className="offline-banner"
+    <div role="alert" className="offline-banner" dir="rtl"
       style={{ position: "fixed", insetInline: 0, top: 0, zIndex: 1000, display: "flex", gap: 12, alignItems: "center", justifyContent: "center",
         flexWrap: "wrap", padding: "10px 16px", background: "#FDF1E1", color: "#5C3500",
-        borderBottom: "1px solid #E8D2A6", fontSize: 15 }}>
+        borderBottom: "1px solid #E8D2A6", fontSize: 15, fontFamily: "'Noto Sans Arabic', sans-serif" }}>
       <span>تعذّر الاتصال بالخادم. نحاول مجددًا…</span>
-      <button type="button" className="btn sm" onClick={onRetry}>أعد المحاولة</button>
+      <button type="button" className="btn sm" onClick={onRetry}
+        style={{ font: "inherit", padding: "4px 14px", borderRadius: 8, border: "1px solid #C9A86A", background: "#FFFFFF", color: "#5C3500", cursor: "pointer" }}>أعد المحاولة</button>
     </div>
   );
 }

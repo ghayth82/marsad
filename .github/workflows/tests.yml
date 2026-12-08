@@ -39,7 +39,7 @@ jobs:
       - name: فحص من طرف إلى طرف في المتصفح
         run: |
           mkdir -p /tmp/e2e
-          (cd backend && MARSAD_HOME=/tmp/e2e MARSAD_DATABASE_URL=sqlite:////tmp/e2e/e2e.db python -m uvicorn marsad.main:app --port 8000 &)
+          (cd backend && MARSAD_ALLOW_PRIVATE_FETCH=1 MARSAD_HOME=/tmp/e2e MARSAD_DATABASE_URL=sqlite:////tmp/e2e/e2e.db python -m uvicorn marsad.main:app --port 8000 &)
           for i in $(seq 1 30); do curl -sf localhost:8000/api/health && break; sleep 1; done
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_foundation.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_engines.py
