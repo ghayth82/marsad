@@ -75,13 +75,28 @@ def test_exports_and_reports_are_saved_with_dated_names(admin):
 
     today = datetime.now(ZoneInfo("Asia/Amman")).date().isoformat()  # التاريخ في الاسم محلي بتوقيت البرنامج
     p = ensure_storage()
+    import hashlib
+
+    def h8(raw: bytes) -> str:
+        return hashlib.sha256(raw).hexdigest()[:8]
+
+    # الاسم: النوع - العنوان - 8 خانات من البصمة - التاريخ؛ ملف النقل باسم غير اسم التصدير العربي
     r = admin.get("/api/claims/export/csv")
-    assert f"تصدير - الادعاءات - {today}.csv" in unquote(r.headers["content-disposition"])
-    assert (p.claims / f"تصدير - الادعاءات - {today}.csv").read_bytes() == r.content
+    name = f"نقل - الادعاءات بأعمدة إنجليزية - {h8(r.content)} - {today}.csv"
+    cd = unquote(r.headers["content-disposition"])
+    assert name in cd and 'filename="' in cd  # اسم لاتيني احتياطي مع الاسم العربي
+    assert (p.claims / name).read_bytes() == r.content
     r = admin.get("/api/claims/export/claimreview")
-    assert r.json() == [] and (p.claims / f"تصدير - ClaimReview - {today}.json").exists()
+    assert r.json() == [] and (p.claims / f"تصدير - ClaimReview - {h8(r.content)} - {today}.json").exists()
     r = admin.get("/api/sources/export")
-    assert (p.monitor / f"تصدير - المصادر - {today}.csv").read_bytes() == r.content
+    assert (p.monitor / f"نقل - المصادر للاستيراد - {h8(r.content)} - {today}.csv").read_bytes() == r.content
+    # التصدير مرتين في اليوم بمحتوى مختلف: ملفان، لا يكتب أحدهما فوق الآخر
+    a = admin.get("/api/export/sources?fmt=csv")
+    admin.post("/api/outlets", json={"name": "جهة جديدة", "kind": "news"})
+    admin.post("/api/sources", json={"url": "https://example.org/feed.xml", "kind": "rss", "outlet_name": "جهة جديدة"})
+    b = admin.get("/api/export/sources?fmt=csv")
+    assert a.content != b.content
+    assert len([x for x in p.monitor.iterdir() if x.name.startswith("تصدير - المصادر - ")]) == 2
     # التقرير يُحفظ ملفًا عند توليده
     m = admin.post("/api/reports/morning").json()
     # الاسم بالتاريخ والوقت المحليين: موجزان في اليوم نفسه لا يكتب أحدهما فوق الآخر

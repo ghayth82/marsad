@@ -78,22 +78,23 @@ def save(key: str, *folders: str, name: str, raw: bytes) -> str:
 
 
 def save_copy(key: str, *folders: str, name: str, raw: bytes) -> str | None:
-    """نسخة تلقائية مما يصدّره المستخدم. اسم اليوم نفسه يُستبدل، وتعذّر الكتابة لا يوقف التنزيل."""
+    """نسخة تلقائية مما يصدّره المستخدم. لا تستبدل ملفًا سابقًا: المحتوى نفسه يُكتفى به، والمختلف يُحفظ برقم.
+    تعذّر الكتابة لا يوقف التنزيل."""
     try:
-        root = ensure_storage().root
-        d = root / "/".join([SUBDIRS[key], *[clean(f, 80) or "بدون اسم" for f in folders]])
-        d.mkdir(parents=True, exist_ok=True)
-        (d / name).write_bytes(raw)
-        return f"{d.relative_to(root).as_posix()}/{name}"
+        return save(key, *folders, name=name, raw=raw)
     except OSError:
         return None
 
 
 def attachment(name: str) -> dict[str, str]:
-    """ترويسة تنزيل باسم عربي."""
+    """ترويسة تنزيل باسم عربي، مع اسم لاتيني احتياطي للبرامج التي لا تقرأ filename*."""
     from urllib.parse import quote
 
-    return {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"}
+    stem, ext = _split(name)
+    ascii_stem = re.sub(r"[^A-Za-z0-9._-]+", "-", unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode())
+    ascii_stem = re.sub(r"-{2,}", "-", ascii_stem).strip("-._") or "marsad"
+    fallback = f"{ascii_stem}{re.sub(r'[^A-Za-z0-9.]', '', ext)}"
+    return {"Content-Disposition": f"attachment; filename=\"{fallback}\"; filename*=UTF-8''{quote(name)}"}
 
 
 def export(key: str, name: str, raw: bytes | str, *folders: str) -> dict[str, str]:

@@ -43,6 +43,41 @@ class ExportError(ValueError):
     """صيغة لا تناسب هذا المحتوى."""
 
 
+# ---------- نص آمن في الملفات ----------
+
+# محارف لا يقبلها XML (Excel وWord) ولا معنى لها في جدول: محارف التحكم عدا السطر والجدولة، وأنصاف الأزواج المنفردة
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
+# أول حرف يجعل Excel أو LibreOffice يقرأ الخانة معادلة (حقن المعادلات)
+FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "\uff1d", "\uff0b", "\uff0d", "\uff20")
+
+
+def xml_safe(s: str) -> str:
+    return _XML_BAD.sub("", s) if s else s
+
+
+def csv_safe(s: str) -> str:
+    """نص يبدأ بما قد يُقرأ معادلة يُسبق بفاصلة عليا فيظهر نصًا في Excel."""
+    return "'" + s if s and s.startswith(FORMULA_START) else s
+
+
+def _clean(v: Any):
+    """نسخة من المحتوى بلا محارف تحكم في نصوصه (تكسر Excel وWord)."""
+    if isinstance(v, str):
+        return xml_safe(v)
+    if isinstance(v, Table):
+        return Table(xml_safe(v.title), [tuple(_clean(x) for x in c) for c in v.columns],
+                     [{k: _clean(x) for k, x in r.items()} for r in v.rows], _clean(v.meta))
+    if isinstance(v, Doc):
+        return Doc(xml_safe(v.title), [tuple(_clean(x) for x in b) for b in v.blocks], _clean(v.meta))
+    if isinstance(v, dict):
+        return {k: _clean(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_clean(x) for x in v]
+    if isinstance(v, tuple):
+        return tuple(_clean(x) for x in v)
+    return v
+
+
 # ---------- البنية ----------
 
 @dataclass
@@ -190,7 +225,11 @@ _SHEET_BAD = re.compile(r"[\[\]:*?/\\]")
 
 
 def _sheet_name(title: str, used: set[str]) -> str:
-    base = (_SHEET_BAD.sub(" ", title).strip() or "ورقة")[:28]
+    """اسم ورقة Excel قصير (الحد 31 حرفًا) يُقطع عند كلمة لا في وسطها."""
+    base = " ".join(_SHEET_BAD.sub(" ", title).split()).strip("' ") or "ورقة"
+    if len(base) > 28:
+        cut = base[:28]
+        base = (cut[:cut.rfind(" ")] if " " in cut[10:] else cut).strip(" ()-،")
     name, n = base, 1
     while name in used:
         n += 1
@@ -214,6 +253,19 @@ def _xl_value(v: Any, tz: ZoneInfo):
     return (s[:32000] if len(s) > 32000 else s), None
 
 
+def _put(ws, row: int, column: int, value: Any):
+    """خانة Excel: النص يبقى نصًا ولو بدأ بـ= أو + أو - أو @ (لا يُقرأ معادلة)، والأرقام الحقيقية أرقام."""
+    c = ws.cell(row=row, column=column)
+    if isinstance(value, str):
+        c.value = xml_safe(value)
+        if c.data_type == "f" or value.startswith(FORMULA_START):
+            c.data_type = "s"
+            c.quotePrefix = True  # يبقى نصًا ولو عدّله المستخدم في Excel
+    else:
+        c.value = value
+    return c
+
+
 def _write_table(ws, t: Table, ctx: Ctx, with_head: bool = True) -> None:
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
@@ -222,24 +274,24 @@ def _write_table(ws, t: Table, ctx: Ctx, with_head: bool = True) -> None:
     cols = t.cols()
     r = 1
     if with_head:
-        ws.cell(row=1, column=1, value=t.title).font = Font(bold=True, size=14)
+        _put(ws, 1, 1, t.title).font = Font(bold=True, size=14)
         info = " · ".join(_head_lines(t, ctx))
         if t.meta.get("notice"):
             info = f"{t.meta['notice']} · {info}"
-        c = ws.cell(row=2, column=1, value=info)
+        c = _put(ws, 2, 1, info)
         c.font = Font(italic=True, color="555555", bold=bool(t.meta.get("notice")))
         r = 3
     head_fill = PatternFill("solid", fgColor="E6EEF0")
     widths = [len(label) + 2 for _k, label, _t in cols]
     for j, (_k, label, _t) in enumerate(cols, 1):
-        c = ws.cell(row=r, column=j, value=label)
+        c = _put(ws, r, j, label)
         c.font = Font(bold=True)
         c.fill = head_fill
         c.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
     for i, row in enumerate(t.rows, r + 1):
         for j, (k, _label, kind) in enumerate(cols, 1):
             val, fmt = _xl_value(row.get(k), ctx.tz)
-            c = ws.cell(row=i, column=j, value=val)
+            c = _put(ws, i, j, val)
             if fmt:
                 c.number_format = fmt
                 widths[j - 1] = max(widths[j - 1], 17)
@@ -268,35 +320,35 @@ def to_xlsx(obj: Table | Doc, ctx: Ctx) -> bytes:
     ws = wb.active
     used: set[str] = set()
     if isinstance(obj, Table):
-        ws.title = _sheet_name(obj.title, used)
+        ws.title = _sheet_name(obj.meta.get("sheet") or obj.title, used)
         _write_table(ws, obj, ctx)
     else:
         ws.title = _sheet_name("ملخص", used)
         ws.sheet_view.rightToLeft = True
         ws.column_dimensions["A"].width = 34
         ws.column_dimensions["B"].width = 70
-        ws.cell(row=1, column=1, value=obj.title).font = Font(bold=True, size=14)
+        _put(ws, 1, 1, obj.title).font = Font(bold=True, size=14)
         r = 2
         for line in _head_lines(obj, ctx):
-            ws.cell(row=r, column=1, value=line).font = Font(color="555555")
+            _put(ws, r, 1, line).font = Font(color="555555")
             r += 1
         r += 1
         wrap = Alignment(wrap_text=True, vertical="top", horizontal="right")
         for b in obj.blocks:
             kind = b[0]
             if kind == "h":
-                ws.cell(row=r, column=1, value=b[1]).font = Font(bold=True, size=12)
+                _put(ws, r, 1, b[1]).font = Font(bold=True, size=12)
             elif kind in ("p", "notice"):
-                c = ws.cell(row=r, column=1, value=b[1])
+                c = _put(ws, r, 1, b[1])
                 c.font = Font(bold=kind == "notice")
                 ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2)
                 c.alignment = wrap
             elif kind in ("kv", "stats"):
                 for x in b[1]:
                     label, val = (x[0], x[1]) if kind == "kv" else (x[1], x[0])
-                    ws.cell(row=r, column=1, value=label).font = Font(bold=True)
+                    _put(ws, r, 1, label).font = Font(bold=True)
                     v, fmt = _xl_value(val, ctx.tz)
-                    c = ws.cell(row=r, column=2, value=v)
+                    c = _put(ws, r, 2, v)
                     c.alignment = wrap
                     if fmt:
                         c.number_format = fmt
@@ -305,7 +357,7 @@ def to_xlsx(obj: Table | Doc, ctx: Ctx) -> bytes:
             elif kind == "list":
                 for x in b[1] or [("لا شيء", "")]:
                     text, url = (x if isinstance(x, tuple) else (x, ""))
-                    c = ws.cell(row=r, column=1, value=f"• {text}")
+                    c = _put(ws, r, 1, f"• {text}")
                     ws.merge_cells(start_row=r, start_column=1, end_row=r, end_column=2)
                     c.alignment = wrap
                     if url.startswith(("http://", "https://")):
@@ -313,8 +365,9 @@ def to_xlsx(obj: Table | Doc, ctx: Ctx) -> bytes:
                     r += 1
                 r -= 1
             elif kind == "table":
-                ws.cell(row=r, column=1, value=f"الجدول في ورقة «{_sheet_name(b[1].title, set(used))}»").font = Font(color="555555")
-                _write_table(wb.create_sheet(_sheet_name(b[1].title, used)), b[1], ctx)
+                sheet = b[1].meta.get("sheet") or b[1].title
+                _put(ws, r, 1, f"الجدول في ورقة «{_sheet_name(sheet, set(used))}»").font = Font(color="555555")
+                _write_table(wb.create_sheet(_sheet_name(sheet, used)), b[1], ctx)
             r += 1
     buf = io.BytesIO()
     wb.save(buf)
@@ -322,6 +375,12 @@ def to_xlsx(obj: Table | Doc, ctx: Ctx) -> bytes:
 
 
 # ---------- CSV ----------
+
+def _csv_cell(v: Any, tz: ZoneInfo) -> str:
+    s = _plain(v, tz)
+    # الرقم الحقيقي (ولو سالبًا) يبقى رقمًا؛ النص الذي قد يُقرأ معادلة يُسبق بفاصلة عليا
+    return s if isinstance(v, (int, float, datetime, date)) else csv_safe(s)
+
 
 def to_csv(obj: Table | Doc, ctx: Ctx) -> bytes:
     tables = [obj] if isinstance(obj, Table) else obj.tables()
@@ -332,11 +391,11 @@ def to_csv(obj: Table | Doc, ctx: Ctx) -> bytes:
     for n, t in enumerate(tables):
         if n:
             w.writerow([])
-            w.writerow([t.title])
+            w.writerow([csv_safe(t.title)])
         cols = t.cols()
-        w.writerow([label for _k, label, _t in cols])
+        w.writerow([csv_safe(label) for _k, label, _t in cols])
         for row in t.rows:
-            w.writerow([_plain(row.get(k), ctx.tz) for k, _l, _t in cols])
+            w.writerow([_csv_cell(row.get(k), ctx.tz) for k, _l, _t in cols])
     return ("﻿" + buf.getvalue()).encode("utf-8")
 
 
@@ -651,6 +710,7 @@ RENDER = {"xlsx": to_xlsx, "csv": to_csv, "docx": to_docx, "json": to_json, "tex
 
 
 def render(obj: Table | Doc, fmt: str, ctx: Ctx, autoprint: bool = False) -> bytes:
+    obj = _clean(obj)
     if fmt == "print":
         return to_print(obj, ctx, autoprint)
     if fmt not in RENDER:
@@ -658,11 +718,14 @@ def render(obj: Table | Doc, fmt: str, ctx: Ctx, autoprint: bool = False) -> byt
     return RENDER[fmt](obj, ctx)
 
 
-def file_name(label: str, title: str, fmt: str, ctx: Ctx) -> str:
-    """«تصدير - الادعاءات - 2026-12-08.xlsx» بتاريخ اليوم المحلي."""
+def file_name(label: str, title: str, fmt: str, ctx: Ctx, raw: bytes | None = None) -> str:
+    """«تصدير - الادعاءات - ab12cd34 - 2026-12-08.xlsx» بتاريخ اليوم المحلي وخانات من بصمة المحتوى إن أُعطي."""
+    import hashlib
+
     from marsad.core import naming
 
-    return naming.file_name(label, title, "", ctx.generated, EXT[fmt])
+    sha = hashlib.sha256(raw).hexdigest() if raw is not None else ""
+    return naming.file_name(label, title, sha, ctx.generated, EXT[fmt])
 
 
 def respond(obj: Table | Doc, fmt: str, ctx: Ctx, *, key: str, label: str, title: str | None = None,
@@ -678,12 +741,10 @@ def respond(obj: Table | Doc, fmt: str, ctx: Ctx, *, key: str, label: str, title
         from fastapi import HTTPException
 
         raise HTTPException(422, str(e)) from None
-    name = file_name(label, title or obj.title, fmt, ctx)
+    name = file_name(label, title or obj.title, fmt, ctx, raw)
     if fmt == "text":
         return PlainTextResponse(raw.decode("utf-8"))
-    if fmt == "print":
-        if save:
-            naming.save_copy(key, *folders, name=name, raw=raw)
+    if fmt == "print":  # عرض للطباعة لا تصدير: لا تُحفظ منه نسخة
         return HTMLResponse(raw.decode("utf-8"), headers={"Content-Security-Policy": PRINT_CSP})
     headers = naming.export(key, name, raw, *folders) if save else naming.attachment(name)
     return Response(raw, media_type=MEDIA[fmt], headers=headers)

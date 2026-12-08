@@ -71,11 +71,17 @@ def _fmt(fmt: str, allowed: tuple[str, ...] = ALL) -> str:
 
 def _period(ctx: ex.Ctx, start: str | None, end: str | None) -> tuple[datetime | None, datetime | None]:
     """تاريخان محليان (2026-12-01) ← بداية اليوم الأول ونهاية اليوم الأخير بتوقيت البرنامج."""
+    def day(v: str):
+        d = datetime.fromisoformat(v.strip()[:10]).date()
+        if not 1900 <= d.year <= 2100:
+            raise ValueError
+        return d
+
     try:
-        s = datetime.combine(datetime.fromisoformat(start[:10]).date(), time.min, ctx.tz) if start else None
-        e = datetime.combine(datetime.fromisoformat(end[:10]).date(), time.min, ctx.tz) + timedelta(days=1) if end else None
-    except ValueError:
-        raise HTTPException(422, "التاريخ بصيغة 2026-12-01") from None
+        s = datetime.combine(day(start), time.min, ctx.tz) if start else None
+        e = datetime.combine(day(end), time.min, ctx.tz) + timedelta(days=1) if end else None
+    except (ValueError, OverflowError, TypeError):
+        raise HTTPException(422, "اكتب التاريخ بصيغة 2026-12-01، بين سنة 1900 وسنة 2100.") from None
     if s and e and e <= s:
         raise HTTPException(422, "تاريخ النهاية قبل تاريخ البداية")
     return s, e
@@ -116,7 +122,7 @@ def _claims(db: Session, request: Request, s, e, q: str, status: str | None) -> 
     if status:
         stmt = stmt.where(Claim.status == status)
     for t in search_terms(q or ""):
-        stmt = stmt.where(Claim.norm.contains(t))
+        stmt = stmt.where(Claim.norm.contains(t, autoescape=True))
     claims = list(db.scalars(stmt.limit(20000)))
     first = {i.id: i.url for i in db.scalars(select(Item).where(Item.id.in_({c.first_item_id for c in claims if c.first_item_id})))}
     base = _base(request)
@@ -153,7 +159,7 @@ def _items(db: Session, request: Request, s, e, q: str, status: str | None) -> T
     if status:
         stmt = stmt.where(Item.status == status)
     for t in search_terms(q or ""):
-        stmt = stmt.where(Item.norm.contains(t))
+        stmt = stmt.where(Item.norm.contains(t, autoescape=True))
     rows = []
     base = _base(request)
     for i, o, src in db.execute(stmt.limit(50000)).all():
@@ -203,7 +209,7 @@ def _entities(db: Session, request: Request, s, e, q: str, status: str | None) -
     if status:
         stmt = stmt.where(Entity.kind == status)
     if q:
-        stmt = stmt.where(Entity.norm.contains(normalize_ar(q)))
+        stmt = stmt.where(Entity.norm.contains(normalize_ar(q), autoescape=True))
     base = _base(request)
     rows = [{"name": en.name, "kind": ENTITY_KIND.get(en.kind, en.kind), "mentions": n, "aliases": en.aliases,
              "link": f"{base}/entities/{en.id}"} for en, n in db.execute(stmt.order_by(cnt.desc()).limit(20000)).all()]
@@ -220,7 +226,7 @@ def _stories(db: Session, request: Request, s, e, q: str, status: str | None) ->
     if e:
         stmt = stmt.where(Story.created_at < e)
     for t in search_terms(q or ""):
-        stmt = stmt.where(Story.norm.contains(t))
+        stmt = stmt.where(Story.norm.contains(t, autoescape=True))
     base = _base(request)
     rows = [{"title": x.title, "items": x.item_count, "sources": x.source_count, "created": x.created_at, "updated": x.updated_at,
              "link": f"{base}/stories/{x.id}"} for x in db.scalars(stmt.limit(20000))]
@@ -371,18 +377,29 @@ def money_table(db: Session, c) -> tuple[Table, Table]:
                                    ("purpose", "الغرض"), ("status", "الحالة"), ("ref", "المصدر")],
                    [{"date": r["_at"].date() if r["_at"] else None, "from": r.get("from", ""), "to": r.get("to", ""), "amount": r["amount"],
                      "currency": r.get("currency", ""), "purpose": r.get("purpose", ""), "status": RECORD_STATUS.get(r["status"], r["status"]),
-                     "ref": _doc_ref(r)} for r in rows])
+                     "ref": _doc_ref(r)} for r in rows], {"sheet": "تدفقات المال"})
     summary = Table("مجموع كل تدفق (المؤكد فقط)", [("from", "من"), ("to", "إلى"), ("total", "المجموع"), ("currency", "العملة"), ("count", "عدد الدفعات")],
                     [{"from": k[0], "to": k[1], "currency": k[2], "total": v["total"], "count": v["count"]}
-                     for k, v in sorted(flows.items(), key=lambda kv: -kv[1]["total"])])
+                     for k, v in sorted(flows.items(), key=lambda kv: -kv[1]["total"])], {"sheet": "المجاميع"})
     return detail, summary
 
 
 def timeline_table(db: Session, c) -> Table:
     rows = [r for r in _records(db, c, "event") if r["status"] != "rejected"]
-    return Table("الخط الزمني", [("date", "التاريخ"), ("title", "الحدث"), ("detail", "التفاصيل"), ("status", "الحالة"), ("ref", "المصدر")],
-                 [{"date": r["_at"].date() if r["_at"] else None, "title": r.get("title", ""), "detail": r.get("detail", ""),
-                   "status": RECORD_STATUS.get(r["status"], r["status"]), "ref": _doc_ref(r)} for r in rows])
+    return Table("الخط الزمني", [("date", "التاريخ"), ("title", "الحدث"), ("status", "الحالة"), ("ref", "المصدر")],
+                 [{"date": r["_at"].date() if r["_at"] else None, "title": _event_text(r),
+                   "status": RECORD_STATUS.get(r["status"], r["status"]), "ref": _doc_ref(r)} for r in rows],
+                 {"sheet": "الخط الزمني"})
+
+
+def _event_text(r: dict) -> str:
+    """الحدث في عمود واحد: التفاصيل كثيرًا ما تكرر العنوان (العنوان أول الجملة)، فتُضاف فقط إن زادت عليه شيئًا جديدًا."""
+    title, detail = (r.get("title") or "").strip(), (r.get("detail") or "").strip()
+    if not detail or detail == title or title.startswith(detail):
+        return title
+    if not title or detail.startswith(title.rstrip("…. ")):
+        return detail
+    return f"{title} — {detail}"
 
 
 def case_doc(db: Session, c) -> Doc:
