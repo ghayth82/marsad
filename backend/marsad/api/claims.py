@@ -22,6 +22,7 @@ from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, Outlet
 from marsad.rbac.service import PermissionError_, effective_permissions, get_setting
 from marsad.text import normalize_ar
+from marsad.text import search_terms
 
 router = APIRouter(prefix="/api", tags=["claims"])
 create = require("claims.create")
@@ -68,7 +69,7 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = De
     if status:
         stmt = stmt.where(Claim.status == status)
     if q:
-        for t in normalize_ar(q).split():
+        for t in search_terms(q):
             stmt = stmt.where(Claim.norm.contains(t))
     return [claim_row(c) for c in db.scalars(stmt.limit(limit))]
 

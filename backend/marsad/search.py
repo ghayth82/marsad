@@ -16,12 +16,12 @@ from sqlalchemy import and_, event, func, select
 from sqlalchemy.orm import Session
 
 from marsad.models.monitoring import Item
-from marsad.text import normalize_ar
+from marsad.text import normalize_ar, search_terms, stem_ar
 
 INDEX = "items"
 RECENT_WINDOW = 5000  # نافذة الأخبار الأحدث التي يُبحث فيها أولًا عن الكلمات الشائعة
 COUNT_CAP = 1000  # فوقه يُعرض «أكثر من 1000» (حد Meilisearch الافتراضي أيضًا)
-SEARCH_REV = 3  # يرتفع حين تتغيّر إعدادات الفهارس أو شكل الوثائق، فيُعاد بناؤها مرة واحدة في الخلفية
+SEARCH_REV = 4  # يرتفع حين تتغيّر إعدادات الفهارس أو شكل الوثائق، فيُعاد بناؤها مرة واحدة في الخلفية
 _ready: set[str] = set()
 log = logging.getLogger(__name__)
 
@@ -45,23 +45,23 @@ def _ts(d) -> int | None:
 # كل فهرس: إعداداته ودالة وثيقته. الوثيقة تحمل النص الموحّد فقط (الاستعلام يوحَّد أيضًا) وحقول التصفية،
 # فلا يُخزَّن النص الأصلي مرتين ويصغر الفهرس إلى نحو النصف.
 def _doc_item(i: Item) -> dict:
-    return {"id": i.id, "norm_title": normalize_ar(i.title), "norm": (i.norm or "")[:20000], "source_id": i.source_id,
+    return {"id": i.id, "norm_title": stem_ar(i.title), "norm": stem_ar((i.norm or "")[:20000]), "source_id": i.source_id,
             "outlet_id": i.outlet_id, "status": i.status, "published_ts": _ts(i.published_at),
             "captured_ts": _ts(i.captured_at), "story_id": i.story_id}
 
 
 def _doc_claim(c) -> dict:
-    return {"id": c.id, "norm": c.norm or normalize_ar(c.text), "speaker": normalize_ar(c.speaker or ""),
+    return {"id": c.id, "norm": stem_ar(c.norm or c.text), "speaker": stem_ar(c.speaker or ""),
             "status": c.status, "created_ts": _ts(c.created_at)}
 
 
 def _doc_entity(e) -> dict:
-    return {"id": e.id, "norm": e.norm, "aliases": [normalize_ar(a) for a in (e.aliases or []) if isinstance(a, str)],
+    return {"id": e.id, "norm": stem_ar(e.norm or ""), "aliases": [stem_ar(a) for a in (e.aliases or []) if isinstance(a, str)],
             "kind": e.kind}
 
 
 def _doc_story(s) -> dict:
-    return {"id": s.id, "norm": normalize_ar(s.title or ""), "item_count": s.item_count, "source_count": s.source_count,
+    return {"id": s.id, "norm": stem_ar(s.title or ""), "item_count": s.item_count, "source_count": s.source_count,
             "updated_ts": _ts(s.updated_at)}
 
 
@@ -117,7 +117,7 @@ def search_ids(kind: str, q: str, *, filters: list[str] | None = None, sort: lis
                limit: int = 50, offset: int = 0) -> tuple[list[int], int] | None:
     """أرقام النتائج من Meilisearch، أو None إن لم يكن متاحًا (فيبحث المتصل في القاعدة)."""
     m = _meili()
-    nq = normalize_ar(q)
+    nq = stem_ar(q)  # الوثائق مفهرسة بالكلمات دون سوابقها، فيُعامل الاستعلام بالمثل
     if not m or not nq:
         return None
     base, h = m
@@ -246,7 +246,8 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
             ids, total = r
             found = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_(ids)))}
             return [found[i] for i in ids if i in found], total, "meili"
-    text_conds = [Item.norm.contains(term) for term in nq.split()]
+    terms = search_terms(nq)
+    text_conds = [Item.norm.contains(term) for term in terms]
     conds = []
     if source_id is not None:
         conds.append(Item.source_id == source_id)
@@ -274,7 +275,7 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
     if need <= COUNT_CAP:
         # الاستعلام الفرعي المحدود حاجز: لا يستطيع المخطِّط دمج شرط النص فيه، فيُفحص النص في الخمسة آلاف وحدها
         recent = select(Item.id, Item.captured_at, Item.norm).where(*conds).order_by(*order).limit(RECENT_WINDOW).subquery()
-        hits = list(db.scalars(select(recent.c.id).where(*[recent.c.norm.contains(t) for t in nq.split()])
+        hits = list(db.scalars(select(recent.c.id).where(*[recent.c.norm.contains(t) for t in terms])
                                .order_by(recent.c.captured_at.desc(), recent.c.id.desc()).limit(need)))
         if len(hits) >= need:
             page = hits[offset:need]

@@ -196,3 +196,14 @@ def test_db_search_recent_window_matches_full_search(admin, monkeypatch):
         assert how == "db" and [r.id for r in rows] == ids and total == n, (q, off, lim)
     db.close()
     assert admin.get("/api/items", params={"q": "الحكومة", "limit": 5}).json()["total_capped"] is False
+
+
+def test_meili_docs_and_query_without_attached_prefixes(admin, meili):
+    """الفهرس يحفظ الكلمة دون سابقتها، والاستعلام كذلك: «المدارس» تجد «للمدارس» في Meilisearch أيضًا."""
+    cid = admin.post("/api/claims", json={"text": "عطلة للمدارس يوم الخميس"}).json()["id"]
+    doc = meili.idx["claims"][cid]
+    assert "مدارس" in doc["norm"].split() and "للمدارس" not in doc["norm"]
+    from marsad import search
+
+    assert search.search_ids("claims", "المدارس")[0] == [cid]
+    assert search.search_ids("claims", "والمدارس")[0] == [cid]

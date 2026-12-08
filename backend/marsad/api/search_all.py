@@ -14,10 +14,11 @@ from sqlalchemy.orm import Session
 
 from marsad import search
 from marsad.api.deps import current_user
+from marsad.core.arabic import count_ar
 from marsad.db import get_db
 from marsad.models import User
 from marsad.rbac.service import effective_permissions
-from marsad.text import normalize_ar
+from marsad.text import normalize_ar, search_terms
 
 router = APIRouter(prefix="/api", tags=["search"])
 
@@ -25,7 +26,7 @@ PER_TYPE = 8
 
 
 def _contains(col, nq: str):
-    return [col.contains(t) for t in nq.split()]
+    return [col.contains(t) for t in search_terms(nq)]
 
 
 def _by_ids(db: Session, model, ids: list[int]) -> list:
@@ -81,12 +82,33 @@ def _cases(db: Session, user: User, nq: str, limit: int) -> list[dict]:
 
     out = []
     for c, _access in core.user_cases(db, user):  # ما يحق له فتحه فقط
-        if all(t in normalize_ar(c.title or "") for t in nq.split()):
+        if all(t in normalize_ar(c.title or "") for t in search_terms(nq)):
             out.append({"id": c.id, "title": c.title, "sub": "", "at": c.updated_at.isoformat() if c.updated_at else None,
                         "link": f"/cases/{c.id}"})
         if len(out) >= limit:
             break
     return out
+
+
+def _sources(db: Session, nq: str, limit: int) -> tuple[list[dict], int]:
+    """الجهات ومصادرها: بالاسم أو عنوان المصدر أو الرابط (جدول صغير، يُبحث فيه مباشرة)."""
+    from marsad.models.monitoring import Outlet, Source
+
+    terms = search_terms(nq)
+    out, total = [], 0
+    by_outlet: dict[int, list] = {}
+    for src in db.scalars(select(Source)):
+        by_outlet.setdefault(src.outlet_id, []).append(src)
+    for o in db.scalars(select(Outlet).order_by(Outlet.name)):
+        srcs = by_outlet.get(o.id, [])
+        hay = normalize_ar(" ".join([o.name or "", o.website or "", *[f"{x.title or ''} {x.url}" for x in srcs]]))
+        if not all(t in hay for t in terms):
+            continue
+        total += 1
+        if len(out) < limit:
+            sub = count_ar(len(srcs), "source", zero="")
+            out.append({"id": o.id, "title": o.name, "sub": sub, "at": None, "link": f"/sources?outlet={o.id}"})
+    return out, total
 
 
 def _media(db: Session, q: str, limit: int) -> list[dict]:
@@ -126,6 +148,9 @@ def search_all(q: str = "", limit: int = PER_TYPE, user: User = Depends(current_
     if "monitor.view" in perms:
         add("entities", "أشخاص وجهات", _entities(db, q, nq, limit), f"/entities?q={quote(q)}")
         add("stories", "قصص", _stories(db, q, nq, limit), "/stories")
+    if "sources.view" in perms or "monitor.view" in perms:
+        rows, total = _sources(db, nq, limit)
+        add("sources", "مصادر وجهات", rows, f"/sources?q={quote(q)}", total)
     if "labs.use" in perms:
         add("media", "ملفات فُحصت", _media(db, q, limit), "/media-lab")
     groups = [g for g in groups if g["items"]]

@@ -19,5 +19,31 @@ def normalize_ar(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
+# السوابق الملتصقة بالكلمة (بعد التوحيد): الأطول أولًا. «المدارس» و«للمدارس» و«بالمدارس» كلها «مدارس».
+_PREFIXES_LONG = ("وبال", "وكال", "ولل", "وال", "بال", "فال", "كال", "لل", "ال")
+_PREFIXES_ONE = ("و", "ب", "ل", "ف", "ك")
+
+
+def strip_prefix(word: str) -> str:
+    """يحذف سابقة ملتصقة واحدة (ال، لل، وال، بال، فال، كال، و، ب، ل…) إن بقي بعدها ما يكفي لكلمة."""
+    for p in _PREFIXES_LONG:
+        if word.startswith(p) and len(word) - len(p) >= 2:
+            return word[len(p):]
+    for p in _PREFIXES_ONE:  # حرف واحد: فقط إن بقيت أربعة أحرف فأكثر («وزير» تبقى كما هي)
+        if word.startswith(p) and len(word) - 1 >= 4:
+            return word[1:]
+    return word
+
+
+def search_terms(text: str) -> list[str]:
+    """كلمات البحث موحّدة ودون سوابقها: تطابق كل أشكال الكلمة في النص الموحّد (البحث بالاحتواء)."""
+    return [strip_prefix(t) for t in normalize_ar(text).split()]
+
+
+def stem_ar(text: str) -> str:
+    """النص الموحّد وكل كلمة دون سابقتها (لفهارس البحث، والاستعلام يمر بالدالة نفسها)."""
+    return " ".join(search_terms(text))
+
+
 def similar(a: str, b: str) -> float:
     return SequenceMatcher(None, normalize_ar(a), normalize_ar(b)).ratio()

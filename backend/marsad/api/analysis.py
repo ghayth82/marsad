@@ -17,6 +17,7 @@ from marsad.models import User
 from marsad.models.analysis import Entity, EntityMention, Statement, Story
 from marsad.models.monitoring import Item, Outlet
 from marsad.text import normalize_ar
+from marsad.text import search_terms
 
 router = APIRouter(prefix="/api", tags=["analysis"])
 view = require("monitor.view")
@@ -45,7 +46,7 @@ def stories(limit: int = 40, min_items: int = 1, min_sources: int = 1, q: str = 
             found = {s.id: s for s in db.scalars(select(Story).where(Story.id.in_(hit[0])))}
             rows = [found[i] for i in hit[0] if i in found and i != exclude][:min(limit, 200)]
         else:
-            for t in normalize_ar(q).split():
+            for t in search_terms(q):
                 stmt = stmt.where(Story.norm.contains(t))
             rows = list(db.scalars(stmt.limit(min(limit, 200))))
     else:
