@@ -101,7 +101,19 @@ def context(db) -> Ctx:
 DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 
 
+class WallTime(datetime):
+    """وقت محلي مقصود كما هو (مثل وقت النشر بتوقيت بلد الموقع): لا يُحوَّل إلى توقيت البرنامج عند العرض."""
+
+
+def wall(dt: datetime, tz: ZoneInfo) -> WallTime:
+    """الوقت بتوقيت المنطقة tz، معلَّمًا كي لا يُحوَّل مرة ثانية في Excel وCSV وWord والطباعة."""
+    d = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(tz)
+    return WallTime(d.year, d.month, d.day, d.hour, d.minute, d.second, d.microsecond, tzinfo=d.tzinfo)
+
+
 def local(dt: datetime, tz: ZoneInfo) -> datetime:
+    if isinstance(dt, WallTime):
+        return dt
     return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(tz)
 
 

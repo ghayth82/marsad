@@ -168,6 +168,30 @@ def test_dataset_permissions(admin, make_client, feed):  # noqa: F811
     assert admin.get("/api/export/sources", params={"cols": "url,outlet"}).status_code == 200
 
 
+def test_items_export_times_are_local_once(admin, feed):  # noqa: F811
+    """وقت النشر بتوقيت بلد الموقع ووقت الرصد بتوقيت البرنامج، دون إزاحة مضاعفة في كل الصيغ."""
+    from marsad.db import get_db
+    from marsad.models.monitoring import Outlet
+
+    pub = datetime(2026, 12, 7, 9, 15, tzinfo=timezone.utc)   # 12:15 بتوقيت عمّان
+    cap = datetime(2026, 12, 7, 9, 40, tzinfo=timezone.utc)   # 12:40 بتوقيت عمّان
+    feed("موقع الوقت", "خبر للتوقيت", "نص خبر للتوقيت عن الطقس.", published=pub, captured=cap)
+    db = next(get_db())
+    for o in db.query(Outlet):
+        o.country = "JO"
+    db.commit()
+    db.close()
+    ws = _xlsx(admin.get("/api/export/items", params={"from": "2026-12-01"}).content).active
+    head = [c.value for c in ws[3]]
+    row = dict(zip(head, [c.value for c in ws[4]]))
+    assert row["وقت النشر"] == datetime(2026, 12, 7, 12, 15), row["وقت النشر"]
+    assert row["وقت الرصد"] == datetime(2026, 12, 7, 12, 40)
+    csv = admin.get("/api/export/items", params={"fmt": "csv", "from": "2026-12-01"}).text
+    assert "7/12/2026 12:15" in csv and "7/12/2026 12:40" in csv and "15:15" not in csv
+    html = admin.get("/api/export/items", params={"fmt": "print", "from": "2026-12-01"}).text
+    assert "7/12/2026 12:15" in html and "15:15" not in html
+
+
 def test_case_exports_members_only(admin, make_client):
     j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
     cid = admin.post("/api/cases", json={"title": "عقود الصيانة", "summary": "تتبّع العقود"}).json()["id"]

@@ -162,7 +162,7 @@ def _items(db: Session, request: Request, s, e, q: str, status: str | None) -> T
         if i.published_at:
             date_only = published_date_only(i)
 
-            pub = i.published_at.date() if date_only else ex.local(i.published_at, ZoneInfo(tzi["tz"])).replace(tzinfo=None)
+            pub = i.published_at.date() if date_only else ex.wall(i.published_at, ZoneInfo(tzi["tz"]))
             label = "الساعة غير معلنة" if date_only else f"بتوقيت {tzi['tz_label']}"
         rows.append({"title": i.title, "outlet": o.name, "source": src.title or src.url, "published": pub, "published_tz": label,
                      "captured": i.captured_at, "status": ITEM_STATUS.get(i.status, i.status), "version": i.version,
