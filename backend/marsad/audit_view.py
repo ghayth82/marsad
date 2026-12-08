@@ -16,6 +16,9 @@ from marsad.models import AuditLog, User
 # مفتاح العملية ← اسمها بالعربية. مفتاح غير مذكور يُعرض بقاعدة البادئة (GROUPS) ثم كما هو.
 ACTIONS: dict[str, str] = {
     "alerts.bot": "إعداد بوت التنبيهات",
+    "campaign.scan": "فحص الحملات المنسّقة الآن", "campaign.status": "قرار على حملة منسّقة محتملة", "campaign.claim": "فتح ادّعاء من حملة منسّقة",
+    "share.token.create": "إنشاء رمز «أرسل إلى المرصد»", "share.token.revoke": "إلغاء رمز «أرسل إلى المرصد»",
+    "share.receive": "مادة وصلت عبر «أرسل إلى المرصد»",
     "api.claim.create": "ادّعاء وصل من نظام خارجي", "api.token.create": "إنشاء رمز وصول لنظام خارجي",
     "api.token.revoke": "إلغاء رمز وصول", "api.webhook.create": "إضافة عنوان إشعارات خارجي", "api.webhook.disable": "إيقاف عنوان إشعارات خارجي",
     "backup.create": "نسخة احتياطية يدوية", "backup.run": "نسخة احتياطية تلقائية", "backup.restore": "استعادة نسخة احتياطية",

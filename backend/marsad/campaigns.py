@@ -1,0 +1,369 @@
+"""كشف الحملات المنسّقة و«عودة إشاعة».
+
+الحملة المنسّقة (مؤشر لا حكم): نص متقارب جدًا نشرته حسابات أو جهات مختلفة (3 فأكثر افتراضيًا) خلال نافذة قصيرة
+(6 ساعات افتراضيًا). الطريقة:
+1. النص يُوحَّد (الهمزات والتشكيل والسوابق) ويُقطَّع إلى «قطع» من ثلاث كلمات متتالية.
+2. لكل مادة بصمة MinHash من 64 رقمًا؛ تقدير تشابه مادتين = نسبة الأرقام المتساوية في بصمتيهما (يقارب Jaccard للقطع).
+3. البصمات تُوزَّع على 16 «دلوًا» (LSH: 4 أرقام لكل دلو)، فلا تُقارن إلا المواد التي تشترك في دلو واحد على الأقل.
+   هكذا يكفي مرور واحد على 100 ألف مادة بدل مقارنة كل مادتين.
+4. الأزواج المتشابهة (≥ الحد) ضمن النافذة تُربط، والمجموعات المترابطة تُقسَّم بالنافذة الزمنية، ويُبقى ما فيه حسابات كافية.
+
+عودة إشاعة: ادّعاء جديد (أو نص مُدخل) يشبه ادّعاءً اعتُمد حكمه قبل أكثر من 30 يومًا → شريط في البطاقة وتنبيه.
+"""
+
+from __future__ import annotations
+
+import zlib
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+import numpy as np
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from marsad.core.arabic import ACCOUNT, count_ar
+from marsad.db import utcnow
+from marsad.models.campaigns import Campaign
+from marsad.models.claims import Claim, Verdict
+from marsad.models.engines import Notification
+from marsad.models.monitoring import Item, Outlet, Source
+from marsad.text import normalize_ar, strip_prefix
+
+SETTINGS_KEY = "campaigns.settings"
+DEFAULTS = {"window_hours": 6, "min_accounts": 3, "similarity": 0.6, "lookback_hours": 48}
+LIMITS = {"window_hours": (1, 72), "min_accounts": (2, 50), "similarity": (0.3, 0.95), "lookback_hours": (6, 24 * 14)}
+NOTE = "مؤشر على نشر منسّق محتمل، لا حكم: افحص الحسابات وتاريخها وأصل النص قبل أي استنتاج. القرار لك."
+
+PERMS = 64
+BANDS, ROWS = 16, 4
+_P = (1 << 31) - 1
+_rng = np.random.default_rng(20261208)  # بذرة ثابتة: البصمة نفسها في كل تشغيل
+_A = _rng.integers(1, _P, PERMS, dtype=np.int64)
+_B = _rng.integers(0, _P, PERMS, dtype=np.int64)
+MIN_WORDS = 6  # أقصر من هذا لا يُعدّ نسخًا لافتًا («عاجل» و«شاهد الفيديو» تتكرر طبيعيًا)
+TEXT_CHARS = 1500
+BUCKET_MAX = 400  # دلو أكبر من هذا = نص نمطي (توقيع موقع مثلًا) يُتخطى
+
+
+# ---------- الإعدادات ----------
+
+def settings(db: Session) -> dict:
+    from marsad.rbac.service import get_setting
+
+    raw = get_setting(db, SETTINGS_KEY, None) or {}
+    return clamp({**DEFAULTS, **(raw if isinstance(raw, dict) else {})})
+
+
+def clamp(s: dict) -> dict:
+    out = {}
+    for k, d in DEFAULTS.items():
+        lo, hi = LIMITS[k]
+        try:
+            v = float(s.get(k, d))
+        except (TypeError, ValueError):
+            v = d
+        if v != v:  # NaN
+            v = d
+        v = min(max(v, lo), hi)
+        out[k] = round(v, 2) if isinstance(d, float) else int(v)
+    return out
+
+
+# ---------- البصمة ----------
+
+def words(text: str) -> list[str]:
+    return [strip_prefix(w) for w in normalize_ar(text or "")[: TEXT_CHARS * 2].split()][:400]
+
+
+def shingles(text: str) -> set[int]:
+    w = words(text)
+    if len(w) < MIN_WORDS:
+        return set()
+    k = 3 if len(w) >= 9 else 2
+    return {zlib.crc32(" ".join(w[i:i + k]).encode()) & 0x7FFFFFFF for i in range(len(w) - k + 1)}
+
+
+def minhash(sh: set[int]) -> np.ndarray:
+    h = np.fromiter(sh, dtype=np.int64, count=len(sh))
+    return ((np.outer(h, _A) + _B) % _P).min(axis=0).astype(np.int64)
+
+
+def estimate(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.count_nonzero(a == b)) / PERMS
+
+
+def jaccard(a: str, b: str) -> float:
+    sa, sb = shingles(a), shingles(b)
+    if not sa or not sb:
+        return 0.0
+    return len(sa & sb) / len(sa | sb)
+
+
+# ---------- الكشف ----------
+
+@dataclass
+class Post:
+    id: int
+    account: str
+    outlet: str
+    kind: str
+    title: str
+    url: str
+    when: datetime
+    text: str
+
+
+def _when(published: datetime | None, captured: datetime) -> datetime:
+    """وقت النشر المعلن إن كان معقولًا (لا بعد رصدنا ولا قبله بأسبوع)، وإلا وقت الرصد."""
+    if published is None:
+        return captured
+    p = published if published.tzinfo else published.replace(tzinfo=captured.tzinfo)
+    c = captured if captured.tzinfo else captured.replace(tzinfo=p.tzinfo)
+    return p if c - timedelta(days=7) <= p <= c + timedelta(minutes=10) else c
+
+
+def load_posts(db: Session, since: datetime, limit: int = 150_000) -> list[Post]:
+    outlets = dict(db.execute(select(Outlet.id, Outlet.name)).all())
+    sources = {sid: (kind, meta or {}) for sid, kind, meta in db.execute(select(Source.id, Source.kind, Source.meta)).all()}
+    rows = db.execute(select(Item.id, Item.outlet_id, Item.source_id, Item.author, Item.title, Item.text, Item.url,
+                             Item.published_at, Item.captured_at)
+                      .where(Item.captured_at >= since).order_by(Item.captured_at.desc()).limit(limit)).all()
+    out = []
+    for iid, oid, sid, author, title, text, url, pub, cap in rows:
+        kind, meta = sources.get(sid, ("", {}))
+        outlet = outlets.get(oid, "")
+        handle = (meta.get("handle") or "").strip().lstrip("@")
+        account = (author or "").strip() or (f"@{handle}" if handle else outlet) or f"جهة {oid}"
+        body = text or ""
+        t = title or ""
+        full = body if t and normalize_ar(t)[:40] in normalize_ar(body[:400]) else f"{t}\n{body}"
+        out.append(Post(iid, account[:300], outlet, kind, t, url, _when(pub, cap), full[:TEXT_CHARS]))
+    return out
+
+
+class _DSU:
+    def __init__(self, n: int):
+        self.p = list(range(n))
+
+    def find(self, x: int) -> int:
+        while self.p[x] != x:
+            self.p[x] = self.p[self.p[x]]
+            x = self.p[x]
+        return x
+
+    def union(self, a: int, b: int) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            self.p[max(ra, rb)] = min(ra, rb)
+
+
+def detect(posts: list[Post], window_hours: float = 6, min_accounts: int = 3, similarity: float = 0.6) -> list[dict]:
+    """المجموعات المرشّحة، الأكبر حسابات أولًا. لا تلمس القاعدة."""
+    window = timedelta(hours=window_hours)
+    posts = sorted(posts, key=lambda p: (p.when, p.id))
+    keep: list[int] = []
+    sigs: list[np.ndarray] = []
+    for i, p in enumerate(posts):
+        sh = shingles(p.text)
+        if sh:
+            keep.append(i)
+            sigs.append(minhash(sh))
+    if not keep:
+        return []
+    S = np.vstack(sigs)
+    buckets: dict[tuple, list[int]] = defaultdict(list)
+    for j in range(len(keep)):
+        row = S[j]
+        for b in range(BANDS):
+            buckets[(b, row[b * ROWS:(b + 1) * ROWS].tobytes())].append(j)
+    dsu = _DSU(len(keep))
+    checked: set[tuple[int, int]] = set()
+    for members in buckets.values():
+        if len(members) < 2 or len(members) > BUCKET_MAX:
+            continue
+        # الأعضاء مرتبة زمنيًا (keep مرتب)، فنقارن كل مادة بما بعدها ضمن النافذة فقط
+        for x, a in enumerate(members):
+            pa = posts[keep[a]]
+            for b in members[x + 1:]:
+                pb = posts[keep[b]]
+                if pb.when - pa.when > window:
+                    break
+                if (a, b) in checked or pa.account == pb.account:
+                    continue
+                checked.add((a, b))
+                if estimate(S[a], S[b]) >= similarity:
+                    dsu.union(a, b)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for j in range(len(keep)):
+        groups[dsu.find(j)].append(j)
+    out = []
+    for members in groups.values():
+        if len(members) < min_accounts:
+            continue
+        members.sort(key=lambda j: (posts[keep[j]].when, posts[keep[j]].id))
+        i = 0
+        while i < len(members):
+            start = posts[keep[members[i]]].when
+            k = i
+            while k + 1 < len(members) and posts[keep[members[k + 1]]].when - start <= window:
+                k += 1
+            part = members[i:k + 1]
+            accounts = {posts[keep[j]].account for j in part}
+            if len(accounts) >= min_accounts:
+                out.append(_cluster([posts[keep[j]] for j in part], [S[j] for j in part]))
+                i = k + 1
+            else:
+                i += 1
+    return sorted(out, key=lambda c: (-len(c["accounts"]), c["first_at"]))
+
+
+def _cluster(ps: list[Post], sg: list[np.ndarray]) -> dict:
+    first = ps[0]
+    sims = [round(estimate(sg[0], s), 2) for s in sg]
+    accounts: list[str] = []
+    for p in ps:
+        if p.account not in accounts:
+            accounts.append(p.account)
+    return {"first_item_id": first.id, "text": first.text.strip()[:1200], "first_account": first.account,
+            "first_at": first.when, "last_at": ps[-1].when, "accounts": accounts, "similarity": min(sims[1:] or [1.0]),
+            "items": [{"id": p.id, "account": p.account, "outlet": p.outlet, "kind": p.kind, "title": p.title[:200], "url": p.url,
+                       "time": p.when.isoformat(), "similarity": s} for p, s in zip(ps, sims)][:200],
+            "item_ids": [p.id for p in ps]}
+
+
+def span_text(minutes: float) -> str:
+    if minutes < 60:
+        return count_ar(max(1, round(minutes)), "minute")
+    return count_ar(round(minutes / 60), "hour")
+
+
+def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
+    """يكشف المجموعات في آخر ساعات الرصد ويحفظها (يحدّث القائمة إن عادت المجموعة نفسها بمواد أكثر)."""
+    now = now or utcnow()
+    s = settings(db)
+    since = now - timedelta(hours=s["lookback_hours"])
+    posts = load_posts(db, since)
+    found = detect(posts, s["window_hours"], s["min_accounts"], s["similarity"])
+    existing = list(db.scalars(select(Campaign).where(Campaign.detected_at >= since - timedelta(days=7))))
+    by_item: dict[int, Campaign] = {}
+    for c in existing:
+        for i in c.item_ids or []:
+            by_item[int(i)] = c
+    made, updated = 0, 0
+    for f in found:
+        old = next((by_item[i] for i in f["item_ids"] if i in by_item), None)
+        if old is not None:
+            ids = set(old.item_ids or [])
+            if set(f["item_ids"]) <= ids:
+                continue
+            merged = {x["id"]: x for x in (old.items or [])}
+            merged.update({x["id"]: x for x in f["items"]})
+            items = sorted(merged.values(), key=lambda x: (x["time"], x["id"]))[:200]
+            accounts = list(dict.fromkeys([*(old.accounts or []), *f["accounts"]]))
+            old.items, old.item_ids, old.accounts = items, sorted(ids | set(f["item_ids"])), accounts
+            old.size = len(old.item_ids)
+            old.last_at = max(x for x in (old.last_at, f["last_at"]) if x is not None)
+            old.updated_at = now
+            for i in f["item_ids"]:
+                by_item[i] = old
+            updated += 1
+            continue
+        c = Campaign(first_item_id=f["first_item_id"], text=f["text"], item_ids=f["item_ids"], items=f["items"], accounts=f["accounts"],
+                     first_account=f["first_account"], first_at=f["first_at"], last_at=f["last_at"], size=len(f["item_ids"]),
+                     similarity=f["similarity"], params=s, detected_at=now, updated_at=now)
+        db.add(c)
+        db.flush()
+        for i in f["item_ids"]:
+            by_item[i] = c
+        made += 1
+        if notify:
+            mins = (f["last_at"] - f["first_at"]).total_seconds() / 60
+            db.add(Notification(kind="campaign", text=f"حملة منسّقة محتملة: {count_ar(len(f['accounts']), ACCOUNT)} نشرت نصًا متقاربًا "
+                                                      f"خلال {span_text(mins)}: «{' '.join(f['text'].split())[:100]}». مؤشر لا حكم. /campaigns/{c.id}"))
+    db.flush()
+    return {"posts": len(posts), "clusters": len(found), "new": made, "updated": updated, "settings": s}
+
+
+# ---------- عودة إشاعة ----------
+
+RETURN_DAYS = 30
+RETURN_MIN = 0.36  # تشابه البصمة (claims.core.RETURN_ALERT: كل إعادة صياغة في المعايرة ≥ 0.385)
+RETURN_JACCARD = 0.5
+
+
+def judged_before(c: Claim, cutoff: datetime) -> Verdict | None:
+    """الحكم المعتمد الحالي، إن كان أول اعتماد للادّعاء قبل الحدّ."""
+    approved = [v for v in c.verdicts if v.status == "approved" and v.approved_at is not None]
+    if not approved:
+        return None
+    first = min(v.approved_at if v.approved_at.tzinfo else v.approved_at.replace(tzinfo=cutoff.tzinfo) for v in approved)
+    return approved[-1] if first <= cutoff else None
+
+
+def rumor_returns(db: Session, text: str, exclude: int | None = None, now: datetime | None = None, limit: int = 3,
+                  min_age_days: int = RETURN_DAYS) -> list[dict]:
+    from marsad.analysis.core import cosine, signature
+    from marsad.claims.core import claim_sig
+
+    now = now or utcnow()
+    text = (text or "").strip()
+    if len(normalize_ar(text)) < 10:
+        return []
+    cutoff = now - timedelta(days=min_age_days)
+    sig = signature(text, "")
+    sh = shingles(text)
+    ids = db.scalars(select(Verdict.claim_id).where(Verdict.status == "approved", Verdict.approved_at <= cutoff).distinct()).all()
+    out = []
+    for cid in ids:
+        if cid == exclude:
+            continue
+        c = db.get(Claim, cid)
+        if c is None or c.status == "archived":
+            continue
+        v = judged_before(c, cutoff)
+        if v is None:
+            continue
+        score = cosine(sig, claim_sig(c))
+        if sh:
+            o = shingles(c.text)
+            if o:
+                score = max(score, len(sh & o) / len(sh | o) / RETURN_JACCARD * RETURN_MIN)
+        n, cn = normalize_ar(text), c.norm or normalize_ar(c.text)
+        if min(len(n), len(cn)) >= 15 and (n in cn or cn in n):
+            score = max(score, 0.9)
+        if score < RETURN_MIN:
+            continue
+        at = v.approved_at if v.approved_at.tzinfo else v.approved_at.replace(tzinfo=now.tzinfo)
+        out.append({"claim_id": c.id, "text": c.text, "label": v.label, "evidence_grade": v.evidence_grade,
+                    "explanation": v.explanation[:400], "approved_at": at.isoformat(), "age_days": (now - at).days,
+                    "score": round(min(score, 1.0), 2), "link": f"/claims/{c.id}"})
+    return sorted(out, key=lambda x: -x["score"])[:limit]
+
+
+def check_claim(db: Session, c: Claim, now: datetime | None = None, notify: bool = True) -> list[dict]:
+    """يفحص ادّعاءً واحدًا مرة واحدة: إن شابه ادّعاءً محكومًا قديمًا يُحفظ ذلك فيه ويصل تنبيه لمن يعنيه."""
+    now = now or utcnow()
+    meta = c.meta or {}
+    hits = rumor_returns(db, c.text, exclude=c.id, now=now, limit=3)
+    meta = {**meta, "return_checked": True}
+    if hits:
+        meta["rumor_return"] = [{k: h[k] for k in ("claim_id", "label", "approved_at", "score")} for h in hits]
+        h = hits[0]
+        if notify:
+            db.add(Notification(kind="rumor.return", text=f"عادت إشاعة حُكم عليها قبل {count_ar(h['age_days'], 'day')} ({h['label']}): "
+                                                          f"«{' '.join(c.text.split())[:120]}» يشبه ادّعاءً سابقًا. افتح الجديد: /claims/{c.id}"))
+    c.meta = meta
+    return hits
+
+
+def scan_returns(db: Session, now: datetime | None = None, hours: int = 48) -> int:
+    """الادّعاءات الجديدة التي لم تُفحص بعد (كل ادّعاء مرة واحدة)."""
+    now = now or utcnow()
+    made = 0
+    for c in db.scalars(select(Claim).where(Claim.created_at >= now - timedelta(hours=hours)).order_by(Claim.id)):
+        if (c.meta or {}).get("return_checked"):
+            continue
+        made += bool(check_claim(db, c, now))
+    db.flush()
+    return made

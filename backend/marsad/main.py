@@ -183,7 +183,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     @app.middleware("http")
     async def csrf_guard(request: Request, call_next):
         # كل طلب يغيّر شيئًا يجب أن يأتي من واجهتنا (ترويسة لا يرسلها نموذج من موقع آخر)
-        bearer = request.url.path.startswith("/api/v1/") and (request.headers.get("authorization") or "").lower().startswith("bearer ")
+        bearer = request.url.path.startswith(("/api/v1/", "/api/share/")) and (request.headers.get("authorization") or "").lower().startswith("bearer ")
         if request.url.path.startswith("/api/") and request.method not in SAFE_METHODS \
                 and request.headers.get("x-marsad") != "1" and not bearer:
             return JSONResponse({"detail": "طلب مرفوض"}, status_code=403)
@@ -224,6 +224,8 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
 
     app.include_router(search_all.router)
     from marsad.api import intake as intake_api; app.include_router(intake_api.router)  # noqa: E702
+    from marsad.api import campaigns as campaigns_api; app.include_router(campaigns_api.router)  # noqa: E702
+    from marsad.api import share as share_api; app.include_router(share_api.router); share_api.install(app)  # noqa: E702
 
     if static_dir is None:
         from marsad.core.paths import app_home

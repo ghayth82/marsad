@@ -61,7 +61,7 @@ DB_GROUPS: dict[str, dict] = {
     "stories": {"label": "القصص والكيانات", "hint": "تجميع القصص، والأشخاص والجهات وتصريحاتهم ووعودهم",
                 "tables": ["stories", "entities", "entity_mentions", "statements", "promises"]},
     "claims": {"label": "الشائعات والادعاءات", "hint": "الادّعاءات وأدلتها وأحكامها والتصحيحات",
-               "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections"]},
+               "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections", "campaigns"]},
     "labs": {"label": "فحوص الصور والفيديو والصوت", "hint": "سجل ما فُحص ونتائج كل فحص",
              "tables": ["media_files", "media_checks"]},
     "tools": {"label": "أدوات التحقق", "hint": "الصفحات المحفوظة، البلاغات، الأرقام الرسمية",

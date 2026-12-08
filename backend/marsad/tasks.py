@@ -239,3 +239,19 @@ def daily_backup(timestamp: int) -> str:
     finally:
         db.close()
     return str(backup_now(get_engine()))
+
+
+@bp.periodic(cron="*/10 * * * *", periodic_id="campaigns-scan")
+@bp.task(name="campaigns.scan", queue="system")
+def campaigns_scan(timestamp: int) -> dict:
+    """كل عشر دقائق: الحملات المنسّقة المحتملة، و«عودة إشاعة» للادّعاءات الجديدة. مؤشرات، والقرار للصحفي."""
+    from marsad.api.campaigns import run_scan
+    from marsad.db import get_db
+
+    db = next(get_db())
+    try:
+        r = run_scan(db)
+        db.commit()
+        return {k: r[k] for k in ("posts", "clusters", "new", "updated", "returns")}
+    finally:
+        db.close()
