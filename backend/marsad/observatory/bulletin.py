@@ -295,7 +295,9 @@ def is_public(db: Session) -> bool:
 def public_html(db: Session, items: list[Bulletin], one: bool = False) -> str:
     from html import escape
 
-    org = get_setting(db, "org.name", "مرصد التحقق") or "مرصد التحقق"
+    from marsad.core.branding import org_display_name
+
+    org = org_display_name(db)
     arts = []
     for b in items:
         body = []

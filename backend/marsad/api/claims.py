@@ -20,7 +20,7 @@ from marsad.models import User
 from marsad.models.claims import Claim, ClaimItem, Evidence
 from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, Outlet
-from marsad.rbac.service import PermissionError_, effective_permissions, get_setting
+from marsad.rbac.service import PermissionError_, effective_permissions
 from marsad.text import clean_input, normalize_ar
 from marsad.text import search_terms
 
@@ -151,7 +151,9 @@ def claim(cid: int, request: Request, _: User = Depends(viewer), db: Session = D
 
 
 def _org(db: Session) -> str:
-    return get_setting(db, "org.name", "مرصد التحقق") or "مرصد التحقق"
+    from marsad.core.branding import org_display_name
+
+    return org_display_name(db)
 
 
 class ClaimEdit(BaseModel):

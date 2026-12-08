@@ -277,3 +277,31 @@ def test_foi_and_contacts_lists_are_paged(admin, make_client):
     r = j1.get("/api/contacts", params={"limit": 2})
     assert r.headers["x-total-count"] == "3" and len(r.json()["contacts"]) == 2
     assert len(j1.get("/api/contacts", params={"limit": 2, "offset": 2}).json()["contacts"]) == 1
+
+
+# ---------- 4) اسم الجهة على الصفحات العامة ----------
+
+def test_org_display_name_blocks_academic_names_everywhere(admin):
+    from marsad.core import exports
+    from marsad.core.branding import org_display_name
+    from marsad.models import User
+    from marsad.observatory import bulletin
+    from marsad.org import corrections
+    from marsad.rbac.service import set_setting
+
+    db = _db()
+    actor = db.query(User).first()
+    assert org_display_name(db) == "مرصد التحقق"
+    for bad in ("جامعة مؤتة", "معهد الاعلام الأردني", "Mutah University", "Jordan  Media Institute"):
+        set_setting(db, "org.name", bad, actor)
+        db.commit()
+        assert org_display_name(db) == "مرصد التحقق", bad
+        assert exports.context(db).org == ""
+        for html in (bulletin.public_html(db, []), corrections.public_html(db)):
+            assert "مؤت" not in html and "Mutah" not in html and "الاعلام الأردني" not in html
+    set_setting(db, "org.name", "شبكة تحقق محلية", actor)
+    db.commit()
+    assert org_display_name(db) == "شبكة تحقق محلية"
+    assert exports.context(db).org == "شبكة تحقق محلية"
+    assert "شبكة تحقق محلية" in corrections.public_html(db)
+    db.close()

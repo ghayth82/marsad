@@ -47,7 +47,9 @@ def is_public(db: Session) -> bool:
 
 
 def public_html(db: Session) -> str:
-    org = get_setting(db, "org.name", "مرصد التحقق") or "مرصد التحقق"
+    from marsad.core.branding import org_display_name
+
+    org = org_display_name(db)
     tz = ZoneInfo("Asia/Amman")
     rows = []
     for k in listing(db, public_only=True):

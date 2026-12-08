@@ -35,8 +35,6 @@ PRINT_CSP = "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-i
 DOCX_MAX_ROWS = 2000  # جدول Word أطول من هذا يصعب فتحه؛ الجدول كاملًا في Excel
 PRINT_MAX_ROWS = 5000
 TEXT_MAX_ROWS = 50
-# لا يظهر اسم جهة أكاديمية أو تدريبية على أي تقرير، ولو كتبه المدير اسمًا للجهة
-_BLOCKED_ORG = re.compile(r"مؤت[ةه]|mu.?tah|معهد الإعلام الأردني|jordan media institute", re.I)
 
 
 class ExportError(ValueError):
@@ -120,16 +118,17 @@ class Ctx:
 
 def context(db) -> Ctx:
     """التوقيت المحلي من جدول التقارير (الافتراضي عمّان)، واسم الجهة إن أضافه المدير."""
-    from marsad.rbac.service import get_setting
     from marsad.reports.core import schedule
 
     try:
         tz = ZoneInfo(schedule(db)["tz"])
     except Exception:  # noqa: BLE001
         tz = ZoneInfo("Asia/Amman")
-    org = (get_setting(db, "org.name", "") or "").strip()
-    if org == "مرصد التحقق" or _BLOCKED_ORG.search(org):
-        org = ""
+    from marsad.core.branding import BRAND, org_display_name
+
+    org = org_display_name(db, fallback="")
+    if org == BRAND:
+        org = ""  # العلامة تظهر أصلًا في التذييل
     return Ctx(tz=tz, org=org)
 
 

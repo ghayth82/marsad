@@ -18,7 +18,7 @@ from marsad.models.analysis import Entity, Statement
 from marsad.models.claims import Claim
 from marsad.models.labs import MediaFile
 from marsad.models.tools import OfficialFigure, Promise, Snapshot, Tip
-from marsad.rbac.service import effective_permissions, get_setting
+from marsad.rbac.service import effective_permissions
 from marsad.tools import factcheck, figures, promises, snapshots, tips, transcripts
 
 router = APIRouter(prefix="/api", tags=["tools"])
@@ -35,6 +35,12 @@ def any_of(*permissions: str):
 
 CLAIM_WORK = any_of("claims.create", "verdicts.propose", "verdicts.approve")
 READ = any_of("monitor.view", "claims.create", "verdicts.propose", "verdicts.approve")
+
+
+def _org_name(db: Session) -> str:
+    from marsad.core.branding import org_display_name
+
+    return org_display_name(db)
 
 
 def _claim(db: Session, cid: int) -> Claim:
@@ -434,7 +440,7 @@ def claim_card(cid: int, _: User = Depends(CLAIM_WORK), db: Session = Depends(ge
     names = {k: naming.file_name(f"بطاقة نتيجة {k_ar}", c.text, sha, v.approved_at, ".png")
              for k, k_ar in (("square", "مربعة"), ("story", "عمودية"))}  # تسمية الملفات الموحّدة (core/naming)
     return {"claim": c.text, "label": v.label, "grade": v.evidence_grade, "explanation": (v.explanation or "")[:280],
-            "date": when, "org": get_setting(db, "org.name", "مرصد التحقق") or "مرصد التحقق", "files": names,
+            "date": when, "org": _org_name(db), "files": names,
             "how": _how(db, c, v)}
 
 
