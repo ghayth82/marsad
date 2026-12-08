@@ -21,6 +21,20 @@ class ImportProblem(ValueError):
     pass
 
 
+BAD_EXCEL = "الملف تالف أو ليس ملف Excel صحيحًا. افتحه في Excel واحفظه من جديد (‎.xlsx أو CSV) ثم أعد المحاولة."
+NOT_TABLE = ("هذا الملف ليس جدولًا نصيًا (CSV) ولا ملف Excel؛ يبدو ملفًا من نوع آخر. "
+             "احفظ القائمة من Excel بصيغة CSV أو ‎.xlsx، أو الصق الروابط مباشرة.")
+_CTRL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _cell(v) -> str:
+    """خلية نظيفة: دون محارف التحكم، ودون الفاصلة العليا التي نضعها أمام ما قد يُقرأ معادلة عند التصدير."""
+    t = _CTRL.sub("", "" if v is None else str(v)).strip()
+    if len(t) > 1 and t[0] == "'" and t[1] in "=+-@":
+        t = t[1:]
+    return t
+
+
 # عنوان العمود (بعد التوحيد) ← الحقل
 SYNONYMS: dict[str, list[str]] = {
     "outlet": ["outlet", "name", "site", "source name", "outlet name", "الجهة", "الجهه", "الموقع", "الاسم", "اسم الجهة",
@@ -70,10 +84,22 @@ def decode(raw: bytes) -> tuple[str, str]:
 def _xlsx_rows(raw: bytes) -> list[list[str]]:
     from openpyxl import load_workbook
 
-    wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    try:
+        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    except Exception:  # noqa: BLE001 — ملف تالف بأي شكل (zip مكسور، XML ناقص، ليس Excel)
+        raise ImportProblem(BAD_EXCEL) from None
     out: list[list[str]] = []
-    for ws in wb.worksheets:  # أول ورقة فيها بيانات
-        rows = [["" if v is None else str(v).strip() for v in r] for r in ws.iter_rows(values_only=True)]
+    try:
+        sheets = list(wb.worksheets)
+    except Exception:  # noqa: BLE001
+        raise ImportProblem(BAD_EXCEL) from None
+    for ws in sheets:  # أول ورقة فيها بيانات
+        try:
+            rows = [[_cell(v) for v in r] for r in ws.iter_rows(values_only=True)]
+        except ImportProblem:
+            raise
+        except Exception:  # noqa: BLE001
+            raise ImportProblem(BAD_EXCEL) from None
         rows = [r for r in rows if any(r)]
         if rows:
             out = rows
@@ -95,17 +121,38 @@ def read_table(raw: bytes, filename: str = "") -> tuple[list[list[str]], dict]:
                     raise ImportProblem("هذا ملف مضغوط أو مستند Word، لا جدول. احفظ القائمة من Excel أو كملف CSV.")
             return _xlsx_rows(raw), {"format": "Excel", "encoding": "", "delimiter": ""}
         except zipfile.BadZipFile:
-            raise ImportProblem("تعذّر فتح ملف Excel؛ قد يكون تالفًا. افتحه واحفظه من جديد ثم أعد المحاولة.") from None
+            raise ImportProblem(BAD_EXCEL) from None
     if raw[:4] == b"\xd0\xcf\x11\xe0":
         raise ImportProblem("هذا ملف Excel قديم (‎.xls). افتحه في Excel واحفظه بصيغة ‎.xlsx أو CSV، ثم أعد المحاولة.")
     if raw[:4] == b"%PDF":
         raise ImportProblem("هذا ملف PDF، لا جدول. انسخ الروابط منه والصقها هنا، أو احفظ القائمة من Excel.")
     text, enc = decode(raw)
+    if (not enc.startswith("UTF-16") and _binary(raw)) or _garbled(text):
+        raise ImportProblem(NOT_TABLE)
     return read_text_table(text, enc)
 
 
+def _binary(raw: bytes) -> bool:
+    """ملف ثنائي (صورة، برنامج، ملف مضغوط بامتداد ‎.csv): بايتات صفرية دون أن يكون UTF-16."""
+    head = raw[:4000]
+    if not head or raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return False
+    zeros = head.count(0)
+    # يُستدعى لما ليس UTF-16 (ذاك فيه أصفار منتظمة)؛ صفر عابر في نص لا يجعله ثنائيًا
+    return zeros > max(4, len(head) * 0.01)
+
+
+def _garbled(text: str) -> bool:
+    """نص فكّه الترميز لكنه رموز بلا معنى: محارف تحكم أو بدائل (�) كثيرة."""
+    head = text[:4000]
+    if not head:
+        return False
+    bad = sum(1 for ch in head if ch == "\ufffd" or (ord(ch) < 32 and ch not in "\t\n\r"))
+    return bad > max(3, len(head) * 0.02)
+
+
 def read_text_table(text: str, enc: str = "") -> tuple[list[list[str]], dict]:
-    text = text.lstrip("﻿").replace("\r\n", "\n").replace("\r", "\n")
+    text = _CTRL.sub("", text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n"))
     lines = [ln for ln in text.split("\n") if ln.strip()]
     if not lines:
         raise ImportProblem("الملف فارغ.")
@@ -120,9 +167,9 @@ def read_text_table(text: str, enc: str = "") -> tuple[list[list[str]], dict]:
     if delim and all(looks_like_url(ln.strip()) for ln in lines[:20]) and not any(delim in ln for ln in lines[:20] if delim != ","):
         delim = ""  # قائمة روابط فقط: الفاصلة داخل الرابط ليست فاصل أعمدة
     if delim:
-        rows = [[c.strip() for c in r] for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=delim)]
+        rows = [[_cell(c) for c in r] for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=delim)]
     else:
-        rows = [[ln.strip()] for ln in lines]
+        rows = [[_cell(ln)] for ln in lines]
     return rows, {"format": "CSV" if delim else "نص", "encoding": enc, "delimiter": DELIMS_AR.get(delim, delim)}
 
 
@@ -136,10 +183,13 @@ def to_records(table: list[list[str]]) -> tuple[list[dict], dict]:
     table = [r for r in table if any(c.strip() for c in r)]
     if not table:
         raise ImportProblem("الملف فارغ.")
+    table = [[_cell(c) for c in r] for r in table]
     header = table[0]
     mapping = {i: f for i, h in enumerate(header) if (f := _field(h))}
     has_header = bool(mapping)
     body = table[1:] if has_header else table
+    if has_header and not body:
+        raise ImportProblem("الملف لا يحتوي صفوفًا: فيه سطر العناوين فقط. أضف الروابط تحت العناوين ثم أعد المحاولة.")
     if "url" not in mapping.values():
         # لا عنوان للروابط: نبحث عن العمود الذي معظم خلاياه روابط (قائمة روابط بلا عناوين)
         width = max(len(r) for r in table)

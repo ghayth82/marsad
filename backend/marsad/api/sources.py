@@ -13,7 +13,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,7 @@ from marsad.monitor.discover import (canonical_url, discover, explain_error, gue
                                      outlet_kind_for, outlet_name_from_host)
 from marsad.monitor.readers import social_kind
 from marsad.monitor.fetch import FetchError
+from marsad.text import clean_input
 
 router = APIRouter(prefix="/api", tags=["sources"])
 view_sources = require("sources.view")
@@ -59,8 +60,8 @@ def source_out(s: Source) -> dict:
             "consecutive_errors": s.consecutive_errors, "silent": silent, "checking": s.id in _CHECKING}
 
 
-def outlet_out(db: Session, o: Outlet) -> dict:
-    n = db.scalar(select(func.count(Item.id)).where(Item.outlet_id == o.id))
+def outlet_out(db: Session, o: Outlet, items: int | None = None) -> dict:
+    n = items if items is not None else db.scalar(select(func.count(Item.id)).where(Item.outlet_id == o.id))
     return {"id": o.id, "name": o.name, "kind": o.kind, "country": o.country, "website": o.website,
             "logo_url": o.logo_url, "tags": o.tags, "items": n, "sources": [source_out(s) for s in o.sources]}
 
@@ -101,16 +102,74 @@ def item_out(i: Item, full: bool = False) -> dict:
 # ---------- الجهات ----------
 
 @router.get("/outlets")
-def outlets(_: User = Depends(view_sources), db: Session = Depends(get_db)):
-    return [outlet_out(db, o) for o in db.scalars(select(Outlet).order_by(Outlet.name))]
+def outlets(response: Response, limit: int | None = None, offset: int = 0, fields: str = "full", q: str = "",
+            _: User = Depends(view_sources), db: Session = Depends(get_db)):
+    """الجهات بالاسم. دون limit: كلها (كما كانت). limit/offset للصفحات (العدد الكلي في X-Total-Count)،
+    وfields=summary للأسماء فقط دون المصادر وعدد الأخبار (للقوائم المنسدلة). استعلامان فقط مهما كثرت الجهات."""
+    from sqlalchemy.orm import selectinload
+
+    stmt = select(Outlet).order_by(Outlet.name, Outlet.id)
+    if q.strip():
+        stmt = stmt.where(Outlet.name.icontains(clean_input(q)[:100], autoescape=True))
+    response.headers["X-Total-Count"] = str(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    if limit is not None:
+        stmt = stmt.limit(max(1, min(limit, 1000))).offset(max(0, offset))
+    if fields == "summary":
+        return [{"id": o.id, "name": o.name, "kind": o.kind, "country": o.country, "website": o.website}
+                for o in db.scalars(stmt)]
+    rows = list(db.scalars(stmt.options(selectinload(Outlet.sources))))
+    ids = [o.id for o in rows]
+    counts = dict(db.execute(select(Item.outlet_id, func.count(Item.id)).where(Item.outlet_id.in_(ids)).group_by(Item.outlet_id)).all()) if ids else {}
+    return [outlet_out(db, o, counts.get(o.id, 0)) for o in rows]
+
+
+OUTLET_KINDS = ("news", "official", "party", "public_figure", "institution", "channel", "other")
 
 
 class OutletIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     kind: str = "news"
-    country: str = ""
-    website: str = ""
+    country: str = Field("", max_length=80)
+    website: str = Field("", max_length=2000)
     tags: list[str] = []
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = clean_input(v)
+        if not v:
+            raise ValueError("اكتب اسم الجهة")
+        return v
+
+    @field_validator("kind")
+    @classmethod
+    def _kind(cls, v: str) -> str:
+        if v not in OUTLET_KINDS:
+            raise ValueError("نوع الجهة غير معروف")
+        return v
+
+    @field_validator("country")
+    @classmethod
+    def _country(cls, v: str) -> str:
+        return clean_input(v)
+
+    @field_validator("website")
+    @classmethod
+    def _website(cls, v: str) -> str:
+        v = clean_input(v)
+        if not v:
+            return ""
+        if "://" in v and not v.lower().startswith(("http://", "https://")):
+            raise ValueError("موقع الجهة يبدأ بـ http أو https")
+        try:
+            return normalize_url(v)
+        except ValueError:
+            raise ValueError("رابط موقع الجهة غير صحيح") from None
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, v: list[str]) -> list[str]:
+        return [t for t in (clean_input(x)[:60] for x in v) if t][:50]
 
 
 @router.post("/outlets")
@@ -196,40 +255,84 @@ def duplicate_of(db: Session, url: str) -> Source | None:
     return db.get(Source, sid) if sid else None
 
 
-def outlet_for_host(db: Session, url: str) -> Outlet | None:
-    """جهة موجودة للموقع نفسه (قسم آخر أو خلاصة أخرى من النطاق نفسه). لا يُطبَّق على المنصات المشتركة."""
+_HOST_KINDS = ("rss", "sitemap", "page")
+
+
+def _own_host(url: str) -> str:
+    """نطاق الموقع إن كان موقعًا خاصًا بجهة (لا منصة مشتركة ولا GDELT ولا حساب تواصل)، وإلا ""."""
     h = host_of(url)
     if not h or h in SHARED_HOSTS or h.startswith("gdelt") or social_kind(url):
-        return None
-    for o in db.scalars(select(Outlet).where(Outlet.website != "")):
-        if host_of(o.website) == h:
+        return ""
+    return h
+
+
+class SourceIndex:
+    """فهرس يُبنى مرة واحدة لكل عملية استيراد: الروابط الموحّدة، ونطاق كل جهة، وأسماء الجهات.
+    يُحدَّث مع كل مصدر يُضاف، فلا تُقرأ جداول المصادر والجهات كلها عند كل سطر."""
+
+    def __init__(self, db: Session):
+        self.db = db
+        self.canon: dict[str, int] = existing_canonicals(db)
+        self.by_site: dict[str, int] = {}  # نطاق موقع الجهة ← رقمها
+        self.by_source: dict[str, int] = {}  # نطاق مصدر (خلاصة، خريطة، صفحة) ← رقم جهته
+        self.names: dict[str, int] = {}
+        for oid, name, website in db.execute(select(Outlet.id, Outlet.name, Outlet.website).order_by(Outlet.id)):
+            self.names.setdefault(name, oid)
+            if website:
+                self.by_site.setdefault(host_of(website), oid)
+        for oid, url in db.execute(select(Source.outlet_id, Source.url).where(Source.kind.in_(_HOST_KINDS)).order_by(Source.id)):
+            self.by_source.setdefault(host_of(url), oid)
+
+    def duplicate(self, url: str) -> bool:
+        return canonical_url(url) in self.canon
+
+    def outlet_for_host(self, url: str) -> Outlet | None:
+        h = _own_host(url)
+        oid = (self.by_site.get(h) or self.by_source.get(h)) if h else None
+        return self.db.get(Outlet, oid) if oid else None
+
+    def outlet_named(self, name: str, website: str, logo: str, kind: str) -> Outlet:
+        oid = self.names.get(name)
+        if oid is not None and (o := self.db.get(Outlet, oid)) is not None:
             return o
-    for src in db.scalars(select(Source).where(Source.kind.in_(("rss", "sitemap", "page")))):
-        if host_of(src.url) == h:
-            return src.outlet
-    return None
+        o = mon.find_or_create_outlet(self.db, name, website=website, logo=logo, kind=kind)
+        self.names[name] = o.id
+        if o.website:
+            self.by_site.setdefault(host_of(o.website), o.id)
+        return o
+
+    def added(self, s: Source) -> None:
+        self.canon[canonical_url(s.url)] = s.id
+        if s.kind in _HOST_KINDS:
+            self.by_source.setdefault(host_of(s.url), s.outlet_id)
 
 
-def _add_source(db: Session, actor: User, body: SourceIn) -> Source:
+def outlet_for_host(db: Session, url: str) -> Outlet | None:
+    """جهة موجودة للموقع نفسه (قسم آخر أو خلاصة أخرى من النطاق نفسه). لا يُطبَّق على المنصات المشتركة."""
+    return SourceIndex(db).outlet_for_host(url) if _own_host(url) else None
+
+
+def _add_source(db: Session, actor: User, body: SourceIn, idx: SourceIndex | None = None) -> Source:
     url = normalize_url(body.url)
     found = body.kind is None
-    if duplicate_of(db, url):
+    idx = idx or SourceIndex(db)
+    if idx.duplicate(url):
         raise HTTPException(409, "هذا المصدر مضاف مسبقًا")
     info = discover(url) if found else {"url": url, "kind": body.kind, "read_url": body.read_url or url,
                                         "title": body.title or body.outlet_name or outlet_name_from_host(url),
                                         "outlet_name": body.outlet_name or outlet_name_from_host(url),
                                         "logo_url": "", "meta": body.meta}
-    if duplicate_of(db, info["url"]):
+    if idx.duplicate(info["url"]):
         raise HTTPException(409, "هذا المصدر مضاف مسبقًا")
-    same_host = None if body.outlet_id or body.outlet_name else outlet_for_host(db, info["url"])
+    same_host = None if body.outlet_id or body.outlet_name else idx.outlet_for_host(info["url"])
     if body.outlet_id:
         outlet = db.get(Outlet, body.outlet_id) or _404()
     elif same_host is not None:
         outlet = same_host
     else:
-        outlet = mon.find_or_create_outlet(db, (body.outlet_name or info["outlet_name"]).strip(),
-                                           website=info["url"] if info["kind"] not in ("telegram", "youtube", "social") else "",
-                                           logo=info.get("logo_url", ""), kind=outlet_kind_for(info["url"], body.outlet_kind))
+        outlet = idx.outlet_named(clean_input(body.outlet_name or info["outlet_name"]) or outlet_name_from_host(info["url"]),
+                                  website=info["url"] if info["kind"] not in ("telegram", "youtube", "social") else "",
+                                  logo=info.get("logo_url", ""), kind=outlet_kind_for(info["url"], body.outlet_kind))
         if body.country and not outlet.country:
             outlet.country = body.country
         outlet.tags = sorted(set(outlet.tags or []) | set(body.tags))
@@ -239,6 +342,7 @@ def _add_source(db: Session, actor: User, body: SourceIn) -> Source:
     db.add(s)
     db.flush()
     record(db, actor, "source.create", "source", str(s.id), None, {"url": s.url, "kind": s.kind, "outlet": outlet.name})
+    idx.added(s)
     return s
 
 
@@ -380,7 +484,7 @@ def export_sources(_: User = Depends(require("sources.view", "data.export")), db
                             s.check_minutes, "|".join(s.tags), int(s.active)]))
             for s in db.scalars(select(Source).order_by(Source.outlet_id, Source.id))]
     return exports.respond(exports.Table("المصادر", [(k, k) for k in keys], rows), "csv", exports.context(db),
-                           key="monitor", label="تصدير", title="المصادر")
+                           key="monitor", label="نقل", title="المصادر للاستيراد")
 
 
 class ImportIn(BaseModel):
@@ -405,6 +509,7 @@ def _minutes(v) -> int:
 def _import_rows(db: Session, actor: User, rows: list[dict], do_discover: bool = False) -> dict:
     """يضيف السجلات واحدًا واحدًا. لكل سطر نتيجته: أُضيف، أو موجود، أو لم يُضف وسببه."""
     added, skipped, errors, results = [], 0, [], []
+    idx = SourceIndex(db)
     for n, r in enumerate(rows, start=1):
         line = r.get("line", n)
         url = str(r.get("url") or "").strip()
@@ -415,7 +520,7 @@ def _import_rows(db: Session, actor: User, rows: list[dict], do_discover: bool =
             continue
         try:
             norm = normalize_url(url)
-            if duplicate_of(db, norm):
+            if idx.duplicate(norm):
                 skipped += 1
                 results.append({"line": line, "url": norm, "status": "duplicate", "reason": "مضاف مسبقًا"})
                 continue
@@ -438,7 +543,7 @@ def _import_rows(db: Session, actor: User, rows: list[dict], do_discover: bool =
                     url=norm, outlet_name=r.get("outlet") or r.get("name") or None,
                     outlet_kind=r.get("outlet_kind") or r.get("kind_outlet") or "news",
                     country=r.get("country", "") or "", kind=kind, read_url=read, title=r.get("title") or r.get("name"),
-                    check_minutes=_minutes(r.get("check_minutes")), tags=source_import.tags_value(r.get("tags")), meta=meta))
+                    check_minutes=_minutes(r.get("check_minutes")), tags=source_import.tags_value(r.get("tags")), meta=meta), idx)
             added.append(s.id)
             results.append({"line": line, "url": norm, "status": "added", "reason": "", "source_id": s.id})
         except HTTPException as e:
@@ -470,11 +575,17 @@ def import_sources(body: ImportIn, bg: BackgroundTasks, actor: User = Depends(ma
     return out
 
 
-async def _upload_records(file: UploadFile | None, text: str) -> tuple[list[dict], dict]:
+IMPORT_MAX = 5 * 1024 * 1024
+
+
+def _upload_records(file: UploadFile | None, text: str) -> tuple[list[dict], dict]:
     try:
         if file is not None:
-            raw = await file.read(5 * 1024 * 1024 + 1)
-            if len(raw) > 5 * 1024 * 1024:
+            file.file.seek(0, 2)
+            too_big = file.file.tell() > IMPORT_MAX
+            file.file.seek(0)
+            raw = b"" if too_big else file.file.read(IMPORT_MAX + 1)
+            if too_big or len(raw) > IMPORT_MAX:
                 raise source_import.ImportProblem("الملف أكبر من 5 ميغابايت. قسّم القائمة إلى ملفات أصغر.")
             table, info = source_import.read_table(raw, file.filename or "")
         elif text.strip():
@@ -488,10 +599,10 @@ async def _upload_records(file: UploadFile | None, text: str) -> tuple[list[dict
 
 
 @router.post("/sources/import/preview")
-async def import_preview(file: UploadFile | None = File(None), text: str = Form(""), _: User = Depends(manage_sources),
+def import_preview(file: UploadFile | None = File(None), text: str = Form(""), _: User = Depends(manage_sources),
                          db: Session = Depends(get_db)):
     """معاينة قبل الإضافة: ما فهمناه من كل سطر (الجهة، الرابط، النوع، مكرر؟، الخطأ)، ولا يُحفظ شيء."""
-    recs, info = await _upload_records(file, text)
+    recs, info = _upload_records(file, text)
     rows = source_import.preview(recs, set(existing_canonicals(db)))
     return {"rows": rows, "info": info, "total": len(rows),
             "new": sum(1 for r in rows if not r["error"] and not r["duplicate"]),
@@ -499,9 +610,9 @@ async def import_preview(file: UploadFile | None = File(None), text: str = Form(
 
 
 @router.post("/sources/import/file")
-async def import_file(bg: BackgroundTasks, file: UploadFile | None = File(None), text: str = Form(""),
+def import_file(bg: BackgroundTasks, file: UploadFile | None = File(None), text: str = Form(""),
                       actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
-    recs, _ = await _upload_records(file, text)
+    recs, _ = _upload_records(file, text)
     out = _import_rows(db, actor, recs)
     out.pop("ids")
     db.commit()
@@ -529,6 +640,9 @@ def seed(bg: BackgroundTasks, actor: User = Depends(manage_sources), db: Session
 def items(q: str = "", source_id: int | None = None, outlet_id: int | None = None, status: str | None = None,
           date_from: datetime | None = None, date_to: datetime | None = None, story_id: int | None = None,
           limit: int = 50, offset: int = 0, _: User = Depends(view_items), db: Session = Depends(get_db)):
+    if status and status not in ("live", "edited", "deleted"):
+        raise HTTPException(422, "حالة غير معروفة")
+    limit, offset = max(1, min(limit, 200)), max(0, min(offset, 1_000_000))
     rows, total, how = search_mod.search(db, q, source_id=source_id, outlet_id=outlet_id, status=status,
                                          date_from=date_from, date_to=date_to, story_id=story_id,
                                          limit=min(limit, 200), offset=offset)

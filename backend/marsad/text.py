@@ -47,3 +47,15 @@ def stem_ar(text: str) -> str:
 
 def similar(a: str, b: str) -> float:
     return SequenceMatcher(None, normalize_ar(a), normalize_ar(b)).ratio()
+
+
+_CTRL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
+
+
+def clean_input(text, multiline: bool = False) -> str:
+    """نص أدخله المستخدم أو جاء من ملف: دون محارف التحكم (NUL وأخواتها) وأنصاف الأزواج المنفردة، ودون فراغ زائد في طرفيه.
+    multiline=False: سطر واحد (اسم، عنوان) بمسافات مفردة."""
+    t = _CTRL.sub("", str(text or ""))
+    if not multiline:
+        return " ".join(t.split())
+    return t.strip()
