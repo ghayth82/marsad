@@ -16,6 +16,19 @@ H = {"X-Marsad": "1"}
 ADMIN = {"email": "ghayth@example.com", "password": "correct-horse-1", "full_name": "غيث"}
 
 
+REVIEWER = {"email": "reviewer-e2e@example.com", "password": "reviewer-password-1"}
+
+
+def reviewer(browser, admin_ctx):
+    """محرّر ثانٍ يعتمد ما كتبه غيث: «العينان الأربع» مفعّلة افتراضيًا، فلا يعتمد أحد عمله بنفسه."""
+    r = browser.new_context(viewport={"width": 1440, "height": 900}, ignore_https_errors=INSECURE)
+    if not r.request.post(f"{BASE}/api/auth/login", data=REVIEWER, headers=H).ok:
+        inv = admin_ctx.request.post(f"{BASE}/api/admin/users", data={"email": REVIEWER["email"], "full_name": "المراجع",
+                                                                     "roles": [{"key": "editor"}]}, headers=H).json()
+        assert r.request.post(f"{BASE}/api/invite/accept", data={"token": inv["invite_token"], "password": REVIEWER["password"]}, headers=H).ok
+    return r
+
+
 def main() -> int:
     SHOTS.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
@@ -58,7 +71,8 @@ def main() -> int:
         # تصحيح حكم معتمد يظهر في السجل وصفحته العامة
         c2 = ctx.request.post(f"{BASE}/api/claims", data={"text": "صورة لجسر منهار في الطريق الصحراوي صباح اليوم"}, headers=H).json()["id"]
         ctx.request.post(f"{BASE}/api/claims/{c2}/verdict", data={"label": "مفبرك", "evidence_grade": "مؤشر قوي", "explanation": "الصورة من بلد آخر عام 2023."}, headers=H)
-        ctx.request.post(f"{BASE}/api/claims/{c2}/approve", data={"approve": True}, headers=H)
+        rv = reviewer(browser, ctx)
+        assert rv.request.post(f"{BASE}/api/claims/{c2}/approve", data={"approve": True}, headers=H).ok
         page.goto(f"{BASE}/claims/{c2}")
         fld = lambda t: page.locator("label.fld").filter(has_text=re.compile(rf"^{t}"))  # noqa: E731
         fld("الحكم").locator("select").select_option("صحيح جزئيًا")
@@ -67,7 +81,13 @@ def main() -> int:
         expect(page.get_by_role("button", name="اقتراح تصحيح")).to_be_disabled()
         page.get_by_label("سبب التصحيح (يظهر في سجل التصحيحات)").fill("وصلت صورة أصلية من الدفاع المدني")
         page.get_by_role("button", name="اقتراح تصحيح").click()
-        page.get_by_role("button", name="اعتماد").click()
+        expect(page.get_by_text("اقتُرح الحكم، وينتظر اعتماد محرّر.")).to_be_visible()
+        # غيث لا يعتمد تصحيحه بنفسه (العينان الأربع): يعتمده المراجع من البطاقة نفسها
+        rp = rv.new_page()
+        rp.on("pageerror", lambda e: errors.append(str(e)))
+        rp.goto(f"{BASE}/claims/{c2}")
+        rp.get_by_role("button", name="اعتماد", exact=True).click()
+        expect(rp.get_by_text("اعتُمد الحكم وسُجّل اسمك ووقته.")).to_be_visible()
         page.goto(f"{BASE}/tools/corrections")
         expect(page.get_by_text("وصلت صورة أصلية من الدفاع المدني", exact=False)).to_be_visible()
         if page.get_by_role("button", name="فعّل الصفحة العامة").count():

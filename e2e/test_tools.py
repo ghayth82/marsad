@@ -15,6 +15,19 @@ H = {"X-Marsad": "1"}
 ADMIN = {"email": "ghayth@example.com", "password": "correct-horse-1", "full_name": "غيث"}
 
 
+REVIEWER = {"email": "reviewer-e2e@example.com", "password": "reviewer-password-1"}
+
+
+def reviewer(browser, admin_ctx):
+    """محرّر ثانٍ يعتمد ما كتبه غيث: «العينان الأربع» مفعّلة افتراضيًا، فلا يعتمد أحد عمله بنفسه."""
+    r = browser.new_context(viewport={"width": 1440, "height": 900}, ignore_https_errors=INSECURE)
+    if not r.request.post(f"{BASE}/api/auth/login", data=REVIEWER, headers=H).ok:
+        inv = admin_ctx.request.post(f"{BASE}/api/admin/users", data={"email": REVIEWER["email"], "full_name": "المراجع",
+                                                                     "roles": [{"key": "editor"}]}, headers=H).json()
+        assert r.request.post(f"{BASE}/api/invite/accept", data={"token": inv["invite_token"], "password": REVIEWER["password"]}, headers=H).ok
+    return r
+
+
 def main() -> int:
     SHOTS.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as p:
@@ -44,7 +57,8 @@ def main() -> int:
         expect(page.get_by_role("heading", name="بطاقة النتيجة للنشر")).to_have_count(0)  # قبل الاعتماد
         ctx.request.post(f"{BASE}/api/claims/{cid}/verdict", data={"label": "مضلل", "evidence_grade": "مؤشر قوي",
                                                                     "explanation": "آخر رقم رسمي 24.1٪."}, headers=H)
-        assert ctx.request.post(f"{BASE}/api/claims/{cid}/approve", data={"approve": True}, headers=H).ok
+        rv = reviewer(browser, ctx)
+        assert rv.request.post(f"{BASE}/api/claims/{cid}/approve", data={"approve": True}, headers=H).ok
         page.reload()
         expect(page.get_by_role("img", name="بطاقة: مضلل")).to_be_visible()
         page.get_by_role("button", name="عمودية").click()

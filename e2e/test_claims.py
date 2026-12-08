@@ -39,6 +39,12 @@ def gps_jpeg(path: Path) -> None:
     im.save(path, "JPEG", quality=90, exif=ex)
 
 
+def engine_body(e: dict, enabled: bool) -> dict:
+    """جسم تعديل المحرك من بياناته العامة (المفتاح لا يُرسل فيبقى كما هو)."""
+    keys = ("name", "provider", "model", "base_url", "price_in", "price_out", "monthly_limit_usd", "options")
+    return {**{k: e.get(k) for k in keys if k in e}, "enabled": enabled, "options": e.get("options") or {}}
+
+
 def verdict(label, grade, why):
     return {"label": label, "evidence": grade, "reasoning": why, "items": []}
 
@@ -82,9 +88,15 @@ def main() -> int:
         expect(ev.locator("[data-evidence]")).to_have_count(1)
 
         # 2) اقتراح الحكم داخل البطاقة: بلا محرك ← رسالة واضحة؛ بمحركين مختلفين ← الخلاف ظاهر والقرار للصحفي
+        # ما بقي مفعّلًا من فحص سابق (test_engines) يُعطَّل مؤقتًا ثم يُعاد كما كان
+        req = ctx.request
+        left = [e for e in req.get(f"{BASE}/api/engines").json()["engines"] if e["enabled"]]
+        for e in left:
+            assert req.put(f"{BASE}/api/engines/{e['id']}", headers=H, data=engine_body(e, enabled=False)).ok
+        if left:
+            page.reload()
         expect(page.get_by_text("لم يُضف محرك ذكاء اصطناعي بعد")).to_be_visible()
         expect(page.get_by_role("link", name="افتح «المساعد الذكي»")).to_have_attribute("href", "/engines")
-        req = ctx.request
         before = req.get(f"{BASE}/api/engines").json()["settings"]
         eids = [req.post(f"{BASE}/api/engines", headers=H, data={"name": n, "provider": "fake", "model": "fake", "options": {"fake_output": o}}).json()["id"]
                 for n, o in [("المحرك الأول", verdict("مضلل", "مؤشر قوي", "الصورة أقدم من التاريخ المدّعى.")),
@@ -105,6 +117,8 @@ def main() -> int:
         assert req.put(f"{BASE}/api/engines/settings/current", headers=H, data=before).ok
         for e in eids:
             req.delete(f"{BASE}/api/engines/{e}", headers=H)
+        for e in left:
+            assert req.put(f"{BASE}/api/engines/{e['id']}", headers=H, data=engine_body(e, enabled=True)).ok
 
         # 3) دليل مكتوب ثم الحكم
         page.get_by_role("tab", name="اكتب دليلًا").click()
