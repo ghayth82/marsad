@@ -50,6 +50,9 @@ def handle_url(text: str) -> str | None:
     return f"https://{host}/{name}"
 
 
+_HOST_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
 def clean_url(raw: str) -> str:
     """يُصلح الرابط كما كُتب: يُزيل الزوائد، يضيف https، يحوّل النطاق العربي (IDN)، ويرمّز المسافات."""
     from urllib.parse import quote, urlsplit, urlunsplit
@@ -67,13 +70,33 @@ def clean_url(raw: str) -> str:
         url = "https://" + url.lstrip("/")
     p = urlsplit(url)
     host = p.hostname or ""
+    # الأرقام العربية والفارسية في اسم موقع لاتيني (news٩٩٩.com) ورقم المنفذ ← أرقام لاتينية.
+    # اسم عربي بأرقامه (موقع۱۲.jo) نطاق IDN صحيح كما هو، فيبقى إن قبله التحويل.
+    latin = host.translate(_HOST_DIGITS)
+    if latin != host:
+        keep = False
+        if not latin.isascii():
+            try:
+                host.encode("idna")
+                keep = True
+            except UnicodeError:
+                pass
+        if not keep:
+            host = latin
+    netloc_port = p.netloc.rsplit(":", 1)
+    if len(netloc_port) == 2 and "]" not in netloc_port[1]:
+        p = p._replace(netloc=netloc_port[0] + ":" + netloc_port[1].translate(_HOST_DIGITS))
     if not host or "." not in host.strip(".") or " " in host:
         raise ValueError("الرابط غير صحيح")
+    try:
+        port = p.port
+    except ValueError:
+        raise ValueError("رقم المنفذ في الرابط غير صحيح") from None
     try:
         ascii_host = host.encode("idna").decode("ascii") if not host.isascii() else host.lower()
     except UnicodeError:
         raise ValueError("اسم الموقع في الرابط غير صحيح") from None
-    netloc = ascii_host + (f":{p.port}" if p.port else "")
+    netloc = ascii_host + (f":{port}" if port else "")
     path = quote(p.path, safe="/%:@!$&'()*+,;=-._~")
     query = quote(p.query, safe="=&%:@!$'()*+,;/?-._~")
     return urlunsplit((p.scheme.lower(), netloc, path, query, p.fragment))
@@ -353,6 +376,8 @@ def explain_error(err: Exception) -> dict:
         return {"code": "invalid", "message": "هذا لا يبدو رابطًا صحيحًا. انسخ الرابط كاملًا من شريط العنوان في المتصفح، "
                 "مثل: alghad.com أو https://t.me/اسم_القناة", "details": tech, "can_force": False}
     low = tech.lower()
+    if getattr(err, "code", "") == "blocked_address":
+        return {"code": "blocked_address", "message": str(err), "details": getattr(err, "details", tech), "can_force": False}
     if "robots" in low:
         code, msg = "robots", ("هذا الموقع يطلب من برامج الرصد عدم قراءة هذه الصفحة، ونحن نحترم طلبه. "
                                "جرّب رابط خلاصة الأخبار (RSS) للموقع إن وُجد، أو تابعه يدويًا.")

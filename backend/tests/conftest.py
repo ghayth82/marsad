@@ -9,6 +9,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 
+@pytest.fixture(autouse=True)
+def _private_fetch(monkeypatch):
+    """مواقع الاختبار تعمل على 127.0.0.1؛ منع العناوين الداخلية يُختبر صراحةً في test_fetch_safety.py."""
+    monkeypatch.setenv("MARSAD_ALLOW_PRIVATE_FETCH", "1")
+
+
 @pytest.fixture
 def app_env(tmp_path, monkeypatch):
     monkeypatch.setenv("MARSAD_HOME", str(tmp_path / "app"))

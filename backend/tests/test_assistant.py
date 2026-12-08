@@ -144,10 +144,10 @@ def test_cost_hidden_from_journalist(admin, make_client):
 def test_fetch_network_errors_get_codes(monkeypatch, exc, code):
     from marsad.monitor import fetch
 
-    def boom(self, url, headers=None):
+    def boom(request):
         raise exc
 
-    monkeypatch.setattr(httpx.Client, "get", boom)
+    monkeypatch.setattr(fetch, "TRANSPORT", httpx.MockTransport(boom))
     with pytest.raises(fetch.FetchError) as ei:
         fetch.get("https://example.invalid/x", check_robots=False)
     e = ei.value
@@ -161,7 +161,7 @@ def test_fetch_network_errors_get_codes(monkeypatch, exc, code):
 def test_fetch_http_errors_get_codes(monkeypatch, status, code, force):
     from marsad.monitor import fetch
 
-    monkeypatch.setattr(httpx.Client, "get", lambda self, url, headers=None: httpx.Response(status, request=httpx.Request("GET", url)))
+    monkeypatch.setattr(fetch, "TRANSPORT", httpx.MockTransport(lambda request: httpx.Response(status)))
     with pytest.raises(fetch.FetchError) as ei:
         fetch.get("https://example.invalid/y", check_robots=False)
     assert ei.value.code == code and ei.value.status == status and ei.value.can_force is force
@@ -176,8 +176,8 @@ def test_fetch_robots_too_large_not_html_and_compat(monkeypatch):
     with pytest.raises(fetch.FetchError) as ei:
         fetch.get("https://example.invalid/z")
     assert ei.value.code == "robots" and explain_error(ei.value)["code"] == "robots"
-    monkeypatch.setattr(httpx.Client, "get", lambda self, url, headers=None: httpx.Response(
-        200, content=b"x" * (fetch.MAX_BYTES + 1), request=httpx.Request("GET", url)))
+    monkeypatch.setattr(fetch, "TRANSPORT", httpx.MockTransport(lambda request: httpx.Response(
+        200, content=b"x" * (fetch.MAX_BYTES + 1))))
     with pytest.raises(fetch.FetchError) as ei:
         fetch.get("https://example.invalid/big", check_robots=False)
     assert ei.value.code == "too_large" and explain_error(ei.value)["code"] == "too_big"

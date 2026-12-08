@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import ipaddress
+import os
+import socket
 import threading
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -13,6 +16,8 @@ USER_AGENT = "MarsadBot/0.1 (+https://github.com/ghayth82/marsad; journalism mon
 TIMEOUT = httpx.Timeout(25.0, connect=10.0)
 HOST_DELAY = 1.5  # ثوانٍ بين طلبين لنفس الموقع
 MAX_BYTES = 8 * 1024 * 1024
+MAX_REDIRECTS = 10
+TRANSPORT: httpx.BaseTransport | None = None  # للاختبارات فقط
 
 _last: dict[str, float] = {}
 _robots: dict[str, tuple[float, RobotFileParser | None]] = {}
@@ -35,6 +40,8 @@ MESSAGES = {
     "http_5xx": "الموقع نفسه فيه عطل الآن. حاول ثانية بعد قليل؛ الرصد سيعيد المحاولة وحده.",
     "too_large": "الصفحة أكبر من أن تُقرأ. جرّب الصفحة الرئيسية للموقع أو صفحة أخبار أصغر.",
     "not_html": "هذا الرابط ليس صفحة ويب (قد يكون ملفًا أو صورة). افتحه في المتصفح لتعرف ما هو، أو ارفعه ملفًا.",
+    "blocked_address": "هذا الرابط يشير إلى عنوان داخلي (هذا الجهاز أو شبكة محلية)، والبرنامج لا يفتح هذه العناوين "
+                       "حمايةً للشبكة. تأكد من الرابط، أو اكتب رابط الموقع على الإنترنت.",
     "error": "تعذّرت قراءة هذا الرابط. تأكد منه ثم حاول ثانية.",
 }
 # الأخطاء التي يُعرض معها «أضِفه رغم ذلك» (قد تزول وحدها فيعيد الرصد المحاولة)
@@ -108,8 +115,96 @@ def _throttle(host: str) -> None:
 
 
 def _client() -> httpx.Client:
+    # إعادة التوجيه تُتبع يدويًا (_open) ليُفحص كل عنوان قبل فتحه
     return httpx.Client(headers={"User-Agent": USER_AGENT, "Accept-Language": "ar,en;q=0.8"},
-                        timeout=TIMEOUT, follow_redirects=True)
+                        timeout=TIMEOUT, follow_redirects=False, transport=TRANSPORT)
+
+
+# ---------- العناوين الداخلية (حماية من SSRF) ----------
+
+def private_allowed() -> bool:
+    """MARSAD_ALLOW_PRIVATE_FETCH=1 يسمح بالعناوين الداخلية (موقع على شبكة المؤسسة الداخلية، أو الاختبارات).
+    الافتراضي المنع، على الجهاز وعلى الخادم."""
+    return os.environ.get("MARSAD_ALLOW_PRIVATE_FETCH", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        elif ip.sixtofour:
+            ip = ip.sixtofour
+        elif ip in ipaddress.ip_network("64:ff9b::/96"):  # NAT64: العنوان الرابع في آخره
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return (not ip.is_global or ip.is_multicast or ip.is_reserved or ip.is_loopback or ip.is_link_local
+            or ip.is_private or ip.is_unspecified)
+
+
+def _via_proxy(scheme: str, host: str) -> bool:
+    from urllib.request import getproxies, proxy_bypass
+
+    try:
+        return bool(getproxies().get(scheme)) and not proxy_bypass(host)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def check_address(url: str) -> None:
+    """يرفض ما ليس http/https، وكل اسم يُحلّ إلى عنوان داخلي: هذا الجهاز، الشبكة المحلية، عنوان بيانات السحابة
+    (169.254.169.254)، والعناوين المحجوزة. يُستدعى قبل كل طلب وقبل كل إعادة توجيه."""
+    try:
+        p = urlsplit(url)
+        host, port = p.hostname, p.port
+    except ValueError:
+        raise FetchError("الرابط غير صحيح. انسخه كاملًا من المتصفح ثم حاول ثانية.", code="error", details=url) from None
+    if p.scheme not in ("http", "https") or not host:
+        raise FetchError("نقرأ روابط المواقع فقط (تبدأ بـ http أو https).", code="error", details=url)
+    if private_allowed():
+        return
+    try:
+        ip = ipaddress.ip_address(host.split("%")[0])
+        addrs = [ip]
+    except ValueError:
+        if host.rstrip(".").lower() in ("localhost", "localhost.localdomain") or host.rstrip(".").lower().endswith(".localhost"):
+            raise FetchError.of("blocked_address", f"{host}") from None
+        try:
+            infos = socket.getaddrinfo(host, port or (443 if p.scheme == "https" else 80), type=socket.SOCK_STREAM)
+        except (socket.gaierror, UnicodeError, OSError) as e:
+            if _via_proxy(p.scheme, host):
+                return  # الجهاز لا يحلّ الأسماء بنفسه بل الوكيل (شبكات مؤسسات): القرار للوكيل
+            raise FetchError.of("dns", f"{e.__class__.__name__}: {e}") from None
+        addrs = []
+        for info in infos:
+            try:
+                addrs.append(ipaddress.ip_address(str(info[4][0]).split("%")[0]))
+            except ValueError:
+                continue
+        if not addrs:
+            raise FetchError.of("dns", host)
+    bad = [str(a) for a in addrs if _blocked_ip(a)]
+    if bad:
+        raise FetchError.of("blocked_address", f"{host} → {', '.join(bad)}")
+
+
+def _open(c: httpx.Client, url: str, headers: dict | None = None, max_bytes: int = MAX_BYTES) -> httpx.Response:
+    """GET يتبع إعادة التوجيه بنفسه (ويفحص كل عنوان)، ويتوقف إن تجاوز الحجم max_bytes دون أن يحمّل الباقي."""
+    for _ in range(MAX_REDIRECTS + 1):
+        check_address(url)
+        with c.stream("GET", url, headers=headers) as r:
+            if r.is_redirect and r.next_request is not None:
+                url = str(r.next_request.url)
+                continue
+            cl = r.headers.get("content-length", "")
+            if cl.isdigit() and int(cl) > max_bytes:
+                raise FetchError.of("too_large", f"Content-Length {cl} > {max_bytes}")
+            buf = bytearray()
+            for chunk in r.iter_bytes():
+                buf += chunk
+                if len(buf) > max_bytes:
+                    raise FetchError.of("too_large", f"> {max_bytes} بايت")
+            r._content = bytes(buf)  # كما يفعل r.read()، لكن بحد أعلى
+            return r
+    raise httpx.TooManyRedirects("Exceeded maximum allowed redirects.")
 
 
 def allowed(url: str) -> bool:
@@ -122,12 +217,12 @@ def allowed(url: str) -> bool:
         rp: RobotFileParser | None = RobotFileParser()
         try:
             with _client() as c:
-                r = c.get(f"{key}/robots.txt")
+                r = _open(c, f"{key}/robots.txt", max_bytes=512 * 1024)
             if r.status_code >= 400:
                 rp = None
             else:
                 rp.parse(r.text.splitlines())
-        except httpx.HTTPError:
+        except (httpx.HTTPError, FetchError):
             rp = None
         _robots[key] = (now, rp)
         cached = _robots[key]
@@ -135,7 +230,9 @@ def allowed(url: str) -> bool:
     return True if rp is None else rp.can_fetch(USER_AGENT, url)
 
 
-def get(url: str, *, etag: str = "", last_modified: str = "", check_robots: bool = True) -> httpx.Response:
+def get(url: str, *, etag: str = "", last_modified: str = "", check_robots: bool = True,
+        max_bytes: int = MAX_BYTES) -> httpx.Response:
+    check_address(url)
     if check_robots and not allowed(url):
         raise FetchError.of("robots", f"robots.txt يمنع {USER_AGENT.split(' ')[0]} من {url}", 403)
     _throttle(urlparse(url).netloc)
@@ -146,11 +243,9 @@ def get(url: str, *, etag: str = "", last_modified: str = "", check_robots: bool
         headers["If-Modified-Since"] = last_modified
     try:
         with _client() as c:
-            r = c.get(url, headers=headers)
+            r = _open(c, url, headers, max_bytes)
     except httpx.HTTPError as e:
         raise classify(e) from None
-    if len(r.content) > MAX_BYTES:
-        raise FetchError.of("too_large", f"{len(r.content)} بايت > {MAX_BYTES}")
     if r.status_code >= 400:
         raise FetchError.of(_code_for_status(r.status_code), f"HTTP {r.status_code} {r.reason_phrase}", r.status_code)
     return r
