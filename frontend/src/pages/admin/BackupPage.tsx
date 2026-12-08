@@ -202,17 +202,17 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
   return (
     <section className="card" aria-label="الاسترداد">
       <h2>الاسترداد</h2>
-      <span className="mu">اختر النسخة، ثم ما تريد استرداده منها. {found ? `في هذا المكان ${countAr(found.length, { ...COPY, zero: "لا نسخ" })}.` : ""}</span>
+      <span className="mu">اختر النسخة، ثم ما تريد استرداده منها. {found?.length ? `في هذا المكان ${countAr(found.length, COPY)}.` : ""}</span>
       {dests.length > 1 && <div className="tabs">{dests.map((d) => <button key={d} type="button" className="btn sm" aria-pressed={folder === d} onClick={() => look(d)}>{pkgs.find((p) => p.dest_path === d)?.name ?? "مكان الحفظ"}</button>)}</div>}
-      <details open={other || !dests.length} onToggle={(e) => setOther((e.target as HTMLDetailsElement).open)}>
-        <summary className="mu" style={{ cursor: "pointer" }}>مكان آخر…</summary>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
+      {dests.length > 0 && !other && <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} aria-expanded={false} onClick={() => setOther(true)}>مكان آخر…</button>}
+      {(other || !dests.length) && (
+        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }} aria-label="مكان آخر">
           <input className="inp" dir="ltr" style={{ flex: 1, minWidth: 200 }} value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="E:\" aria-label="مكان النسخ" />
           {tauri() && <button type="button" className="btn sm" onClick={async () => { const d = await tauri()!.core.invoke<string | null>("pick_folder"); if (d) look(d); }}>اختيار مجلد…</button>}
           <button type="button" className="btn" disabled={!folder.trim()} data-why="اكتب مكان النسخ أو اختره" onClick={() => look(folder)}>اعرض النسخ</button>
         </div>
-      </details>
-      {found && !found.length && <div className="empty"><span>لا نسخ في هذا المكان بعد. خذ نسخة بزر «انسخ الآن» في الباقة أعلاه، أو افتح «مكان آخر…» إن نقلتها.</span></div>}
+      )}
+      {found && !found.length && <div className="empty"><span>لا نسخ في هذا المكان بعد. خذ نسخة بزر «انسخ الآن» في الباقة أعلاه، أو اضغط «مكان آخر…» إن نقلتها.</span></div>}
       {found?.map((b) => (
         <div className="row" key={b.path}>
           <span className="f"><b>{b.package}</b> · {fmt(b.created_at)} · {size(b.size)} {b.encrypted && <span className="pill p-n">مشفّرة</span>}</span>

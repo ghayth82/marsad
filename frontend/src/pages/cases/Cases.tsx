@@ -265,7 +265,7 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
         {o.documents.map((d) => (
           <div key={d.id} className="row" data-doc={d.number}>
             <span className="f"><Link to={`/cases/${o.id}/docs/${d.number}`}><b>وثيقة {d.number}: {d.filename}</b></Link><br />
-              <span className="mu" style={{ fontSize: 12 }}>{KIND_AR[d.kind]} · {d.status === "processing" ? "يجري استخراج النص…" : d.status === "failed" ? d.error : `${METHOD_AR[d.method] ?? ""} · ${countAr(d.pages, PAGE)}`} · <span dir="ltr">{d.sha256.slice(0, 8)}…</span></span></span>
+              <span className="mu" style={{ fontSize: 12 }}>{isTable(d) ? "" : `${KIND_AR[d.kind]} · `}{d.status === "processing" ? "يجري استخراج النص…" : d.status === "failed" ? d.error : isTable(d) ? (d.kind === "xlsx" ? `جدول Excel · ${countAr(d.pages, { one: "ورقة", two: "ورقتان", few: "أوراق", many: "ورقة", fem: true })}` : "جدول CSV") : `${METHOD_AR[d.method] ?? ""} · ${countAr(d.pages, PAGE)}`} · <span dir="ltr">{d.sha256.slice(0, 8)}…</span></span></span>
             {d.status === "ready" && <span className="pill p-n">{countAr(d.entity_count, { ...ENT, zero: "لا أسماء" })}</span>}
             {d.status === "ready" && d.table_report && <TableReportView r={d.table_report} />}
           </div>
@@ -476,7 +476,7 @@ function TableReportView({ r }: { r: TableReport }) {
     <div style={{ flex: "1 1 100%" }}>
       <details className={ok ? "" : "msg warn"} style={{ fontSize: 13 }}>
         <summary style={{ cursor: "pointer" }}>
-          جدول حركات: أُخذ {countAr(r.used, { ...ROW, zero: "لا صفوف" })} من {countAr(r.rows, { ...ROW, zero: "لا صفوف" })}
+          جدول حركات: {r.used === r.rows ? `أُخذت كل صفوفه (${countAr(r.rows, ROW)})` : `أُخذ ${countAr(r.used, { ...ROW, zero: "لا شيء" })}، وعدد صفوفه ${countAr(r.rows, ROW)}`}
           {left.length ? ` · تُرك ${countAr(left.length, ROW)}` : ""}{partial.length ? ` · ${countAr(partial.length, ROW)} فُهمت جزئيًا` : ""}
           {dup ? ` · ${countAr(dup, ROW)} مرفوعة من قبل فلم تتكرر` : ""}
         </summary>

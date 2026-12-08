@@ -85,7 +85,10 @@ def main() -> int:
         later = f"ادّعاء أُضيف بعد النسخة رقم {int(time.time())}"
         ctx.request.post(f"{BASE}/api/claims", data={"text": later}, headers=H)
         restore = page.get_by_role("region", name="الاسترداد")
-        restore.get_by_role("button", name=str(dest)).click()
+        # النسخ تظهر وحدها من مكان الحفظ الافتراضي؛ مكان الباقة الخارجي من «مكان آخر…»
+        restore.get_by_role("button", name="مكان آخر…").click()
+        restore.get_by_label("مكان النسخ").fill(str(dest))
+        restore.get_by_role("button", name="اعرض النسخ").click()
         restore.locator(".row", has_text=name).get_by_role("button", name="اختر").click()
         restore.get_by_label("عبارة مرور النسخة").fill("correct horse 9")
         restore.get_by_role("button", name="افتح").click()

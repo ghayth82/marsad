@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useSession } from "../session";
+import { Frame } from "./Frame";
 
 export function SessionExpired() {
   const { me } = useSession();
@@ -31,8 +32,11 @@ export function SessionExpired() {
       setErr(m);
     } finally { setBusy(false); }
   };
+  // خارج الإطار الرئيسي: نلبسه ألوان المستخدم ونمطه كي يظهر كبقية البرنامج
   return (
-    <div className="modal-back" role="dialog" aria-modal="true" aria-labelledby="exp-h"
+    <Frame prefs={me?.preferences ?? { pattern: "c", theme: "system", language: "ar", font_scale: 1 }}>
+    <style>{".app:has(> .session-expired){min-height:0}"}</style>
+    <div className="modal-back session-expired" role="dialog" aria-modal="true" aria-labelledby="exp-h"
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", display: "grid", placeItems: "center", zIndex: 1000, padding: 16 }}>
       <form className="card" onSubmit={submit} style={{ maxWidth: 420, width: "100%", display: "flex", flexDirection: "column", gap: 10 }}>
         <h2 id="exp-h" style={{ margin: 0 }}>انتهت جلستك</h2>
@@ -47,5 +51,6 @@ export function SessionExpired() {
         </div>
       </form>
     </div>
+    </Frame>
   );
 }

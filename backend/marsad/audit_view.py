@@ -71,7 +71,8 @@ TARGET = {"claim": "ادّعاء", "user": "مستخدم", "role": "دور", "se
           "figure": "رقم مرجعي", "promise": "وعد", "tip": "بلاغ", "draft": "مسودة", "sanctions": "قائمة عقوبات"}
 
 SETTINGS = {"four_eyes": "قاعدة «العينان الأربع»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
-            "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي"}
+            "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي",
+            "backup.packages": "باقات النسخ الاحتياطي", "rbac.known_permissions": "قائمة الصلاحيات المعروفة"}
 
 KEYS = {"label": "الحكم", "grade": "درجة الدليل", "evidence_grade": "درجة الدليل", "status": "الحالة", "note": "ملاحظة",
         "reason": "السبب", "verdict_id": "رقم الحكم", "text": "النص", "value": "القيمة", "enabled": "مفعّل", "on": "مفعّل",
@@ -94,7 +95,24 @@ def action_ar(key: str) -> str:
     return f"{group}: {key.split('.', 1)[-1]}" if group else key
 
 
+_ROLES: dict[str, str] = {}
+_PERMS: dict[str, str] = {}
+
+
 def _val(v, users: dict[int, str], key: str = "") -> str:
+    out = _val_raw(v, users, key)
+    return out if len(out) <= 300 else out[:297] + "…"
+
+
+def _val_raw(v, users: dict[int, str], key: str = "") -> str:
+    if key in ("role", "roles") and isinstance(v, str):
+        return _ROLES.get(v, v)
+    if key in ("role", "roles") and isinstance(v, list):
+        return "، ".join(_ROLES.get(x, str(x)) if isinstance(x, str) else _val_raw(x, users) for x in v) or "—"
+    if key in ("permission", "permissions") and isinstance(v, str):
+        return _PERMS.get(v, v)
+    if key in ("permission", "permissions") and isinstance(v, list):
+        return "، ".join(_PERMS.get(x, str(x)) for x in v) or "—"
     if v is None or v == "":
         return "—"
     if isinstance(v, bool):
@@ -112,9 +130,11 @@ def _val(v, users: dict[int, str], key: str = "") -> str:
                 pass
         return STATUS.get(v, v)
     if isinstance(v, list):
-        return "، ".join(_val(x, users) for x in v) or "—"
+        return "، ".join(_val_raw(x, users) for x in v) or "—"
     if isinstance(v, dict):
-        return "، ".join(f"{KEYS.get(k, k)}: {_val(x, users, k)}" for k, x in v.items())
+        if "key" in v and key in ("role", "roles", ""):
+            return _ROLES.get(v["key"], v["key"])
+        return "، ".join(f"{KEYS.get(k, k)}: {_val_raw(x, users, k)}" for k, x in v.items())
     return json.dumps(v, ensure_ascii=False) if not isinstance(v, (int, float)) else f"{v:,}" if isinstance(v, int) else str(v)
 
 
@@ -173,6 +193,8 @@ def target_text(a: AuditLog, names: dict) -> str:
     if not a.target_type:
         return ""
     if a.target_type == "setting":
+        if a.target_id.endswith("_rev"):
+            return "ترقية داخلية للبيانات (تلقائية)"
         return SETTINGS.get(a.target_id, f"إعداد {a.target_id}")
     if a.target_type == "case":
         return f"تحقيق رقم {a.target_id}"
@@ -183,6 +205,11 @@ def target_text(a: AuditLog, names: dict) -> str:
 
 
 def view(db: Session, rows: list[AuditLog]) -> list[dict]:
+    from marsad.models import Role
+    from marsad.rbac.permissions import PERMISSIONS
+
+    _ROLES.update({r.key: r.name_ar for r in db.scalars(select(Role))})
+    _PERMS.update({k: v.get("ar", k) for k, v in PERMISSIONS.items()})
     users = {u.id: u.full_name or u.email for u in db.scalars(select(User))}
     names = _targets(db, rows)
     return [{"id": a.id, "at": a.at.isoformat(), "actor_id": a.actor_id, "actor": users.get(a.actor_id, "البرنامج") if a.actor_id else "البرنامج",

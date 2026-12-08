@@ -85,7 +85,7 @@ def main() -> int:
         expect(admin).to_have_url(f"{BASE}/admin/users")
         expect(admin.get_by_role("heading", name="إضافة مستخدم")).to_be_visible()
         # «/» يضع المؤشر في البحث العام، والنتيجة الفارغة تقول ذلك بوضوح
-        admin.locator("main").click(position={"x": 5, "y": 5})
+        admin.evaluate("document.activeElement && document.activeElement.blur()")  # لا حقل نشط (النقر على زاوية قد يقع على شريط ثابت)
         admin.keyboard.press("/")
         expect(admin.get_by_role("searchbox", name="بحث")).to_be_focused()
         admin.keyboard.type("كلمةلاتوجد")
@@ -112,6 +112,8 @@ def main() -> int:
         expect(admin.locator(".page-intro")).to_be_visible()
         # زر «؟» يفتح شرح هذه الشاشة، والرئيسية فيها «ابدأ من هنا» و«ماذا تريد أن تفعل؟»
         admin.get_by_role("button", name="شرح هذه الشاشة").click()
+        # الشرح يفتح في لوحة جانبية فوق الشاشة، ومنها «افتح الدليل كاملًا»
+        admin.get_by_role("link", name="افتح الدليل كاملًا").click()
         expect(admin).to_have_url(re.compile(r"/help\?topic=sources"))
         expect(admin.get_by_role("heading", name="قاموس المصطلحات")).to_be_visible()
         admin.goto(BASE)
@@ -202,8 +204,10 @@ def main() -> int:
         expect(sara.locator("nav.nav a", has_text="التقارير")).to_have_count(1)
         assert "تقييم المواقع" not in sub_tabs(sara, "/reports")
 
-        # 7) المحرّر لا يرى الإدارة، ورابطها المباشر يعيده للرئيسية
+        # 7) المحرّر لا يرى الإدارة، ورابطها المباشر يقول له ذلك بوضوح بدل العودة الصامتة للرئيسية
         sara.goto(f"{BASE}/admin/users")
+        expect(sara.get_by_role("heading", name="ليست لديك صلاحية لفتح هذه الصفحة")).to_be_visible()
+        sara.get_by_role("link", name="إلى الرئيسية").click()
         expect(sara).to_have_url(f"{BASE}/")
 
         # 8) عرض الهاتف
