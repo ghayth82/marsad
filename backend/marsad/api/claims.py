@@ -68,16 +68,25 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = De
         raise HTTPException(422, "حالة غير معروفة")
     hit = search.search_ids("claims", q, filters=[search.eq("status", status)] if status else None,
                             sort=["created_ts:desc"], limit=limit) if q.strip() else None
+    def db_query(since=None):
+        stmt = select(Claim).order_by(Claim.created_at.desc())
+        if status:
+            stmt = stmt.where(Claim.status == status)
+        if since is not None:
+            stmt = stmt.where(Claim.created_at >= since)
+        if q:
+            for t in search_terms(q):
+                stmt = stmt.where(Claim.norm.contains(t, autoescape=True))
+        return list(db.scalars(stmt.limit(limit)))
+
     if hit is not None:  # Meilisearch: سريع مع أي عدد من الادّعاءات
         found = {c.id: c for c in db.scalars(select(Claim).where(Claim.id.in_(hit[0])))}
-        return [claim_row(found[i]) for i in hit[0] if i in found]
-    stmt = select(Claim).order_by(Claim.created_at.desc())
-    if status:
-        stmt = stmt.where(Claim.status == status)
-    if q:
-        for t in search_terms(q):
-            stmt = stmt.where(Claim.norm.contains(t, autoescape=True))
-    return [claim_row(c) for c in db.scalars(stmt.limit(limit))]
+        rows = [found[i] for i in hit[0] if i in found]
+        # ما سُجّل للتو قد لا يكون فُهرس بعد (طابور الفهرسة مشغول): يُضاف من القاعدة في أول القائمة
+        seen = {c.id for c in rows}
+        fresh = [c for c in db_query(utcnow() - timedelta(minutes=10)) if c.id not in seen]
+        return [claim_row(c) for c in (fresh + rows)[:limit]]
+    return [claim_row(c) for c in db_query()]
 
 
 class ClaimIn(BaseModel):
