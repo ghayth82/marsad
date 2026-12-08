@@ -53,8 +53,13 @@ def mine(user: User = Depends(current_user), db: Session = Depends(get_db)):
 @router.get("/workflow/people")
 def people(_: User = Depends(claim_workers), db: Session = Depends(get_db)):
     rows = db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.full_name)).all()
+    from marsad.rbac import service as rbac
+
     return {"people": [{"id": u.id, "name": u.full_name} for u in rows
-                       if {"claims.create", "verdicts.propose"} & effective_permissions(u)]}
+                       if {"claims.create", "verdicts.propose"} & effective_permissions(u)],
+            # ما تقوله الواجهة عن المراجعة يتبع الإعداد الفعلي لا افتراضًا
+            "four_eyes": bool(rbac.get_setting(db, rbac.FOUR_EYES_KEY, False)),
+            "approvers": len(rbac.approvers(db, "verdicts.approve"))}
 
 
 class AssignIn(BaseModel):

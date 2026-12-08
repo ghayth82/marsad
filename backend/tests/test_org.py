@@ -94,6 +94,7 @@ def test_case60_editorial_workflow_with_deadline(admin, make_client):
     assert propose(j, cid).status_code == 200
     assert ed2.get("/api/workflow/mine").json()["review"][0]["id"] == cid
     # المحرّر يكتب الحكم بنفسه في ادّعاء مُسند، فلا يعتمده هو
+    admin.put("/api/admin/settings/four-eyes", json={"enabled": False})  # قاعدة سير العمل وحدها
     cid2 = admin.post("/api/claims", json={"text": "إغلاق المدارس في كل المحافظات غدًا بسبب المنخفض"}).json()["id"]
     ed.put(f"/api/claims/{cid2}/workflow", json={"assignee_id": ed_id, "priority": "normal"})
     assert propose(ed, cid2).status_code == 200

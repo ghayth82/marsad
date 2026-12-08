@@ -253,7 +253,8 @@ class FourEyesIn(BaseModel):
 
 @router.get("/settings/four-eyes")
 def get_four_eyes(_: User = Depends(manage_users), db: Session = Depends(get_db)):
-    return {"enabled": bool(rbac.get_setting(db, rbac.FOUR_EYES_KEY, False))}
+    return {"enabled": bool(rbac.get_setting(db, rbac.FOUR_EYES_KEY, False)),
+            "approvers": len(rbac.approvers(db, "verdicts.approve"))}
 
 
 @router.put("/settings/four-eyes")

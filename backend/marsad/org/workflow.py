@@ -16,6 +16,7 @@ from marsad.models import User
 from marsad.models.claims import Claim
 from marsad.models.engines import Notification
 from marsad.rbac.service import effective_permissions, get_setting, set_setting
+from marsad.core.arabic import count_ar
 
 SLA_KEY = "workflow.sla_hours"
 DEFAULT_SLA = {"urgent": 2, "high": 8, "normal": 24}
@@ -61,8 +62,14 @@ def assign(db: Session, actor: User, c: Claim, assignee: User | None, priority: 
         raise WorkflowError("الأولوية غير معروفة")
     before = {"assignee_id": c.assignee_id, "priority": c.priority, "due_at": c.due_at.isoformat() if c.due_at else None}
     now = utcnow()
+    old_priority = c.priority
     if priority:
         c.priority = priority
+    if priority and priority != old_priority and c.assignee_id and (assignee is None or assignee.id == c.assignee_id) \
+            and c.assignee_id != actor.id:  # المُسند إليه يعرف الأولوية الحالية لا القديمة
+        db.add(Notification(user_id=c.assignee_id, kind="workflow.priority",
+                            text=f"📌 تغيّرت أولوية ادّعاء مُسند إليك من «{PRIORITIES.get(old_priority, old_priority)}» "
+                                 f"إلى «{PRIORITIES[c.priority]}»: «{c.text[:140]}»\n/claims/{c.id}"))
     if assignee is not None and assignee.id != c.assignee_id:
         c.assignee_id, c.assigned_at = assignee.id, now
         if c.status == "new":
@@ -121,7 +128,7 @@ def sla_alerts(db: Session, now: datetime | None = None) -> int:
         elif now < due and now >= due - max(span * SOON_FRACTION, SOON_MIN) and "soon" not in sent and c.assignee_id:
             left = int((due - now).total_seconds() // 60)
             db.add(Notification(user_id=c.assignee_id, kind="workflow.soon",
-                                text=f"⏳ تبقى {left} دقيقة على مهلة ادّعاء: «{c.text[:140]}»\n/claims/{c.id}"))
+                                text=f"⏳ تبقى {count_ar(left, 'minute')} على مهلة ادّعاء: «{c.text[:140]}»\n/claims/{c.id}"))
             new.append("soon")
         if new:
             c.meta = {**(c.meta or {}), "sla_alerts": sorted(sent | set(new))}

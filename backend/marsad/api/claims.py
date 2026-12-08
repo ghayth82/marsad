@@ -39,8 +39,9 @@ def _404():
     raise HTTPException(404, "غير موجود")
 
 
-def _v(v):
-    return None if v is None else {"id": v.id, "label": v.label, "evidence_grade": v.evidence_grade, "explanation": v.explanation,
+def _v(v, notes: dict | None = None):
+    n = (notes or {}).get(str(v.id)) or {} if v is not None else {}
+    return None if v is None else {"status_ar": core.VERDICT_STATUS_AR.get(v.status, v.status), "note": n.get("note", ""), "id": v.id, "label": v.label, "evidence_grade": v.evidence_grade, "explanation": v.explanation,
                                    "status": v.status, "author_id": v.author_id, "approved_by": v.approved_by,
                                    "approved_at": v.approved_at.isoformat() if v.approved_at else None,
                                    "created_at": v.created_at.isoformat(), "engine_batch_id": v.engine_batch_id}
@@ -120,7 +121,10 @@ def claim(cid: int, request: Request, _: User = Depends(viewer), db: Session = D
             "evidence": [{"id": e.id, "kind": e.kind, "title": e.title, "url": e.url, "item_id": e.item_id, "sha256": e.sha256,
                           "grade": e.grade, "note": e.note, "is_conclusive": e.is_conclusive, "data": e.data,
                           "added_by": e.added_by, "added_at": e.added_at.isoformat()} for e in c.evidence],
-            "history": [_v(v) for v in c.verdicts],
+            "history": [_v(v, core.verdict_notes(c)) for v in c.verdicts],
+            # كل الاقتراحات المنتظرة، وهل تختلف: الخلاف يُعرض على الصحفي والقرار له
+            "proposals": [core.verdict_view(v, core.verdict_notes(c)) for v in core.pending_verdicts(c)],
+            "disagreement": core.disagreement(c),
             "factcheck": (c.meta or {}).get("factcheck"), "tip": (c.meta or {}).get("tip"),
             "transcript": (c.meta or {}).get("transcript"),
             "claimreview": core.claimreview(db, c, str(request.base_url), _org(db))}
@@ -151,14 +155,22 @@ def edit_claim(cid: int, body: ClaimEdit, user: User = Depends(create), db: Sess
     if "status" in ch and ch["status"] not in ("new", "investigating", "archived"):
         raise HTTPException(422, "الحالة تتغير إلى «حكم» فقط بالاعتماد")
     before = {k: getattr(c, k) for k in ch}
+    old_text = c.text
     for k, v in ch.items():
         setattr(c, k, v)
+    reopened = False
     if "text" in ch:
         c.norm = normalize_ar(c.text)
         c.meta = {k: v for k, v in (c.meta or {}).items() if k != "sig"}
     record(db, user, "claim.update", "claim", str(cid), before, ch)
+    if "text" in ch:
+        reopened = core.reopen_after_edit(db, user, c, old_text)
     db.commit()
-    return claim_row(c)
+    db.refresh(c)
+    out = claim_row(c)
+    if reopened:
+        out.update(verdict_reopened=True, message=core.REOPEN_MESSAGE)
+    return out
 
 
 class EvidenceIn(BaseModel):
@@ -216,20 +228,27 @@ def propose(cid: int, body: VerdictIn, user: User = Depends(create), db: Session
 
 class ApproveIn(BaseModel):
     approve: bool = True
-    note: str = ""
+    note: str = ""  # سبب الرفض (إلزامي عند الرفض) أو ملاحظة الاعتماد
+    verdict_id: int | None = None  # أي اقتراح؛ الافتراضي أحدثها
+    resolve_others: bool = False  # اختيار صريح حين تختلف الاقتراحات المنتظرة
 
 
 @router.post("/claims/{cid}/approve")
 def approve(cid: int, body: ApproveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = db.get(Claim, cid) or _404()
     try:
-        core.approve_verdict(db, user, c, body.approve, body.note)
+        _, warning = core.approve_verdict(db, user, c, body.approve, body.note, body.verdict_id, body.resolve_others)
+    except core.ChoiceNeeded as e:
+        return JSONResponse({"detail": str(e), "disagreement": True, "proposals": e.proposals}, status_code=409)
     except core.ClaimError as e:
         raise HTTPException(422, str(e)) from None
     except PermissionError_ as e:
         raise HTTPException(403, str(e)) from None
     db.commit()
-    return claim_row(c)
+    out = claim_row(c)
+    if warning:
+        out["warning"] = warning
+    return out
 
 
 class EngineAsk(BaseModel):

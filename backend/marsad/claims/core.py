@@ -18,8 +18,10 @@ from marsad.models import User
 from marsad.models.claims import Claim, ClaimItem, Evidence, Verdict
 from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, Outlet
-from marsad.rbac.service import PermissionError_, check_can_approve, has_permission
+from marsad.rbac.service import (SOLE_APPROVER_WARNING, PermissionError_, approvers, check_can_approve, has_permission,
+                                 sole_approver)
 from marsad.text import normalize_ar, similar
+from marsad.core.arabic import count_ar
 
 # معايَرة على tests/gold/rumors.json: كل إعادة صياغة ≥ 0.385، وأقرب خبر غير متعلق 0.337
 RETURN_ALERT = 0.36
@@ -148,6 +150,36 @@ def auto_extract(db: Session, item: Item) -> list[Claim]:
 
 # ---------- الأحكام ----------
 
+def pending_verdicts(c: Claim) -> list[Verdict]:
+    """كل الاقتراحات التي تنتظر الاعتماد، الأقدم أولًا."""
+    return [v for v in c.verdicts if v.status == "proposed"]
+
+
+def disagreement(c: Claim) -> bool:
+    """اقتراحان أو أكثر ينتظران الاعتماد بحكمين أو درجتين مختلفين: القرار للصحفي لا للبرنامج."""
+    return len({(v.label, v.evidence_grade) for v in pending_verdicts(c)}) > 1
+
+
+def verdict_notes(c: Claim) -> dict:
+    return (c.meta or {}).get("verdict_notes") or {}
+
+
+def _note(c: Claim, v: Verdict, **kw) -> None:
+    notes = dict(verdict_notes(c))
+    notes[str(v.id)] = {**notes.get(str(v.id), {}), **kw}
+    c.meta = {**(c.meta or {}), "verdict_notes": notes}
+
+
+def _notify(db: Session, user_ids, kind: str, text: str, c: Claim, skip: int | None = None) -> None:
+    for uid in {u for u in user_ids if u is not None and u != skip}:
+        db.add(Notification(user_id=uid, kind=kind, text=f"{text}\n/claims/{c.id}"))
+
+
+def _short(c: Claim) -> str:
+    t = " ".join(c.text.split())
+    return t if len(t) <= 120 else t[:117] + "…"
+
+
 def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, explanation: str,
                     engine_batch_id: int | None = None, correction_reason: str = "") -> Verdict:
     if not has_permission(user, "verdicts.propose"):
@@ -173,37 +205,149 @@ def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, e
     record(db, user, "verdict.propose", "claim", str(c.id),
            None if before is None else {"label": before.label, "grade": before.evidence_grade, "status": before.status},
            {"label": label, "grade": grade, "verdict_id": v.id})
+    # من يعتمد الأحكام يعرف أن حكمًا ينتظره (عدا كاتبه)
+    db.expire(c, ["verdicts"])
+    extra = " — يختلف عن اقتراح آخر ينتظر، والقرار لك" if disagreement(c) else ""
+    _notify(db, [u.id for u in approvers(db, "verdicts.approve")], "verdict.pending",
+            f"⚖ حكم مقترح «{label}» ينتظر اعتمادك{extra}: «{_short(c)}»", c, skip=user.id)
     return v
 
 
-def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, note: str = "") -> Verdict:
-    v = current_verdict(c)
-    if v is None or v.status != "proposed":
-        raise ClaimError("لا يوجد حكم مقترح بانتظار الاعتماد")
-    check_can_approve(db, user, v.author_id, "verdicts.approve")
-    from marsad.org import workflow
+class ChoiceNeeded(ClaimError):
+    """اقتراحات مختلفة تنتظر: يجب أن يختار المعتمِد صراحة."""
 
-    if approve and workflow.in_workflow(c) and v.author_id is not None and v.author_id == user.id:
-        raise PermissionError_("هذا الادّعاء في سير العمل التحريري: يعتمده مراجع ثانٍ غير كاتب الحكم")
+    def __init__(self, msg: str, proposals: list[dict]):
+        super().__init__(msg)
+        self.proposals = proposals
+
+
+def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, note: str = "",
+                    verdict_id: int | None = None, resolve_others: bool = False) -> tuple[Verdict, str | None]:
+    """اعتماد اقتراح أو رفضه. يعيد (الحكم، تحذير إن وُجد).
+
+    إن انتظرت اقتراحات مختلفة (حكمًا أو درجة)، لا يُعتمد أحدها إلا باختيار صريح (resolve_others)،
+    فتصير البقية «مستبدَلة» بملاحظة. الرفض يحتاج سببًا، ويُبلَّغ صاحب الاقتراح بالقرار.
+    """
+    pending = pending_verdicts(c)
+    if not pending:
+        raise ClaimError("لا يوجد حكم مقترح بانتظار الاعتماد")
+    if verdict_id is None:
+        v = pending[-1]
+    else:
+        v = next((x for x in pending if x.id == verdict_id), None)
+        if v is None:
+            raise ClaimError("هذا الاقتراح لم يعد ينتظر الاعتماد؛ حدّث الصفحة")
+    if not approve and len(note.strip()) < 3:
+        raise ClaimError("اكتب سبب رفض الحكم المقترح؛ يصل السبب إلى من اقترحه")
+    warning = None
+    if approve:
+        warning = check_can_approve(db, user, v.author_id, "verdicts.approve")
+        from marsad.org import workflow
+
+        if workflow.in_workflow(c) and v.author_id is not None and v.author_id == user.id:
+            if not sole_approver(db, user, "verdicts.approve"):
+                raise PermissionError_("هذا الادّعاء في سير العمل التحريري: يعتمده مراجع ثانٍ غير كاتب الحكم")
+            warning = warning or SOLE_APPROVER_WARNING
+        others = [x for x in pending if x.id != v.id]
+        differ = [x for x in others if (x.label, x.evidence_grade) != (v.label, v.evidence_grade)]
+        if differ and not resolve_others:
+            raise ChoiceNeeded("تنتظر اقتراحات مختلفة لهذا الادّعاء. اختر واحدًا صراحة، فتصير البقية «مستبدَلة» ويبقى أثرها في السجل.",
+                               [verdict_view(x) for x in pending])
+    else:
+        if not has_permission(user, "verdicts.approve"):
+            raise PermissionError_("لا تملك صلاحية رفض الحكم المقترح")
+        others = []
     previous = current_verdict(c, approved_only=True)
     v.status = "approved" if approve else "rejected"
     v.approved_by, v.approved_at = user.id, utcnow()
-    c.status = "verdict" if approve else "investigating"
+    if note.strip():
+        _note(c, v, note=note.strip(), by=user.id)
+    for x in others:  # البقية: مستبدَلة بالاقتراح المعتمد
+        x.status = "superseded"
+        _note(c, x, note=f"استُبدل باعتماد اقتراح آخر («{v.label}»)", by=user.id, replaced_by=v.id)
+        record(db, user, "verdict.supersede", "claim", str(c.id), {"status": "proposed", "verdict_id": x.id},
+               {"status": "superseded", "by": v.id})
+        _notify(db, [x.author_id], "verdict.rejected",
+                f"↺ لم يُعتمد اقتراحك «{x.label}»؛ اعتُمد اقتراح آخر («{v.label}»): «{_short(c)}»", c, skip=user.id)
+    remaining = [x for x in pending_verdicts(c) if x.id != v.id] if not approve else []
+    if approve:
+        c.status = "verdict"
+    elif remaining:
+        c.status = "proposed"
+    else:  # رفض تصحيح لا يمحو الحكم المعتمد السابق
+        c.status = "verdict" if previous is not None else "investigating"
     record(db, user, "verdict.approve" if approve else "verdict.reject", "claim", str(c.id),
-           {"status": "proposed"}, {"status": v.status, "verdict_id": v.id, "note": note})
-    pending = (c.meta or {}).get("pending_correction") or {}
-    if pending.get("verdict_id") == v.id:
+           {"status": "proposed"}, {"status": v.status, "verdict_id": v.id, "note": note,
+                                    **({"self_approved": True} if warning else {})})
+    if approve:
+        _notify(db, [v.author_id], "verdict.approved", f"✓ اعتُمد حكمك «{v.label}»: «{_short(c)}»", c, skip=user.id)
+    else:
+        _notify(db, [v.author_id], "verdict.rejected",
+                f"✗ رُفض حكمك المقترح «{v.label}». السبب: {note.strip()[:200]} — «{_short(c)}»", c, skip=user.id)
+    pending_c = (c.meta or {}).get("pending_correction") or {}
+    if pending_c.get("verdict_id") == v.id or (pending_c.get("verdict_id") and not approve and not remaining):
         c.meta = {k: val for k, val in (c.meta or {}).items() if k != "pending_correction"}
     if approve:
         from marsad.org import corrections, public_api
 
-        if previous is not None and previous.id != v.id:
-            corrections.record_correction(db, c, previous, v, pending.get("reason", "") if pending.get("verdict_id") == v.id else "", user.id)
+        if previous is None:  # حكم أُعيد فتحه بعد تعديل النص: التصحيح يُقاس عليه
+            previous = next((x for x in reversed(c.verdicts) if x.status == "reopened"), None)
+        if previous is not None and previous.id != v.id and (previous.label, previous.evidence_grade) != (v.label, v.evidence_grade):
+            corrections.record_correction(db, c, previous, v, pending_c.get("reason", "") if pending_c.get("verdict_id") == v.id else "", user.id)
             event = "verdict.corrected"
         else:
             event = "verdict.approved"
         public_api.emit(db, event, verdict_payload(c, v, previous if event == "verdict.corrected" else None))
-    return v
+    return v, warning
+
+
+def material_change(old: str, new: str) -> bool:
+    """هل تغيّر معنى نص الادّعاء؟ المسافات والتشكيل والهمزات لا تُعدّ، أما الأرقام أو أكثر من تصويب طفيف فتُعدّ."""
+    import difflib
+
+    a, b = normalize_ar(old or ""), normalize_ar(new or "")
+    if " ".join(a.split()) == " ".join(b.split()):
+        return False
+    digits = lambda t: re.findall(r"\d+", t.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")))  # noqa: E731
+    if digits(a) != digits(b):
+        return True
+    return difflib.SequenceMatcher(None, a, b).ratio() < 0.97
+
+
+REOPEN_MESSAGE = ("تغيّر نص الادّعاء بعد اعتماد حكمه، فأُعيد الحكم إلى «بانتظار المراجعة» ليُراجَع على النص الجديد. "
+                  "الحكم السابق محفوظ في السجل، وأُبلغ من اعتمده.")
+
+
+def reopen_after_edit(db: Session, user: User, c: Claim, old_text: str) -> bool:
+    """تعديل جوهري لنص ادّعاء محكوم: لا يبقى الحكم المعتمد ملتصقًا بصمت بنص لم يُحكم عليه."""
+    v = current_verdict(c, approved_only=True)
+    if v is None or not material_change(old_text, c.text):
+        return False
+    v.status = "reopened"
+    _note(c, v, note="أُعيد فتحه لأن نص الادّعاء تغيّر بعد الاعتماد", by=user.id, old_text=old_text[:2000])
+    again = Verdict(claim_id=c.id, label=v.label, evidence_grade=v.evidence_grade, explanation=v.explanation,
+                    author_id=v.author_id, engine_batch_id=v.engine_batch_id)
+    db.add(again)
+    c.status = "proposed"
+    db.flush()
+    db.expire(c, ["verdicts"])
+    _note(c, again, note="الحكم السابق نفسه معروض للمراجعة على النص الجديد", reopened_from=v.id)
+    record(db, user, "verdict.reopen", "claim", str(c.id), {"status": "approved", "verdict_id": v.id, "text": old_text[:2000]},
+           {"status": "proposed", "verdict_id": again.id, "text": c.text[:2000]})
+    _notify(db, [v.approved_by, v.author_id], "verdict.reopened",
+            f"↺ عدّل {user.full_name or 'زميل'} نص ادّعاء معتمد، فعاد حكمه «{v.label}» إلى المراجعة: «{_short(c)}»", c, skip=user.id)
+    return True
+
+
+def verdict_view(v: Verdict, notes: dict | None = None) -> dict:
+    n = (notes or {}).get(str(v.id)) or {}
+    return {"id": v.id, "label": v.label, "evidence_grade": v.evidence_grade, "explanation": v.explanation,
+            "status": v.status, "status_ar": VERDICT_STATUS_AR.get(v.status, v.status), "author_id": v.author_id,
+            "created_at": v.created_at.isoformat() if v.created_at else None, "note": n.get("note", "")}
+
+
+VERDICT_STATUS_AR = {"proposed": "بانتظار الاعتماد", "approved": "معتمد", "rejected": "مرفوض",
+                     "superseded": "مستبدَل", "reopened": "أُعيد فتحه بعد تعديل النص"}
 
 
 def verdict_payload(c: Claim, v: Verdict, previous: Verdict | None = None) -> dict:
@@ -246,7 +390,7 @@ def coordination(nodes: list[dict], window_min: int = 30, min_sources: int = 3) 
         outlets = {n["outlet"] for n in group}
         if len(outlets) >= min_sources and not any(set(x["outlets"]) >= outlets for x in out):
             out.append({"start": t0.isoformat(), "outlets": sorted(outlets), "count": len(group),
-                        "note": f"{len(outlets)} مصادر خلال {window_min} دقيقة"})
+                        "note": f"{count_ar(len(outlets), 'source')} خلال {count_ar(window_min, 'minute')}"})
     return out
 
 

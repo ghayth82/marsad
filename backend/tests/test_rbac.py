@@ -112,8 +112,10 @@ def test_case46_four_eyes(admin, make_client):
     from marsad.rbac.service import PermissionError_, check_can_approve
 
     c, uid = invite_user(admin, make_client, "ed2@example.com", ["journalist", "editor"])
+    assert admin.get("/api/admin/settings/four-eyes").json()["enabled"] is True  # مفعّلة افتراضيًا في التثبيت الجديد
+    admin.put("/api/admin/settings/four-eyes", json={"enabled": False})  # والمدير يستطيع إيقافها
     db = next(get_db())
-    check_can_approve(db, db.get(User, uid), uid, "verdicts.approve")  # القاعدة معطّلة افتراضيًا
+    check_can_approve(db, db.get(User, uid), uid, "verdicts.approve")
     db.close()
     assert admin.put("/api/admin/settings/four-eyes", json={"enabled": True}).status_code == 200
     db = next(get_db())

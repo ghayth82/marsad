@@ -59,6 +59,10 @@ def setup(body: SetupIn, request: Request, response: Response, db: Session = Dep
     db.add(user)
     db.flush()
     rbac.assign_role(db, None, user, db.scalar(select(Role).where(Role.key == "admin")))
+    # تثبيت جديد: «العينان الأربع» مفعّلة افتراضيًا، ويستطيع المدير إيقافها من الإدارة.
+    # ما دام المدير وحده من يعتمد، يُسمح له باعتماد عمله مع تحذير صريح (rbac.check_can_approve).
+    if rbac.get_setting(db, rbac.FOUR_EYES_KEY) is None:
+        rbac.set_setting(db, rbac.FOUR_EYES_KEY, True, None)
     token = auth.create_session(db, user, client_ip(request), request.headers.get("user-agent", ""))
     db.commit()
     _set_cookie(response, token)

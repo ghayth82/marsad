@@ -279,9 +279,29 @@ def set_user_active(db: Session, actor: User, user: User, active: bool) -> None:
 FOUR_EYES_KEY = "four_eyes"
 
 
-def check_can_approve(db: Session, approver: User, author_id: int | None, permission: str) -> None:
-    """يُستدعى قبل اعتماد حكم أو قصة أو تقييم."""
+SOLE_APPROVER_WARNING = ("اعتمدتَ عملًا كتبته بنفسك لأنك الوحيد الذي يملك صلاحية الاعتماد الآن. "
+                         "قاعدة «العينان الأربع» مفعّلة؛ أضِف محرّرًا ثانيًا ليراجع أعمالك.")
+
+
+def approvers(db: Session, permission: str) -> list[User]:
+    """المستخدمون النشطون الذين يملكون صلاحية الاعتماد هذه."""
+    return [u for u in db.scalars(select(User).where(User.is_active.is_(True))) if has_permission(u, permission)]
+
+
+def sole_approver(db: Session, user: User, permission: str) -> bool:
+    return not any(u.id != user.id for u in approvers(db, permission))
+
+
+def check_can_approve(db: Session, approver: User, author_id: int | None, permission: str) -> str | None:
+    """يُستدعى قبل اعتماد حكم أو قصة أو تقييم.
+
+    يعيد تحذيرًا نصيًا إن سُمح بالاعتماد استثناءً: القاعدة مفعّلة والمعتمِد هو الوحيد الذي يملك الصلاحية
+    (تثبيت بمستخدم واحد)، فلا يصل إلى طريق مسدود، ويُقال له ذلك صراحة.
+    """
     if not has_permission(approver, permission):
         raise PermissionError_("لا تملك صلاحية الاعتماد")
     if get_setting(db, FOUR_EYES_KEY, False) and author_id is not None and author_id == approver.id:
+        if sole_approver(db, approver, permission):
+            return SOLE_APPROVER_WARNING
         raise PermissionError_("قاعدة «العينان الأربع» مفعّلة: لا تعتمد عملًا كتبته بنفسك؛ يعتمده محرّر آخر")
+    return None
