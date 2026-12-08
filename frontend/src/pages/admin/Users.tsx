@@ -1,10 +1,20 @@
 import { useEffect, useState } from "react";
 import { api, type Access } from "../../api";
 import { useSession } from "../../session";
+import { countAr } from "../../lib/i18n";
 
 export type Role = { key: string; id: number; name_ar: string; description: string; builtin: boolean; priority: number; permissions: string[] };
 export type Perm = { key: string; ar: string; group: string };
 type U = Access & { id: number; email: string; full_name: string; is_active: boolean; totp_enabled: boolean; has_password: boolean; last_login_at: string | null; locked: boolean };
+
+/** الأدوار الجاهزة بكلمات من يستعملها (وصف فقط؛ المفاتيح والأسماء كما هي). */
+export const ROLE_WORDS: Record<string, string> = {
+  admin: "لمن يدير البرنامج: يضيف الزملاء، ويحدد مكان الحفظ، ويُعدّ المساعد الذكي. يكفي شخص أو اثنان.",
+  editor: "لرئيس القسم أو المحرّر: يراجع الأحكام ويعتمدها قبل النشر، ويوزّع العمل، ويدير المصادر.",
+  journalist: "للصحفي أو موظف الاتصال الحكومي الذي يتحقق من الأخبار والشائعات يوميًا ويكتب.",
+  researcher: "للباحث أو المحلل: يقرأ الأرقام والمؤشرات ويصدّرها، ولا يعدّل شيئًا.",
+  trainee: "للمتدرّب الجديد: تمارين تُصحَّح فورًا، دون الوصول إلى العمل الحقيقي.",
+};
 
 const toLocal = (iso: string | null) => (iso ? iso.slice(0, 10) : "");
 const fromLocal = (d: string) => (d ? new Date(d + "T23:59:59").toISOString() : null);
@@ -30,7 +40,7 @@ export function Users() {
       <div className="grow">
         {err && <div className="msg err">{err}</div>}
         <section className="card">
-          <h2>المستخدمون ({users.length})</h2>
+          <h2>المستخدمون <span className="mu">({countAr(users.length, { one: "مستخدم", two: "مستخدمان", few: "مستخدمين", many: "مستخدمًا" })})</span></h2>
           <div className="tw">
             <table>
               <thead><tr><th>الاسم</th><th>الأدوار</th><th>استثناءات</th><th>الحالة</th><th></th></tr></thead>
@@ -39,9 +49,9 @@ export function Users() {
                   <tr key={u.id}>
                     <td>{u.full_name || "—"}<br /><span className="mu" dir="ltr">{u.email}</span></td>
                     <td>{u.roles.map((r) => <span key={r.key} className={`pill ${r.active ? "p-ac" : "p-n"}`} style={{ margin: 2 }}>{r.name_ar}{r.expires_at ? " ⏱" : ""}</span>)}</td>
-                    <td>{u.overrides.length ? <span className="pill p-warn">{u.overrides.length}</span> : "—"}</td>
+                    <td>{u.overrides.length ? <span className="pill p-warn" title="صلاحيات أُضيفت أو سُحبت لهذا الشخص وحده">{u.overrides.length}</span> : "—"}</td>
                     <td>
-                      {!u.is_active ? <span className="pill p-n">موقوف</span> : !u.has_password ? <span className="pill p-warn">لم يقبل الدعوة</span> : u.locked ? <span className="pill p-bad">مقفل</span> : <span className="pill p-ok">نشط</span>}
+                      {!u.is_active ? <span className="pill p-n">موقوف</span> : !u.has_password ? <span className="pill p-warn">لم يقبل الدعوة</span> : u.locked ? <span className="pill p-bad" title="أُقفل بعد محاولات دخول خاطئة. افتحه من «تعديل».">مقفل</span> : <span className="pill p-ok">نشط</span>}
                     </td>
                     <td><button className="btn sm" onClick={() => setOpen(open === u.id ? null : u.id)}>{open === u.id ? "إغلاق" : "تعديل"}</button></td>
                   </tr>
@@ -72,7 +82,7 @@ function RolePicker({ roles, value, onChange }: { roles: Role[]; value: Record<s
                 if (e.target.checked) v[r.key] = null; else delete v[r.key];
                 onChange(v);
               }} />
-              <span><b>{r.name_ar}</b> <span className="mu">{r.description}</span></span>
+              <span><b>{r.name_ar}</b> <span className="mu">{ROLE_WORDS[r.key] ?? r.description}</span></span>
             </label>
             {on && (
               <label className="chk mu">حتى
@@ -149,10 +159,10 @@ function UserEditor({ user, roles, perms, onSaved }: { user: U; roles: Role[]; p
       {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
       <h3>الأدوار</h3>
       <RolePicker roles={roles} value={sel} onChange={setSel} />
-      <div><button className="btn pri" onClick={() => run(() => api(`/api/admin/users/${user.id}/roles`, { method: "PUT", body: { roles: Object.entries(sel).map(([key, expires_at]) => ({ key, expires_at })) } }), "حُفظت الأدوار.")}>حفظ الأدوار</button></div>
+      <div><button className="btn pri" onClick={() => run(() => api(`/api/admin/users/${user.id}/roles`, { method: "PUT", body: { roles: Object.entries(sel).map(([key, expires_at]) => ({ key, expires_at })) } }), "حُفظت الأدوار. يرى الشخص التغيير في المرة القادمة التي يفتح فيها أي صفحة.")}>حفظ الأدوار</button></div>
 
       <h3>صلاحيات فردية فوق الأدوار</h3>
-      <span className="mu">«من الأدوار» يتبع أدواره. «منح» يضيف صلاحية دون دور جديد، و«سحب» يمنعها حتى لو منحها أحد أدواره.</span>
+      <span className="mu">عادةً لا تحتاج هذا. «من الأدوار» يتبع أدواره. «منح» يعطيه صلاحية دون تغيير دوره، و«سحب» يمنعها عنه حتى لو أعطاه إياها دوره.</span>
       {groups.map((g) => (
         <div key={g}>
           <div className="mu" style={{ fontWeight: 700, margin: "8px 0 4px" }}>{g}</div>
@@ -164,7 +174,7 @@ function UserEditor({ user, roles, perms, onSaved }: { user: U; roles: Role[]; p
                 <label key={p.key} className="chk" style={{ justifyContent: "space-between" }}>
                   <span>{effective ? "✓" : "✗"} {p.ar}{!cur && fromRoles.has(p.key) && <span className="mu"> (من دور)</span>}</span>
                   <select className="inp" style={{ height: 30, width: 120, fontSize: 12 }} value={cur}
-                    onChange={(e) => run(() => api(`/api/admin/users/${user.id}/permissions`, { method: "PUT", body: { permission: p.key, effect: e.target.value || null } }), "حُفظ الاستثناء.")}>
+                    onChange={(e) => run(() => api(`/api/admin/users/${user.id}/permissions`, { method: "PUT", body: { permission: p.key, effect: e.target.value || null } }), "حُفظ الاستثناء. يسري على هذا الشخص فورًا.")}>
                     <option value="">من الأدوار</option>
                     <option value="grant">منح</option>
                     <option value="deny">سحب</option>
@@ -178,10 +188,10 @@ function UserEditor({ user, roles, perms, onSaved }: { user: U; roles: Role[]; p
 
       <h3>الحساب</h3>
       <div className="tabs">
-        <button className="btn sm" onClick={() => run(async () => { const r = await api<{ invite_token: string }>(`/api/admin/users/${user.id}/invite`, { method: "POST" }); setLink(inviteLink(r.invite_token)); }, "أُنشئ رابط جديد.")}>رابط دعوة جديد</button>
-        {user.locked && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/unlock`, { method: "POST" }), "فُتح الحساب.")}>فتح القفل</button>}
-        {user.totp_enabled && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/totp`, { method: "DELETE" }), "أُعيد ضبط التحقق بخطوتين.")}>إعادة ضبط التحقق بخطوتين</button>}
-        <button className={`btn sm ${user.is_active ? "danger" : ""}`} onClick={() => run(() => api(`/api/admin/users/${user.id}/active`, { method: "PUT", body: { active: !user.is_active } }), user.is_active ? "أُوقف الحساب." : "فُعّل الحساب.")}>{user.is_active ? "إيقاف الحساب" : "تفعيل الحساب"}</button>
+        <button className="btn sm" onClick={() => run(async () => { const r = await api<{ invite_token: string }>(`/api/admin/users/${user.id}/invite`, { method: "POST" }); setLink(inviteLink(r.invite_token)); }, "أُنشئ رابط دعوة جديد، والرابط السابق لم يعد يعمل.")}>رابط دعوة جديد</button>
+        {user.locked && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/unlock`, { method: "POST" }), "فُتح الحساب، ويستطيع الدخول الآن.")}>فتح القفل</button>}
+        {user.totp_enabled && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/totp`, { method: "DELETE" }), "أُلغي التحقق بخطوتين لهذا الحساب. يدخل بكلمة المرور، ويمكنه تفعيله من جديد من «تفضيلاتي».")}>إعادة ضبط التحقق بخطوتين</button>}
+        <button className={`btn sm ${user.is_active ? "danger" : ""}`} onClick={() => { if (user.is_active && !confirm(`إيقاف حساب «${user.full_name || user.email}»؟ لن يستطيع الدخول، ويبقى عمله محفوظًا. يمكنك تفعيله لاحقًا.`)) return; run(() => api(`/api/admin/users/${user.id}/active`, { method: "PUT", body: { active: !user.is_active } }), user.is_active ? "أُوقف الحساب، وعمله محفوظ." : "فُعّل الحساب، ويستطيع الدخول الآن."); }}>{user.is_active ? "إيقاف الحساب" : "تفعيل الحساب"}</button>
       </div>
       {link && <InviteBox link={link} />}
     </section>

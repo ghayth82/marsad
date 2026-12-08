@@ -1,13 +1,14 @@
 // البند 14: الواجهة البرمجية — رموز الوصول بصلاحيات وتاريخ انتهاء، إشعارات Webhook موقّعة، وتوثيق المسارات.
 import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { fmtDateAr } from "../../lib/i18n";
 
 type Token = { id: number; name: string; prefix: string; scopes: string[]; expires_at: string | null; revoked: boolean; expired: boolean; last_used_at: string | null; uses: number };
 type Hook = { id: number; url: string; events: string[]; active: boolean; deliveries: { id: number; event: string; status: string; attempts: number; last_code: number; last_error: string; created_at: string }[] };
 type Data = { tokens: Token[]; webhooks: Hook[]; scopes: Record<string, string>; events: Record<string, string> };
 type Spec = { paths: Record<string, Record<string, { summary?: string }>> };
 
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("ar") : "—");
+const fmt = (iso: string | null) => fmtDateAr(iso);
 
 export function ApiAccess() {
   const [d, setD] = useState<Data | null>(null);
@@ -37,6 +38,7 @@ export function ApiAccess() {
         {err && <div className="msg err">{err}</div>}
         <section className="card">
           <h2>رموز الوصول</h2>
+          <span className="mu">هذه الصفحة لقسم التقنية: تربط البرنامج ببرامج أخرى في مؤسستك. الصحفي لا يحتاجها.</span>
           {!d.tokens.length && <span className="mu">لا رموز بعد.</span>}
           {d.tokens.map((t) => (
             <div key={t.id} className="row">
@@ -48,7 +50,7 @@ export function ApiAccess() {
           ))}
         </section>
         <section className="card">
-          <h2>إشعارات Webhook</h2>
+          <h2>إشعار برنامج آخر تلقائيًا (Webhook)</h2>
           <span className="mu">عند اعتماد حكم أو تصحيحه يُرسل البرنامج طلب POST موقّعًا: <code dir="ltr">X-Marsad-Signature: sha256=HMAC(السر، الطابع.الجسم)</code> والطابع في <code dir="ltr">X-Marsad-Timestamp</code>. يُعاد الإرسال عند الفشل حتى 6 مرات.</span>
           {!d.webhooks.filter((w) => w.active).length && <span className="mu">لا إشعارات بعد.</span>}
           {d.webhooks.filter((w) => w.active).map((w) => (
@@ -56,7 +58,7 @@ export function ApiAccess() {
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <code dir="ltr" style={{ flex: 1 }}>{w.url}</code>
                 <button className="btn sm" onClick={async () => { await api(`/api/api-access/webhooks/${w.id}/test`, { method: "POST" }); load(); }}>اختبار</button>
-                <button className="btn sm danger" onClick={async () => { await api(`/api/api-access/webhooks/${w.id}`, { method: "DELETE" }); load(); }}>إيقاف</button>
+                <button className="btn sm danger" onClick={async () => { if (confirm("إيقاف هذا الإشعار؟ لن يصل البرنامج الآخر أي جديد.")) { await api(`/api/api-access/webhooks/${w.id}`, { method: "DELETE" }); load(); } }}>إيقاف</button>
               </div>
               <span className="mu">{w.events.map((e) => d.events[e] ?? e).join("، ")}</span>
               {w.deliveries.slice(0, 5).map((x) => (

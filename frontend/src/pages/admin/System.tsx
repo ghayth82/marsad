@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, apiForm } from "../../api";
+import { fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 
 // داخل برنامج سطح المكتب: نافذة اختيار مجلد وإعادة تشغيل فورية
@@ -239,7 +240,7 @@ function TelegramBot() {
   useEffect(() => { load(); }, []);
   const save = async (t: string | null) => {
     setMsg("");
-    try { const r = await api<{ bot: string | null }>("/api/alerts/telegram/bot", { method: "PUT", body: { token: t } }); setToken(""); setMsg(r.bot ? `يعمل: @${r.bot}` : "أُزيل البوت."); load(); }
+    try { const r = await api<{ bot: string | null }>("/api/alerts/telegram/bot", { method: "PUT", body: { token: t } }); setToken(""); setMsg(r.bot ? `البوت يعمل: @${r.bot}. يربط كل زميل حسابه من «تفضيلاتي».` : "أُزيل البوت، وتوقفت تنبيهات تيليغرام."); load(); }
     catch (x) { setMsg((x as Error).message); }
   };
   if (!st) return null;
@@ -263,13 +264,13 @@ function FactCheckKey() {
   const [key, setKey] = useState("");
   const [msg, setMsg] = useState("");
   useEffect(() => { api<typeof st>("/api/tools/factcheck").then(setSt); }, []);
-  const save = async (k: string | null) => { setMsg(""); try { setSt(await api("/api/tools/factcheck/key", { method: "PUT", body: { key: k } })); setKey(""); setMsg(k ? "حُفظ ونجح الفحص." : "أُزيل."); } catch (x) { setMsg((x as Error).message); } };
+  const save = async (k: string | null) => { setMsg(""); try { setSt(await api("/api/tools/factcheck/key", { method: "PUT", body: { key: k } })); setKey(""); setMsg(k ? "حُفظ المفتاح وجرّبناه: يعمل." : "أُزيل المفتاح. يبحث البرنامج الآن في سجله فقط."); } catch (x) { setMsg((x as Error).message); } };
   if (!st) return null;
   return (
     <section className="card" aria-label="مفتاح Google Fact Check">
       <h2>«هل تحقق منها أحد قبلي؟»</h2>
       {st.configured ? <span>مفعّل <span className="mu">({st.masked})</span></span>
-        : <span className="mu" style={{ fontSize: 12 }}>مفتاح Google Fact Check Tools مجاني من Google Cloud Console (فعّل «Fact Check Tools API» ثم أنشئ مفتاح API). بدونه يبحث البرنامج في سجله فقط.</span>}
+        : <span className="mu" style={{ fontSize: 12 }}>يبحث في مواقع التحقق العالمية عن الادّعاء نفسه. يحتاج مفتاحًا مجانيًا من Google (اطلبه من قسم التقنية: Google Cloud Console ← «Fact Check Tools API» ← مفتاح). بدونه يبحث البرنامج في سجله فقط.</span>}
       <input className="inp" dir="ltr" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="مفتاح API" aria-label="مفتاح Google Fact Check" />
       <div style={{ display: "flex", gap: 6 }}>
         <button className="btn sm" disabled={!key.trim()} onClick={() => save(key)}>حفظ وفحص</button>
@@ -286,7 +287,7 @@ function ReportSchedule() {
   useEffect(() => { api<{ schedule: typeof s }>("/api/reports").then((r) => setS(r.schedule)).catch(() => {}); }, []);
   if (!s) return null;
   const days = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"];
-  const save = async () => { try { await api("/api/reports-schedule", { method: "PUT", body: s }); setMsg("حُفظ."); } catch (x) { setMsg((x as Error).message); } };
+  const save = async () => { try { await api("/api/reports-schedule", { method: "PUT", body: s }); setMsg("حُفظت المواعيد."); } catch (x) { setMsg((x as Error).message); } };
   return (
     <section className="card" aria-label="مواعيد التقارير">
       <h2>مواعيد التقارير</h2>
@@ -344,7 +345,7 @@ export function Backups() {
         <>
           <select className="inp" value={sel} onChange={(e) => setSel(e.target.value)} aria-label="النسخة">
             <option value="">اختر نسخة للاستعادة…</option>
-            {rows.map((r) => <option key={r.name} value={r.name}>{new Date(r.at).toLocaleString("ar")} · {(r.size / 1024).toFixed(0)} ك.ب</option>)}
+            {rows.map((r) => <option key={r.name} value={r.name}>{fmtDateTimeAr(r.at)} · {(r.size / 1024).toFixed(0)} كيلوبايت</option>)}
           </select>
           {sel && <>
             <input className="inp" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="اكتب «استعادة» للتأكيد" aria-label="تأكيد الاستعادة" />

@@ -75,5 +75,6 @@
   .as-choice{min-height:0;padding:12px}
   .as-switch{padding-inline-end:10px}
   .hp-gloss{grid-template-columns:1fr}
+  .hp-index button{padding:3px 10px;font-size:.92em}
   .hp-gloss dd{margin-bottom:6px}
 }

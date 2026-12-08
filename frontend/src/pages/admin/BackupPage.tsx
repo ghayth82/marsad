@@ -1,6 +1,7 @@
 // النسخ الاحتياطي: باقات يختار فيها المدير ما يُنسخ ومكانه وموعده، واسترداد ما يختاره من أي نسخة.
 import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { W, countAr, fmtDateTimeAr } from "../../lib/i18n";
 import { Backups, tauri } from "./System";
 
 type CatRow = { id: string; label: string; hint: string; rows?: number; files?: number; bytes?: number; needs?: string[] };
@@ -17,7 +18,7 @@ type Inspect = { path: string; created_at: string; package: string; encrypted: b
 const DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"];
 const size = (b = 0) => b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} غ.ب` : b >= 2 ** 20 ? `${(b / 2 ** 20).toFixed(1)} م.ب` : b ? `${Math.max(1, Math.round(b / 1024))} ك.ب` : "فارغ";
 const when = (s: Schedule) => s.kind === "manual" ? "يدوي فقط" : s.kind === "daily" ? `يوميًا ${s.time}` : s.kind === "weekly" ? `كل ${DAYS[s.weekday]} ${s.time}` : `يوم ${s.day} من كل شهر ${s.time}`;
-const fmt = (iso?: string) => iso ? new Date(iso).toLocaleString("ar", { dateStyle: "medium", timeStyle: "short" }) : "";
+const fmt = (iso?: string) => iso ? fmtDateTimeAr(iso) : "";
 
 const EMPTY = { name: "", items: [] as string[], dest: "", schedule: { kind: "daily", time: "03:00", weekday: 4, day: 1 } as Schedule, keep: 7, encrypt: true, passphrase: "" };
 
@@ -186,8 +187,9 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
       const r = await api<{ summary: { added: number; updated: number; removed: number; skipped: number; files: number }; safety_backup: string | null }>(
         "/api/admin/backup/restore", { method: "POST", body: { path: info.path, items: picked, mode, passphrase: pass || null } });
       const s = r.summary;
-      setMsg({ ok: true, text: `تمّ الاسترداد: أُضيف ${s.added} سجل` + (mode === "replace" ? `، وحُدّث ${s.updated}، وحُذف ${s.removed}` : "")
-        + (s.skipped ? `، وتُجووز ${s.skipped} لتعارضه مع بيانات أحدث` : "") + `، وأُعيد ${s.files} ملف.`
+      const rec = { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا" };
+      setMsg({ ok: true, text: `تمّ الاسترداد: أُضيف ${countAr(s.added, { ...rec, zero: "لم يُضف شيء" })}` + (mode === "replace" ? `، وحُدّث ${countAr(s.updated, rec)}، وحُذف ${countAr(s.removed, rec)}` : "")
+        + (s.skipped ? `، وتُرك ${countAr(s.skipped, rec)} لأن عندك نسخة أحدث منه` : "") + `، وأُعيد ${countAr(s.files, W.file)}.`
         + (r.safety_backup ? ` نسخة الأمان قبل الاسترداد في مجلد «النسخ الاحتياطي / قبل الاسترداد».` : "") });
     } catch (x) { err(x); } finally { setBusy(false); }
   };

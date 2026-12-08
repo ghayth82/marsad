@@ -3,26 +3,36 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { api, apiForm } from "../../api";
 import { useCan } from "../../session";
+import { countAr, fmtDateTimeAr } from "../../lib/i18n";
+import "../../styles/assistant.css";
 
-const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("ar", { dateStyle: "short", timeStyle: "short" }) : "—");
+const fmt = (iso: string | null) => fmtDateTimeAr(iso);
 
 export function Tools() {
   const can = useCan();
   const work = can("claims.create") || can("verdicts.propose") || can("verdicts.approve");
   const tabs = [
-    { to: "workflow", ar: "سير العمل", ok: work },
-    { to: "tips", ar: "البلاغات", ok: can("claims.create") },
-    { to: "figures", ar: "الأرقام الرسمية", ok: can("monitor.view") || can("claims.create") },
-    { to: "promises", ar: "الوعود", ok: can("monitor.view") || can("claims.create") },
-    { to: "transcripts", ar: "تفريغ التسجيلات", ok: can("labs.use") },
-    { to: "archive", ar: "الأرشفة الفورية", ok: can("monitor.view") || can("claims.create") || can("cases.create") },
-    { to: "corrections", ar: "سجل التصحيحات", ok: work },
+    { to: "workflow", ar: "سير العمل", what: "رتّب الادّعاءات حسب مرحلتها، وتابع من يعمل على ماذا ومتى موعده.", ok: work },
+    { to: "tips", ar: "البلاغات", what: "استقبل ما يرسله الجمهور، وحوّل المهم منه إلى ادّعاء تتحقق منه.", ok: can("claims.create") },
+    { to: "figures", ar: "الأرقام الرسمية", what: "احفظ الأرقام الرسمية، وقارن بها أي رقم يرد في خبر أو ادّعاء.", ok: can("monitor.view") || can("claims.create") },
+    { to: "promises", ar: "الوعود", what: "تابع وعود المسؤولين، وذكّرك البرنامج حين يحين موعدها.", ok: can("monitor.view") || can("claims.create") },
+    { to: "transcripts", ar: "تفريغ التسجيلات", what: "حوّل تسجيل مؤتمر إلى نص، وأبرز الجمل التي فيها أرقام ووقائع.", ok: can("labs.use") },
+    { to: "archive", ar: "الأرشفة الفورية", what: "احفظ نسخة من صفحة قبل أن تُحذف أو تُعدَّل، مع لقطة لها.", ok: can("monitor.view") || can("claims.create") || can("cases.create") },
+    { to: "corrections", ar: "سجل التصحيحات", what: "راجع كل حكم عُدّل بعد اعتماده: ما كان، وما صار، ولماذا.", ok: work },
   ].filter((t) => t.ok);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <nav className="tabs" aria-label="الأدوات">{tabs.map((t) => <NavLink key={t.to} to={`/tools/${t.to}`} className={({ isActive }) => (isActive ? "on" : "")}>{t.ar}</NavLink>)}</nav>
+      <nav className="tabs" aria-label="الأدوات">
+        <NavLink to="/tools" end className={({ isActive }) => (isActive ? "on" : "")}>كل الأدوات</NavLink>
+        {tabs.map((t) => <NavLink key={t.to} to={`/tools/${t.to}`} className={({ isActive }) => (isActive ? "on" : "")}>{t.ar}</NavLink>)}
+      </nav>
       <Routes>
-        <Route index element={tabs[0] ? <Navigate to={tabs[0].to} replace /> : null} />
+        <Route index element={tabs.length ? (
+          <section className="card" aria-labelledby="tl-h">
+            <h2 id="tl-h">أدوات التحقق</h2>
+            <span className="mu">اختر ما تريد فعله:</span>
+            <ul className="tl-list">{tabs.map((t) => <li key={t.to}><Link to={`/tools/${t.to}`}><b>{t.ar}</b><span>{t.what}</span></Link></li>)}</ul>
+          </section>) : <Navigate to="/" replace />} />
         <Route path="workflow" element={<Board />} />
         <Route path="corrections" element={<Corrections />} />
         <Route path="tips" element={<Tips />} />
@@ -59,7 +69,7 @@ function Tips() {
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <h2 style={{ flex: 1 }}>بلاغات الجمهور</h2>
           <div className="seg">{Object.entries(TIP_ST).map(([k, ar]) => <button key={k} className={st === k ? "on" : ""} onClick={() => setSt(k)}>{ar} ({d.counts[k] ?? 0})</button>)}</div>
-          <button className="btn sm" onClick={async () => { const r = await api<{ tips: number }>("/api/tips/poll", { method: "POST" }); setM({ k: "ok", t: `${r.tips} بلاغ جديد` }); load(); }} disabled={!d.bot.configured}>افحص الآن</button>
+          <button className="btn sm" onClick={async () => { const r = await api<{ tips: number }>("/api/tips/poll", { method: "POST" }); setM({ k: "ok", t: r.tips ? `وصل ${countAr(r.tips, { one: "بلاغ", two: "بلاغان", few: "بلاغات", many: "بلاغًا" })} جديد` : "لا بلاغات جديدة." }); load(); }} disabled={!d.bot.configured}>افحص الآن</button>
         </div>
         <Msg m={m} />
         {!d.tips.length && <span className="mu">لا بلاغات هنا.</span>}
@@ -95,7 +105,7 @@ function Tips() {
         {d.bot.configured
           ? <span>يرسل الجمهور إلى البوت <b dir="ltr">@{d.bot.username}</b> نصًا أو رابطًا أو صورة أو تسجيلًا، فيصلهم رقم متابعة. شارك رابط البوت <a dir="ltr" href={`https://t.me/${d.bot.username}`} target="_blank" rel="noreferrer">t.me/{d.bot.username}</a>.</span>
           : <div className="msg warn">لم يُضف بوت تيليغرام بعد. يضيفه المدير من الإدارة ← التخزين والإعدادات.</div>}
-        <span className="mu">لا يُحفظ من المُبلِّغ إلا معرّف المحادثة لإرسال النتيجة، ويُمحى بعد 90 يومًا. يُفحص البوت كل دقيقة.</span>
+        <span className="mu">لا نحفظ عن المُبلِّغ إلا ما يلزم لإرسال النتيجة إليه، ويُمحى بعد 90 يومًا. تصل البلاغات الجديدة كل دقيقة.</span>
       </section>
     </div>
   );
@@ -119,7 +129,7 @@ function Figures() {
     <div className="cols">
       <section className="card grow">
         <h2>جدول الأرقام الرسمية</h2>
-        <span className="mu">كل رقم في ادّعاء أو مادة يُقارن بآخر قيمة للمؤشر نفسه هنا. المقارنة دليل يقرّه الصحفي، لا حكم.</span>
+        <span className="mu">كل رقم يرد في ادّعاء أو خبر يُقارن بآخر قيمة للمؤشر نفسه هنا. المقارنة دليل تقرّه أنت، لا حكم.</span>
         <div className="tw"><table>
           <thead><tr><th>المؤشر</th><th>القيمة</th><th>التاريخ</th><th>الجهة</th><th>الكلمات</th>{manage && <th />}</tr></thead>
           <tbody>{rows.map((r) => (
@@ -150,11 +160,11 @@ function Figures() {
               <button className="btn sm pri">إضافة</button>
             </form>
             <Msg m={m} />
-            <label className="fld">أو استورد CSV (المؤشر، القيمة، الوحدة، التاريخ، الجهة، الرابط، الكلمات)
+            <label className="fld">أو أضف جدولًا كاملًا (ملف CSV من Excel بأعمدة: المؤشر، القيمة، الوحدة، التاريخ، الجهة، الرابط، الكلمات)
               <input type="file" accept=".csv,text/csv" onChange={async (e) => {
                 const file = e.target.files?.[0]; if (!file) return;
                 const fd = new FormData(); fd.append("file", file);
-                try { const r = await apiForm<{ added: number; errors: string[] }>("/api/figures/import", fd); setM({ k: r.errors.length ? "warn" : "ok", t: `أُضيف ${r.added}. ${r.errors.join(" · ")}` }); load(); }
+                try { const r = await apiForm<{ added: number; errors: string[] }>("/api/figures/import", fd); setM({ k: r.errors.length ? "warn" : "ok", t: `أُضيف ${countAr(r.added, { one: "رقم", two: "رقمان", few: "أرقام", many: "رقمًا", zero: "لم يُضف أي رقم" })}. ${r.errors.join(" · ")}` }); load(); }
                 catch (x) { setM({ k: "err", t: (x as Error).message }); }
                 e.target.value = "";
               }} /></label>
@@ -164,7 +174,7 @@ function Figures() {
           <h2>جرّب نصًا</h2>
           <textarea className="inp" rows={3} value={test} onChange={(e) => setTest(e.target.value)} placeholder="ارتفعت نسبة البطالة إلى 30٪" aria-label="نص للتجربة" />
           <button className="btn sm" onClick={async () => setHits((await api<{ matches: NonNullable<typeof hits> }>("/api/figures/match", { method: "POST", body: { text: test } })).matches)}>قارن</button>
-          {hits && (hits.length ? hits.map((h, i) => <div key={i} className="row"><span className="f">{h.indicator}: {h.claimed} مقابل {h.official}</span><span className={`pill ${h.same ? "p-ok" : "p-warn"}`}>{h.same ? "مطابق" : `فرق ${h.diff_pct}٪`}</span></div>) : <span className="mu">لا رقم قرب كلمة مؤشر معروف.</span>)}
+          {hits && (hits.length ? hits.map((h, i) => <div key={i} className="row"><span className="f">{h.indicator}: {h.claimed} مقابل {h.official}</span><span className={`pill ${h.same ? "p-ok" : "p-warn"}`}>{h.same ? "مطابق" : `فرق ${h.diff_pct}٪`}</span></div>) : <span className="mu">لم نجد في النص رقمًا قرب اسم مؤشر في الجدول.</span>)}
         </section>
       </div>
     </div>
@@ -196,7 +206,7 @@ function Promises() {
           </select>
         </div>
         <Msg m={m} />
-        {!d.promises.length && <span className="mu">لا وعود تُتابع. أضف وعدًا، أو اضغط «تتبّع كوعد» على تصريح في صفحة الكيان.</span>}
+        {!d.promises.length && <span className="mu">لا وعود تُتابع. أضف وعدًا، أو اضغط «تتبّع كوعد» على تصريح في صفحة الشخص أو الجهة.</span>}
         {d.promises.map((p) => (
           <div key={p.id} className="row" style={{ alignItems: "flex-start" }}>
             <span className="f">
@@ -266,7 +276,7 @@ function Transcripts() {
             <label className="chk"><input type="checkbox" checked={only} onChange={(e) => setOnly(e.target.checked)} />الجمل القابلة للتحقق فقط ({cur.checkable})</label>
             {!cur.available && <button className="btn sm pri" disabled={busy} onClick={() => run(cur.media_id)}>{busy ? "يفرّغ…" : "فرّغ الآن"}</button>}
           </div>
-          <span className="mu">{cur.summary}. الإبراز بقواعد ثابتة: أرقام، نسب، مقارنات، أعداد، «الأول أو الأكبر»، وقائع منسوبة، تواريخ.</span>
+          <span className="mu">{cur.summary}. نُبرز الجمل التي فيها أرقام أو نسب أو مقارنات أو «الأول والأكبر» أو تواريخ أو وقائع منسوبة لأحد.</span>
           <Msg m={m} />
           {segs.map((s) => (
             <div key={s.i} className="row" style={{ alignItems: "flex-start", background: s.reasons.length ? "var(--acs)" : undefined, borderRadius: 8, padding: 8 }}>
@@ -284,10 +294,10 @@ function Transcripts() {
         {list.map((x) => (
           <button key={x.media_id} type="button" className="row" onClick={() => open(x.media_id)}
             style={{ border: "none", borderBottom: "1px solid var(--bd)", background: cur?.media_id === x.media_id ? "var(--acs)" : "none", textAlign: "start", fontFamily: "inherit", color: "var(--tx)", cursor: "pointer" }}>
-            <span className="f">{x.filename || `#${x.media_id}`}<br /><span className="mu">{x.kind === "video" ? "فيديو" : "صوت"} · {x.available ? `${x.checkable} جملة قابلة للتحقق` : "لم يُفرَّغ"}</span></span>
+            <span className="f">{x.filename || `#${x.media_id}`}<br /><span className="mu">{x.kind === "video" ? "فيديو" : "صوت"} · {x.available ? countAr(x.checkable, { one: "جملة", two: "جملتان", few: "جمل", many: "جملة", fem: true, zero: "لا جمل" }) + " قابلة للتحقق" : "لم يُفرَّغ"}</span></span>
           </button>
         ))}
-        <span className="mu">التفريغ بمحركات «صوتي». البث المباشر غير مشمول.</span>
+        <span className="mu">التفريغ يعمل على هذا الجهاز. البث المباشر غير مشمول.</span>
       </section>
     </div>
   );
@@ -313,12 +323,12 @@ function Archive() {
         {rows.map((s) => (
           <div key={s.id} className="row">
             <span className="f"><a href={s.url} target="_blank" rel="noreferrer noopener">{s.title || s.url}</a><br />
-              <span className="mu" dir="ltr" style={{ fontSize: 11 }}>SHA-256 {s.sha256 ? s.sha256.slice(0, 24) + "…" : "—"}</span>
+              {s.sha256 && <span className="mu" style={{ fontSize: 12 }} title="بصمة الملف (تثبت أنه لم يتغير)">بصمة الملف <span dir="ltr">{s.sha256.slice(0, 12)}…</span></span>}
               <span className="mu"> · {fmt(s.created_at)}{s.claim_id ? <> · <Link to={`/claims/${s.claim_id}`}>الادّعاء</Link></> : null}</span>
               {s.status !== "ok" && <div className="msg err" style={{ marginTop: 4 }}>{s.error}</div>}</span>
             {s.status === "ok" && <a className="btn sm" href={`/api/snapshots/${s.id}/html`}>النسخة</a>}
             {s.has_screenshot && <a className="btn sm" href={`/api/snapshots/${s.id}/screenshot`} target="_blank" rel="noreferrer">اللقطة</a>}
-            {s.wayback_url && <a className="btn sm" href={s.wayback_url} target="_blank" rel="noreferrer noopener">Wayback</a>}
+            {s.wayback_url && <a className="btn sm" href={s.wayback_url} target="_blank" rel="noreferrer noopener">في أرشيف الإنترنت</a>}
           </div>
         ))}
       </section>
@@ -330,11 +340,11 @@ function Archive() {
           catch (x) { setM({ k: "err", t: (x as Error).message }); } finally { setBusy(false); }
         }}>
           <input className="inp" dir="ltr" placeholder="https://" required value={url} onChange={(e) => setUrl(e.target.value)} aria-label="الرابط" />
-          <label className="chk"><input type="checkbox" checked={wb} onChange={(e) => setWb(e.target.checked)} />اطلب حفظه في Wayback Machine أيضًا (يُرسل الرابط إلى جهة خارجية)</label>
+          <label className="chk"><input type="checkbox" checked={wb} onChange={(e) => setWb(e.target.checked)} />احفظه في «أرشيف الإنترنت» العام أيضًا (يُرسل الرابط إلى جهة خارجية)</label>
           <button className="btn sm pri" disabled={busy}>{busy ? "يؤرشف…" : "أرشف الآن"}</button>
         </form>
         <Msg m={m} />
-        <span className="mu">تُحفظ الصفحة كما وصلت ونصها وبصمتها، ولقطة كاملة إن توفّر متصفح على الجهاز. الروابط في مسودات القصص تُؤرشف تلقائيًا داخل قضيتها.</span>
+        <span className="mu">تُحفظ الصفحة كما وصلت ونصها، وبصمة الملف (تثبت أنه لم يتغير)، ولقطة كاملة إن توفّر متصفح على الجهاز. الروابط في مسودات القصص تُحفظ وحدها داخل تحقيقها.</span>
       </section>
     </div>
   );
@@ -375,7 +385,7 @@ function Board() {
       </div>
       <section className="card">
         <h2>المهل بالساعات</h2>
-        <span className="mu">تبدأ المهلة من الإسناد. يصل المُسند إليه تنبيه حين يبقى ربعها، ويصله مع المحرّرين تنبيه حين تُتجاوز.</span>
+        <span className="mu">تبدأ المهلة حين يُسند الادّعاء لأحد. يصله تنبيه حين يبقى ربعها، ويصله مع المحرّرين تنبيه حين تنتهي.</span>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end" }}>
           {Object.entries(d.priorities).map(([k, ar]) => (
             <label key={k} className="fld" style={{ width: 120 }}>{ar}<input className="inp" type="number" min={0.25} step={0.25} value={sla[k]} disabled={!can("system.manage")}
@@ -416,7 +426,7 @@ function Corrections() {
       </section>
       <section className="card side">
         <h2>الصفحة العامة</h2>
-        <span>{d.public ? "مفعّلة" : "مطفأة"}: تُفتح دون دخول على <a dir="ltr" href="/public/corrections" target="_blank" rel="noreferrer">/public/corrections</a>، وتعرض الأحكام المصحّحة فقط، دون أسماء الصحفيين ودون أي تقييم للمواقع.</span>
+        <span>{d.public ? "مفعّلة" : "مطفأة"}: يفتحها أي أحد دون حساب على <a dir="ltr" href="/public/corrections" target="_blank" rel="noreferrer">/public/corrections</a>، وتعرض الأحكام المصحّحة فقط، دون أسماء الصحفيين ودون أي تقييم للمواقع.</span>
         {can("system.manage") && <button className={`btn sm ${d.public ? "" : "pri"}`} onClick={async () => { await api("/api/corrections/public", { method: "PUT", body: { public: !d.public } }); load(); }}>{d.public ? "أطفئ الصفحة العامة" : "فعّل الصفحة العامة"}</button>}
       </section>
     </div>

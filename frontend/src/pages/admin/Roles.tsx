@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
-import type { Perm, Role } from "./Users";
+import { ROLE_WORDS, type Perm, type Role } from "./Users";
+import { countAr } from "../../lib/i18n";
+import "../../styles/assistant.css";
 
 export function Roles() {
   const [roles, setRoles] = useState<Role[]>([]);
@@ -49,9 +51,11 @@ export function Roles() {
           <h2>الأدوار</h2>
           {roles.map((r) => (
             <div className="row" key={r.key}>
-              <span className="f"><b>{r.name_ar}</b> {r.builtin ? <span className="pill p-n">جاهز</span> : <span className="pill p-ac">مخصص</span>}<br /><span className="mu">{r.description} · {r.permissions.length} صلاحية</span></span>
+              <span className="f"><b>{r.name_ar}</b> {r.builtin ? <span className="pill p-n">جاهز</span> : <span className="pill p-ac">أضفتموه</span>}
+                {ROLE_WORDS[r.key] && <p className="rl-desc">{ROLE_WORDS[r.key]}</p>}
+                <span className="mu">{r.description} · {countAr(r.permissions.length, { one: "صلاحية", two: "صلاحيتان", few: "صلاحيات", many: "صلاحية", fem: true })}</span></span>
               <button className="btn sm" onClick={() => startEdit(r)}>الصلاحيات</button>
-              {!r.builtin && <button className="btn sm danger" onClick={() => run(() => api(`/api/admin/roles/${r.key}`, { method: "DELETE" }), "حُذف الدور.")}>حذف</button>}
+              {!r.builtin && <button className="btn sm danger" onClick={() => { if (confirm(`حذف دور «${r.name_ar}»؟ من يحمله يفقد صلاحياته، وتبقى أدواره الأخرى.`)) run(() => api(`/api/admin/roles/${r.key}`, { method: "DELETE" }), "حُذف الدور."); }}>حذف</button>}
             </div>
           ))}
         </section>
@@ -72,9 +76,9 @@ export function Roles() {
       <div className="side">
         <section className="card">
           <h2>دور جديد</h2>
-          <span className="mu">مثل «مدقق صور» أو «منسّق تدريب».</span>
+          <span className="mu">إن لم يناسبك دور جاهز: مثل «مدقق صور» أو «منسّق تدريب». اختر ما يستطيع فعله من القائمة.</span>
           <label className="fld">الاسم<input className="inp" value={nf.name_ar} onChange={(e) => setNf({ ...nf, name_ar: e.target.value })} /></label>
-          <label className="fld">مفتاح بالإنجليزية<input className="inp" dir="ltr" pattern="[a-z0-9_]+" placeholder="image_checker" value={nf.key} onChange={(e) => { setNf({ ...nf, key: e.target.value.toLowerCase() }); if (edit) startEdit(null); }} /></label>
+          <label className="fld">اسم قصير بالإنجليزية (للبرنامج فقط)<input className="inp" dir="ltr" pattern="[a-z0-9_]+" placeholder="image_checker" value={nf.key} onChange={(e) => { setNf({ ...nf, key: e.target.value.toLowerCase() }); if (edit) startEdit(null); }} /></label>
           <label className="fld">الوصف<input className="inp" value={nf.description} onChange={(e) => setNf({ ...nf, description: e.target.value })} /></label>
           {isNew && <PermBoxes />}
           <button className="btn pri" disabled={!nf.key || !nf.name_ar || !draft.size}
