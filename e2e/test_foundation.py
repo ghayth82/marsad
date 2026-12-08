@@ -55,7 +55,7 @@ def main() -> int:
         expect(tour.get_by_role("heading", name="أهلًا بك في مرصد التحقق")).to_be_visible()
         expect(admin).to_have_url(re.compile(r"/\?welcome=1$"))
         tour.get_by_role("button", name="التالي").click()
-        expect(tour.get_by_role("heading", name="1. أضف مصادرك")).to_be_visible()  # المدير يدير المصادر
+        expect(tour.get_by_role("heading", name="أضف مصادرك")).to_be_visible()  # المدير يدير المصادر
         while tour.get_by_role("button", name="التالي").count():
             tour.get_by_role("button", name="التالي").click()
         expect(tour.get_by_text("زر المصباح")).to_be_visible()
@@ -169,7 +169,7 @@ def main() -> int:
         expect(sara).to_have_url(re.compile(r"/\?welcome=1$"))  # بعد قبول الدعوة: الرئيسية مع الجولة
         # الجولة على قدر صلاحياتها: الصحفية لا تُطلب منها إضافة مصادر
         sara.get_by_role("button", name="التالي").click()
-        expect(sara.get_by_role("dialog").get_by_role("heading", name="1. مصادر الفريق")).to_be_visible()
+        expect(sara.get_by_role("dialog").get_by_role("heading", name="مصادر الفريق")).to_be_visible()
         sara.get_by_role("button", name="تخطَّ الجولة").click()
         expect(sara.get_by_role("dialog")).to_have_count(0)
         expect(sara.locator("nav.nav a", has_text="التقارير")).to_have_count(1)  # ينتظر اكتمال القائمة

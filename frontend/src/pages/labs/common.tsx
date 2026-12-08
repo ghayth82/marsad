@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { api, apiForm } from "../../api";
 import { ClaimPicker, type PickedClaim } from "../../components/ClaimPicker";
 import { DropZone, MEDIA_LIMITS } from "../../components/DropZone";
-import { fmtDateTimeAr } from "../../lib/i18n";
+import { fmtDateTimeAr, sizeAr } from "../../lib/i18n";
 import "../../styles/evidence.css";
 
 export type Check = { id: number; check: string; label: string; grade: string; summary: string; result: Record<string, any> };
@@ -24,7 +24,7 @@ export const fmt = (s: string) => fmtDateTimeAr(s);
 export const mmss = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 export const mapUrl = (g: { lat: number; lon: number }) => `https://www.openstreetmap.org/?mlat=${g.lat}&mlon=${g.lon}#map=16/${g.lat}/${g.lon}`;
 export const labPath = (m: { kind: string; id: number }) => `/${m.kind === "audio" ? "audio-lab" : "media-lab"}/${m.id}`;
-const sizeMb = (b: number) => `${(b / 1048576).toFixed(b < 10485760 ? 1 : 0)} ميغابايت`;
+const sizeMb = (b: number) => sizeAr(b); // أسلوب واحد للأحجام في كل الشاشات
 
 /** نموذج الرفع: اسحب الملف أو الصقه أو اختره، أو ضع رابطًا، مع التاريخ المدّعى (يُقارن به الأرشيف). */
 export function UploadForm({ accept, onDone, label, sample }: { accept: string; onDone: (m: Media) => void; label: string; sample?: boolean }) {

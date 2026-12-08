@@ -31,11 +31,11 @@ export function tourStops(can: Can): Stop[] {
   if (can("training.participate") && !can("monitor.view")) {
     mid.push({ title: "تدرّب", text: "في «الإعدادات ← التدريب» تمارين مصحّحة تتعلم بها التحقق خطوة خطوة.", to: "/training", go: "افتح التدريب" });
   }
-  const numbered = mid.slice(0, 4).map((s, k) => ({ ...s, title: `${k + 1}. ${s.title}` }));
+  const numbered = mid.slice(0, 4); // ترقيم واحد فقط: «الخطوة 2 من 6» فوق العنوان
   return [
     { title: "أهلًا بك في مرصد التحقق", text: `البرنامج يتابع المواقع والقنوات التي يختارها فريقك، ويحفظ ما تنشره، ويساعدك في التحقق من الأخبار والصور والتسجيلات. هذه جولة من ${countAr(numbered.length + 2, { one: "محطة", two: "محطتين", few: "محطات", many: "محطة", fem: true })} قصيرة، في دقيقة واحدة.` },
     ...numbered,
-    { title: `${numbered.length + 1}. المساعدة معك دائمًا`, text: "القائمة على الجانب فيها وجهات قليلة، وتحت عنوان كل صفحة تبويباتها. زر المصباح في الأعلى يُظهر سطرًا يعرّف كل شاشة وشرحًا قصيرًا عند الوقوف على الأزرار، ويخفيه متى شئت. زر «؟» يشرح الشاشة التي أنت فيها، والجرس يجمع تنبيهاتك، والبحث في الأعلى يبحث في كل شيء (اضغط / للوصول إليه)." },
+    { title: "المساعدة معك دائمًا", text: "القائمة على الجانب فيها وجهات قليلة، وتحت عنوان كل صفحة تبويباتها. زر المصباح في الأعلى يُظهر سطرًا يعرّف كل شاشة وشرحًا قصيرًا عند الوقوف على الأزرار، ويخفيه متى شئت. زر «؟» يشرح الشاشة التي أنت فيها، والجرس يجمع تنبيهاتك، والبحث في الأعلى يبحث في كل شيء (اضغط / للوصول إليه)." },
   ];
 }
 
@@ -52,7 +52,7 @@ export function Tour({ onClose }: { onClose: () => void }) {
   return (
     <div className="tour-back" role="dialog" aria-modal="true" aria-labelledby="tour-h">
       <div className="tour-card">
-        <span className="mu">{i + 1} من {stops.length}</span>
+        <span className="mu">الخطوة {i + 1} من {stops.length}</span>
         <h2 id="tour-h" style={{ margin: 0 }}>{s.title}</h2>
         <p style={{ margin: 0, lineHeight: 1.9 }}>{s.text}</p>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>

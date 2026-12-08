@@ -11,6 +11,7 @@ import { Frame } from "./Frame";
 import { HistoryNav } from "./HistoryNav";
 import { ReaderDrawer } from "./Reader";
 import { Bell } from "../ui/Bell";
+import { HelpDrawer } from "../pages/Help";
 
 const COLLAPSE_KEY = "marsad.nav.collapsed";
 const PHONE_SLOTS = 5; // الهاتف: خمس وجهات في الشريط السفلي، والباقي في «المزيد»
@@ -37,6 +38,15 @@ export function Shell() {
   const nav = useNavigate();
   const [tour, setTour] = useState(false);
   const [more, setMore] = useState(false);
+  const [help, setHelp] = useState(false);
+  const [phone, setPhone] = useState(() => !!window.matchMedia?.("(max-width: 720px)").matches);
+  useEffect(() => {
+    const m = window.matchMedia?.("(max-width: 720px)");
+    if (!m) return;
+    const on = () => setPhone(m.matches);
+    m.addEventListener?.("change", on);
+    return () => m.removeEventListener?.("change", on);
+  }, []);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(COLLAPSE_KEY) === "1"; } catch { return false; } });
   const search = useRef<HTMLInputElement>(null);
   useSlashToSearch(search);
@@ -106,13 +116,15 @@ export function Shell() {
             ))}
             <div className="more-group">
               <b>{en ? "Help" : "المساعدة"}</b>
-              <Link to={`/help?topic=${intro?.[2] ?? "start"}`} className="goal">{en ? "Help for this screen" : "شرح هذه الشاشة"}</Link>
-              <Link to="/me" className="goal">{en ? "My preferences" : "تفضيلاتي"}</Link>
+              <button type="button" className="goal" onClick={() => { setMore(false); setHelp(true); }}>{en ? "Help for this screen" : "شرح هذه الشاشة"}</button>
+              {!dests.slice(PHONE_SLOTS).some((d) => d.sections.some((x) => x.path === "/me")) &&
+                <Link to="/me" className="goal">{en ? "My preferences" : "تفضيلاتي"}</Link>}
             </div>
             <button className="btn" onClick={() => setMore(false)}>{en ? "Close" : "إغلاق"}</button>
           </div>
         </div>
       )}
+      {help && <HelpDrawer topic={intro?.[2] ?? "start"} onClose={() => setHelp(false)} />}
       <div className="main">
         <header className="top">
           <HistoryNav en={en} />
@@ -126,7 +138,7 @@ export function Shell() {
             if (q) nav(`/search?q=${encodeURIComponent(q)}`);
           }}>
             <input ref={search} className="search" name="q" type="search" defaultValue=""
-              placeholder={en ? "Search everything… ( / )" : "ابحث في كل شيء… (اضغط /)"} aria-label={en ? "Search" : "بحث"} aria-keyshortcuts="/" />
+              placeholder={phone ? (en ? "Search everything…" : "ابحث في كل شيء…") : (en ? "Search everything… ( / )" : "ابحث في كل شيء… (اضغط /)")} aria-label={en ? "Search" : "بحث"} aria-keyshortcuts="/" />
           </form>
           {activeRoles.length > 1 && (
             <label className="chk view-as" style={{ fontWeight: 600 }}>
@@ -141,7 +153,7 @@ export function Shell() {
           <Bell en={en} />
           <button className={`mode-btn hide-phone${ap.hints ? " on" : ""}`} onClick={() => setAp({ hints: !ap.hints })} aria-pressed={ap.hints}
             aria-label={en ? "Hints" : "التلميحات"} title={ap.hints ? (en ? "Hide hints" : "إخفاء التلميحات") : (en ? "Show hints" : "إظهار التلميحات: سطر يعرّف كل شاشة، وشرح قصير عند الوقوف على الأزرار")}><Icon name="hint" /></button>
-          <button className="mode-btn hide-phone" onClick={() => nav(`/help?topic=${intro?.[2] ?? "start"}`)} aria-label={en ? "Help for this screen" : "شرح هذه الشاشة"}
+          <button className="mode-btn hide-phone" onClick={() => setHelp(true)} aria-haspopup="dialog" aria-expanded={help} aria-label={en ? "Help for this screen" : "شرح هذه الشاشة"}
             title={en ? "Help for this screen" : "شرح هذه الشاشة من الدليل"}>؟</button>
           <button className="mode-btn" onClick={() => savePrefs({ theme: dark ? "light" : "dark", pattern: "c" })}
             title={dark ? (en ? "Switch to light" : "التبديل إلى الفاتح") : (en ? "Switch to dark" : "التبديل إلى الداكن")}

@@ -1,12 +1,12 @@
 // دليل الاستخدام داخل البرنامج: لكل قسم ما يفعله وكيف يُقرأ.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { GLOSSARY } from "../hints/data";
 import "../styles/assistant.css";
 
-const SECTIONS: { id: string; title: string; to?: string; body: string[] }[] = [
+export const SECTIONS: { id: string; title: string; to?: string; body: string[] }[] = [
   { id: "start", title: "البداية", body: [
-    "القائمة فيها سبع وجهات: الرئيسية، الأخبار، التحقق، التحقيقات، التقارير، الإعدادات، والدليل (زر ؟ في الأعلى).",
+    "القائمة فيها ست وجهات: الرئيسية، الأخبار، التحقق، التحقيقات، التقارير، الإعدادات. والدليل من زر «؟» في الأعلى، ويفتح شرح الشاشة التي أنت فيها.",
     "في الرئيسية خانة واحدة: الصق رابطًا أو نصًا أو اسحب ملفًا، فيقترح البرنامج ما تفعله به.",
     "مظهر البرنامج ولغته لك وحدك، وتغيّرهما من «تفضيلاتي».",
     "ترى ما تسمح به أدوارك. إن احتجت شيئًا آخر فاطلبه من مدير البرنامج."] },
@@ -95,6 +95,33 @@ export function Help() {
           {gloss.map(([k, v]) => (<span key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></span>))}
         </dl>
       </section>
+    </div>
+  );
+}
+
+/** «؟»: شرح الشاشة الحالية في لوحة جانبية فوقها، دون مغادرتها، ورابط للدليل كاملًا. */
+export function HelpDrawer({ topic, onClose }: { topic: string; onClose: () => void }) {
+  const s = SECTIONS.find((x) => x.id === topic) ?? SECTIONS[0];
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    box.current?.focus();
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    addEventListener("keydown", k);
+    return () => removeEventListener("keydown", k);
+  }, [onClose]);
+  return (
+    <div className="help-drawer-back" onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <aside ref={box} className="help-drawer" role="dialog" aria-modal="true" aria-labelledby="hd-title" tabIndex={-1}>
+        <div className="help-drawer-head">
+          <h2 id="hd-title">{s.title}</h2>
+          <button type="button" className="btn sm" onClick={onClose} aria-label="إغلاق الشرح">إغلاق</button>
+        </div>
+        <ul className="hp-steps">{s.body.map((b) => <li key={b}>{b}</li>)}</ul>
+        <div className="help-drawer-foot">
+          <Link className="btn sm pri" to={`/help?topic=${s.id}`} onClick={onClose}>افتح الدليل كاملًا</Link>
+          <Link className="btn sm" to="/?tour=1" onClick={onClose}>الجولة التعريفية</Link>
+        </div>
+      </aside>
     </div>
   );
 }

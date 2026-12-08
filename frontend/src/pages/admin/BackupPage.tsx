@@ -1,7 +1,7 @@
 // النسخ الاحتياطي: باقات يختار فيها المدير ما يُنسخ ومكانه وموعده، واسترداد ما يختاره من أي نسخة.
 import { useEffect, useState } from "react";
 import { api } from "../../api";
-import { W, countAr, fmtDateTimeAr } from "../../lib/i18n";
+import { W, countAr, fmtDateTimeAr, sizeAr } from "../../lib/i18n";
 import { Backups, tauri } from "./System";
 
 type CatRow = { id: string; label: string; hint: string; rows?: number; files?: number; bytes?: number; needs?: string[] };
@@ -16,7 +16,7 @@ type Inspect = { path: string; created_at: string; package: string; encrypted: b
   contents: { id: string; label: string; rows?: number; files?: number; auto?: boolean }[] };
 
 const DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"];
-const size = (b = 0) => b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} غ.ب` : b >= 2 ** 20 ? `${(b / 2 ** 20).toFixed(1)} م.ب` : b ? `${Math.max(1, Math.round(b / 1024))} ك.ب` : "فارغ";
+const size = (b = 0) => (b ? sizeAr(b) : "فارغ"); // أسلوب واحد للأحجام (lib/i18n)
 const when = (s: Schedule) => s.kind === "manual" ? "يدوي فقط" : s.kind === "daily" ? `يوميًا ${s.time}` : s.kind === "weekly" ? `كل ${DAYS[s.weekday]} ${s.time}` : `يوم ${s.day} من كل شهر ${s.time}`;
 const fmt = (iso?: string) => iso ? fmtDateTimeAr(iso) : "";
 const REC = { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا" };

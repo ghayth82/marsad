@@ -274,3 +274,19 @@ label.fld[data-h]::after{content:none}
   .reader-drawer{max-width:100vw;width:100vw !important;inset-inline-start:0;bottom:64px}
   .bell-pop{position:fixed;top:56px;inset-inline:8px;width:auto}
 }
+
+/* الروابط والنصوص الطويلة (روابط في نص الادّعاء) لا تمدّ الصفحة على الهاتف */
+a,.row .f,.card h2,.card h3,.msg,.mu,bdi{overflow-wrap:anywhere}
+.more-group button.goal{font:inherit;cursor:pointer;text-align:start;width:100%}
+/* جدول أعرض من الشاشة: يُسحب جانبًا، مع تنبيه بذلك */
+@media (max-width:720px){
+  .tw.wide>table{min-width:560px}
+  .tw.wide::before{content:"اسحب الجدول جانبًا لرؤية بقية الأعمدة";display:block;font-size:12.5px;color:var(--mu);padding:0 0 4px;position:sticky;inset-inline-start:0}
+  /* القارئ على الهاتف: يغطي القائمة كلها حتى الشريط السفلي، والشريط فوقه، وآخر المقال لا يختفي خلفه */
+  .nav,.nav.collapsed{z-index:45}
+  .reader-drawer{bottom:0}
+  .reader-scroll{padding-bottom:calc(96px + env(safe-area-inset-bottom))}
+  .reader-page{padding-bottom:calc(24px + env(safe-area-inset-bottom))}
+}
+.field-err{color:var(--bad,#b42318);font-size:13.5px;font-weight:500}
+.inp[aria-invalid="true"]{border-color:var(--bad,#b42318)}

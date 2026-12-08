@@ -182,7 +182,7 @@ function Sources({ d, pick }: P) {
     <section className="card"><h2>المصادر</h2>
       <span className="mu">{d.sources.note} «النقل دون نسبة»: مادة في قصة نُشرت بعد الناشر الأول ولا تذكر اسمه ولا رابطه. «التأخر»: الوسيط عن الناشر الأول.</span>
       {!rows.length ? <span className="mu">لا مواد في هذه الفترة.</span> : (
-        <div className="tw"><table>
+        <div className="tw wide"><table>
           <thead><tr><th>الجهة</th><th>مواد</th><th>عُدّلت</th><th>حُذفت</th><th>نشر أولًا</th><th>التأخر</th><th>نقل دون نسبة</th></tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.outlet_id}>

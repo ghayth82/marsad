@@ -41,7 +41,7 @@ export function Users() {
         {err && <div className="msg err">{err}</div>}
         <section className="card">
           <h2>المستخدمون <span className="mu">({countAr(users.length, { one: "مستخدم", two: "مستخدمان", few: "مستخدمين", many: "مستخدمًا" })})</span></h2>
-          <div className="tw">
+          <div className="tw wide">
             <table>
               <thead><tr><th>الاسم</th><th>الأدوار</th><th>استثناءات</th><th>الحالة</th><th></th></tr></thead>
               <tbody>

@@ -108,7 +108,7 @@ function StorageCard() {
 type Folders = { root: string; encrypt_case_files: boolean; reorganizing: boolean; auto_backed_up: string[];
   folders: { key: string; name: string; purpose: string; path: string; files: number; bytes: number }[] };
 
-const size = (b: number) => b >= 2 ** 30 ? `${(b / 2 ** 30).toFixed(1)} غيغابايت` : b >= 2 ** 20 ? `${(b / 2 ** 20).toFixed(1)} ميغابايت` : b ? `${Math.max(1, Math.round(b / 1024))} كيلوبايت` : "فارغ";
+const size = (b: number) => (b ? sizeAr(b) : "فارغ");
 
 /** «أين ملفاتي؟»: مجلد لكل وظيفة باسمه العربي، وعدد ملفاته وحجمه، وخيار تشفير وثائق التحقيقات. */
 function FilesCard() {
@@ -349,7 +349,7 @@ export function Backups() {
         <>
           <select className="inp" value={sel} onChange={(e) => setSel(e.target.value)} aria-label="النسخة">
             <option value="">اختر نسخة للاستعادة…</option>
-            {rows.map((r) => <option key={r.name} value={r.name}>{fmtDateTimeAr(r.at)} · {(r.size / 1024).toFixed(0)} كيلوبايت</option>)}
+            {rows.map((r) => <option key={r.name} value={r.name}>{fmtDateTimeAr(r.at)} · {sizeAr(r.size)}</option>)}
           </select>
           {sel && <>
             <input className="inp" value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="اكتب «استعادة» للتأكيد" aria-label="تأكيد الاستعادة" />
