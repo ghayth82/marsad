@@ -32,6 +32,8 @@ ACTIONS: dict[str, str] = {
     "figure.create": "إضافة رقم مرجعي", "figure.update": "تعديل رقم مرجعي", "figure.delete": "حذف رقم مرجعي", "figure.import": "استيراد أرقام مرجعية",
     "invite.create": "دعوة مستخدم", "invite.accepted": "قبول دعوة",
     "labs.attach": "إرفاق نتيجة فحص بادّعاء", "labs.check": "فحص صورة أو تسجيل",
+    "labs.place_time": "إرفاق حساب المكان والوقت بادّعاء", "labs.keyframes": "استخراج لقطات من فيديو",
+    "labs.keyframe_attach": "إرفاق لقطة من فيديو بادّعاء",
     "login.success": "دخول", "login.failed": "محاولة دخول فاشلة", "login.locked": "دخول إلى حساب مقفل",
     "login.lockout": "قفل الحساب بعد محاولات فاشلة", "login.totp_failed": "رمز التحقق الثنائي خاطئ",
     "outlet.create": "إضافة جهة إعلامية", "outlet.update": "تعديل جهة إعلامية",

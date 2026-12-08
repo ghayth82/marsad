@@ -25,6 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from marsad.core.paths import data_file, ensure_storage
+from marsad.labs import keyframes
 from marsad.db import utcnow
 from marsad.models.labs import MediaCheck, MediaFile
 
@@ -424,7 +425,7 @@ def check_archive(db: Session, m: MediaFile, claimed: datetime | None = None) ->
     _add(db, m, "archive", grade, summary, {"matches": rows[:20], "claimed": claimed.isoformat()})
 
 
-def video_keyframes(db: Session, m: MediaFile, limit: int = 12) -> list[MediaFile]:
+def video_keyframes(db: Session, m: MediaFile, limit: int = 12, every: float | None = None) -> list[MediaFile]:
     src = abs_path(m)
     info = _ffprobe(src)
     m.duration = float(info.get("format", {}).get("duration") or 0)
@@ -434,22 +435,31 @@ def video_keyframes(db: Session, m: MediaFile, limit: int = 12) -> list[MediaFil
     _add(db, m, "probe", "مؤشر" if tags.get("creation_time") else "لا يكفي",
          f"المدة {m.duration:.1f} ث، {m.width}×{m.height}" + (f"، تاريخ الإنشاء في الملف {tags['creation_time']}" if tags.get("creation_time") else ""),
          {"tags": {k: str(v)[:200] for k, v in tags.items()}, "codec": vs.get("codec_name")})
+    return keyframes_check(db, m, keyframes.extract(src, m.duration, every, limit), every)
+
+
+def keyframes_check(db: Session, m: MediaFile, rows: list[dict], every: float | None) -> list[MediaFile]:
+    """يسجّل اللقطات (محفوظة باسم مفهوم في «الصور والفيديو») ويضيف فحص «اللقطات المفتاحية». لقطة سبق حفظها تُعاد."""
+    old = {k.sha256: k for k in db.scalars(select(MediaFile).where(MediaFile.parent_id == m.id, MediaFile.kind == "keyframe"))}
     frames: list[MediaFile] = []
-    with tempfile.TemporaryDirectory() as d:
-        step = max(1.0, m.duration / limit) if m.duration else 2.0
-        subprocess.run(["ffmpeg", "-v", "error", "-i", str(src), "-vf", f"fps=1/{step:.3f},scale=480:-2", "-frames:v", str(limit),
-                        str(Path(d) / "k%03d.jpg")], capture_output=True, timeout=300)
-        for n, f in enumerate(sorted(Path(d).glob("k*.jpg"))):
-            raw = f.read_bytes()
-            rel, sha = _store(raw, ".jpg")
-            with Image.open(io.BytesIO(raw)) as im:
-                k = MediaFile(sha256=sha, kind="keyframe", mime="image/jpeg", filename=f"{m.filename}#{n}", size=len(raw), path=rel,
-                              phash=phash(im), dhash=dhash(im), width=im.width, height=im.height, origin="keyframe",
-                              parent_id=m.id, seen_at=m.seen_at, data={"t": round(n * step, 2)})
+    for n, row in enumerate(rows):
+        rel, sha = keyframes.save_named(row["raw"], m.filename, row["t"], m.seen_at)
+        k = old.get(sha)
+        if k is None:
+            with Image.open(io.BytesIO(row["raw"])) as im:
+                k = MediaFile(sha256=sha, kind="keyframe", mime="image/jpeg", filename=f"{m.filename}#{n}"[:300], size=len(row["raw"]),
+                              path=rel, phash=phash(im), dhash=dhash(im), width=im.width, height=im.height, origin="keyframe",
+                              parent_id=m.id, seen_at=m.seen_at, data={})
             db.add(k)
-            frames.append(k)
+            old[sha] = k
+        k.data = {**(k.data or {}), "t": row["t"], "reason": row["reason"]}
+        frames.append(k)
     db.flush()
-    _add(db, m, "keyframes", "—", f"{len(frames)} لقطة مفتاحية للبحث العكسي", {"frames": [{"id": f.id, "t": f.data["t"]} for f in frames]})
+    for c in [c for c in m.checks if c.check == "keyframes"]:
+        m.checks.remove(c)
+    _add(db, m, "keyframes", "—", f"{len(frames)} لقطة مفتاحية للبحث العكسي",
+         {"frames": [{"id": f.id, "t": f.data["t"], "reason": f.data.get("reason", ""), "sha256": f.sha256} for f in frames],
+          "every": every or keyframes.auto_every(m.duration)})
     return frames
 
 
@@ -579,12 +589,6 @@ def overall(m: MediaFile) -> dict:
 
 
 def reverse_search_links(url: str) -> list[dict]:
-    from urllib.parse import quote
+    from marsad.labs import reverse
 
-    if not url.startswith("http"):
-        return []
-    u = quote(url, safe="")
-    return [{"name": "Google Lens", "url": f"https://lens.google.com/uploadbyurl?url={u}"},
-            {"name": "Yandex", "url": f"https://yandex.com/images/search?rpt=imageview&url={u}"},
-            {"name": "TinEye", "url": f"https://tineye.com/search?url={u}"},
-            {"name": "Bing", "url": f"https://www.bing.com/images/search?view=detailv2&iss=sbi&q=imgurl:{u}"}]
+    return reverse.links(url)
