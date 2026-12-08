@@ -10,7 +10,7 @@ import { useCan } from "../../session";
 
 type It = { id: number; url: string; title: string; excerpt: string; source_title: string; source_kind: string; published_at: string | null; published_date_only?: boolean; published_tz?: string; published_tz_label?: string; published_tz_assumed?: boolean;
   captured_at: string; status: "live" | "edited" | "deleted"; version: number; media: { type: string; url: string }[]; author: string };
-type Status = { sources: number; ok: number; error: number; items_24h: number; edited_24h: number; deleted_24h: number; items_total: number };
+type Status = { sources: number; ok: number; error: number; items_24h: number; captured_24h?: number; edited_24h: number; deleted_24h: number; items_total: number };
 
 /** الفترات السريعة: من بداية اليوم بتوقيت الجهاز. */
 const PERIODS: { key: string; label: string; range: () => [Date | null, Date | null] }[] = [
@@ -25,6 +25,8 @@ export function Live() {
   const [q, setQ] = useState(params.get("q") ?? "");
   const [status, setStatus] = useState(params.get("status") ?? "");
   const period = params.get("d") ?? "";
+  /** الفترة والترتيب حسب تاريخ النشر (الافتراضي؛ وإن لم يُعلن فتاريخ الرصد) أو حسب تاريخ الرصد. */
+  const by = params.get("by") === "captured" ? "captured" : "published";
   const [data, setData] = useState<{ total: number; total_capped?: boolean; engine: string; items: It[] } | null>(null);
   const [err, setErr] = useState("");
   const [st, setSt] = useState<Status | null>(null);
@@ -35,6 +37,7 @@ export function Live() {
     const p = new URLSearchParams({ limit: "60" });
     if (params.get("q")) p.set("q", params.get("q")!);
     if (params.get("status")) p.set("status", params.get("status")!);
+    if (params.get("by") === "captured") p.set("by", "captured");
     const [from, to] = (PERIODS.find((x) => x.key === (params.get("d") ?? "")) ?? PERIODS[3]).range();
     if (from) p.set("date_from", from.toISOString());
     if (to) p.set("date_to", to.toISOString());
@@ -69,9 +72,9 @@ export function Live() {
     <div className="grow live-list">
       <form className="card live-filter" onSubmit={submit}>
         <div className="live-filter-row">
-          <input className="inp" style={{ flex: "1 1 260px" }} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث في كل ما رُصد (كل أشكال الكلمة)" aria-label="بحث في المواد" />
+          <input className="inp" style={{ flex: "1 1 260px" }} type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث في كل ما رُصد (كل أشكال الكلمة)" aria-label="بحث في الأخبار" />
           <select className="inp" style={{ width: 170 }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="الحالة">
-            <option value="">كل المواد</option><option value="edited">عُدّلت بعد النشر</option><option value="deleted">حُذفت</option>
+            <option value="">كل الأخبار</option><option value="edited">عُدّلت بعد النشر</option><option value="deleted">حُذفت</option>
           </select>
           <button className="btn pri">بحث</button>
         </div>
@@ -82,16 +85,23 @@ export function Live() {
                 onClick={() => setParam("d", x.key)}>{x.label}</button>
             ))}
           </div>
+          <div className="chips" role="group" aria-label="الترتيب والفترة حسب">
+            <span className="mu live-by-l">حسب:</span>
+            <button type="button" className={`chip${by === "published" ? " on" : ""}`} aria-pressed={by === "published"}
+              onClick={() => setParam("by", "")} title="وقت النشر كما يعلنه الموقع؛ وإن لم يُعلن فوقت الرصد">تاريخ النشر</button>
+            <button type="button" className={`chip${by === "captured" ? " on" : ""}`} aria-pressed={by === "captured"}
+              onClick={() => setParam("by", "captured")} title="الوقت الذي رصد فيه البرنامج الخبر">تاريخ الرصد</button>
+          </div>
           <span style={{ flex: 1 }} />
           {data && <span className="mu live-count" aria-live="polite">{count}</span>}
           <span className="live-export"><ExportMenu dataset="items" params={{ q: query || undefined }} status={params.get("status") ?? ""} /></span>
         </div>
       </form>
       <section className="card">
-        <h2>تدفّق المواد</h2>
+        <h2>تدفّق الأخبار</h2>
         {err && <div className="msg err">{err}</div>}
         {data && !data.items.length && (query || period || params.get("status") ? (
-          <div className="empty"><span>{query ? `لا نتائج لـ«${query}» في هذه الفترة. جرّب كلمة أخرى أو اختر «الكل».` : "لا مواد في هذه الفترة. اختر «الكل» لترى كل ما رُصد."}</span></div>
+          <div className="empty"><span>{query ? `لا نتائج لـ«${query}» في هذه الفترة. جرّب كلمة أخرى أو اختر «الكل».` : by === "published" ? "لا أخبار نُشرت في هذه الفترة. اختر «الكل»، أو «حسب: تاريخ الرصد» لترى ما رُصد فيها." : "لم يُرصد شيء في هذه الفترة. اختر «الكل» لترى كل ما رُصد."}</span></div>
         ) : (
           <div className="empty">
             <span>لا أخبار بعد. الأخبار تأتي من المصادر التي يتابعها الفريق.</span>
@@ -101,7 +111,9 @@ export function Live() {
         {data?.items.map((i) => (
           <div key={i.id} className={`row clickable${reader.id === i.id ? " on" : ""}`}
             onClick={() => reader.open(i.id)} onKeyDown={(e) => e.key === "Enter" && reader.open(i.id)} tabIndex={0} role="button" aria-pressed={reader.id === i.id}>
-            <span className="f"><b className="clamp2">{i.title || "(دون عنوان)"}</b><span className="mu">{i.source_title} · رُصد {fmtDateTimeAr(i.captured_at)}{i.published_at ? ` · نُشر ${fmtPublished(i.published_at, i.published_date_only, i, true)}` : ""}</span></span>
+            <span className="f"><b className="clamp2">{i.title || "(دون عنوان)"}</b><span className="mu">{i.source_title} · {by === "captured"
+              ? <>رُصد {fmtDateTimeAr(i.captured_at)}{i.published_at ? <small> · نُشر {fmtPublished(i.published_at, i.published_date_only, i, true)}</small> : null}</>
+              : <>{i.published_at ? <>نُشر {fmtPublished(i.published_at, i.published_date_only, i, true)}</> : <>رُصد {fmtDateTimeAr(i.captured_at)} (وقت النشر غير معلن)</>}{i.published_at && <small> · رُصد {fmtDateTimeAr(i.captured_at)}</small>}</>}</span></span>
             {i.status === "edited" && <span className="pill p-warn">عُدّل ({i.version - 1})</span>}
             {i.status === "deleted" && <span className="pill p-bad">محذوف</span>}
             {i.media.some((m) => m.type === "video") && <span className="pill p-n">فيديو</span>}
@@ -114,7 +126,8 @@ export function Live() {
   const stats = st && (
     <section className="card">
       <h2>آخر 24 ساعة</h2>
-      <div className="row"><span className="f">مواد جديدة</span><b>{st.items_24h}</b></div>
+      <div className="row"><span className="f">أخبار نُشرت</span><b>{st.items_24h}</b></div>
+      {st.captured_24h !== undefined && st.captured_24h !== st.items_24h && <div className="row"><span className="f mu">رُصدت (ومنها أخبار أقدم)</span><b>{st.captured_24h}</b></div>}
       <div className="row"><span className="f">عُدّلت</span><b>{st.edited_24h}</b></div>
       <div className="row"><span className="f">حُذفت</span><b>{st.deleted_24h}</b></div>
       <div className="row"><span className="f">مصادر تعمل</span><span className={`pill ${st.error ? "p-bad" : "p-ok"}`}>{st.sources ? `${st.ok} من ${st.sources}` : "لا مصادر بعد"}{st.error ? ` · بخطأ: ${st.error}` : ""}</span></div>

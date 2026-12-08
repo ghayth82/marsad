@@ -21,7 +21,7 @@ from marsad.text import normalize_ar, search_terms, stem_ar
 INDEX = "items"
 RECENT_WINDOW = 5000  # نافذة الأخبار الأحدث التي يُبحث فيها أولًا عن الكلمات الشائعة
 COUNT_CAP = 1000  # فوقه يُعرض «أكثر من 1000» (حد Meilisearch الافتراضي أيضًا)
-SEARCH_REV = 4  # يرتفع حين تتغيّر إعدادات الفهارس أو شكل الوثائق، فيُعاد بناؤها مرة واحدة في الخلفية
+SEARCH_REV = 5  # يرتفع حين تتغيّر إعدادات الفهارس أو شكل الوثائق، فيُعاد بناؤها مرة واحدة في الخلفية
 _ready: set[str] = set()
 log = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ def _ts(d) -> int | None:
 def _doc_item(i: Item) -> dict:
     return {"id": i.id, "norm_title": stem_ar(i.title), "norm": stem_ar((i.norm or "")[:20000]), "source_id": i.source_id,
             "outlet_id": i.outlet_id, "status": i.status, "published_ts": _ts(i.published_at),
-            "captured_ts": _ts(i.captured_at), "story_id": i.story_id}
+            "captured_ts": _ts(i.captured_at), "when_ts": _ts(i.published_at or i.captured_at), "story_id": i.story_id}
 
 
 def _doc_claim(c) -> dict:
@@ -69,8 +69,8 @@ INDEXES: dict[str, dict] = {
     # قرب الكلمات يُحسب داخل الحقل لا كلمة بكلمة، والبحث في القيم المفلترة معطّل (لا نستعمله): يصغر الفهرس كثيرًا
     "items": {"doc": _doc_item, "settings": {
         "searchableAttributes": ["norm_title", "norm"],
-        "filterableAttributes": ["source_id", "outlet_id", "status", "published_ts", "captured_ts", "story_id"],
-        "sortableAttributes": ["published_ts", "captured_ts"],
+        "filterableAttributes": ["source_id", "outlet_id", "status", "published_ts", "captured_ts", "when_ts", "story_id"],
+        "sortableAttributes": ["published_ts", "captured_ts", "when_ts"],
         "proximityPrecision": "byAttribute", "facetSearch": False}},
     "claims": {"doc": _doc_claim, "settings": {
         "searchableAttributes": ["norm", "speaker"], "filterableAttributes": ["status", "created_ts"],
@@ -231,10 +231,23 @@ def rebuild_if_needed() -> None:
     threading.Thread(target=run, name="search-rebuild", daemon=True).start()
 
 
+# «حسب تاريخ النشر» (الافتراضي): وقت النشر المعلن، وإن لم يُعلن فوقت الرصد. «حسب تاريخ الرصد»: وقت رصدنا وحده.
+BY = ("published", "captured")
+
+
+def item_when(by: str = "published"):
+    """عمود الترتيب والتصفية بالزمن في القاعدة (له فهرس تعبيري في الترحيل 0020)."""
+    return Item.captured_at if by == "captured" else func.coalesce(Item.published_at, Item.captured_at)
+
+
 def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id: int | None = None,
            status: str | None = None, date_from: datetime | None = None, date_to: datetime | None = None,
-           story_id: int | None = None, limit: int = 50, offset: int = 0) -> tuple[list[Item], int, str]:
-    """يُرجع (المواد، العدد الكلي، الطريقة: meili | db)."""
+           story_id: int | None = None, limit: int = 50, offset: int = 0,
+           by: str = "published") -> tuple[list[Item], int, str]:
+    """يُرجع (المواد، العدد الكلي، الطريقة: meili | db). الفترة والترتيب حسب `by` (published | captured)."""
+    by = by if by in BY else "published"
+    ts = "captured_ts" if by == "captured" else "when_ts"
+    when = item_when(by)
     nq = normalize_ar(q)
     if nq and available():
         filt = []
@@ -244,10 +257,10 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
         if status:
             filt.append(eq("status", status))
         if date_from:
-            filt.append(f"captured_ts >= {int(date_from.timestamp())}")
+            filt.append(f"{ts} >= {int(date_from.timestamp())}")
         if date_to:
-            filt.append(f"captured_ts <= {int(date_to.timestamp())}")
-        r = search_ids("items", nq, filters=filt, sort=["captured_ts:desc"], limit=limit, offset=offset)
+            filt.append(f"{ts} < {int(date_to.timestamp())}")
+        r = search_ids("items", nq, filters=filt, sort=[f"{ts}:desc"], limit=limit, offset=offset)
         if r is not None:
             ids, total = r
             found = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_(ids)))}
@@ -264,10 +277,10 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
     if status:
         conds.append(Item.status == status)
     if date_from:
-        conds.append(Item.captured_at >= date_from)
+        conds.append(when >= date_from)
     if date_to:
-        conds.append(Item.captured_at <= date_to)
-    order = (Item.captured_at.desc(), Item.id.desc())
+        conds.append(when < date_to)
+    order = (when.desc(), Item.id.desc())
     if not text_conds:
         where = and_(*conds) if conds else True
         total = db.scalar(select(func.count(Item.id)).where(where))
@@ -280,9 +293,10 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
     rows = None
     if need <= COUNT_CAP:
         # الاستعلام الفرعي المحدود حاجز: لا يستطيع المخطِّط دمج شرط النص فيه، فيُفحص النص في الخمسة آلاف وحدها
-        recent = select(Item.id, Item.captured_at, Item.norm).where(*conds).order_by(*order).limit(RECENT_WINDOW).subquery()
+        recent = (select(Item.id, when.label("w"), Item.norm).where(*conds).order_by(*order)
+                  .limit(RECENT_WINDOW).subquery())
         hits = list(db.scalars(select(recent.c.id).where(*[recent.c.norm.contains(t, autoescape=True) for t in terms])
-                               .order_by(recent.c.captured_at.desc(), recent.c.id.desc()).limit(need)))
+                               .order_by(recent.c.w.desc(), recent.c.id.desc()).limit(need)))
         if len(hits) >= need:
             page = hits[offset:need]
             found = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_(page)))}

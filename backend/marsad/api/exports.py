@@ -150,12 +150,15 @@ def _items(db: Session, request: Request, s, e, q: str, status: str | None) -> T
     from marsad.monitor.pubtime import tz_info
     from marsad.monitor.service import published_date_only
 
+    from marsad.search import item_when
+
+    when = item_when()  # الفترة والترتيب حسب وقت النشر (أو الرصد إن لم يُعلن)، كما في شاشة الرصد
     stmt = (select(Item, Outlet, Source).join(Outlet, Outlet.id == Item.outlet_id).join(Source, Source.id == Item.source_id)
-            .order_by(Item.captured_at.desc()))
+            .order_by(when.desc(), Item.id.desc()))
     if s:
-        stmt = stmt.where(Item.captured_at >= s)
+        stmt = stmt.where(when >= s)
     if e:
-        stmt = stmt.where(Item.captured_at < e)
+        stmt = stmt.where(when < e)
     if status:
         stmt = stmt.where(Item.status == status)
     for t in search_terms(q or ""):

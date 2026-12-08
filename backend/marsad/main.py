@@ -220,6 +220,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     app.include_router(org.v1)
     app.include_router(org.public)
     from marsad.api import exports as exports_api; app.include_router(exports_api.router)  # noqa: E702
+    from marsad.api import storage_info; app.include_router(storage_info.router)  # noqa: E702
     from marsad.api import search_all
 
     app.include_router(search_all.router)

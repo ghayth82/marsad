@@ -28,6 +28,38 @@ export function exportDatasets(): Promise<Record<string, DatasetInfo>> {
 /** للاختبارات ولتغيّر المستخدم. */
 export function resetExportCache() { allowed = null; }
 
+/** اسم الملف من ترويسة التنزيل (filename* بالعربية أولًا). */
+export function fileNameFrom(cd: string | null, fallback: string): string {
+  if (!cd) return fallback;
+  const star = /filename\*=UTF-8''([^;]+)/i.exec(cd);
+  if (star) { try { return decodeURIComponent(star[1].trim()); } catch { /* يُكمل */ } }
+  const plain = /filename="?([^";]+)"?/i.exec(cd);
+  return plain ? plain[1] : fallback;
+}
+
+/** «التقارير ← الاسم» من مسار النسخة المحفوظة نسبةً إلى جذر البيانات. */
+export function savedLabel(rel: string | null): { folder: string; name: string; rel: string } | null {
+  if (!rel) return null;
+  let r = rel;
+  try { r = decodeURIComponent(rel); } catch { /* كما هو */ }
+  const parts = r.split("/").filter(Boolean);
+  if (parts.length < 2) return null;
+  return { folder: parts.slice(0, -1).join(" ← "), name: parts[parts.length - 1], rel: r };
+}
+
+/** رسالة الخطأ من رد غير ناجح، بالعربية دائمًا (لا يُحفظ نص الخطأ ملفًا). */
+export async function exportError(r: Response): Promise<string> {
+  if (r.status === 401) return "انتهت الجلسة. سجّل الدخول ثم أعد التصدير.";
+  if (r.status === 403) return "لا تملك صلاحية تصدير هذه البيانات. اطلبها من المدير.";
+  try {
+    const j = await r.clone().json();
+    const d = typeof j?.detail === "string" ? j.detail : "";
+    if (d && /[\u0600-\u06FF]/.test(d)) return d;
+  } catch { /* ليس JSON */ }
+  if (r.status === 404) return "لم يُعثر على ما تريد تصديره؛ ربما حُذف. حدّث الصفحة.";
+  return "تعذّر تجهيز الملف. أعد المحاولة بعد قليل، وإن تكرر فأخبر المدير.";
+}
+
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 /** الرابط النهائي: يُبنى من المسار والصيغة والفلاتر، دون القيم الفارغة. */
@@ -71,6 +103,9 @@ export function ExportMenu({ dataset, href, title, formats, params, from: from0 
   const [status, setStatus] = useState(status0);
   const [msg, setMsg] = useState<{ k: string; t: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState<{ folder: string; name: string; rel: string } | null>(null);
+  const [root, setRoot] = useState("");
 
   useEffect(() => {
     if (!dataset) return;
@@ -89,7 +124,7 @@ export function ExportMenu({ dataset, href, title, formats, params, from: from0 
   if (dataset && !info) return null; // لا صلاحية تصدير لهذا الجدول، أو لم تُعرف بعد
   const heading = title ?? info?.title ?? "";
 
-  const open = () => { setMsg(null); setCopied(null); ref.current?.showModal(); };
+  const open = () => { setMsg(null); setCopied(null); setSaved(null); ref.current?.showModal(); };
   const close = () => ref.current?.close();
   const quick = (days: number | null) => {
     if (days === null) { setFrom(""); setTo(""); return; }
@@ -109,6 +144,38 @@ export function ExportMenu({ dataset, href, title, formats, params, from: from0 
   };
   const badRange = !!(from && to && to < from);
   const url = exportUrl(base, fmt, fmt === "print" ? { ...q, auto: 1 } : q);
+  /** التنزيل عبر fetch: الرد غير الناجح رسالة عربية لا ملف؛ والناجح يُحفظ باسمه ويُقال أين حُفظت نسخته. */
+  const download = async () => {
+    if (busy || badRange) return;
+    setBusy(true); setMsg(null); setSaved(null);
+    try {
+      const r = await fetch(url, { credentials: "same-origin", headers: { "X-Marsad": "1" } });
+      if (!r.ok) { setMsg({ k: "err", t: await exportError(r) }); return; }
+      const blob = await r.blob();
+      const name = fileNameFrom(r.headers.get("Content-Disposition"), `marsad.${FMT[fmt].ext}`);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      const s = savedLabel(r.headers.get("X-Marsad-Saved"));
+      setSaved(s);
+      setMsg({ k: "ok", t: s ? `نُزّل الملف «${name}».` : `نُزّل الملف «${name}» في مجلد التنزيلات.` });
+      if (s && !root) fetch("/api/storage/where", { credentials: "same-origin", headers: { "X-Marsad": "1" } })
+        .then((x) => (x.ok ? x.json() : null)).then((j) => j?.root && setRoot(j.root)).catch(() => {});
+    } catch {
+      setMsg({ k: "err", t: "تعذّر الاتصال بالبرنامج. تأكد من الاتصال ثم أعد المحاولة." });
+    } finally { setBusy(false); }
+  };
+  const copyPath = async () => {
+    if (!saved) return;
+    const sep = root.includes("\\") ? "\\" : "/";
+    const full = root ? `${root}${sep}${saved.rel.split("/").join(sep)}` : saved.rel;
+    try { await navigator.clipboard.writeText(full); setMsg({ k: "ok", t: "نُسخ مسار الملف." }); }
+    catch { setCopied(full); }
+  };
 
   return (
     <>
@@ -153,7 +220,16 @@ export function ExportMenu({ dataset, href, title, formats, params, from: from0 
               </select>
             </label>
           )}
-          {msg && <div className={`msg ${msg.k}`} role="status">{msg.t}</div>}
+          {msg && <div className={`msg ${msg.k}`} role={msg.k === "err" ? "alert" : "status"}>{msg.t}</div>}
+          {saved && (
+            <div className="exp-saved" role="status">
+              <span>حُفظت نسخة في: <b>{saved.folder}</b> ← <bdi>{saved.name}</bdi></span>
+              <span className="exp-saved-act">
+                <button type="button" className="btn sm" onClick={copyPath}>انسخ المسار</button>
+                <a className="btn sm" href="/me#files">أين ملفاتي؟</a>
+              </span>
+            </div>
+          )}
           {copied !== null && <textarea className="inp exp-copy" readOnly value={copied} aria-label="النص للنسخ" onFocus={(e) => e.currentTarget.select()} />}
           <div className="exp-act">
             {fmt === "text" ? (
@@ -164,9 +240,9 @@ export function ExportMenu({ dataset, href, title, formats, params, from: from0 
                 افتح للطباعة أو PDF
               </a>
             ) : (
-              <a className={`btn pri${badRange ? " off" : ""}`} href={url} download aria-disabled={badRange}
-                 onClick={(e) => { if (badRange) e.preventDefault(); else setMsg({ k: "ok", t: "يُنزَّل الملف الآن، وتُحفظ نسخة منه في مجلد البرنامج." }); }}>
-                نزّل ملف {FMT[fmt].name}
+              <a className={`btn pri${badRange || busy ? " off" : ""}`} href={url} download aria-disabled={badRange || busy}
+                 onClick={(e) => { e.preventDefault(); download(); }}>
+                {busy ? "يُجهَّز الملف…" : `نزّل ملف ${FMT[fmt].name}`}
               </a>
             )}
             <button type="button" className="btn" onClick={close}>إغلاق</button>

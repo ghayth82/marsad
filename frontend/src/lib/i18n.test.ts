@@ -19,23 +19,24 @@ describe("العدد والمعدود", () => {
   });
 
   it("المؤنث والصفر المخصص", () => {
-    expect(countAr(1, W.item)).toBe("مادة واحدة");
-    expect(countAr(3, W.item)).toBe("3 مواد");
+    expect(countAr(1, W.hour)).toBe("ساعة واحدة");
+    expect(countAr(1, W.item)).toBe("خبر واحد");
+    expect(countAr(3, W.item)).toBe("3 أخبار");
     expect(countAr(7, W.day)).toBe("7 أيام");
     expect(countAr(0, { ...W.result, zero: "لم نجد شيئًا" })).toBe("لم نجد شيئًا");
   });
 
   it("الصفر و1 و2 و3–10 و11–99 و100+ لكل المعدودات الشائعة", () => {
-    expect(countAr(0, W.item)).toBe("لا مواد");
+    expect(countAr(0, W.item)).toBe("لا أخبار");
     expect(countAr(0, W.post)).toBe("لا منشورات");
     expect(countAr(1, W.verdict)).toBe("حكم واحد");
     expect(countAr(2, W.claim)).toBe("ادّعاءان");
     expect(countAr(3, W.claim)).toBe("3 ادّعاءات");
-    expect(countAr(5, W.item)).toBe("5 مواد");
+    expect(countAr(5, W.item)).toBe("5 أخبار");
     expect(countAr(7, W.day)).toBe("7 أيام");
     expect(countAr(11, W.post)).toBe("11 منشورًا");
     expect(countAr(30, W.day)).toBe("30 يومًا");
-    expect(countAr(100, W.item)).toBe("100 مادة");
+    expect(countAr(100, W.item)).toBe("100 خبر");
     expect(countAr(105, W.row)).toBe("105 صفوف");
     expect(countAr(250, W.row)).toBe("250 صفًا");
   });

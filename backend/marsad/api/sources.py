@@ -639,16 +639,19 @@ def seed(bg: BackgroundTasks, actor: User = Depends(manage_sources), db: Session
 @router.get("/items")
 def items(q: str = "", source_id: int | None = None, outlet_id: int | None = None, status: str | None = None,
           date_from: datetime | None = None, date_to: datetime | None = None, story_id: int | None = None,
-          limit: int = 50, offset: int = 0, _: User = Depends(view_items), db: Session = Depends(get_db)):
+          limit: int = 50, offset: int = 0, by: str = "published", _: User = Depends(view_items),
+          db: Session = Depends(get_db)):
     if status and status not in ("live", "edited", "deleted"):
         raise HTTPException(422, "حالة غير معروفة")
+    if by not in search_mod.BY:
+        raise HTTPException(422, "الترتيب إما حسب تاريخ النشر أو تاريخ الرصد")
     limit, offset = max(1, min(limit, 200)), max(0, min(offset, 1_000_000))
     rows, total, how = search_mod.search(db, q, source_id=source_id, outlet_id=outlet_id, status=status,
                                          date_from=date_from, date_to=date_to, story_id=story_id,
-                                         limit=min(limit, 200), offset=offset)
+                                         limit=min(limit, 200), offset=offset, by=by)
     capped = bool(q.strip()) and total > search_mod.COUNT_CAP - 1  # Meilisearch يقف عند 1000، والقاعدة تعدّ حتى 1001
     return {"total": min(total, search_mod.COUNT_CAP) if capped else total, "total_capped": capped, "engine": how,
-            "items": [item_out(i) for i in rows]}
+            "by": by, "items": [item_out(i) for i in rows]}
 
 
 @router.get("/items/{iid}")
@@ -697,7 +700,9 @@ def status(_: User = Depends(view_items), db: Session = Depends(get_db)):
     return {"sources": len(srcs), "ok": sum(s.status == "ok" for s in srcs),
             "error": sum(s.status == "error" for s in srcs), "paused": sum(s.status == "paused" for s in srcs),
             "new": sum(s.status == "new" for s in srcs),
-            "items_24h": db.scalar(select(func.count(Item.id)).where(Item.captured_at >= since)),
+            # «أخبار جديدة»: نُشرت خلال 24 ساعة (أو رُصدت إن لم يُعلن وقت نشرها)، لا كل ما رُصد اليوم من أخبار قديمة
+            "items_24h": db.scalar(select(func.count(Item.id)).where(search_mod.item_when() >= since)),
+            "captured_24h": db.scalar(select(func.count(Item.id)).where(Item.captured_at >= since)),
             "edited_24h": db.scalar(select(func.count(ItemVersion.id)).where(ItemVersion.change == "edit", ItemVersion.captured_at >= since)),
             "deleted_24h": db.scalar(select(func.count(ItemVersion.id)).where(ItemVersion.change == "delete", ItemVersion.captured_at >= since)),
             "items_total": db.scalar(select(func.count(Item.id)))}

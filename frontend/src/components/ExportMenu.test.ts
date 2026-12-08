@@ -26,3 +26,22 @@ describe("لون الحكم بمعناه", () => {
     expect(t).toContain("2026-12-08");
   });
 });
+
+import { exportError, fileNameFrom, savedLabel } from "./ExportMenu";
+
+describe("التنزيل وأين حُفظ", () => {
+  it("يقرأ الاسم العربي من الترويسة", () => {
+    expect(fileNameFrom(`attachment; filename="x.xlsx"; filename*=UTF-8''${encodeURIComponent("الادعاءات - 2026.xlsx")}`, "f"))
+      .toBe("الادعاءات - 2026.xlsx");
+    expect(fileNameFrom(null, "f.csv")).toBe("f.csv");
+  });
+  it("مسار النسخة: المجلد ← الاسم", () => {
+    expect(savedLabel(encodeURIComponent("التقارير/ملف.xlsx"))).toEqual({ folder: "التقارير", name: "ملف.xlsx", rel: "التقارير/ملف.xlsx" });
+    expect(savedLabel(null)).toBeNull();
+  });
+  it("الرد المرفوض رسالة عربية لا ملف", async () => {
+    expect(await exportError(new Response(JSON.stringify({ detail: "Forbidden" }), { status: 403 }))).toContain("صلاحية");
+    expect(await exportError(new Response(JSON.stringify({ detail: "الفترة غير صحيحة" }), { status: 422 }))).toBe("الفترة غير صحيحة");
+    expect(await exportError(new Response("Internal Server Error", { status: 500 }))).toContain("تعذّر");
+  });
+});

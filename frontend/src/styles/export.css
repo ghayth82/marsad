@@ -38,3 +38,8 @@
 .mgr-grid b{font-size:24px;display:block;line-height:1.4}
 .mgr-up{color:var(--warn)}.mgr-down{color:var(--ok)}.mgr-same{color:var(--mu)}
 .mgr-grid small{font-size:12px}
+
+/* أين حُفظت النسخة */
+.exp-saved{display:flex;flex-direction:column;gap:6px;border:1px solid var(--bd);border-radius:10px;padding:8px 10px;background:var(--sf2);font-size:14px;line-height:1.8}
+.exp-saved bdi{word-break:break-all}
+.exp-saved-act{display:flex;gap:6px;flex-wrap:wrap}

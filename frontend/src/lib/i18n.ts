@@ -36,7 +36,7 @@ export function countAr(n: number, f: Forms): string {
 
 /** صيغ جاهزة لأكثر ما يُعدّ في البرنامج. */
 export const W = {
-  item: { one: "مادة", two: "مادتان", few: "مواد", many: "مادة", fem: true },
+  item: { one: "خبر", two: "خبران", few: "أخبار", many: "خبرًا" },  // ما يُرصد: «خبر» في لغة الصحفي لا «مادة»
   news: { one: "خبر", two: "خبران", few: "أخبار", many: "خبرًا" },
   source: { one: "مصدر", two: "مصدران", few: "مصادر", many: "مصدرًا" },
   result: { one: "نتيجة", two: "نتيجتان", few: "نتائج", many: "نتيجة", fem: true },

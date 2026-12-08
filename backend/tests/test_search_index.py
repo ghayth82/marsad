@@ -43,10 +43,11 @@ class FakeMeili:
                 continue
             ok = True
             for f in (j.get("filter") or "").split(" AND ") if j.get("filter") else []:
-                k, op, v = re.match(r"(\w+) (=|>=|<=) (.+)", f).groups()
+                k, op, v = re.match(r"(\w+) (=|>=|<=|<|>) (.+)", f).groups()
                 v = v.strip('"')
                 dv = d.get(k)
-                ok &= (str(dv) == v) if op == "=" else (dv is not None and (dv >= float(v) if op == ">=" else dv <= float(v)))
+                ops = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b, "<": lambda a, b: a < b, ">": lambda a, b: a > b}
+                ok &= (str(dv) == v) if op == "=" else (dv is not None and ops[op](dv, float(v)))
             if ok:
                 hits.append(d)
         for s in reversed(j.get("sort") or []):

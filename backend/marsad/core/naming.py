@@ -100,9 +100,15 @@ def attachment(name: str) -> dict[str, str]:
 
 
 def export(key: str, name: str, raw: bytes | str, *folders: str) -> dict[str, str]:
-    """يحفظ نسخة مما يُصدَّر في مجلد وظيفته، ويُرجع ترويسة التنزيل بالاسم نفسه (فيه تاريخ اليوم)."""
-    save_copy(key, *folders, name=name, raw=raw.encode("utf-8") if isinstance(raw, str) else raw)
-    return attachment(name)
+    """يحفظ نسخة مما يُصدَّر في مجلد وظيفته، ويُرجع ترويسة التنزيل بالاسم نفسه (فيه تاريخ اليوم).
+    X-Marsad-Saved: مسار النسخة نسبةً إلى جذر البيانات، فتقول الواجهة «حُفظت نسخة في: التقارير ← الاسم»."""
+    from urllib.parse import quote
+
+    rel = save_copy(key, *folders, name=name, raw=raw.encode("utf-8") if isinstance(raw, str) else raw)
+    headers = attachment(name)
+    if rel:
+        headers["X-Marsad-Saved"] = quote(rel)
+    return headers
 
 
 def today() -> str:
