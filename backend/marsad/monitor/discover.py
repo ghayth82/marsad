@@ -172,9 +172,41 @@ def guess_kind(url: str) -> dict:
     return {"kind": "page", "what": "site", "platform": "", "label": "رابط موقع إخباري"}
 
 
+PLATFORM_AR = {"telegram": "تيليغرام", "youtube": "يوتيوب", "x": "إكس", "facebook": "فيسبوك", "instagram": "إنستغرام",
+               "tiktok": "تيك توك"}
+
+
+def platform_account(url: str) -> tuple[str, str] | None:
+    """(المنصة، اسم القناة أو الحساب) إن كان الرابط قناة أو حسابًا على منصة مشتركة، وإلا None."""
+    try:
+        p = profile_url(url)
+    except Exception:  # noqa: BLE001
+        p = None
+    if not p:
+        return None
+    k, link = p
+    path = urlparse(link).path.strip("/")
+    for pre in ("channel/", "c/", "user/"):
+        if path.startswith(pre):
+            path = path[len(pre):]
+    handle = path.lstrip("@")
+    return (k, handle) if handle else None
+
+
 def outlet_name_from_host(url: str) -> str:
+    """اسم الجهة المقترح: اسم الموقع، أو اسم القناة/الحساب على المنصات (لا «t.me» لكل القنوات)."""
+    acc = platform_account(url)
+    if acc:
+        return f"{acc[1]} على {PLATFORM_AR.get(acc[0], acc[0])}"
     h = host_of(url)
     return h or url
+
+
+def outlet_kind_for(url: str, given: str = "news") -> str:
+    """نوع الجهة: القنوات والحسابات على المنصات «channel» ما لم يحدده المستخدم بغير الافتراضي."""
+    if (given or "news") == "news" and (platform_account(url) or readers.social_kind(url)):
+        return "channel"
+    return given or "news"
 
 
 # روابط ليست صفحة جهة: فيديو منفرد، مشاركة، تضمين، منشور واحد

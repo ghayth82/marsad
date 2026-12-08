@@ -284,3 +284,30 @@ def test_dashboard_alerts_follow_permissions(admin, make_client):
     assert kinds == {"rumor.return", "follow"}  # لا تعطّل مصادر ولا نسخ احتياطية لصحفي
     r = next(x for x in jd if x["kind"] == "rumor.return")
     assert r["link"] == "/claims/1" and "/claims/1" not in r["text"] and r["at"]
+
+
+def test_platform_channels_are_separate_outlets_named_by_handle(admin, site):  # noqa: F811
+    """قنوات تيليغرام وحسابات المنصات: كل قناة جهة مستقلة باسمها ونوع «قناة أو حساب»، لا جهة واحدة اسمها t.me."""
+    from marsad.monitor.discover import outlet_kind_for, outlet_name_from_host, platform_account
+
+    assert platform_account("https://t.me/s/JoNews") == ("telegram", "JoNews")
+    assert outlet_name_from_host("https://t.me/jonews") == "jonews على تيليغرام"
+    assert outlet_name_from_host("https://www.youtube.com/@aljazeera") == "aljazeera على يوتيوب"
+    assert outlet_name_from_host("https://x.com/RoyaNews") == "RoyaNews على إكس"
+    assert outlet_name_from_host("https://www.facebook.com/alghad.newspaper") == "alghad.newspaper على فيسبوك"
+    assert outlet_name_from_host("https://www.instagram.com/petra_news/") == "petra_news على إنستغرام"
+    assert outlet_name_from_host("https://www.tiktok.com/@roya") == "roya على تيك توك"
+    assert outlet_name_from_host("https://alghad.com/feed") == "alghad.com"  # المواقع كما كانت
+    assert outlet_kind_for("https://t.me/jonews") == "channel" and outlet_kind_for("https://alghad.com") == "news"
+    assert outlet_kind_for("https://t.me/jonews", "official") == "official"
+    prev = _preview(admin, b"https://t.me/chan_one\nhttps://t.me/chan_two\nhttps://x.com/someone\n", "l.txt").json()
+    assert [r["outlet"] for r in prev["rows"]] == ["chan_one على تيليغرام", "chan_two على تيليغرام", "someone على إكس"]
+    res = admin.post("/api/sources/import", json={"rows": [{"url": r["url"], "outlet": r["outlet"], "line": r["line"]}
+                                                          for r in prev["rows"]]}).json()
+    assert len([x for x in res["results"] if x["status"] == "added"]) == 3, res
+    outlets = {o["name"]: o for o in admin.get("/api/outlets").json()}
+    assert "t.me" not in outlets and {"chan_one على تيليغرام", "chan_two على تيليغرام", "someone على إكس"} <= set(outlets)
+    assert all(outlets[n]["kind"] == "channel" for n in ("chan_one على تيليغرام", "someone على إكس"))
+    # موقع عادي ما زال يُجمع بخلاصاته تحت جهة واحدة
+    admin.post("/api/sources", json={"url": site.url})
+    assert sum(1 for o in admin.get("/api/outlets").json() if o["name"] == "صحيفة الاختبار") == 1

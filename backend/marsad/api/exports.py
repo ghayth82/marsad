@@ -25,6 +25,7 @@ from marsad.core.exports import Doc, Table
 from marsad.db import get_db
 from marsad.models import User
 from marsad.rbac.service import effective_permissions
+from marsad.text import search_terms
 
 router = APIRouter(prefix="/api/export", tags=["exports"])
 
@@ -36,7 +37,7 @@ SOURCE_STATUS = {"ok": "يعمل", "error": "متوقف", "new": "بانتظار
 SOURCE_KIND = {"rss": "خلاصة RSS", "sitemap": "خريطة الموقع", "page": "صفحة", "telegram": "تيليغرام", "youtube": "يوتيوب",
                "gdelt": "GDELT", "social": "منصة اجتماعية", "manual": "يدوي"}
 OUTLET_KIND = {"news": "موقع إخباري", "official": "جهة رسمية", "party": "حزب", "public_figure": "شخصية عامة",
-               "institution": "مؤسسة", "other": "أخرى"}
+               "institution": "مؤسسة", "channel": "قناة أو حساب على منصة", "other": "أخرى"}
 ENTITY_KIND = {"person": "شخص", "org": "جهة", "place": "مكان"}
 CASE_STATUS = {"open": "مفتوح", "closed": "مغلق"}
 ACCESS = {"owner": "مالك", "edit": "تحرير", "view": "قراءة"}
@@ -114,7 +115,7 @@ def _claims(db: Session, request: Request, s, e, q: str, status: str | None) -> 
         stmt = stmt.where(Claim.created_at < e)
     if status:
         stmt = stmt.where(Claim.status == status)
-    for t in normalize_ar(q or "").split():
+    for t in search_terms(q or ""):
         stmt = stmt.where(Claim.norm.contains(t))
     claims = list(db.scalars(stmt.limit(20000)))
     first = {i.id: i.url for i in db.scalars(select(Item).where(Item.id.in_({c.first_item_id for c in claims if c.first_item_id})))}
@@ -152,7 +153,7 @@ def _items(db: Session, request: Request, s, e, q: str, status: str | None) -> T
         stmt = stmt.where(Item.captured_at < e)
     if status:
         stmt = stmt.where(Item.status == status)
-    for t in normalize_ar(q or "").split():
+    for t in search_terms(q or ""):
         stmt = stmt.where(Item.norm.contains(t))
     rows = []
     base = _base(request)
@@ -220,7 +221,7 @@ def _stories(db: Session, request: Request, s, e, q: str, status: str | None) ->
         stmt = stmt.where(Story.updated_at >= s)
     if e:
         stmt = stmt.where(Story.created_at < e)
-    for t in normalize_ar(q or "").split():
+    for t in search_terms(q or ""):
         stmt = stmt.where(Story.norm.contains(t))
     base = _base(request)
     rows = [{"title": x.title, "items": x.item_count, "sources": x.source_count, "created": x.created_at, "updated": x.updated_at,

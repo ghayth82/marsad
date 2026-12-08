@@ -26,7 +26,9 @@ from marsad.models import User
 from marsad.models.monitoring import Item, ItemVersion, Outlet, Source
 from marsad.monitor import service as mon
 from marsad.monitor import source_import
-from marsad.monitor.discover import canonical_url, discover, explain_error, guess_kind, host_of, normalize_url
+from marsad.monitor.discover import (canonical_url, discover, explain_error, guess_kind, host_of, normalize_url,
+                                     outlet_kind_for, outlet_name_from_host)
+from marsad.monitor.readers import social_kind
 from marsad.monitor.fetch import FetchError
 
 router = APIRouter(prefix="/api", tags=["sources"])
@@ -197,7 +199,7 @@ def duplicate_of(db: Session, url: str) -> Source | None:
 def outlet_for_host(db: Session, url: str) -> Outlet | None:
     """جهة موجودة للموقع نفسه (قسم آخر أو خلاصة أخرى من النطاق نفسه). لا يُطبَّق على المنصات المشتركة."""
     h = host_of(url)
-    if not h or h in SHARED_HOSTS or h.startswith("gdelt"):
+    if not h or h in SHARED_HOSTS or h.startswith("gdelt") or social_kind(url):
         return None
     for o in db.scalars(select(Outlet).where(Outlet.website != "")):
         if host_of(o.website) == h:
@@ -214,8 +216,8 @@ def _add_source(db: Session, actor: User, body: SourceIn) -> Source:
     if duplicate_of(db, url):
         raise HTTPException(409, "هذا المصدر مضاف مسبقًا")
     info = discover(url) if found else {"url": url, "kind": body.kind, "read_url": body.read_url or url,
-                                        "title": body.title or body.outlet_name or host_of(url) or url,
-                                        "outlet_name": body.outlet_name or host_of(url) or url,
+                                        "title": body.title or body.outlet_name or outlet_name_from_host(url),
+                                        "outlet_name": body.outlet_name or outlet_name_from_host(url),
                                         "logo_url": "", "meta": body.meta}
     if duplicate_of(db, info["url"]):
         raise HTTPException(409, "هذا المصدر مضاف مسبقًا")
@@ -227,7 +229,7 @@ def _add_source(db: Session, actor: User, body: SourceIn) -> Source:
     else:
         outlet = mon.find_or_create_outlet(db, (body.outlet_name or info["outlet_name"]).strip(),
                                            website=info["url"] if info["kind"] not in ("telegram", "youtube", "social") else "",
-                                           logo=info.get("logo_url", ""), kind=body.outlet_kind)
+                                           logo=info.get("logo_url", ""), kind=outlet_kind_for(info["url"], body.outlet_kind))
         if body.country and not outlet.country:
             outlet.country = body.country
         outlet.tags = sorted(set(outlet.tags or []) | set(body.tags))
@@ -283,8 +285,8 @@ def force_source(body: ForceIn, bg: BackgroundTasks, actor: User = Depends(manag
         return human_error(e)
     g = guess_kind(url)
     kind = g["kind"] if g["kind"] in ("rss", "sitemap", "page", "gdelt") else "page"
-    s = _add_source(db, actor, SourceIn(url=url, kind=kind, read_url=url, title=body.outlet_name or host_of(url),
-                                        outlet_name=body.outlet_name or host_of(url), country=body.country, tags=body.tags,
+    s = _add_source(db, actor, SourceIn(url=url, kind=kind, read_url=url, title=body.outlet_name or outlet_name_from_host(url),
+                                        outlet_name=body.outlet_name or outlet_name_from_host(url), country=body.country, tags=body.tags,
                                         meta={"auto_discover": True, "unchecked": True}))
     db.commit()
     bg.add_task(check_now_bg, s.id)

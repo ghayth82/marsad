@@ -17,7 +17,7 @@ class Outlet(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200), index=True)
-    kind: Mapped[str] = mapped_column(String(30), default="news")  # news | official | party | public_figure | institution | other
+    kind: Mapped[str] = mapped_column(String(30), default="news")  # news | official | party | public_figure | institution | channel | other
     country: Mapped[str] = mapped_column(String(60), default="")
     website: Mapped[str] = mapped_column(String(500), default="")
     logo_url: Mapped[str] = mapped_column(String(500), default="")
