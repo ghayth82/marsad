@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>أرسل إلى المرصد</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="popup">
+<main class="wrap">
+  <div class="brand"><img src="icons/icon-48.png" alt=""><h1>أرسل إلى المرصد</h1></div>
+  <p class="mu" id="who">…</p>
+  <div class="col">
+    <button type="button" class="pri" id="send-page">أرسل هذه الصفحة</button>
+    <button type="button" id="send-sel">أرسل النص المحدد في الصفحة</button>
+  </div>
+  <label for="note">أو اكتب الادّعاء بنفسك (اختياري)</label>
+  <textarea id="note" dir="auto" placeholder="مثال: الحكومة ترفع سعر الخبز غدًا"></textarea>
+  <div id="out" role="status" aria-live="polite"></div>
+  <p class="mu" style="margin-top:12px">يمكنك أيضًا النقر بالزر الأيمن على صفحة أو رابط أو صورة أو نص محدد واختيار «أرسل إلى المرصد».</p>
+  <p><a href="#" id="opts">الإعدادات (عنوان الخادم والرمز)</a></p>
+</main>
+<script src="common.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

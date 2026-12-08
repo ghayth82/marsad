@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
+import { RumorReturn } from "../../components/RumorReturn";
 import { countAr, durationAr, fmtDateAr, W } from "../../lib/i18n";
 
 const ACCOUNTS = { one: "حساب", two: "حسابان", few: "حسابات", many: "حسابًا" };
@@ -115,6 +116,7 @@ export function Rumors() {
                 </div>
               </div>
             )}
+            <RumorReturn text={text} />
             {err && <div className="msg err">{err}</div>}
             {!(cur && cur.similar.length > 0) && <button className="btn pri" disabled={tooShort || busy}>تسجيل وفتح البطاقة</button>}
             {tooShort && <span className="why-disabled" role="note">اكتب جملة كاملة: 10 أحرف على الأقل{cur && text.trim().length >= 10 ? " (بعد حذف الرموز وزوائد واتساب)" : ""}.</span>}
@@ -147,7 +149,7 @@ export function Campaigns() {
   return (
     <section className="card" aria-label="الحملات المنسّقة">
       <h2>مؤشرات الحملات المنسّقة · 24 ساعة</h2>
-      <span className="mu" style={{ fontSize: 12 }}>{d.note}</span>
+      <span className="mu" style={{ fontSize: 12 }}>{d.note} <Link to="/campaigns">كل الحملات المنسّقة وتوقيتها</Link></span>
       {!d.clusters.length && <span className="mu">{d.items ? `لا مؤشرات في ${countAr(d.items, W.post)} من المنصات وتيليغرام.` : "لم يصل أي منشور من المنصات وتيليغرام في آخر 24 ساعة."}</span>}
       {d.clusters.map((c, i) => (
         <div key={i} className="row" style={{ flexDirection: "column", alignItems: "stretch" }}>

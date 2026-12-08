@@ -5,6 +5,7 @@ const P: Record<string, string> = {
   live: "M4 5h13v14H5a1 1 0 01-1-1V5zM17 9h3v9a1 1 0 01-1 1h-2M7 9h7M7 12h7M7 15h4",
   stories: "M4 6h7v5H4zM13 6h7v5h-7zM4 13h7v5H4zM16.5 13v5M14 15.5h5",
   rumors: "M4 5h16v11H10l-4 4v-4H4zM12 8v3.5M12 14h.01",
+  campaigns: "M5 7a2 2 0 100-4 2 2 0 000 4zM19 7a2 2 0 100-4 2 2 0 000 4zM12 21a2 2 0 100-4 2 2 0 000 4zM6.5 6.5l4.5 10.5M17.5 6.5L13 17M7 5h10",
   claims: "M6 3h9l4 4v14H6zM15 3v4h4M9 13l2 2 4-4",
   media: "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 5M8.5 9h.01",
   audio: "M12 3a3 3 0 00-3 3v5a3 3 0 006 0V6a3 3 0 00-3-3zM6 11a6 6 0 0012 0M12 17v4M9 21h6",

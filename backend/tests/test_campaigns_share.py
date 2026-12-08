@@ -323,3 +323,31 @@ def test_pwa_files_served():
     assert all((pub / i["src"].lstrip("/")).is_file() for i in m["icons"])
     sw = (pub / "sw.js").read_text(encoding="utf-8")
     assert "/api/" in sw and "share-target" in sw
+
+
+def test_share_target_fallback_and_manifest_type(make_client):
+    c = make_client()
+    r = c.post("/share-target", data={"title": "x"}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/share?nosw=1"
+    import mimetypes
+
+    assert mimetypes.guess_type("x.webmanifest")[0] == "application/manifest+json"
+
+
+def test_extension_package_is_current():
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).parents[2]
+    r = subprocess.run([sys.executable, str(root / "scripts" / "build_extension.py"), "--check"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stdout + r.stderr
+    import json
+    import zipfile
+
+    z = zipfile.ZipFile(root / "frontend" / "public" / "downloads" / "marsad-extension.zip")
+    m = json.loads(z.read("manifest.json"))
+    assert m["manifest_version"] == 3 and "contextMenus" in m["permissions"] and "<all_urls>" not in json.dumps(m.get("host_permissions", []))
+    for name in ("popup.html", "options.html", "background.js", "common.js", "icons/icon-128.png"):
+        assert name in z.namelist()
+    assert 'dir="rtl"' in z.read("popup.html").decode() and 'dir="rtl"' in z.read("options.html").decode()

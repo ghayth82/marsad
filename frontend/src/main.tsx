@@ -38,13 +38,16 @@ import { AcceptInvite, Login, Setup } from "./pages/Auth";
 import { Dashboard, Placeholder } from "./pages/Dashboard";
 import { Preferences } from "./pages/Preferences";
 import { Search } from "./pages/Search";
+import { Campaigns } from "./pages/campaigns/Campaigns";
+import { Share } from "./pages/Share";
+import { registerServiceWorker } from "./pwa";
 import { SessionProvider, useSession } from "./session";
 import { Forbidden } from "./ui/Forbidden";
 import { PageNotFound } from "./ui/LoadState";
 import { SessionExpired } from "./components/SessionExpired";
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
-const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help"]);
+const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share"]);
 
 function Routed() {
   const { me, loading, needsSetup, offline } = useSession();
@@ -78,6 +81,8 @@ function Routed() {
         <Route path="stats" element={allowed.has("/stats") ? <Stats /> : <Forbidden />} />
         <Route path="training/:id?" element={allowed.has("/training") ? <Training /> : <Forbidden />} />
         <Route path="help" element={<Help />} />
+        <Route path="campaigns/:id?" element={allowed.has("/campaigns") ? <Campaigns /> : <Forbidden />} />
+        <Route path="share" element={<Share />} />
         <Route path="search" element={<Search />} />
         <Route path="item/:id" element={allowed.has("/live") || allowed.has("/stories") || allowed.has("/entities") ? <ItemPage /> : <Forbidden />} />
         <Route path="ratings/*" element={allowed.has("/ratings") ? <Ratings /> : <Forbidden />} />
@@ -93,6 +98,7 @@ function Routed() {
   );
 }
 
+registerServiceWorker();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>

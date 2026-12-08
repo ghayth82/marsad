@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<title>إعدادات «أرسل إلى المرصد»</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="wrap page">
+  <div class="brand"><img src="icons/icon-48.png" alt=""><h1>إعدادات «أرسل إلى المرصد»</h1></div>
+  <p class="mu">الإضافة ترسل ما تختاره إلى خادم المرصد الذي تعمل عليه، باسمك، برمز شخصي صلاحيته الوحيدة «إنشاء ادّعاء». لا ترسل شيئًا إلى أي جهة أخرى.</p>
+  <h2>خطوتان</h2>
+  <ol>
+    <li>في المرصد: افتح «تفضيلاتي» ← «أرسل إلى المرصد» ← «أنشئ رمزًا»، وانسخ الرمز.</li>
+    <li>هنا: الصق عنوان المرصد كما تفتحه في المتصفح، ثم الرمز، واضغط «احفظ وجرّب».</li>
+  </ol>
+  <form id="f">
+    <label for="server">عنوان المرصد</label>
+    <input id="server" dir="ltr" inputmode="url" autocomplete="url" placeholder="https://marsad.example.org">
+    <label for="token">رمزك الشخصي</label>
+    <input id="token" dir="ltr" type="password" autocomplete="off" placeholder="mrs_…">
+    <p class="mu">يُحفظ الرمز على هذا الجهاز فقط، ولا يُزامَن مع حسابك في المتصفح.</p>
+    <div class="row">
+      <button type="submit" class="pri" id="save">احفظ وجرّب</button>
+      <button type="button" id="clear">امسح الرمز من هذا الجهاز</button>
+    </div>
+  </form>
+  <div id="out" role="status" aria-live="polite"></div>
+</main>
+<script src="common.js"></script>
+<script src="options.js"></script>
+</body>
+</html>

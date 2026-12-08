@@ -7,6 +7,7 @@ import { countAr, sizeAr, W } from "../lib/i18n";
 import { dataChanged } from "../lib/events";
 import { tooBig } from "./DropZone";
 import "../styles/intake.css";
+import { RumorReturn } from "./RumorReturn";
 
 // ---------- حدود النص الملصوق ----------
 
@@ -156,10 +157,10 @@ const SAMPLE = 6 * 1024 * 1024;
 const ROLE_OF: Record<string, string> = { "تابع هذا الموقع": "المحرّر", "أضفها كلها مصادر": "المحرّر", "استورد مصادر": "المحرّر",
   "احفظ الصفحة الآن": "الصحفي", "تحقق من هذا الخبر": "الصحفي", "سجّله شائعة للتحقق": "الصحفي", "أضفه إلى تحقيق": "الصحفي" };
 
-export function SmartInput() {
+export function SmartInput({ initialText = "", initialFile = null }: { initialText?: string; initialFile?: File | null } = {}) {
   const nav = useNavigate();
-  const [text, setText] = useState("");
-  const [file, setFile] = useState<File | null>(null);
+  const [text, setText] = useState(initialText);
+  const [file, setFile] = useState<File | null>(initialFile);
   const [det, setDet] = useState<Detect | null>(null);
   const [detecting, setDetecting] = useState(false);
   const [over, setOver] = useState(false);
@@ -352,6 +353,7 @@ export function SmartInput() {
             {previewText(det.parsed.clean).cut && <span className="mu" style={{ fontSize: 12 }}>تُعرض أول {PREVIEW_MAX.toLocaleString("en-US")} حرف فقط؛ النص كاملًا يُحفظ.</span>}
           </>}
           {det.details.length > 0 && <ul>{det.details.map((d, i) => <li key={i}>{d}</li>)}</ul>}
+          {det.kind === "text" && <RumorReturn text={det.parsed?.clean || text} />}
           {det.actions.length > 0 ? (
             <div className="smart-actions">
               {det.actions.map((a, i) => (

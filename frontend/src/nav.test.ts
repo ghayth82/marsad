@@ -22,7 +22,7 @@ describe("الوجهات والتبويبات حسب الأدوار", () => {
     const a: Access = { roles: [], overrides: [], effective: all };
     expect(dests(a)).toEqual(["الرئيسية", "الأخبار", "التحقق", "التحقيقات", "التقارير", "الإعدادات"]);
     expect(tabs(a, "news")).toEqual(["الرصد", "القصص", "المصادر"]);
-    expect(tabs(a, "verify")).toEqual(["الشائعات", "الصور والفيديو", "الصوت", "أدوات التحقق"]);
+    expect(tabs(a, "verify")).toEqual(["الشائعات", "الحملات المنسّقة", "الصور والفيديو", "الصوت", "أدوات التحقق"]);
     expect(tabs(a, "investigate")).toEqual(["التحقيق", "بناء القصة", "الأشخاص والجهات"]);
     expect(tabs(a, "reports")).toEqual(["التقارير", "الإحصاءات", "تقييم المواقع"]);
     expect(tabs(a, "settings")).toEqual(["المساعد الذكي", "التدريب", "الإدارة", "تفضيلاتي"]);

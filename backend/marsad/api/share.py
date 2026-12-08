@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import mimetypes
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import Response
@@ -20,6 +21,15 @@ from marsad.db import get_db
 from marsad.models import User
 
 router = APIRouter(tags=["share"])
+mimetypes.add_type("application/manifest+json", ".webmanifest")  # ملف التطبيق على الهاتف
+
+
+@router.post("/share-target", include_in_schema=False)
+def share_target_fallback():
+    """المشاركة وصلت قبل أن يعمل عامل الخدمة على الجهاز (أول تثبيت): لا نقرأها هنا، بل نطلب إعادتها."""
+    from fastapi.responses import RedirectResponse
+
+    return RedirectResponse("/share?nosw=1", status_code=303)
 CORS_PATHS = ("/api/share/receive", "/api/share/ping")
 
 

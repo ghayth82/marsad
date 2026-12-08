@@ -11,6 +11,7 @@ import "../../styles/evidence.css";
 import { EvidenceExtras } from "../../components/EvidenceExtras";
 import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/common";
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
+import { RumorReturn } from "../../components/RumorReturn";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
 
 type V = { id: number; label: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
@@ -111,6 +112,7 @@ function Card() {
           {c.first_item && <span className="mu">أول ظهور: <a href={c.first_item.url} target="_blank" rel="noreferrer noopener">{c.first_item.outlet}</a>{c.first_seen_at && ` · ${fmt(c.first_seen_at)}`}</span>}
           <ActionMsg msg={msg} at="title" />
           {reopened && <div className="msg warn" role="status" data-reopened>{reopened}</div>}
+          <RumorReturn claimId={c.id} />
         </section>
 
         <section className="card">

@@ -15,6 +15,7 @@ export const SECTIONS: Section[] = [
   { path: "/stories", ar: "القصص", en: "Stories", any: ["monitor.view"], icon: "stories" },
   { path: "/sources", ar: "المصادر", en: "Sources", any: ["sources.view"], icon: "sources" },
   { path: "/rumors", ar: "الشائعات", en: "Rumors", any: CLAIM_PERMS, icon: "rumors" },
+  { path: "/campaigns", ar: "الحملات المنسّقة", en: "Coordinated campaigns", any: ["monitor.view"], icon: "campaigns" },
   // بطاقة الادّعاء تُفتح من «الشائعات»؛ قائمة /claims تتحول إليها
   { path: "/claims", ar: "الادّعاء", en: "Claim", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "claims", hidden: true },
   { path: "/media-lab", ar: "الصور والفيديو", en: "Photos & video", any: ["labs.use"], icon: "media" },
@@ -32,12 +33,13 @@ export const SECTIONS: Section[] = [
   { path: "/me", ar: "تفضيلاتي", en: "My preferences", any: [], icon: "admin" },
   { path: "/help", ar: "الدليل", en: "Help", any: [], icon: "help", hidden: true },
   { path: "/search", ar: "البحث", en: "Search", any: [], icon: "help", hidden: true },
+  { path: "/share", ar: "أرسل إلى المرصد", en: "Send to Marsad", any: [], icon: "help", hidden: true },
 ];
 
 export const DESTINATIONS: Destination[] = [
   { key: "home", ar: "الرئيسية", en: "Home", icon: "home", tabs: ["/"] },
   { key: "news", ar: "الأخبار", en: "News", icon: "live", tabs: ["/live", "/stories", "/sources"] },
-  { key: "verify", ar: "التحقق", en: "Verify", icon: "rumors", tabs: ["/rumors", "/media-lab", "/audio-lab", "/tools"] },
+  { key: "verify", ar: "التحقق", en: "Verify", icon: "rumors", tabs: ["/rumors", "/campaigns", "/media-lab", "/audio-lab", "/tools"] },
   { key: "investigate", ar: "التحقيقات", en: "Investigations", icon: "cases", tabs: ["/cases", "/story-builder", "/entities"] },
   { key: "reports", ar: "التقارير", en: "Reports", icon: "reports", tabs: ["/reports", "/stats", "/ratings"] },
   { key: "settings", ar: "الإعدادات", en: "Settings", icon: "admin", tabs: ["/engines", "/training", "/admin", "/me"] },

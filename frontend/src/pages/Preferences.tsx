@@ -5,6 +5,7 @@ import { api, DEFAULT_APPEARANCE, type Appearance, type Prefs } from "../api";
 import { DASHBOARD_CARDS } from "./Dashboard";
 import { useSession } from "../session";
 import { fmtDateAr } from "../lib/i18n";
+import { ShareTokens } from "../components/ShareTokens";
 
 const ACCENTS: [Appearance["accent"], string, string][] = [
   ["teal", "أخضر مزرق (الافتراضي)", "#0F766E"], ["blue", "أزرق", "#1F4FD1"], ["indigo", "نيلي", "#4F46E5"],
@@ -213,6 +214,7 @@ export function Preferences() {
           </details>
         </section>
         <Security onChange={refresh} />
+        <ShareTokens />
         <button className="btn" onClick={logout}>تسجيل الخروج</button>
       </div>
     </div>

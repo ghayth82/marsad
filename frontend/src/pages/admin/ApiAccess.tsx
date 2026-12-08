@@ -45,7 +45,7 @@ export function ApiAccess() {
           {d.tokens.map((t) => (
             <div key={t.id} className="row">
               <span className="f"><b>{t.name}</b> <span className="mu" dir="ltr">{t.prefix}…</span><br />
-                <span className="mu">{t.scopes.map((s) => d.scopes[s] ?? s).join("، ")} · ينتهي {fmt(t.expires_at)} · آخر استعمال {fmt(t.last_used_at)} ({t.uses})</span></span>
+                <span className="mu">{t.scopes.map((s) => d.scopes[s] ?? (s === "share.send" ? "أرسل إلى المرصد (رمز شخصي)" : s)).join("، ")} · ينتهي {fmt(t.expires_at)} · آخر استعمال {fmt(t.last_used_at)} ({t.uses})</span></span>
               <span className={`pill ${t.revoked || t.expired ? "p-n" : "p-ok"}`}>{t.revoked ? "مسحوب" : t.expired ? "منتهٍ" : "فعّال"}</span>
               {!t.revoked && <button className="btn sm danger" onClick={async () => { if (confirm(`سحب الرمز «${t.name}»؟ يتوقف النظام الذي يستعمله فورًا.`)) { await api(`/api/api-access/tokens/${t.id}`, { method: "DELETE" }); load(); } }}>سحب</button>}
             </div>
