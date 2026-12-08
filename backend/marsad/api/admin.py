@@ -526,12 +526,49 @@ def storage_cancel(actor: User = Depends(manage_system), db: Session = Depends(g
 
 # ---------- سجل التدقيق ----------
 
+def _audit_rows(db: Session, actor_id, action, start, end, limit):
+    from marsad import audit_view
+    from marsad.core import exports
+
+    try:
+        return audit_view.query(db, actor_id=actor_id, action=action or None, start=start, end=end, limit=limit,
+                                tz=exports.context(db).tz)
+    except ValueError as e:
+        raise HTTPException(422, str(e) if "الفترة" in str(e) else "صيغة التاريخ غير صحيحة") from None
+
+
 @router.get("/audit")
-def audit(limit: int = 200, _: User = Depends(require("audit.view")), db: Session = Depends(get_db)):
-    rows = db.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(min(limit, 1000)))
-    return [{"id": a.id, "at": a.at.isoformat(), "actor_id": a.actor_id, "action": a.action,
-             "target_type": a.target_type, "target_id": a.target_id, "before": a.before,
-             "after": a.after, "ip": a.ip} for a in rows]
+def audit(limit: int = 200, actor_id: int | None = None, action: str = "", start: str | None = None, end: str | None = None,
+          _: User = Depends(require("audit.view")), db: Session = Depends(get_db)):
+    """سجل العمليات بلغة مفهومة: اسم العملية ومن فعلها وعلى ماذا، والتفاصيل مفتاحًا وقيمة. تصفية بالشخص والنوع والفترة."""
+    from marsad import audit_view
+
+    return audit_view.view(db, _audit_rows(db, actor_id, action, start, end, min(limit, 1000)))
+
+
+@router.get("/audit/meta")
+def audit_meta(_: User = Depends(require("audit.view")), db: Session = Depends(get_db)):
+    from marsad import audit_view
+
+    return audit_view.meta(db)
+
+
+@router.get("/audit/export")
+def audit_export(fmt: str = "xlsx", actor_id: int | None = None, action: str = "", start: str | None = None, end: str | None = None,
+                 user: User = Depends(require("audit.view", "data.export")), db: Session = Depends(get_db)):
+    from marsad import audit_view
+    from marsad.core import exports
+
+    if fmt not in ("xlsx", "csv", "print", "text"):
+        raise HTTPException(422, "صيغة غير معروفة")
+    rows = audit_view.view(db, _audit_rows(db, actor_id, action, start, end, 5000))
+    out = [{"at": datetime.fromisoformat(r["at"]), "actor": r["actor"], "action": r["action_ar"], "target": r["target"],
+            "details": "؛ ".join(f"{d['label']}: {d['before'] + ' ← ' if d['before'] not in (None, '—') else ''}{d['after'] or ''}"
+                                 for d in r["details"]), "ip": r["ip"]} for r in rows]
+    t = exports.Table("سجل العمليات", [("at", "الوقت"), ("actor", "من"), ("action", "العملية"), ("target", "على ماذا"),
+                                       ("details", "التفاصيل"), ("ip", "عنوان الجهاز")], out)
+    return exports.respond(t, fmt, exports.context(db), key="reports", label="سجل العمليات", title="سجل العمليات",
+                           save=fmt not in ("print", "text"))
 
 
 # ---------- ملف النقل ----------

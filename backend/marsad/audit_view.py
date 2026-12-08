@@ -1,0 +1,238 @@
+"""سجل العمليات بلغة يفهمها المدير: اسم العملية، من فعلها (اسمه لا رقمه)، على ماذا (بكلمات)، والتفاصيل مفتاحًا وقيمة.
+
+سجل التدقيق نفسه (`marsad.audit`) لا يتغيّر؛ هذا عرضه فقط.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, time, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from marsad.models import AuditLog, User
+
+# مفتاح العملية ← اسمها بالعربية. مفتاح غير مذكور يُعرض بقاعدة البادئة (GROUPS) ثم كما هو.
+ACTIONS: dict[str, str] = {
+    "alerts.bot": "إعداد بوت التنبيهات",
+    "api.claim.create": "ادّعاء وصل من نظام خارجي", "api.token.create": "إنشاء رمز وصول لنظام خارجي",
+    "api.token.revoke": "إلغاء رمز وصول", "api.webhook.create": "إضافة عنوان إشعارات خارجي", "api.webhook.disable": "إيقاف عنوان إشعارات خارجي",
+    "backup.create": "نسخة احتياطية يدوية", "backup.run": "نسخة احتياطية تلقائية", "backup.restore": "استعادة نسخة احتياطية",
+    "backup.package_create": "إنشاء حزمة نسخ", "backup.package_update": "تعديل حزمة نسخ", "backup.package_delete": "حذف حزمة نسخ",
+    "cases.create": "إنشاء تحقيق", "cases.member": "تغيير أعضاء تحقيق",
+    "claim.create": "تسجيل ادّعاء", "claim.update": "تعديل ادّعاء", "claim.report": "إخراج تقرير ادّعاء",
+    "correction.visibility": "إظهار سجل التصحيحات أو إخفاؤه",
+    "engine.create": "إضافة محرك", "engine.update": "تعديل محرك", "engine.delete": "حذف محرك",
+    "engine.local_activate": "تشغيل نموذج على الجهاز", "engine.local_download": "تنزيل نموذج على الجهاز",
+    "engine.local_remove": "حذف نموذج من الجهاز", "engine.quick_cloud": "ربط خدمة سحابية بالمفتاح",
+    "engines.decision": "قرار على اقتراح المحركات", "engines.merge": "دمج أجوبة المحركات", "engines.run": "تشغيل المحركات",
+    "entity.merge": "دمج اسمين لشخص أو جهة", "entity.update": "تعديل شخص أو جهة",
+    "evidence.add": "إرفاق دليل",
+    "figure.create": "إضافة رقم مرجعي", "figure.update": "تعديل رقم مرجعي", "figure.delete": "حذف رقم مرجعي", "figure.import": "استيراد أرقام مرجعية",
+    "invite.create": "دعوة مستخدم", "invite.accepted": "قبول دعوة",
+    "labs.attach": "إرفاق نتيجة فحص بادّعاء", "labs.check": "فحص صورة أو تسجيل",
+    "login.success": "دخول", "login.failed": "محاولة دخول فاشلة", "login.locked": "دخول إلى حساب مقفل",
+    "login.lockout": "قفل الحساب بعد محاولات فاشلة", "login.totp_failed": "رمز التحقق الثنائي خاطئ",
+    "outlet.create": "إضافة جهة إعلامية", "outlet.update": "تعديل جهة إعلامية",
+    "password.changed": "تغيير كلمة السر",
+    "promise.create": "تسجيل وعد", "promise.update": "تحديث وعد",
+    "ratings.approve": "اعتماد تقييم موقع", "ratings.methodology": "تعديل منهجية التقييم", "ratings.publish_attempt": "محاولة نشر تقييم",
+    "ratings.reply": "رد موقع على تقييمه", "ratings.reply_decision": "قرار على رد موقع", "ratings.snapshot": "حفظ لقطة تقييم",
+    "ratings.transparency": "صفحة شفافية التقييم",
+    "role.create": "إنشاء دور", "role.delete": "حذف دور", "role.permissions": "تعديل صلاحيات دور", "role.template": "دور من قالب",
+    "sanctions.import": "استيراد قائمة عقوبات",
+    "setting.change": "تغيير إعداد",
+    "snapshot.create": "أرشفة صفحة",
+    "social.provider": "إعداد منصة تواصل",
+    "source.create": "إضافة مصدر", "source.update": "تعديل مصدر", "source.pause": "إيقاف مصدر مؤقتًا",
+    "storage.request": "طلب نقل مكان البيانات", "storage.cancel": "إلغاء نقل مكان البيانات", "storage.case_encryption": "تشفير ملفات التحقيقات",
+    "stories.approve": "اعتماد مسودة قصة", "story.merge": "دمج قصتين", "story.move_item": "نقل خبر بين القصص",
+    "tip.claim": "بلاغ صار ادّعاءً", "tip.reject": "رفض بلاغ",
+    "totp.enabled": "تفعيل التحقق الثنائي", "totp.disabled": "إيقاف التحقق الثنائي",
+    "training.grade": "تصحيح تمرين",
+    "transfer.export": "إخراج ملف نقل كامل",
+    "user.activate": "تفعيل مستخدم", "user.deactivate": "إيقاف مستخدم", "user.permission": "صلاحية فردية لمستخدم",
+    "user.role.assign": "إسناد دور", "user.role.remove": "سحب دور", "user.roles.set": "تغيير أدوار مستخدم", "user.unlock": "فتح حساب مقفل",
+    "verdict.propose": "اقتراح حكم", "verdict.approve": "اعتماد حكم", "verdict.reject": "رفض حكم مقترح",
+    "verdict.reopen": "إعادة حكم إلى المراجعة بعد تعديل النص", "verdict.supersede": "استبدال اقتراح حكم",
+    "workflow.assign": "إسناد ادّعاء", "workflow.start": "بدء التحقق", "workflow.dismiss": "رفض ادّعاء لا يستحق التحقق",
+}
+GROUPS = {"login": "الدخول", "user": "المستخدمون", "role": "الأدوار", "verdict": "الأحكام", "claim": "الادّعاءات",
+          "engine": "المحركات", "engines": "المحركات", "backup": "النسخ الاحتياطي", "source": "المصادر", "outlet": "المصادر",
+          "ratings": "تقييم المواقع", "cases": "التحقيقات", "storage": "التخزين", "api": "الأنظمة الخارجية", "setting": "الإعدادات",
+          "workflow": "سير العمل", "evidence": "الأدلة", "labs": "المختبرات", "figure": "الأرقام المرجعية", "story": "القصص",
+          "stories": "القصص", "tip": "البلاغات", "promise": "الوعود", "invite": "المستخدمون", "totp": "الدخول",
+          "password": "الدخول", "transfer": "التخزين", "snapshot": "الأرشفة", "entity": "الأشخاص والجهات"}
+
+TARGET = {"claim": "ادّعاء", "user": "مستخدم", "role": "دور", "setting": "إعداد", "case": "تحقيق", "source": "مصدر",
+          "outlet": "جهة إعلامية", "engine": "محرك", "file": "ملف", "storage": "التخزين", "email": "بريد", "snapshot": "صفحة مؤرشفة",
+          "story": "قصة", "entity": "شخص أو جهة", "backup": "نسخة احتياطية", "token": "رمز وصول", "webhook": "عنوان إشعارات",
+          "figure": "رقم مرجعي", "promise": "وعد", "tip": "بلاغ", "draft": "مسودة", "sanctions": "قائمة عقوبات"}
+
+SETTINGS = {"four_eyes": "قاعدة «العينان الأربع»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
+            "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي"}
+
+KEYS = {"label": "الحكم", "grade": "درجة الدليل", "evidence_grade": "درجة الدليل", "status": "الحالة", "note": "ملاحظة",
+        "reason": "السبب", "verdict_id": "رقم الحكم", "text": "النص", "value": "القيمة", "enabled": "مفعّل", "on": "مفعّل",
+        "assignee_id": "المُسند إليه", "priority": "الأولوية", "due_at": "المهلة", "speaker": "القائل", "tags": "الوسوم",
+        "kind": "النوع", "url": "الرابط", "sha256": "البصمة", "fmt": "الصيغة", "user": "المستخدم", "access": "الصلاحية",
+        "roles": "الأدوار", "role": "الدور", "permission": "الصلاحية", "effect": "الأثر", "permissions": "الصلاحيات",
+        "name": "الاسم", "email": "البريد", "evidence_id": "رقم الدليل", "provider": "الخدمة", "model": "النموذج",
+        "self_approved": "اعتمد عمله بنفسه", "by": "بواسطة", "converted": "ملفات حُوّلت", "tables": "الجداول", "files": "الملفات",
+        "token": "الرمز", "entries": "العناصر", "wayback": "أرشيف الإنترنت", "official_item_id": "المصدر الرسمي"}
+STATUS = {"proposed": "مقترح", "approved": "معتمد", "rejected": "مرفوض", "superseded": "مستبدَل", "reopened": "أُعيد فتحه",
+          "new": "جديد", "investigating": "قيد التحقق", "verdict": "محسوم", "dismissed": "مرفوض", "archived": "مؤرشف",
+          "assigned": "مُسند", "open": "مفتوح", "closed": "مغلق", "urgent": "عاجل", "high": "مهم", "normal": "عادي",
+          "owner": "مالك", "edit": "تعديل", "view": "اطلاع", "grant": "منح", "deny": "منع"}
+
+
+def action_ar(key: str) -> str:
+    if key in ACTIONS:
+        return ACTIONS[key]
+    group = GROUPS.get(key.split(".")[0])
+    return f"{group}: {key.split('.', 1)[-1]}" if group else key
+
+
+def _val(v, users: dict[int, str], key: str = "") -> str:
+    if v is None or v == "":
+        return "—"
+    if isinstance(v, bool):
+        return "نعم" if v else "لا"
+    if key.endswith("_id") and key in ("assignee_id", "by") and isinstance(v, int):
+        return users.get(v, f"مستخدم {v}")
+    if key in ("by",) and isinstance(v, int):
+        return users.get(v, f"مستخدم {v}")
+    if isinstance(v, str):
+        if key in ("due_at",) or (len(v) >= 19 and v[4:5] == "-" and v[10:11] == "T"):
+            try:
+                d = datetime.fromisoformat(v)
+                return f"{d.day}/{d.month}/{d.year} {d:%H:%M}"
+            except ValueError:
+                pass
+        return STATUS.get(v, v)
+    if isinstance(v, list):
+        return "، ".join(_val(x, users) for x in v) or "—"
+    if isinstance(v, dict):
+        return "، ".join(f"{KEYS.get(k, k)}: {_val(x, users, k)}" for k, x in v.items())
+    return json.dumps(v, ensure_ascii=False) if not isinstance(v, (int, float)) else f"{v:,}" if isinstance(v, int) else str(v)
+
+
+def details(a: AuditLog, users: dict[int, str]) -> list[dict]:
+    """قائمة «المفتاح: قبل ← بعد» مقروءة."""
+    before, after = a.before or {}, a.after or {}
+    if not isinstance(before, dict):
+        before = {"value": before}
+    if not isinstance(after, dict):
+        after = {"value": after}
+    out = []
+    for k in dict.fromkeys([*before, *after]):
+        b, f = before.get(k), after.get(k)
+        out.append({"key": k, "label": KEYS.get(k, k), "before": _val(b, users, k) if k in before else None,
+                    "after": _val(f, users, k) if k in after else None})
+    return out
+
+
+def _targets(db: Session, rows: list[AuditLog]) -> dict[tuple[str, str], str]:
+    """أسماء الأهداف دفعة واحدة. التحقيق يبقى برقمه: عنوانه سرّ لأعضائه حتى عن المدير."""
+    from marsad.models import Role
+    from marsad.models.claims import Claim
+    from marsad.models.monitoring import Outlet, Source
+
+    names: dict[tuple[str, str], str] = {}
+    want: dict[str, set[int]] = {}
+    for a in rows:
+        if a.target_id.isdigit():
+            want.setdefault(a.target_type, set()).add(int(a.target_id))
+    models = {"claim": (Claim, lambda x: f"«{' '.join(x.text.split())[:80]}»"), "user": (User, lambda x: x.full_name or x.email),
+              "source": (Source, lambda x: x.name), "outlet": (Outlet, lambda x: x.name)}
+    try:
+        from marsad.models.engines import Engine
+
+        models["engine"] = (Engine, lambda x: x.name)
+    except ImportError:
+        pass
+    for t, ids in want.items():
+        if t not in models:
+            continue
+        model, fn = models[t]
+        for x in db.scalars(select(model).where(model.id.in_(ids))):
+            try:
+                names[(t, str(x.id))] = fn(x)
+            except AttributeError:
+                continue
+    roles = {r.key: r.name_ar for r in db.scalars(select(Role))}
+    for a in rows:
+        if a.target_type == "role" and a.target_id in roles:
+            names[("role", a.target_id)] = f"«{roles[a.target_id]}»"
+    return names
+
+
+def target_text(a: AuditLog, names: dict) -> str:
+    t = TARGET.get(a.target_type, a.target_type)
+    if not a.target_type:
+        return ""
+    if a.target_type == "setting":
+        return SETTINGS.get(a.target_id, f"إعداد {a.target_id}")
+    if a.target_type == "case":
+        return f"تحقيق رقم {a.target_id}"
+    n = names.get((a.target_type, a.target_id))
+    if n:
+        return f"{t} {n}"
+    return f"{t} {a.target_id}".strip()
+
+
+def view(db: Session, rows: list[AuditLog]) -> list[dict]:
+    users = {u.id: u.full_name or u.email for u in db.scalars(select(User))}
+    names = _targets(db, rows)
+    return [{"id": a.id, "at": a.at.isoformat(), "actor_id": a.actor_id, "actor": users.get(a.actor_id, "البرنامج") if a.actor_id else "البرنامج",
+             "action": a.action, "action_ar": action_ar(a.action), "target_type": a.target_type, "target_id": a.target_id,
+             "target": target_text(a, names), "before": a.before, "after": a.after, "details": details(a, users), "ip": a.ip}
+            for a in rows]
+
+
+def query(db: Session, *, actor_id: int | None = None, action: str | None = None, start: str | None = None,
+          end: str | None = None, limit: int = 200, tz=None):
+    """تصفية بالشخص ونوع العملية (مفتاح كامل أو مجموعة مثل «verdict») والفترة؛ «إلى» تشمل يومها كله بتوقيت البرنامج."""
+    from zoneinfo import ZoneInfo
+
+    from datetime import timezone
+
+    zone = (ZoneInfo(tz) if isinstance(tz, str) else tz) if tz else timezone.utc
+    stmt = select(AuditLog).order_by(AuditLog.id.desc())
+    if actor_id:
+        stmt = stmt.where(AuditLog.actor_id == actor_id)
+    if action:
+        from sqlalchemy import or_
+
+        if "." in action:
+            stmt = stmt.where(AuditLog.action == action)
+        else:
+            stmt = stmt.where(or_(*[AuditLog.action.startswith(p + ".") for p in action.split(",") if p]))
+
+    def day(s: str, end_: bool):
+        d = datetime.fromisoformat(s[:10]).date()
+        return datetime.combine(d + timedelta(days=1) if end_ else d, time.min, zone)
+
+    s = day(start, False) if start else None
+    e = day(end, True) if end else None
+    if s and e and s >= e:
+        raise ValueError("بداية الفترة بعد نهايتها؛ بدّل التاريخين")
+    if s:
+        stmt = stmt.where(AuditLog.at >= s)
+    if e:
+        stmt = stmt.where(AuditLog.at < e)
+    return list(db.scalars(stmt.limit(min(limit, 5000))))
+
+
+def meta(db: Session) -> dict:
+    used = sorted({a for a in db.scalars(select(AuditLog.action).distinct())})
+    groups: dict[str, list[str]] = {}  # الاسم ← البادئات (المحركات: engine وengines)
+    for a in used:
+        g = a.split(".")[0]
+        lst = groups.setdefault(GROUPS.get(g, g), [])
+        if g not in lst:
+            lst.append(g)
+    return {"actions": [{"key": a, "label": action_ar(a)} for a in used],
+            "groups": [{"key": ",".join(v), "label": k} for k, v in sorted(groups.items())],
+            "people": [{"id": u.id, "name": u.full_name or u.email} for u in db.scalars(select(User).order_by(User.full_name))]}

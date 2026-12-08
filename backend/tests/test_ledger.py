@@ -141,3 +141,11 @@ def test_members_need_case_permission_and_custody_is_plain(admin, make_client):
     assert any("صلاحية «اطلاع»" in t and "j" in t for t in texts)
     info = admin.get("/api/cases-info").json()
     assert info == {"encrypt_files": False, "can_change": True}
+
+
+def test_case_titles_do_not_leak_in_global_search(admin, make_client):
+    new_case(admin, "عقود سرية للصيانة")
+    j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
+    r = j.get("/api/search/all", params={"q": "عقود سرية"}).json()
+    assert "عقود سرية للصيانة" not in str(r)
+    assert "عقود سرية للصيانة" in str(admin.get("/api/search/all", params={"q": "عقود سرية"}).json())
