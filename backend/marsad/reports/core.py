@@ -338,7 +338,7 @@ def dashboard(db: Session, user: User) -> dict:
         out["engine_costs"] = {"month_usd": round(float(cost or 0), 2)}
     if perms & {"training.participate", "training.manage"}:
         done = {s.exercise_id for s in db.scalars(select(Submission).where(Submission.user_id == user.id))}
-        ex = list(db.scalars(select(Exercise).where(Exercise.published.is_(True))))
+        ex = list(db.scalars(select(Exercise).where(Exercise.published.is_(True), Exercise.scope == "open")))
         out["training"] = {"total": len(ex), "done": len(done & {e.id for e in ex}),
                            "next": next(({"id": e.id, "title": e.title, "link": f"/training/{e.id}"} for e in ex if e.id not in done), None)}
     return out

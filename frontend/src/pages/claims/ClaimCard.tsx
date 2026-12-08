@@ -12,6 +12,7 @@ import { EvidenceExtras } from "../../components/EvidenceExtras";
 import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/common";
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { RumorReturn } from "../../components/RumorReturn";
+import { CopyToTraining } from "../training/Sandbox";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
 import { ObservatoryPanels } from "./ObservatoryPanels";
 import { PrepublishPanel, prepublishGate } from "../../components/Prepublish";
@@ -199,6 +200,7 @@ function Card() {
         <FiguresPanel cid={c.id} />
         <ObservatoryPanels c={c} />
         {c.history.some((v) => v.status === "approved") && <ResultCard cid={c.id} />}
+        {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
         <section className="card">
           <h2>سجل الحكم</h2>
           {c.history.map((v) => <div key={v.id} className="row"><span className="f">{v.label} · {v.evidence_grade}<br /><span className="mu">{fmt(v.created_at)}</span></span><span className="pill p-n">{v.status === "approved" ? "معتمد" : v.status === "rejected" ? "مرفوض" : "مقترح"}</span></div>)}

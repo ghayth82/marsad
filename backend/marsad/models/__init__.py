@@ -20,6 +20,9 @@ from marsad.models.labs import MediaCheck, MediaFile  # noqa: F401
 from marsad.models.ratings import Methodology, Reply, ReviewLabel, Score  # noqa: F401
 from marsad.models.cases import Case, CaseDocument, CaseMember, CaseRecord, CustodyLog, Draft, SanctionEntry  # noqa: F401
 from marsad.models.reports import AlertDelivery, Exercise, Report, Submission  # noqa: F401
+from marsad.models.classroom import (  # noqa: F401
+    Assignment, AssignmentAnswer, ChallengeEntry, ClassMember, LessonProgress, TrainingClass, WeeklyChallenge,
+)
 from marsad.models.tools import OfficialFigure, Promise, Snapshot, Tip  # noqa: F401
 from marsad.models.org import ApiToken, Correction, Webhook, WebhookDelivery  # noqa: F401
 from marsad.models.campaigns import Campaign  # noqa: F401

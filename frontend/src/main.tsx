@@ -83,7 +83,7 @@ function Routed() {
         <Route path="tools/*" element={allowed.has("/tools") ? <Tools /> : <Forbidden />} />
         <Route path="stats" element={allowed.has("/stats") ? <Stats /> : <Forbidden />} />
         <Route path="observatory/*" element={allowed.has("/observatory") ? <Observatory /> : <Forbidden />} />
-        <Route path="training/:id?" element={allowed.has("/training") ? <Training /> : <Forbidden />} />
+        <Route path="training/*" element={allowed.has("/training") ? <Training /> : <Forbidden />} />
         <Route path="contacts/:id?" element={allowed.has("/contacts") ? <Contacts /> : <Forbidden />} />
         <Route path="foi" element={allowed.has("/foi") ? <Foi /> : <Forbidden />} />
         <Route path="help" element={<Help />} />

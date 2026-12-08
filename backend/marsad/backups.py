@@ -76,9 +76,11 @@ DB_GROUPS: dict[str, dict] = {
     "desk": {"label": "عمل الصحفي اليومي", "hint": "دفتر المصادر البشرية (مشفّر)، طلبات المعلومات، قوائم «قبل النشر»، الترجمات",
              "tables": ["contacts", "contact_shares", "contact_links", "contact_logs", "info_requests", "prepublish_checks",
                         "translations"]},
-    "reports": {"label": "التقارير والتنبيهات والتدريب", "hint": "الموجز والتقارير، التنبيهات وإرسالها، التمارين وإجاباتها",
+    "reports": {"label": "التقارير والتنبيهات والتدريب", "hint": "الموجز والتقارير، التنبيهات وإرسالها، التمارين وإجاباتها، والصفوف والواجبات والدروس",
                 "tables": ["reports", "notifications", "alert_deliveries", "exercises", "submissions", "webhook_deliveries",
-                           "bulletins", "season_rules"]},
+                           "bulletins", "season_rules",
+                           "training_classes", "class_members", "assignments", "assignment_answers", "lesson_progress",
+                           "weekly_challenges", "challenge_entries"]},
 }
 # جداول لا تُنسخ: جلسات الدخول (تنتهي وحدها)
 SKIP_TABLES = {"sessions", "session_tokens", "alembic_version"}
@@ -93,6 +95,7 @@ FILE_GROUPS: dict[str, dict] = {
     "reports": {"label": SUBDIRS["reports"], "hint": "الموجز والتقارير المحفوظة", "dirs": [SUBDIRS["reports"]]},
     "tools": {"label": SUBDIRS["tools"], "hint": "الصفحات المحفوظة ولقطاتها", "dirs": [SUBDIRS["tools"], "archive/snapshots"]},
     "foi": {"label": SUBDIRS["foi"], "hint": "ردود الجهات على طلبات المعلومات ومرفقاتها", "dirs": [SUBDIRS["foi"]]},
+    "training": {"label": SUBDIRS["training"], "hint": "جداول درجات الصفوف المصدّرة", "dirs": [SUBDIRS["training"]]},
 }
 
 

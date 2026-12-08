@@ -229,18 +229,19 @@ def exercises(user: User = Depends(_participant), db: Session = Depends(get_db))
         db.commit()
     trainer = _trainer(user)
     stmt = select(Exercise).order_by(Exercise.id)
-    if not trainer:
-        stmt = stmt.where(Exercise.published.is_(True))
+    if not trainer:  # تمارين الصفوف (الواجبات والتحدي) لا تظهر هنا فلا يُرى حلّها قبل التسليم
+        stmt = stmt.where(Exercise.published.is_(True), Exercise.scope == "open")
     mine = {}
     for s in db.scalars(select(Submission).where(Submission.user_id == user.id).order_by(Submission.id)):
         mine[s.exercise_id] = training.final_score(s)
-    return [{"id": e.id, "title": e.title, "level": e.level, "published": e.published, "my_score": mine.get(e.id)} for e in db.scalars(stmt)]
+    return [{"id": e.id, "title": e.title, "level": e.level, "published": e.published, "scope": e.scope, "my_score": mine.get(e.id)}
+            for e in db.scalars(stmt)]
 
 
 @router.get("/training/{eid}")
 def exercise(eid: int, user: User = Depends(_participant), db: Session = Depends(get_db)):
     e = db.get(Exercise, eid)
-    if e is None or (not e.published and not _trainer(user)):
+    if e is None or ((not e.published or e.scope != "open") and not _trainer(user)):
         raise HTTPException(404, "غير موجود")
     subs = list(db.scalars(select(Submission).where(Submission.exercise_id == eid, Submission.user_id == user.id).order_by(Submission.id)))
     # الحل النموذجي بعد أول إجابة فقط (وللمدرّب دائمًا)
@@ -256,7 +257,7 @@ class AnswerIn(BaseModel):
 @router.post("/training/{eid}/submit")
 def submit(eid: int, body: AnswerIn, user: User = Depends(_participant), db: Session = Depends(get_db)):
     e = db.get(Exercise, eid)
-    if e is None or not e.published:
+    if e is None or not e.published or (e.scope != "open" and not _trainer(user)):
         raise HTTPException(404, "غير موجود")
     s = training.submit(db, user, e, body.model_dump())
     db.commit()

@@ -1,0 +1,615 @@
+// الصفوف الدراسية: المدرّس ينشئ صفًا برمز انضمام، ويضع واجبات بمعايير تصحيح، ويصحّح التعليل، ويصدّر الدرجات.
+// الطالب ينضم بالرمز، ويحل الواجبات، ويرى درجاته وملاحظات مدرّسه وحده، ويشارك في تحدي الأسبوع.
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { api } from "../../api";
+import { ExportMenu } from "../../components/ExportMenu";
+import { countAr, fmtDateTimeAr } from "../../lib/i18n";
+import { DateField } from "../../ui/DateField";
+import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
+import {
+  AUTO_AR, DEFAULT_RUBRIC, STATUS_AR, dueIso, normalizeCode, resultPill, resultText, rubricError, rubricTotal, splitDue,
+  type Criterion, type Result,
+} from "./grading";
+
+type ClassRow = { id: number; name: string; teacher: string; students: number; archived: boolean; is_teacher: boolean; join_code?: string };
+type AssignRow = { id: number; title: string; due_at: string | null; published: boolean; exercises: number; overdue: boolean; mine?: Result };
+type ClassFull = ClassRow & { assignments: AssignRow[]; members?: { user_id: number; name: string; email: string; joined_at: string }[]; show_name?: boolean };
+type ExRow = { id: number; title: string; level: string; published: boolean; scope: string; from_case: boolean; reviewed: boolean };
+type ExView = { id: number; title: string; level: string; instructions: string; material: { text: string; url?: string };
+  answer?: { label: string; grade: string; key_points: string[]; explanation: string } };
+type Mine = { id: number; exercise_id: number; response: { label: string; grade: string; reasoning: string }; late: boolean; submitted_at: string;
+  graded: boolean; scores?: Record<string, number>; total?: number; comment?: string };
+type AssignFull = { id: number; class_id: number; class_name: string; title: string; instructions: string; exercise_ids: number[]; rubric: Criterion[];
+  rubric_total: number; due_at: string | null; published: boolean; overdue: boolean; is_teacher: boolean; labels: string[]; grades: string[];
+  exercises: (ExView & { mine?: Mine | null })[]; result?: Result };
+
+const STUDENTS = { one: "طالب", two: "طالبان", few: "طلاب", many: "طالبًا", zero: "لا طلاب" };
+const EXERCISES = { one: "تمرين", two: "تمرينان", few: "تمارين", many: "تمرينًا", zero: "لا تمارين" };
+const fmt = (iso: string | null) => (iso ? fmtDateTimeAr(iso) : "دون موعد");
+
+function Msg({ m }: { m: { k: "ok" | "err"; t: string } | null }) {
+  return m ? <div className={`msg ${m.k}`} role={m.k === "err" ? "alert" : "status"}>{m.t}</div> : null;
+}
+
+// ---------- قائمة الصفوف ----------
+
+export function Classes() {
+  const nav = useNavigate();
+  const l = useLoad(() => api<{ can_teach: boolean; teaching: ClassRow[]; enrolled: ClassRow[] }>("/api/classroom/classes"), []);
+  const [code, setCode] = useState("");
+  const [name, setName] = useState("");
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [busy, guard] = useSubmit();
+  const join = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
+    setM(null);
+    try { const c = await api<ClassRow>("/api/classroom/join", { method: "POST", body: { code: normalizeCode(code) } }); nav(`/training/classes/${c.id}`); }
+    catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  }); };
+  const create = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
+    setM(null);
+    try { const c = await api<ClassRow>("/api/classroom/classes", { method: "POST", body: { name } }); nav(`/training/classes/${c.id}`); }
+    catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  }); };
+  const d = l.data;
+  return (
+    <div className="cols">
+      <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <LoadState l={l} what="الصفوف" />
+        {d && d.can_teach && (
+          <section className="card" aria-labelledby="ct-h">
+            <h2 id="ct-h">صفوفي التي أدرّسها</h2>
+            {!d.teaching.length && <span className="mu">لا صفوف بعد. أنشئ أول صف، ثم أعطِ طلابك رمز الانضمام.</span>}
+            {d.teaching.map((c) => (
+              <div key={c.id} className="row">
+                <span className="f"><Link to={`/training/classes/${c.id}`}><b>{c.name}</b></Link><br />
+                  <span className="mu" style={{ fontSize: 14 }}>{countAr(c.students, STUDENTS)}{c.archived ? " · مؤرشف" : ""}</span></span>
+                <span className="pill p-n" title="رمز الانضمام">الرمز: <b dir="ltr">{c.join_code}</b></span>
+              </div>
+            ))}
+          </section>
+        )}
+        {d && (
+          <section className="card" aria-labelledby="ce-h">
+            <h2 id="ce-h">صفوفي</h2>
+            {!d.enrolled.length && <span className="mu">لم تنضم إلى صف بعد. اطلب رمز الانضمام من مدرّسك واكتبه هنا.</span>}
+            {d.enrolled.map((c) => (
+              <div key={c.id} className="row">
+                <span className="f"><Link to={`/training/classes/${c.id}`}><b>{c.name}</b></Link><br /><span className="mu" style={{ fontSize: 14 }}>المدرّس: {c.teacher}</span></span>
+              </div>
+            ))}
+          </section>
+        )}
+      </div>
+      <div className="side" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <form className="card" onSubmit={join} aria-labelledby="jn-h">
+          <h2 id="jn-h">انضم إلى صف</h2>
+          <label className="fld">رمز الانضمام (من مدرّسك)
+            <input className="inp" dir="ltr" value={code} onChange={(e) => setCode(e.target.value)} maxLength={20} autoComplete="off" placeholder="مثل: AB3K9Z" />
+          </label>
+          <button className="btn pri" disabled={busy || normalizeCode(code).length < 4}>{busy ? "يُنضم…" : "انضم"}</button>
+        </form>
+        {d?.can_teach && (
+          <form className="card" onSubmit={create} aria-labelledby="nc-h">
+            <h2 id="nc-h">صف جديد</h2>
+            <label className="fld">اسم الصف<input className="inp" value={name} onChange={(e) => setName(e.target.value)} maxLength={200} placeholder="مثل: التحقق الرقمي — الشعبة 1" /></label>
+            <button className="btn pri" disabled={busy || !name.trim()}>{busy ? "يُنشأ…" : "إنشاء الصف"}</button>
+          </form>
+        )}
+        <Msg m={m} />
+      </div>
+    </div>
+  );
+}
+
+// ---------- صف واحد ----------
+
+export function ClassPage() {
+  const { id = "" } = useParams();
+  const l = useLoad(() => api<ClassFull>(`/api/classroom/classes/${id}`), [id], { notFound: true });
+  const [tab, setTab] = useState<"work" | "students" | "grades" | "challenge">("work");
+  if (!/^\d+$/.test(id) || l.notFound) return <NotFound what="الصف" back="/training/classes" backLabel="كل الصفوف" />;
+  const c = l.data;
+  if (!c) return <LoadState l={l} what="الصف" />;
+  const tabs: [typeof tab, string][] = c.is_teacher
+    ? [["work", "الواجبات"], ["students", "الطلاب"], ["grades", "جدول الدرجات"], ["challenge", "تحدي الأسبوع"]]
+    : [["work", "الواجبات"], ["challenge", "تحدي الأسبوع"]];
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <section className="card">
+        <span className="mu"><Link to="/training/classes">الصفوف</Link> › {c.is_teacher ? "أنت المدرّس" : `المدرّس: ${c.teacher}`}</span>
+        <h2>{c.name}</h2>
+        <span className="mu">{countAr(c.students, STUDENTS)}</span>
+        {c.is_teacher && <CodeBox c={c} onDone={l.reload} />}
+      </section>
+      <div className="tabs" role="tablist" aria-label="أقسام الصف">
+        {tabs.map(([k, ar]) => <a key={k} href={`#${k}`} role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""}
+          onClick={(e) => { e.preventDefault(); setTab(k); }}>{ar}</a>)}
+      </div>
+      {tab === "work" && (c.is_teacher ? <TeacherWork c={c} onDone={l.reload} /> : <StudentWork c={c} />)}
+      {tab === "students" && c.is_teacher && <Students c={c} onDone={l.reload} />}
+      {tab === "grades" && c.is_teacher && <Gradebook cid={c.id} name={c.name} />}
+      {tab === "challenge" && <Challenge c={c} onDone={l.reload} />}
+    </div>
+  );
+}
+
+function CodeBox({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
+  const [busy, guard] = useSubmit();
+  const [copied, setCopied] = useState(false);
+  return (
+    <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+      <span>رمز الانضمام: <b dir="ltr" className="join-code">{c.join_code}</b></span>
+      <button type="button" className="btn sm" onClick={() => navigator.clipboard?.writeText(c.join_code ?? "").then(() => setCopied(true))}>{copied ? "نُسخ" : "انسخ الرمز"}</button>
+      <button type="button" className="btn sm" disabled={busy} onClick={() => guard(async () => {
+        if (!window.confirm("رمز جديد يُبطل القديم. من لم ينضم بعد يحتاج الرمز الجديد. متابعة؟")) return;
+        await api(`/api/classroom/classes/${c.id}/code`, { method: "POST" }); setCopied(false); await onDone();
+      })}>رمز جديد</button>
+    </div>
+  );
+}
+
+function StudentWork({ c }: { c: ClassFull }) {
+  return (
+    <section className="card" aria-labelledby="sw-h">
+      <h2 id="sw-h">واجباتي في هذا الصف</h2>
+      {!c.assignments.length && <span className="mu">لا واجبات بعد. ستصلك تنبيهًا حين ينشر المدرّس واجبًا.</span>}
+      {c.assignments.map((a) => (
+        <div key={a.id} className="row">
+          <span className="f"><Link to={`/training/assignments/${a.id}`}><b>{a.title}</b></Link><br />
+            <span className="mu" style={{ fontSize: 14 }}>{countAr(a.exercises, EXERCISES)} · التسليم: {fmt(a.due_at)}</span></span>
+          <span className={`pill ${resultPill(a.mine)}`}>{resultText(a.mine)}</span>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function TeacherWork({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
+  const [open, setOpen] = useState(false);
+  const nav = useNavigate();
+  return (
+    <div className="cols">
+      <section className="card grow" aria-labelledby="tw-h">
+        <h2 id="tw-h">الواجبات</h2>
+        {!c.assignments.length && <span className="mu">لا واجبات بعد. أنشئ واجبًا من تمارين البيئة التجريبية، ثم انشره لطلابك.</span>}
+        {c.assignments.map((a) => (
+          <div key={a.id} className="row">
+            <span className="f"><Link to={`/training/assignments/${a.id}`}><b>{a.title}</b></Link><br />
+              <span className="mu" style={{ fontSize: 14 }}>{countAr(a.exercises, EXERCISES)} · التسليم: {fmt(a.due_at)}</span></span>
+            <span className={`pill ${a.published ? "p-ok" : "p-n"}`}>{a.published ? (a.overdue ? "انتهى موعده" : "منشور") : "مسودة"}</span>
+          </div>
+        ))}
+        {!open && <button type="button" className="btn pri" style={{ alignSelf: "flex-start" }} onClick={() => setOpen(true)}>واجب جديد</button>}
+      </section>
+      {open && <AssignmentEditor cid={c.id} onDone={(id) => { setOpen(false); onDone(); nav(`/training/assignments/${id}`); }} onCancel={() => setOpen(false)} />}
+    </div>
+  );
+}
+
+// ---------- محرر الواجب ----------
+
+export function AssignmentEditor({ cid, a, onDone, onCancel }: { cid: number; a?: AssignFull; onDone: (id: number) => void; onCancel: () => void }) {
+  const ex = useLoad(() => api<ExRow[]>("/api/classroom/exercises"), []);
+  const [d0, t0] = splitDue(a?.due_at ?? null);
+  const [f, setF] = useState({ title: a?.title ?? "", instructions: a?.instructions ?? "", day: d0, time: t0 });
+  const [ids, setIds] = useState<number[]>(a?.exercise_ids ?? []);
+  const [rubric, setRubric] = useState<Criterion[]>(a?.rubric ?? DEFAULT_RUBRIC);
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [busy, guard] = useSubmit();
+  const usable = (ex.data ?? []).filter((e) => e.published);
+  const rErr = rubricError(rubric);
+  const save = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
+    setM(null);
+    const body = { title: f.title, instructions: f.instructions, exercise_ids: ids, rubric, due_at: dueIso(f.day, f.time) };
+    try {
+      const r = a ? await api<{ id: number }>(`/api/classroom/assignments/${a.id}`, { method: "PUT", body })
+        : await api<{ id: number }>(`/api/classroom/classes/${cid}/assignments`, { method: "POST", body });
+      onDone(r.id);
+    } catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  }); };
+  const setC = (i: number, patch: Partial<Criterion>) => setRubric(rubric.map((c, j) => (j === i ? { ...c, ...patch } : c)));
+  return (
+    <form className="card side wide-side" onSubmit={save} aria-labelledby="ae-h" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <h2 id="ae-h">{a ? "تعديل الواجب" : "واجب جديد"}</h2>
+      <label className="fld">العنوان<input className="inp" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={300} /></label>
+      <label className="fld">تعليمات للطلاب (اختياري)<textarea className="inp" rows={2} value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} /></label>
+      <DateField label="موعد التسليم" value={f.day} onChange={(v) => setF({ ...f, day: v })} hint="دون موعد" />
+      {f.day && <label className="fld">الساعة<input className="inp" type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} /></label>}
+      <fieldset className="pick">
+        <legend><b>التمارين ({ids.length})</b></legend>
+        <LoadState l={ex} what="التمارين" />
+        {ex.data && !usable.length && <span className="mu">لا تمارين منشورة. أضف تمرينًا من «البيئة التجريبية».</span>}
+        <div className="pick-list">
+          {usable.map((e) => (
+            <label key={e.id} className="chk">
+              <input type="checkbox" checked={ids.includes(e.id)} onChange={(x) => setIds(x.target.checked ? [...ids, e.id] : ids.filter((i) => i !== e.id))} />
+              <span>{e.title} <span className="mu">· {e.level}{e.scope === "class" ? " · للصفوف فقط" : ""}{e.from_case ? " · من حالة حقيقية" : ""}</span></span>
+            </label>
+          ))}
+        </div>
+        {ids.some((i) => usable.find((e) => e.id === i)?.scope === "open") &&
+          <span className="mu" style={{ fontSize: 13 }}>تنبيه: التمرين العام يراه الطلاب في «التمارين» أيضًا، وقد يرون حله النموذجي هناك قبل التسليم.</span>}
+      </fieldset>
+      <fieldset className="pick">
+        <legend><b>معايير التصحيح (المجموع {rubricTotal(rubric)})</b></legend>
+        {rubric.map((c, i) => (
+          <div key={i} className="rubric-row">
+            <input className="inp" aria-label={`اسم المعيار ${i + 1}`} value={c.name} onChange={(e) => setC(i, { name: e.target.value })} maxLength={80} />
+            <input className="inp num" aria-label={`الدرجة القصوى للمعيار ${i + 1}`} type="number" min={1} max={100} value={c.max} onChange={(e) => setC(i, { max: Number(e.target.value) })} />
+            <select className="inp" aria-label={`طريقة تصحيح المعيار ${i + 1}`} value={c.auto ?? ""} onChange={(e) => setC(i, { auto: (e.target.value || null) as Criterion["auto"] })}>
+              <option value="">يدوي: يصحّحه المدرّس</option>
+              <option value="verdict">{AUTO_AR.verdict}</option>
+              <option value="evidence">{AUTO_AR.evidence}</option>
+            </select>
+            <button type="button" className="btn sm" aria-label={`احذف المعيار ${i + 1}`} disabled={rubric.length < 2} onClick={() => setRubric(rubric.filter((_, j) => j !== i))}>حذف</button>
+          </div>
+        ))}
+        <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} disabled={rubric.length >= 8}
+          onClick={() => setRubric([...rubric, { name: "", max: 10, auto: null }])}>أضف معيارًا</button>
+        {rErr && <span className="field-err">{rErr}</span>}
+      </fieldset>
+      <Msg m={m} />
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn pri" disabled={busy || !f.title.trim() || !ids.length || !!rErr}>{busy ? "يُحفظ…" : "حفظ"}</button>
+        <button type="button" className="btn" onClick={onCancel}>إلغاء</button>
+      </div>
+    </form>
+  );
+}
+
+// ---------- الطلاب ----------
+
+function Students({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
+  const [f, setF] = useState({ email: "", full_name: "" });
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [link, setLink] = useState("");
+  const [busy, guard] = useSubmit();
+  const invite = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
+    setM(null); setLink("");
+    try {
+      const r = await api<{ status: string; invite_token?: string; name: string }>(`/api/classroom/classes/${c.id}/invite`, { method: "POST", body: f });
+      if (r.invite_token) {
+        setLink(`${window.location.origin}/invite?token=${r.invite_token}`);
+        setM({ k: "ok", t: `أُنشئ حساب متدرّب لـ ${r.name} وأُضيف إلى الصف. أرسل له رابط الدعوة بنفسك (صالح سبعة أيام).` });
+      } else setM({ k: "ok", t: r.status === "added" ? `أُضيف ${r.name} إلى الصف.` : `${r.name} في الصف من قبل.` });
+      setF({ email: "", full_name: "" });
+      await onDone();
+    } catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  }); };
+  const remove = (uid: number, name: string) => guard(async () => {
+    if (!window.confirm(`إخراج ${name} من الصف؟ تبقى إجاباته محفوظة، ويعود إن انضم بالرمز.`)) return;
+    await api(`/api/classroom/classes/${c.id}/members/${uid}`, { method: "DELETE" });
+    await onDone();
+  });
+  return (
+    <div className="cols">
+      <section className="card grow" aria-labelledby="st-h">
+        <h2 id="st-h">الطلاب ({c.members?.length ?? 0})</h2>
+        {!c.members?.length && <span className="mu">لا طلاب بعد. أعطهم رمز الانضمام، أو ادعُهم بالبريد.</span>}
+        {c.members?.map((s) => (
+          <div key={s.user_id} className="row">
+            <span className="f"><b>{s.name}</b><br /><span className="mu" style={{ fontSize: 14 }} dir="ltr">{s.email}</span></span>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => remove(s.user_id, s.name)}>إخراج</button>
+          </div>
+        ))}
+      </section>
+      <form className="card side" onSubmit={invite} aria-labelledby="inv-h">
+        <h2 id="inv-h">ادعُ طالبًا بالبريد</h2>
+        <span className="mu" style={{ fontSize: 14 }}>إن كان له حساب تدريب يُضاف مباشرة؛ وإلا يُنشأ له حساب «متدرّب» برابط دعوة ترسله أنت. البرنامج لا يرسل بريدًا.</span>
+        <label className="fld">البريد<input className="inp" dir="ltr" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
+        <label className="fld">الاسم (اختياري)<input className="inp" value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></label>
+        <button className="btn pri" disabled={busy || !f.email.includes("@")}>{busy ? "يُضاف…" : "أضف إلى الصف"}</button>
+        <Msg m={m} />
+        {link && <label className="fld">رابط الدعوة<input className="inp" dir="ltr" readOnly value={link} onFocus={(e) => e.target.select()} /></label>}
+      </form>
+    </div>
+  );
+}
+
+// ---------- جدول الدرجات ----------
+
+type GB = { class_name: string; assignments: { id: number; title: string; due_at: string | null }[];
+  rows: { user_id: number; name: string; email: string; average: number | null; cells: Record<string, Result> }[] };
+
+function Gradebook({ cid, name }: { cid: number; name: string }) {
+  const l = useLoad(() => api<GB>(`/api/classroom/classes/${cid}/gradebook`), [cid]);
+  const d = l.data;
+  return (
+    <section className="card" aria-labelledby="gb-h">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <h2 id="gb-h">جدول الدرجات</h2>
+        <ExportMenu href={`/api/classroom/classes/${cid}/gradebook/export`} title={`درجات صف ${name}`} formats={["xlsx", "print", "csv"]} />
+      </div>
+      <span className="mu" style={{ fontSize: 14 }}>الدرجة من 100 لكل واجب صُحّح كله. يراها المدرّس وحده؛ كل طالب يرى درجاته فقط.</span>
+      <LoadState l={l} what="الدرجات" />
+      {d && !d.rows.length && <span className="mu">لا طلاب في الصف بعد.</span>}
+      {d && !!d.rows.length && (
+        <div className="tw">
+          <table>
+            <thead><tr><th scope="col">الطالب</th>{d.assignments.map((a) => <th key={a.id} scope="col"><Link to={`/training/assignments/${a.id}`}>{a.title}</Link></th>)}<th scope="col">المعدل</th></tr></thead>
+            <tbody>
+              {d.rows.map((r) => (
+                <tr key={r.user_id}>
+                  <th scope="row">{r.name}</th>
+                  {d.assignments.map((a) => { const x = r.cells[String(a.id)]; return <td key={a.id}><span className={`pill ${resultPill(x)}`}>{resultText(x)}</span></td>; })}
+                  <td><b>{r.average != null ? r.average : "—"}</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------- الواجب ----------
+
+export function AssignmentPage() {
+  const { id = "" } = useParams();
+  const l = useLoad(() => api<AssignFull>(`/api/classroom/assignments/${id}`), [id], { notFound: true });
+  if (!/^\d+$/.test(id) || l.notFound) return <NotFound what="الواجب" back="/training/classes" backLabel="الصفوف" />;
+  const a = l.data;
+  if (!a) return <LoadState l={l} what="الواجب" />;
+  return a.is_teacher ? <TeacherAssignment a={a} reload={l.reload} /> : <StudentAssignment a={a} reload={l.reload} />;
+}
+
+function Head({ a }: { a: AssignFull }) {
+  return (
+    <section className="card">
+      <span className="mu"><Link to={`/training/classes/${a.class_id}`}>{a.class_name}</Link> › واجب</span>
+      <h2>{a.title}</h2>
+      <span className="mu">التسليم: {fmt(a.due_at)}{a.overdue ? " (انتهى الموعد: التسليم الآن يُعلَّم متأخرًا)" : ""} · {countAr(a.exercises.length, EXERCISES)}</span>
+      {a.instructions && <p>{a.instructions}</p>}
+      <details><summary>معايير التصحيح (من {a.rubric_total})</summary>
+        <ul>{a.rubric.map((c) => <li key={c.key}>{c.name}: {c.max}{c.auto ? ` (${AUTO_AR[c.auto]})` : " (يصحّحه المدرّس)"}</li>)}</ul>
+      </details>
+    </section>
+  );
+}
+
+function StudentAssignment({ a, reload }: { a: AssignFull; reload: () => unknown }) {
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <Head a={a} />
+      {a.result && <div className={`msg ${a.result.status === "graded" ? "ok" : ""}`} role="status">نتيجتك: {resultText(a.result)} · سلّمت {a.result.answered} من {a.result.total}</div>}
+      {a.exercises.map((e, i) => <StudentExercise key={e.id} n={i + 1} a={a} e={e} onDone={reload} />)}
+    </div>
+  );
+}
+
+function StudentExercise({ n, a, e, onDone }: { n: number; a: AssignFull; e: AssignFull["exercises"][number]; onDone: () => unknown }) {
+  const mine = e.mine;
+  const [f, setF] = useState({ label: mine?.response.label ?? "", grade: mine?.response.grade ?? "", reasoning: mine?.response.reasoning ?? "" });
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [busy, guard] = useSubmit();
+  const locked = !!mine?.graded || (a.overdue && !!mine);
+  const submit = (ev: React.FormEvent) => { ev.preventDefault(); return guard(async () => {
+    setM(null);
+    try {
+      const r = await api<Mine>(`/api/classroom/assignments/${a.id}/answers`, { method: "POST", body: { exercise_id: e.id, ...f } });
+      setM({ k: "ok", t: r.late ? "سُلّمت إجابتك بعد الموعد، فعُلّمت متأخرة." : "سُلّمت إجابتك. يمكنك تعديلها حتى الموعد أو حتى يصحّحها المدرّس." });
+      await onDone();
+    } catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  }); };
+  return (
+    <section className="card" aria-labelledby={`se-${e.id}`}>
+      <h3 id={`se-${e.id}`}>{n}. {e.title} <span className="mu" style={{ fontSize: 14 }}>· {e.level}</span></h3>
+      {e.instructions && <p>{e.instructions}</p>}
+      <div className="card material" aria-label="مادة التمرين">{e.material.text}</div>
+      <form onSubmit={submit} className="answer-form">
+        <label className="fld">الحكم<select className="inp" value={f.label} disabled={locked} onChange={(x) => setF({ ...f, label: x.target.value })}><option value="">اختر…</option>{a.labels.map((x) => <option key={x}>{x}</option>)}</select></label>
+        <label className="fld">درجة الدليل<select className="inp" value={f.grade} disabled={locked} onChange={(x) => setF({ ...f, grade: x.target.value })}><option value="">اختر…</option>{a.grades.map((x) => <option key={x}>{x}</option>)}</select></label>
+        <label className="fld">التعليل: كيف وصلت إلى الحكم؟<textarea className="inp" rows={4} maxLength={5000} value={f.reasoning} disabled={locked} onChange={(x) => setF({ ...f, reasoning: x.target.value })} /></label>
+        {!locked && <button className="btn pri" disabled={busy || !f.label || !f.grade}>{busy ? "يُسلَّم…" : mine ? "حدّث إجابتك" : "سلّم الإجابة"}</button>}
+        <Msg m={m} />
+      </form>
+      {mine && !mine.graded && <span className="pill p-warn" style={{ alignSelf: "flex-start" }}>سُلّمت {fmtDateTimeAr(mine.submitted_at)}{mine.late ? " · متأخر" : ""} · بانتظار التصحيح</span>}
+      {mine?.graded && (
+        <div className="msg ok" aria-label="تصحيح المدرّس">
+          <b>درجتك: {mine.total} من {a.rubric_total}</b>
+          <ul>{a.rubric.map((c) => <li key={c.key}>{c.name}: {mine.scores?.[c.key!] ?? 0} من {c.max}</li>)}</ul>
+          {mine.comment && <p>ملاحظة المدرّس: {mine.comment}</p>}
+        </div>
+      )}
+      {e.answer && (
+        <details open={mine?.graded}><summary>الحل النموذجي</summary>
+          <p><b>{e.answer.label}</b> · درجة الدليل: <b>{e.answer.grade}</b></p><p style={{ whiteSpace: "pre-wrap" }}>{e.answer.explanation}</p>
+        </details>
+      )}
+    </section>
+  );
+}
+
+type TAns = Mine & { user_id: number; student: string; auto: Record<string, number> };
+
+function TeacherAssignment({ a, reload }: { a: AssignFull; reload: () => unknown }) {
+  const [edit, setEdit] = useState(false);
+  const [rows, setRows] = useState<{ answers: TAns[]; students: { user_id: number; name: string }[] } | null>(null);
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [busy, guard] = useSubmit();
+  const load = () => api<{ answers: TAns[]; students: { user_id: number; name: string }[] }>(`/api/classroom/assignments/${a.id}/answers`).then(setRows);
+  useEffect(() => { load(); }, [a.id]);
+  const publish = () => guard(async () => {
+    try { const r = await api<{ notified: number }>(`/api/classroom/assignments/${a.id}/publish`, { method: "POST" });
+      setM({ k: "ok", t: `نُشر الواجب، ووصل تنبيه إلى ${countAr(r.notified, STUDENTS)}.` }); await reload(); }
+    catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  });
+  const byStudent = new Map<number, TAns[]>();
+  rows?.answers.forEach((x) => byStudent.set(x.user_id, [...(byStudent.get(x.user_id) ?? []), x]));
+  const titles = new Map(a.exercises.map((e) => [e.id, e]));
+  return (
+    <div className="cols">
+      <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <Head a={a} />
+        <div className="row" style={{ gap: 8 }}>
+          {!a.published && <button type="button" className="btn pri" disabled={busy} onClick={publish}>انشر الواجب للطلاب</button>}
+          {a.published && <span className="pill p-ok">منشور</span>}
+          <button type="button" className="btn" onClick={() => setEdit(!edit)}>{edit ? "أغلق التعديل" : "عدّل الواجب ومعاييره"}</button>
+        </div>
+        <Msg m={m} />
+        <section className="card" aria-labelledby="ans-h">
+          <h2 id="ans-h">الإجابات والتصحيح</h2>
+          <span className="mu" style={{ fontSize: 14 }}>الحكم ودرجة الدليل يُصحَّحان آليًا. ضع درجة التعليل وما أضفته من معايير، واكتب ملاحظة. تصحيحك يتقدّم على الآلي.</span>
+          {rows && !rows.answers.length && <span className="mu">لم يسلّم أحد بعد.</span>}
+          {rows?.students.map((s) => {
+            const list = byStudent.get(s.user_id) ?? [];
+            return (
+              <details key={s.user_id} className="student-block" open={list.some((x) => !x.graded)}>
+                <summary><b>{s.name}</b> · سلّم {list.length} من {a.exercises.length}{list.some((x) => x.late) ? " · متأخر" : ""}{list.length && list.every((x) => x.graded) ? " · مصحّح" : ""}</summary>
+                {list.map((x) => <GradeForm key={x.id} a={a} x={x} title={titles.get(x.exercise_id)?.title ?? ""} answer={titles.get(x.exercise_id)?.answer} onDone={load} />)}
+              </details>
+            );
+          })}
+        </section>
+      </div>
+      {edit && <AssignmentEditor cid={a.class_id} a={a} onDone={() => { setEdit(false); reload(); load(); }} onCancel={() => setEdit(false)} />}
+    </div>
+  );
+}
+
+function GradeForm({ a, x, title, answer, onDone }: { a: AssignFull; x: TAns; title: string; answer?: ExView["answer"]; onDone: () => unknown }) {
+  const [scores, setScores] = useState<Record<string, string>>(() => Object.fromEntries(a.rubric.map((c) => [c.key!, x.scores?.[c.key!] != null ? String(x.scores[c.key!]) : ""])));
+  const [comment, setComment] = useState(x.comment ?? "");
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [busy, guard] = useSubmit();
+  const save = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
+    setM(null);
+    const body = { scores: Object.fromEntries(Object.entries(scores).filter(([, v]) => v !== "").map(([k, v]) => [k, Number(v)])), comment };
+    try { await api(`/api/classroom/answers/${x.id}/grade`, { method: "POST", body }); setM({ k: "ok", t: "حُفظ التصحيح." }); await onDone(); }
+    catch (er) { setM({ k: "err", t: (er as Error).message }); }
+  }); };
+  const total = a.rubric.reduce((s, c) => s + (Number(scores[c.key!]) || 0), 0);
+  return (
+    <form className="grade-form" onSubmit={save} aria-label={`تصحيح إجابة ${x.student} عن ${title}`}>
+      <div><b>{title}</b>{x.late && <span className="pill p-warn" style={{ marginInlineStart: 6 }}>متأخر</span>}{x.graded && <span className="pill p-ok" style={{ marginInlineStart: 6 }}>مصحّح</span>}</div>
+      <div className="mu" style={{ fontSize: 14 }}>حكمه: <b>{x.response.label}</b> · درجة الدليل: <b>{x.response.grade}</b>{answer ? ` (الصحيح: ${answer.label} · ${answer.grade})` : ""}</div>
+      <blockquote className="reasoning">{x.response.reasoning || "لم يكتب تعليلًا."}</blockquote>
+      <div className="score-grid">
+        {a.rubric.map((c) => (
+          <label key={c.key} className="fld">{c.name} (من {c.max}){c.auto ? <span className="mu" style={{ fontWeight: 400, fontSize: 13 }}>آلي: {x.auto[c.key!] ?? 0}</span> : null}
+            <input className="inp num" type="number" min={0} max={c.max} step="0.5" value={scores[c.key!]} onChange={(e) => setScores({ ...scores, [c.key!]: e.target.value })} />
+          </label>
+        ))}
+      </div>
+      <label className="fld">ملاحظة للطالب<textarea className="inp" rows={2} maxLength={3000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
+      <div className="row" style={{ gap: 8 }}>
+        <button className="btn pri sm" disabled={busy}>{busy ? "يُحفظ…" : `احفظ التصحيح (${total} من ${a.rubric_total})`}</button>
+        <Msg m={m} />
+      </div>
+    </form>
+  );
+}
+
+// ---------- تحدي الأسبوع ----------
+
+type Ch = { is_teacher: boolean; week?: string; chosen?: boolean; labels?: string[]; grades?: string[];
+  challenge: (ExView & { challenge_id: number }) | null;
+  mine?: { score: number; response: { label: string; grade: string }; feedback: { label: string; grade: string; reasoning: string; missed: string[] } } | null;
+  leaderboard?: { rank: number; name: string; score: number; me: boolean }[] };
+
+function Challenge({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
+  const l = useLoad(() => api<Ch>(`/api/classroom/classes/${c.id}/challenge`), [c.id]);
+  const ex = useLoad(() => (c.is_teacher ? api<ExRow[]>("/api/classroom/exercises") : Promise.resolve([] as ExRow[])), [c.is_teacher]);
+  const [f, setF] = useState({ label: "", grade: "", reasoning: "" });
+  const [pick, setPick] = useState("");
+  const [showName, setShowName] = useState(!!c.show_name);
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [busy, guard] = useSubmit();
+  const d = l.data;
+  const run = (fn: () => Promise<unknown>, ok: string) => guard(async () => {
+    setM(null);
+    try { await fn(); await l.reload(); setM({ k: "ok", t: ok }); } catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  });
+  if (!d) return <LoadState l={l} what="التحدي" />;
+  const ch = d.challenge;
+  return (
+    <div className="cols">
+      <section className="card grow" aria-labelledby="ch-h">
+        <h2 id="ch-h">تحدي الأسبوع</h2>
+        {!ch && <span className="mu">لا تمارين منشورة بعد في البيئة التجريبية.</span>}
+        {ch && <>
+          <span className="mu" style={{ fontSize: 14 }}>{d.chosen ? "اختاره المدرّس" : "اختير عشوائيًا من البيئة التجريبية"} · محاولة واحدة لكل طالب، والترتيب داخل الصف فقط.</span>
+          <h3>{ch.title}</h3>
+          {ch.instructions && <p>{ch.instructions}</p>}
+          <div className="card material" aria-label="مادة التحدي">{ch.material.text}</div>
+          {!c.is_teacher && !d.mine && (
+            <form className="answer-form" onSubmit={(e) => { e.preventDefault(); run(() => api(`/api/classroom/challenges/${ch.challenge_id}/answer`, { method: "POST", body: f }), "سُلّمت إجابتك."); }}>
+              <label className="fld">الحكم<select className="inp" value={f.label} onChange={(x) => setF({ ...f, label: x.target.value })}><option value="">اختر…</option>{d.labels?.map((x) => <option key={x}>{x}</option>)}</select></label>
+              <label className="fld">درجة الدليل<select className="inp" value={f.grade} onChange={(x) => setF({ ...f, grade: x.target.value })}><option value="">اختر…</option>{d.grades?.map((x) => <option key={x}>{x}</option>)}</select></label>
+              <label className="fld">التعليل<textarea className="inp" rows={3} maxLength={5000} value={f.reasoning} onChange={(x) => setF({ ...f, reasoning: x.target.value })} /></label>
+              <button className="btn pri" disabled={busy || !f.label || !f.grade}>{busy ? "يُسلَّم…" : "سلّم"}</button>
+            </form>
+          )}
+          {d.mine && (
+            <div className="msg ok" aria-label="نتيجتك في التحدي">
+              <b>نتيجتك: {Math.round(d.mine.score)} / 100</b>
+              <ul><li>{d.mine.feedback.label}</li><li>{d.mine.feedback.grade}</li><li>{d.mine.feedback.reasoning}{d.mine.feedback.missed.length ? ` فاتك: ${d.mine.feedback.missed.join("، ")}` : ""}</li></ul>
+            </div>
+          )}
+          {ch.answer && <details><summary>الحل النموذجي</summary><p><b>{ch.answer.label}</b> · {ch.answer.grade}</p><p>{ch.answer.explanation}</p></details>}
+        </>}
+        <Msg m={m} />
+      </section>
+      <div className="side" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <section className="card" aria-labelledby="lb-h">
+          <h2 id="lb-h">ترتيب الصف</h2>
+          {!d.leaderboard?.length && <span className="mu">لم يحل أحد بعد.</span>}
+          <ol className="leaderboard">
+            {d.leaderboard?.map((r) => <li key={r.rank} className={r.me ? "me" : ""}><span>{r.rank}. {r.name}{r.me ? " (أنت)" : ""}</span><b>{Math.round(r.score)}</b></li>)}
+          </ol>
+          {!c.is_teacher && (
+            <label className="chk">
+              <input type="checkbox" checked={showName} disabled={busy}
+                onChange={(e) => { const v = e.target.checked; setShowName(v);
+                  run(async () => { try { await api(`/api/classroom/classes/${c.id}/me`, { method: "PUT", body: { show_name: v } }); } catch (x) { setShowName(!v); throw x; } await onDone(); },
+                    v ? "يظهر اسمك في ترتيب الصف." : "صرت «مشارك» في الترتيب."); }} />
+              <span>أظهر اسمي في ترتيب الصف (وإلا أظهر «مشارك»)</span>
+            </label>
+          )}
+        </section>
+        {c.is_teacher && (
+          <section className="card" aria-labelledby="pk-h">
+            <h2 id="pk-h">اختر تحدي هذا الأسبوع</h2>
+            <span className="mu" style={{ fontSize: 14 }}>يمكن تغييره ما دام لم يحله أحد.</span>
+            <label className="fld">التمرين<select className="inp" value={pick} onChange={(e) => setPick(e.target.value)}>
+              <option value="">اختر…</option>{(ex.data ?? []).filter((e) => e.published).map((e) => <option key={e.id} value={e.id}>{e.title}</option>)}
+            </select></label>
+            <button type="button" className="btn pri" disabled={busy || !pick}
+              onClick={() => run(() => api(`/api/classroom/classes/${c.id}/challenge`, { method: "POST", body: { exercise_id: Number(pick) } }), "صار تحدي هذا الأسبوع.")}>اعتمد</button>
+          </section>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ---------- درجاتي ----------
+
+type MyG = { class_id: number; class_name: string; assignments: (Result & { id: number; title: string; due_at: string | null; comments: string[] })[] }[];
+
+export function MyGrades() {
+  const l = useLoad(() => api<MyG>("/api/classroom/my-grades"), []);
+  return (
+    <section className="card" aria-labelledby="mg-h">
+      <h2 id="mg-h">درجاتي</h2>
+      <span className="mu" style={{ fontSize: 14 }}>درجاتك وملاحظات مدرّسيك، لا يراها غيرك وغير مدرّس الصف.</span>
+      <LoadState l={l} what="الدرجات" />
+      {l.data && !l.data.length && <span className="mu">لم تنضم إلى صف بعد. <Link to="/training/classes">انضم برمز من مدرّسك</Link>.</span>}
+      {l.data?.map((c) => (
+        <div key={c.class_id}>
+          <h3><Link to={`/training/classes/${c.class_id}`}>{c.class_name}</Link></h3>
+          {!c.assignments.length && <span className="mu">لا واجبات بعد.</span>}
+          {c.assignments.map((a) => (
+            <div key={a.id} className="row">
+              <span className="f"><Link to={`/training/assignments/${a.id}`}><b>{a.title}</b></Link>
+                {a.comments.map((t, i) => <span key={i} className="mu" style={{ display: "block", fontSize: 14 }}>ملاحظة: {t}</span>)}</span>
+              <span className={`pill ${resultPill(a)}`}>{a.percent != null ? `${a.percent} / 100` : STATUS_AR[a.status]}{a.late ? " · متأخر" : ""}</span>
+            </div>
+          ))}
+        </div>
+      ))}
+    </section>
+  );
+}

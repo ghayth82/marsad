@@ -1,9 +1,14 @@
-// الشاشة 14 (جزء): الوضع التدريبي.
+// الشاشة 14 (جزء): الوضع التدريبي — التمارين، والدروس التفاعلية، والصفوف الدراسية، والبيئة التجريبية.
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
+import { countAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
-import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
+import { LoadState, NotFound, PageNotFound, useLoad, useSubmit } from "../../ui/LoadState";
+import { AssignmentPage, ClassPage, Classes, MyGrades } from "./Classes";
+import { LessonPage, Lessons } from "./Lessons";
+import { Sandbox, SandboxEdit } from "./Sandbox";
+import "../../styles/training.css";
 
 type Ex = { id: number; title: string; level: string; instructions: string; material: { text?: string; url?: string }; labels: string[]; grades: string[];
   answer?: { label: string; grade: string; key_points: string[]; explanation: string }; submissions: Sub[] };
@@ -11,15 +16,67 @@ type Sub = { id: number; attempt: number; response: { label: string; grade: stri
   feedback: { label: string; grade: string; reasoning: string; missed: string[] }; trainer_score: number | null; trainer_note: string; user?: string };
 
 export function Training() {
-  const { id } = useParams();
-  if (id && !/^\d+$/.test(id)) return <NotFound what="التمرين" back="/training" backLabel="كل التمارين" />;
-  return id ? <Exercise id={Number(id)} /> : <List />;
+  const can = useCan();
+  const tabs = [
+    { to: "/training", ar: "التمارين", end: true, ok: true },
+    { to: "/training/lessons", ar: "الدروس", ok: true },
+    { to: "/training/classes", ar: "الصفوف", ok: true },
+    { to: "/training/grades", ar: "درجاتي", ok: !can("classes.teach") },
+    { to: "/training/sandbox", ar: "البيئة التجريبية", ok: can("training.manage") },
+  ].filter((t) => t.ok);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <nav className="tabs" aria-label="أقسام التدريب">
+        {tabs.map((t) => <NavLink key={t.to} to={t.to} end={t.end} className={({ isActive }) => (isActive ? "on" : "")}>{t.ar}</NavLink>)}
+      </nav>
+      <Routes>
+        <Route index element={<List />} />
+        <Route path="lessons" element={<Lessons />} />
+        <Route path="lessons/:key" element={<LessonPage />} />
+        <Route path="classes" element={<Classes />} />
+        <Route path="classes/:id" element={<ClassPage />} />
+        <Route path="assignments/:id" element={<AssignmentPage />} />
+        <Route path="grades" element={<MyGrades />} />
+        <Route path="sandbox" element={can("training.manage") ? <Sandbox /> : <PageNotFound />} />
+        <Route path="sandbox/:id" element={can("training.manage") ? <SandboxEdit /> : <PageNotFound />} />
+        <Route path=":id" element={<ExerciseRoute />} />
+        <Route path="*" element={<PageNotFound />} />
+      </Routes>
+    </div>
+  );
+}
+
+function ExerciseRoute() {
+  const { id = "" } = useParams();
+  if (!/^\d+$/.test(id)) return <NotFound what="التمرين" back="/training" backLabel="كل التمارين" />;
+  return <Exercise id={Number(id)} />;
+}
+
+type OverviewData = { lessons_done: number; lessons_total: number; open_assignments: { id: number; title: string; class_name: string; due_at: string | null }[];
+  drafts: number; can_teach: boolean };
+
+function Overview() {
+  const l = useLoad(() => api<OverviewData>("/api/classroom/overview"), []);
+  const d = l.data;
+  if (!d) return null;
+  return (
+    <section className="card side" aria-labelledby="ov-h">
+      <h2 id="ov-h">ما ينتظرك</h2>
+      {d.drafts > 0 && <div className="row"><span className="f">{countAr(d.drafts, { one: "حالة منسوخة تنتظر", two: "حالتان منسوختان تنتظران", few: "حالات منسوخة تنتظر", many: "حالة منسوخة تنتظر", zero: "" })} مراجعتك</span><Link className="btn sm" to="/training/sandbox">راجع</Link></div>}
+      {d.open_assignments.map((a) => (
+        <div key={a.id} className="row"><span className="f"><Link to={`/training/assignments/${a.id}`}><b>{a.title}</b></Link><br />
+          <span className="mu" style={{ fontSize: 14 }}>{a.class_name}{a.due_at ? ` · التسليم ${fmtDateTimeAr(a.due_at)}` : ""}</span></span></div>
+      ))}
+      <div className="row"><span className="f">الدروس: أتممت {d.lessons_done} من {d.lessons_total}</span><Link className="btn sm" to="/training/lessons">الدروس</Link></div>
+      {!d.open_assignments.length && !d.can_teach && <span className="mu" style={{ fontSize: 14 }}>لا واجبات مفتوحة. <Link to="/training/classes">انضم إلى صف</Link> برمز من مدرّسك.</span>}
+    </section>
+  );
 }
 
 function List() {
   const can = useCan();
   const nav = useNavigate();
-  const l = useLoad(() => api<{ id: number; title: string; level: string; published: boolean; my_score: number | null }[]>("/api/training"), []);
+  const l = useLoad(() => api<{ id: number; title: string; level: string; published: boolean; scope?: string; my_score: number | null }[]>("/api/training"), []);
   const rows = l.data ?? [];
   return (
     <div className="cols">
@@ -30,12 +87,15 @@ function List() {
         {l.data && !rows.length && <span className="mu">لا تمارين بعد.{can("training.manage") ? " أنشئ أول تمرين من «تمرين جديد»." : " يضيفها المدرّب."}</span>}
         {rows.map((e) => (
           <div key={e.id} className="row">
-            <span className="f"><Link to={`/training/${e.id}`}><b>{e.title}</b></Link><br /><span className="mu" style={{ fontSize: 12 }}>{e.level}{!e.published ? " · غير منشور" : ""}</span></span>
+            <span className="f"><Link to={`/training/${e.id}`}><b>{e.title}</b></Link><br /><span className="mu" style={{ fontSize: 12 }}>{e.level}{!e.published ? " · غير منشور" : ""}{e.scope === "class" ? " · للصفوف فقط" : ""}</span></span>
             {e.my_score != null ? <span className={`pill ${e.my_score >= 75 ? "p-ok" : e.my_score >= 50 ? "p-warn" : "p-bad"}`}>{Math.round(e.my_score)} / 100</span> : <span className="pill p-n">لم يُحل</span>}
           </div>
         ))}
       </section>
-      {can("training.manage") && <NewExercise onDone={(id) => nav(`/training/${id}`)} />}
+      <div className="side" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        <Overview />
+        {can("training.manage") && <NewExercise onDone={(id) => nav(`/training/${id}`)} />}
+      </div>
     </div>
   );
 }
@@ -141,7 +201,7 @@ function NewExercise({ onDone }: { onDone: (id: number) => void }) {
   }); };
   const L = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"], G = ["قاطع", "مؤشر قوي", "لا يكفي"];
   return (
-    <form className="card side" onSubmit={go} style={{ display: "flex", flexDirection: "column", gap: 6 }} aria-label="تمرين جديد">
+    <form className="card" onSubmit={go} style={{ display: "flex", flexDirection: "column", gap: 6 }} aria-label="تمرين جديد">
       <h2>تمرين جديد</h2>
       <label className="fld">العنوان<input className="inp" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
       <label className="fld">المستوى<select className="inp" value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })}><option>مبتدئ</option><option>متوسط</option><option>متقدم</option></select></label>

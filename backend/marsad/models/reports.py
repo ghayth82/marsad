@@ -53,6 +53,9 @@ class Exercise(Base):
     published: Mapped[bool] = mapped_column(Boolean, default=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # open = في قائمة التمارين للجميع؛ class = للواجبات والتحدي فقط (فلا يُرى حلّه النموذجي قبل التسليم)
+    scope: Mapped[str] = mapped_column(String(8), default="open", server_default="open")
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)  # {"origin": "claim"، "claim_id"، "replaced": عدد ما جُهّل، "reviewed_by"}
 
 
 class Submission(Base):
