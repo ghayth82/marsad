@@ -188,8 +188,11 @@ def main() -> int:
         # 5) «عرض كـ» الباحث يخفي أقسام الصحفي
         sara.get_by_label("عرض كـ").select_option("researcher")
         expect(sara.get_by_label("عرض كـ")).to_have_value("researcher")
-        assert "الصور والفيديو" not in sub_tabs(sara, "/rumors")
-        assert "تقييم المواقع" in sub_tabs(sara, "/reports")
+        # «عرض كـ» يُحفظ في تفضيلات الخادم ثم يُطبَّق؛ ننتظر تطبيقه بدل قراءة التبويبات فورًا (أبطأ على الخادم)
+        sub_tabs(sara, "/rumors")
+        expect(sara.get_by_role("navigation", name="الأقسام الفرعية").get_by_role("link", name="الصور والفيديو")).to_have_count(0)
+        sub_tabs(sara, "/reports")
+        expect(sara.get_by_role("navigation", name="الأقسام الفرعية").get_by_role("link", name="تقييم المواقع")).to_have_count(1)
         sara.screenshot(path=SHOTS / "04-sara-view-as-researcher.png", full_page=True)
         sara.get_by_label("عرض كـ").select_option("")
 
@@ -202,7 +205,8 @@ def main() -> int:
         admin.screenshot(path=SHOTS / "05-admin-user-overrides.png", full_page=True)
         sara.reload()
         expect(sara.locator("nav.nav a", has_text="التقارير")).to_have_count(1)
-        assert "تقييم المواقع" not in sub_tabs(sara, "/reports")
+        sub_tabs(sara, "/reports")
+        expect(sara.get_by_role("navigation", name="الأقسام الفرعية").get_by_role("link", name="تقييم المواقع")).to_have_count(0)
 
         # 7) المحرّر لا يرى الإدارة، ورابطها المباشر يقول له ذلك بوضوح بدل العودة الصامتة للرئيسية
         sara.goto(f"{BASE}/admin/users")
