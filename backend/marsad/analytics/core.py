@@ -29,7 +29,7 @@ DRILL_CAP = 1000
 EFFECT_HOURS = 6
 
 PLATFORMS = {"rss": "مواقع", "sitemap": "مواقع", "page": "مواقع", "telegram": "تيليغرام", "youtube": "يوتيوب",
-             "gdelt": "GDELT", "social": "التواصل", "manual": "إدخال يدوي"}
+             "gdelt": "تغطية إعلامية عالمية", "social": "التواصل", "manual": "إدخال يدوي"}
 NO_ITEM = "إدخال يدوي"
 TIP = "بلاغ من الجمهور"
 

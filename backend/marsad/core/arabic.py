@@ -114,6 +114,20 @@ def size_ar(n: int | float) -> str:
     return f"{n / 1024 ** 3:.1f}".rstrip("0").rstrip(".") + " غيغابايت"
 
 
+def duration_ar(hours: float | None) -> str:
+    """مدة بكلمات: «أقل من دقيقة»، «6 دقائق»، «3 ساعات»، «يومان». لا كسور عشرية أمام القارئ."""
+    if hours is None:
+        return "—"
+    mins = hours * 60
+    if mins < 1:
+        return "أقل من دقيقة"
+    if mins < 59.5:
+        return count_ar(round(mins), "minute")
+    if hours < 47.5:
+        return count_ar(round(hours), "hour")
+    return count_ar(round(hours / 24), "day")
+
+
 def date_ar(d: datetime | date | None) -> str:
     """«8/12/2026» (يوم/شهر/سنة)."""
     return f"{d.day}/{d.month}/{d.year}" if d else ""

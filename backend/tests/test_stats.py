@@ -240,3 +240,29 @@ def test_new_permissions_reach_existing_builtin_roles(admin):
     seed_builtin_roles(db)  # المرة الثانية لا تغيّر شيئًا
     db.commit()
     db.close()
+
+
+def test_stats_export_is_the_statistics_and_durations_plain(admin, make_client):
+    import io
+
+    from openpyxl import load_workbook
+
+    from marsad.core.arabic import duration_ar
+    from tests.conftest import invite_user
+
+    assert duration_ar(0.1) == "6 دقائق" and duration_ar(0.001) == "أقل من دقيقة" and duration_ar(3) == "3 ساعات"
+    assert duration_ar(1) == "ساعة واحدة" and duration_ar(72) == "3 أيام" and duration_ar(None) == "—"
+    admin.post("/api/claims", json={"text": "ادّعاء للإحصاءات عن أسعار الخبز في المحافظات"})
+    r = admin.get("/api/stats/export", params={"fmt": "xlsx", "days": 30})
+    assert r.status_code == 200
+    wb = load_workbook(io.BytesIO(r.content))
+    names = wb.sheetnames
+    assert names[0] == "ملخص" and "توزيع الأحكام" in names and "المصادر" in names and "تقرير الأثر" in names
+    summary = " ".join(str(c.value) for row in wb["ملخص"].iter_rows() for c in row if c.value)
+    assert "ادّعاءات ظهرت في الفترة" in summary and "دولار" in summary  # المدير يدير المحركات
+    j, _ = invite_user(admin, make_client, "jst@example.com", ["journalist"])
+    assert j.get("/api/stats/export", params={"fmt": "xlsx"}).status_code in (403,)
+    ed, _ = invite_user(admin, make_client, "eds@example.com", ["editor"])
+    txt = ed.get("/api/stats/export", params={"fmt": "text"})
+    if txt.status_code == 200:
+        assert "دولار" not in txt.text and "$" not in txt.text

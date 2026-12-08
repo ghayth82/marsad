@@ -140,7 +140,7 @@ def guess_kind(url: str) -> dict:
     except ValueError:
         return {"kind": "", "what": "invalid", "label": "نص لا يبدو رابطًا", "platform": ""}
     if u.startswith("gdelt:"):
-        return {"kind": "gdelt", "what": "gdelt", "label": "استعلام GDELT", "platform": ""}
+        return {"kind": "gdelt", "what": "gdelt", "label": "أخبار العالم (GDELT)", "platform": ""}
     p = urlparse(u)
     path = p.path or "/"
     ext = path.rsplit(".", 1)[-1].lower() if "." in path.rsplit("/", 1)[-1] else ""
@@ -253,8 +253,8 @@ def discover(url: str) -> dict:
         q = url[6:].strip()
         if not q:
             raise ValueError("اكتب استعلام GDELT بعد gdelt:")
-        return {"url": url, "kind": "gdelt", "read_url": readers.gdelt_url(q), "title": f"GDELT: {q}",
-                "outlet_name": f"GDELT: {q}", "logo_url": "", "feeds": [], "social": [], "meta": {"query": q}}
+        return {"url": url, "kind": "gdelt", "read_url": readers.gdelt_url(q), "title": f"تغطية عالمية: {q}",
+                "outlet_name": f"تغطية عالمية: {q}", "logo_url": "", "feeds": [], "social": [], "meta": {"query": q}}
 
     sk = readers.social_kind(url)
     if sk == "telegram":

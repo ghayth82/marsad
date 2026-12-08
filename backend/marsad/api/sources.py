@@ -37,7 +37,7 @@ manage_sources = require("sources.manage")
 view_items = require("monitor.view")
 SEED = Path(__file__).resolve().parents[1] / "monitor" / "seed_sources.json"
 KINDS_AR = {"rss": "خلاصة RSS", "sitemap": "خريطة الموقع", "page": "الصفحة العامة", "telegram": "قناة تيليغرام",
-            "youtube": "قناة يوتيوب", "gdelt": "GDELT", "social": "منصة تواصل", "manual": "يدوي"}
+            "youtube": "قناة يوتيوب", "gdelt": "أخبار العالم (GDELT)", "social": "منصة تواصل", "manual": "يدوي"}
 
 
 def _dt(d):

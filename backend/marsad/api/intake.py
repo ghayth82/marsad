@@ -282,3 +282,34 @@ async def detect(request: Request, user: User = Depends(current_user), db: Sessi
     except ValueError:
         raise HTTPException(422, "أرسل نصًا أو ملفًا") from None
     return _detect_text(user, str((body or {}).get("text") or ""))
+
+
+@router.get("/title")
+def page_title(url: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """عنوان الخبر في الرابط لاقتراح نص الادّعاء: من الرصد إن كان الخبر مرصودًا، وإلا من الصفحة نفسها (og:title أو <title>).
+    لا يحفظ شيئًا؛ إن تعذّر الوصول يُرجع عنوانًا فارغًا ويكتب الصحفي الجملة بنفسه."""
+    from sqlalchemy import select
+
+    from marsad.models.monitoring import Item
+
+    try:
+        u = clean_url(url)
+    except ValueError:
+        raise HTTPException(422, "الرابط غير صحيح") from None
+    if not any(p in effective_permissions(user) for p in ("claims.create", "monitor.view")):
+        raise HTTPException(403, "لا تملك صلاحية لهذه الخطوة. اطلبها من المدير.")
+    canon = canonical_url(u)
+    for it in db.scalars(select(Item).where(Item.url.in_({u, u.rstrip("/"), u + "/"})).limit(5)):
+        if canonical_url(it.url) == canon and it.title:
+            return {"title": it.title, "item_id": it.id, "from": "monitor"}
+    from marsad.monitor import fetch
+
+    try:
+        doc = fetch.parse_html(fetch.require_html(fetch.get(u, check_robots=False)))
+    except Exception:  # noqa: BLE001 — أي تعذّر: لا عنوان، والصحفي يكتب الجملة
+        return {"title": "", "item_id": None, "from": ""}
+    for xp in ("//meta[@property='og:title']/@content", "//meta[@name='twitter:title']/@content", "//title/text()", "//h1//text()"):
+        vals = [" ".join(v.split()) for v in doc.xpath(xp) if str(v).strip()]
+        if vals:
+            return {"title": vals[0][:300], "item_id": None, "from": "page"}
+    return {"title": "", "item_id": None, "from": ""}

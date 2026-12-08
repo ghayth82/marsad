@@ -341,3 +341,11 @@ def test_executables_blocked_and_unknown_not_promised_reading(admin):
     case = admin.post("/api/cases", json={"title": "تحقيق للاختبار"}).json()["id"]
     r = admin.post(f"/api/cases/{case}/documents", files={"files": ("bad.exe", b"MZ\x90\x00" * 10, "application/octet-stream")}).json()
     assert r["added"] == [] and "برنامج تنفيذي" in r["errors"][0]["error"]
+
+
+def test_claim_sentence_suggested_from_page_title(admin, site):  # noqa: F811
+    site.set("/news/1", "<html><head><meta property='og:title' content='الحكومة ترفع أسعار الخبز غدًا'></head><body>x</body></html>")
+    r = admin.get("/api/intake/title", params={"url": site.url + "/news/1"}).json()
+    assert r["title"] == "الحكومة ترفع أسعار الخبز غدًا" and r["from"] == "page"
+    assert admin.get("/api/intake/title", params={"url": site.url + "/missing"}).json()["title"] == ""
+    assert admin.get("/api/intake/title", params={"url": "ليس رابطًا"}).status_code == 422

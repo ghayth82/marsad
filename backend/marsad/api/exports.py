@@ -36,7 +36,7 @@ CASE_VIEW = {"cases.create", "stories.write", "stories.approve"}
 ITEM_STATUS = {"live": "منشور", "edited": "عُدّل بعد النشر", "deleted": "حُذف"}
 SOURCE_STATUS = {"ok": "يعمل", "error": "متوقف", "new": "بانتظار أول فحص", "paused": "موقوف يدويًا"}
 SOURCE_KIND = {"rss": "خلاصة RSS", "sitemap": "خريطة الموقع", "page": "صفحة", "telegram": "تيليغرام", "youtube": "يوتيوب",
-               "gdelt": "GDELT", "social": "منصة اجتماعية", "manual": "يدوي"}
+               "gdelt": "تغطية إعلامية عالمية", "social": "منصة اجتماعية", "manual": "يدوي"}
 OUTLET_KIND = {"news": "موقع إخباري", "official": "جهة رسمية", "party": "حزب", "public_figure": "شخصية عامة",
                "institution": "مؤسسة", "channel": "قناة أو حساب على منصة", "other": "أخرى"}
 ENTITY_KIND = {"person": "شخص", "org": "جهة", "place": "مكان"}

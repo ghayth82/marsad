@@ -61,7 +61,7 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
     seen = (item.published_at or item.captured_at) if item else (info and info["first_seen"]) or utcnow()
     meta = {}
     if info and (text != raw or info["links"] or info["phones"] or info["dates"] or info["whatsapp"]):
-        meta["intake"] = {k: info[k] for k in ("original", "links", "phones", "dates", "whatsapp", "removed")}
+        meta["intake"] = {k: info.get(k) for k in ("original", "links", "phones", "dates", "amounts", "whatsapp", "removed")}
     c = Claim(text=text, norm=normalize_ar(text), speaker=speaker, origin=origin, tags=tags or [],
               created_by=user.id if user else None, first_item_id=item.id if item else None,
               first_seen_at=seen, story_id=item.story_id if item else None, meta=meta)
