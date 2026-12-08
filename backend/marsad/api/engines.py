@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,6 +17,7 @@ from marsad.engines import service as svc
 from marsad.engines.providers import PROVIDERS, ProviderError, complete, list_models
 from marsad.models import User
 from marsad.models.engines import Engine, EngineBatch, EngineDecision, Notification
+from marsad.rbac.service import has_permission
 
 router = APIRouter(prefix="/api/engines", tags=["engines"])
 use = require("engines.use")
@@ -49,10 +51,11 @@ def engine_catalog(refresh: bool = False, _: User = Depends(use), db: Session = 
     hw = local.hardware(refresh)
     active = {e.model: e.id for e in db.scalars(select(Engine).where(Engine.provider == "local"))}
     models = []
-    for m in local.catalog():
+    cat = local.catalog()
+    for m in cat:
         models.append({**m, "installed": local.installed(m), "download": local.download_state(m["id"]),
                        "fit": local.fit(m, hw), "engine_id": active.get(m["id"]), "loaded": local.RUNNER.current == m["id"]})
-    return {"hardware": hw, "providers": PROVIDER_INFO, "local": models}
+    return {"hardware": hw, "providers": PROVIDER_INFO, "local": models, "recommended": local.recommend(hw, cat)}
 
 
 def _local_or_400(fn, *a):
@@ -246,6 +249,97 @@ def put_settings(changes: dict, actor: User = Depends(manage), db: Session = Dep
     return out
 
 
+# ---------- الإعداد السريع («المساعد الذكي» لغير التقنيين) ----------
+
+def _make_default(db: Session, actor: User, e: Engine) -> None:
+    """المحرك الجديد يصير المساعد الافتراضي لكل المهام (محرك واحد)، والمساعد يعمل."""
+    st = svc.get_engine_settings(db)
+    changes = {"default_engine_id": e.id, "enabled": True}
+    if st["mode"] == "multi" and len(st["multi_engine_ids"]) < 2:
+        changes["mode"] = "single"
+    svc.save_engine_settings(db, actor, changes)
+
+
+class QuickCloudIn(BaseModel):
+    provider: str
+    api_key: str = Field(min_length=1)
+
+
+_QUICK_FAIL = {
+    401: "المفتاح غير صحيح. انسخه كاملًا من صفحة المفاتيح في حسابك ثم الصقه هنا.",
+    403: "المفتاح صحيح لكنه لا يملك صلاحية. تأكد أن الحساب مفعّل وفيه رصيد.",
+    429: "الخدمة مشغولة أو انتهى رصيد الحساب. انتظر قليلًا أو أضف رصيدًا ثم حاول ثانية.",
+}
+
+
+def _plain_provider_error(e: Exception) -> str:
+    t = str(e)
+    for code, msg in _QUICK_FAIL.items():
+        if f"({code})" in t:
+            return msg
+    if "تعذّر الاتصال" in t:
+        return "لم نستطع الوصول إلى الخدمة. تأكد من اتصال الإنترنت ثم حاول ثانية."
+    return "لم تقبل الخدمة المفتاح. تأكد منه ثم حاول ثانية."
+
+
+@router.post("/quick/cloud")
+def quick_cloud(body: QuickCloudIn, actor: User = Depends(manage), db: Session = Depends(get_db)):
+    """خطوة واحدة: المفتاح ← قائمة النماذج ← اختيار نموذج معقول ← تجربة ← حفظ وتفعيل بحد الإنفاق الافتراضي.
+    الخطأ يُرجع رسالة مفهومة في detail والنص التقني في details."""
+    from marsad.engines.info import QUICK_CLOUD, pick_model, quick_price
+
+    if body.provider not in QUICK_CLOUD:
+        raise HTTPException(422, "اختر Claude أو Gemini أو OpenAI")
+    key = body.api_key.strip()
+    try:
+        found = list_models(body.provider, api_key=key)
+    except ProviderError as e:
+        return JSONResponse({"detail": _plain_provider_error(e), "details": str(e)}, status_code=422)
+    m = pick_model(body.provider, found)
+    if m is None:
+        return JSONResponse({"detail": "الحساب لا يتيح أي نموذج مناسب بعد. تأكد من تفعيل الحساب ثم حاول ثانية.",
+                             "details": ""}, status_code=422)
+    try:
+        complete(body.provider, model=m["id"], system="أجب بكائن JSON فقط.", user='أعد بالضبط: {"ok": true}',
+                 api_key=key, max_tokens=30)
+    except (ProviderError, ValueError) as e:
+        return JSONResponse({"detail": _plain_provider_error(e), "details": str(e)}, status_code=422)
+    pin, pout = quick_price(body.provider, m["id"])
+    e = db.scalar(select(Engine).where(Engine.provider == body.provider).order_by(Engine.id))
+    if e is None:
+        e = Engine(name=QUICK_CLOUD[body.provider]["name"], provider=body.provider, model=m["id"])
+        db.add(e)
+    e.model, e.local, e.enabled = m["id"], False, True
+    e.price_in, e.price_out = pin, pout  # تقديرية؛ حد الإنفاق الافتراضي يُطبَّق لأن monthly_limit_usd فارغ
+    e.api_key_enc, e.api_key_hint = crypto.encrypt(key), crypto.mask(key)
+    db.flush()
+    _make_default(db, actor, e)
+    record(db, actor, "engine.quick_cloud", "engine", str(e.id), None, {"provider": e.provider, "model": e.model})
+    db.commit()
+    return {"engine": svc.engine_public(db, e), "model": m["id"], "model_label": m.get("label") or m["id"]}
+
+
+@router.post("/quick/local/{mid}")
+def quick_local(mid: str, actor: User = Depends(manage), db: Session = Depends(get_db)):
+    """بعد التنزيل: يفعّل النموذج المحلي ويجعله المساعد الافتراضي."""
+    out = local_activate(mid, actor, db)
+    e = _engine(db, out["engine_id"])
+    _make_default(db, actor, e)
+    db.commit()
+    return {"engine": svc.engine_public(db, e)}
+
+
+class AssistantIn(BaseModel):
+    enabled: bool
+
+
+@router.put("/assistant/switch")
+def assistant_switch(body: AssistantIn, actor: User = Depends(manage), db: Session = Depends(get_db)):
+    out = svc.save_engine_settings(db, actor, {"enabled": body.enabled})
+    db.commit()
+    return out
+
+
 # ---------- التشغيل والمقارنة والقرار ----------
 
 class RunIn(BaseModel):
@@ -277,9 +371,10 @@ def run(body: RunIn, bg: BackgroundTasks, user: User = Depends(use), db: Session
     return {"batch_id": b.id, "status": b.status}
 
 
-def batch_out(db: Session, b: EngineBatch) -> dict:
+def batch_out(db: Session, b: EngineBatch, user: User | None = None) -> dict:
+    """الكلفة لمن يدير المحركات فقط (user=None: كاملة، للاستعمال الداخلي)."""
     d = db.scalar(select(EngineDecision).where(EngineDecision.batch_id == b.id))
-    return {
+    out = {
         "id": b.id, "task": b.task, "task_name": prompts.PROMPTS[b.task]["name"], "input": b.input, "mode": b.mode,
         "status": b.status, "created_at": b.created_at.isoformat(), "created_by": b.created_by,
         "runs": [{"id": r.id, "engine_id": r.engine_id, "engine": r.engine_name, "task": r.task, "status": r.status,
@@ -295,6 +390,11 @@ def batch_out(db: Session, b: EngineBatch) -> dict:
         "decision": None if d is None else {"output": d.output, "source": d.source, "note": d.note,
                                             "decided_by": d.decided_by, "decided_at": d.decided_at.isoformat()},
     }
+    if user is not None and not has_permission(user, "engines.manage"):
+        out["total_cost_usd"] = None
+        for x in out["runs"] + out["merges"]:
+            x["cost_usd"] = None
+    return out
 
 
 @router.get("/batches")
@@ -306,11 +406,11 @@ def batches(limit: int = 30, user: User = Depends(use), db: Session = Depends(ge
 
 
 @router.get("/batches/{bid}")
-def get_batch(bid: int, _: User = Depends(use), db: Session = Depends(get_db)):
+def get_batch(bid: int, user: User = Depends(use), db: Session = Depends(get_db)):
     b = db.get(EngineBatch, bid)
     if b is None:
         raise HTTPException(404, "غير موجود")
-    return batch_out(db, b)
+    return batch_out(db, b, user)
 
 
 class MergeIn(BaseModel):
@@ -330,7 +430,7 @@ def remerge(bid: int, body: MergeIn, user: User = Depends(use), db: Session = De
         _fail(e, 422)
     record(db, user, "engines.merge", "batch", str(bid), None, {"merge_engine_id": body.merge_engine_id})
     db.commit()
-    return batch_out(db, db.get(EngineBatch, bid))
+    return batch_out(db, db.get(EngineBatch, bid), user)
 
 
 class DecisionIn(BaseModel):
@@ -350,7 +450,7 @@ def decision(bid: int, body: DecisionIn, user: User = Depends(use), db: Session 
         _fail(e, 422)
     db.commit()
     db.refresh(b)
-    return batch_out(db, b)
+    return batch_out(db, b, user)
 
 
 # ---------- التنبيهات ----------

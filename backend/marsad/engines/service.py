@@ -36,6 +36,7 @@ DEFAULT_SETTINGS = {
     "multi_engine_ids": [],
     "merge_engine_id": None,
     "default_limit_usd": 20.0,   # حد افتراضي لكل محرك مدفوع (سؤال البناء 8)
+    "enabled": True,             # مفتاح «المساعد الذكي»: متوقف = لا تشغيل لأي مهمة
 }
 
 
@@ -134,7 +135,7 @@ def resolve_engines(db: Session, task: str, mode: str | None, engine_ids: list[i
         one = st["task_engines"].get(task) or st["default_engine_id"]
         ids = [one] if one else []
     if not ids:
-        raise EngineError("لم يُحدَّد محرك. أضف محركًا من شاشة المحركات واختره افتراضيًا.")
+        raise EngineError("المساعد الذكي غير مُعدّ بعد. يُعدّه مدير البرنامج من «الإعدادات ← المساعد الذكي» في دقيقة.")
     if mode == "single":
         ids = ids[:1]
     merge = (merge_engine_id or st["merge_engine_id"]) if mode == "multi" else None
@@ -145,6 +146,8 @@ def create_batch(db: Session, user: User, task: str, data: dict, mode: str | Non
                  engine_ids: list[int] | None = None, merge_engine_id: int | None = None) -> EngineBatch:
     if task not in prompts.PROMPTS:
         raise EngineError("مهمة غير معروفة")
+    if not get_engine_settings(db).get("enabled", True):
+        raise EngineError("المساعد الذكي متوقف الآن. يشغّله مدير البرنامج من «الإعدادات ← المساعد الذكي».")
     if not (str(data.get("text", "")).strip() or str(data.get("claim", "")).strip()):
         raise EngineError("لا يوجد نص للتحليل")
     mode, ids, merge = resolve_engines(db, task, mode, engine_ids, merge_engine_id)
@@ -154,7 +157,7 @@ def create_batch(db: Session, user: User, task: str, data: dict, mode: str | Non
         raise EngineError("محرك غير موجود")
     disabled = [found[i].name for i in ids if not found[i].enabled]
     if disabled:
-        raise EngineError(f"محرك معطّل: {'، '.join(disabled)}")
+        raise EngineError(f"هذا المحرك متوقف: {'، '.join(disabled)}. اختر غيره أو شغّله من «خيارات متقدمة».")
     b = EngineBatch(task=task, input=data, mode=mode, engine_ids=ids, merge_engine_id=merge, created_by=user.id)
     db.add(b)
     db.flush()

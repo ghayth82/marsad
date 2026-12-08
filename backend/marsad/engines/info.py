@@ -4,10 +4,12 @@
 والأسعار من صفحة المزوّد (الرابط في البطاقة)، ويُدخَل السعر في المحرك ليحسب البرنامج الكلفة ويُطبّق حدّ الإنفاق.
 """
 
+import re
+
 PROVIDER_INFO = {
     "local": {
         "title": "محلي مدمج (مجاني)",
-        "what": "نماذج مفتوحة المصدر تعمل داخل البرنامج على جهازك عبر llama.cpp. تختار النموذج من القائمة فيُنزَّل من نسختك على Hugging Face.",
+        "what": "نماذج مجانية تعمل داخل البرنامج على جهازك، دون إنترنت ودون أن يخرج النص. يختار البرنامج ما يناسب جهازك، فيُنزَّل مرة واحدة.",
         "needs": ["تنزيل النموذج مرة واحدة (من 1.3 إلى 22 غيغابايت حسب النموذج)", "ذاكرة كافية؛ بطاقة رسوم تسرّعه كثيرًا"],
         "cost": "مجاني تمامًا",
         "privacy": "النص لا يغادر جهازك",
@@ -18,9 +20,9 @@ PROVIDER_INFO = {
     "anthropic": {
         "title": "Claude (Anthropic)",
         "what": "نماذج Claude: Haiku (سريع واقتصادي)، Sonnet (متوازن)، Opus (الأقوى). قوية في العربية والتحليل والالتزام بالتعليمات.",
-        "needs": ["مفتاح API من حساب Anthropic مع رصيد مدفوع مسبقًا", "اتصال بالإنترنت"],
-        "cost": "مدفوع حسب الاستعمال (لكل مليون رمز)؛ تختلف الأسعار بين النماذج",
-        "privacy": "يُرسل النص إلى خوادم Anthropic (لا يُستعمل في التدريب حسب سياستها للواجهة البرمجية)",
+        "needs": ["مفتاح (رمز سري تنسخه من صفحة المفاتيح في حساب Anthropic) مع رصيد مدفوع مسبقًا", "اتصال بالإنترنت"],
+        "cost": "تدفع حسب ما تستعمل؛ يضع البرنامج حدًا شهريًا للإنفاق فلا تُفاجأ بفاتورة",
+        "privacy": "يُرسل النص إلى خوادم Anthropic، ولا يُستعمل لتدريب نماذجها حسب سياستها",
         "internet": "دائمًا",
         "quality": "من الأعلى في التحليل والكتابة العربية",
         "key_url": "https://console.anthropic.com/settings/keys", "pricing_url": "https://www.anthropic.com/pricing#api",
@@ -29,9 +31,9 @@ PROVIDER_INFO = {
     "openai": {
         "title": "OpenAI (GPT)",
         "what": "نماذج GPT من OpenAI بأحجام مختلفة، من الاقتصادية إلى نماذج الاستدلال.",
-        "needs": ["مفتاح API من platform.openai.com مع وسيلة دفع أو رصيد", "اتصال بالإنترنت"],
-        "cost": "مدفوع حسب الاستعمال (لكل مليون رمز)؛ تختلف الأسعار بين النماذج",
-        "privacy": "يُرسل النص إلى خوادم OpenAI (لا يُستعمل في التدريب افتراضيًا للواجهة البرمجية)",
+        "needs": ["مفتاح (رمز سري) من platform.openai.com مع وسيلة دفع أو رصيد", "اتصال بالإنترنت"],
+        "cost": "تدفع حسب ما تستعمل؛ يضع البرنامج حدًا شهريًا للإنفاق فلا تُفاجأ بفاتورة",
+        "privacy": "يُرسل النص إلى خوادم OpenAI، ولا يُستعمل لتدريب نماذجها افتراضيًا",
         "internet": "دائمًا",
         "quality": "عالية؛ نماذج الاستدلال أقوى وأغلى وأبطأ",
         "key_url": "https://platform.openai.com/api-keys", "pricing_url": "https://openai.com/api/pricing/",
@@ -50,7 +52,7 @@ PROVIDER_INFO = {
     },
     "openai_compatible": {
         "title": "مزوّد متوافق مع OpenAI",
-        "what": "أي خدمة أو خادم يتبع واجهة OpenAI (مثل خادم vLLM في مؤسستك، أو مزوّدات نماذج مفتوحة عبر الإنترنت).",
+        "what": "خدمة أو خادم في مؤسستك يعمل بطريقة OpenAI نفسها (يُعدّه عادةً قسم تقنية المعلومات).",
         "needs": ["عنوان الخدمة", "مفتاح إن طلبته الخدمة"],
         "cost": "حسب المزوّد",
         "privacy": "حسب مكان الخادم: داخل مؤسستك أو لدى المزوّد",
@@ -69,3 +71,57 @@ PROVIDER_INFO = {
         "key_url": "", "pricing_url": "", "docs_url": "https://ollama.com",
     },
 }
+
+
+# ---------- الإعداد السريع للخدمة السحابية («المساعد الذكي») ----------
+# يختار البرنامج نموذجًا معقولًا من قائمة المزوّد الحيّة دون أن يسأل المستخدم. الأسعار هنا تقديرية
+# (دولار لكل مليون رمز، مُدخل/ناتج) ليعمل حدّ الإنفاق الشهري من أول يوم؛ تُعدَّل من «خيارات متقدمة».
+
+QUICK_CLOUD = {
+    "anthropic": {
+        "name": "Claude", "prefer": ["sonnet", "haiku", "opus"],
+        "skip": [],
+        "prices": {"haiku": (1.0, 5.0), "sonnet": (3.0, 15.0), "opus": (15.0, 75.0)}, "default_price": (3.0, 15.0),
+    },
+    "gemini": {
+        "name": "Gemini", "prefer": ["flash", "pro"],
+        "skip": ["lite", "image", "tts", "live", "embedding", "audio", "vision", "learnlm", "gemma", "aqa", "exp", "preview"],
+        "prices": {"flash": (0.3, 2.5), "pro": (1.25, 10.0)}, "default_price": (1.25, 10.0),
+    },
+    "openai": {
+        "name": "OpenAI", "prefer": ["mini", "gpt"],
+        "skip": ["audio", "realtime", "transcribe", "tts", "search", "image", "embedding", "nano", "moderation",
+                 "whisper", "dall", "davinci", "babbage", "instruct", "codex", "computer", "preview"],
+        "prices": {"mini": (0.4, 1.6)}, "default_price": (2.5, 10.0),
+    },
+}
+
+
+def pick_model(provider: str, models: list[dict]) -> dict | None:
+    """أنسب نموذج للتحقق من قائمة المزوّد: أول كلمة مفضّلة تُطابق، وبين المتطابقات الأحدث (ترتيب الاسم تنازليًا)."""
+    q = QUICK_CLOUD.get(provider)
+    if not q or not models:
+        return None
+    ok = [m for m in models if not any(s in m["id"].lower() for s in q["skip"])]
+    if provider == "openai":  # نماذج الدردشة العادية لا نماذج الاستدلال البطيئة
+        ok = [m for m in ok if m["id"].lower().startswith("gpt")] or ok
+
+    def key(m: dict) -> tuple[str, bool]:
+        # الأحدث أولًا بالاسم دون تاريخ النسخة، ثم الاسم دون تاريخ قبل نسخته المؤرخة
+        base = re.sub(r"[-@]?(\d{8}|\d{4}-\d{2}-\d{2})$", "", m["id"].lower())
+        return base, base == m["id"].lower()
+
+    for word in q["prefer"]:
+        hits = sorted((m for m in ok if word in m["id"].lower()), key=key, reverse=True)
+        if hits:
+            return hits[0]
+    return (ok or models)[0]
+
+
+def quick_price(provider: str, model_id: str) -> tuple[float, float]:
+    q = QUICK_CLOUD[provider]
+    low = model_id.lower()
+    for word, price in q["prices"].items():
+        if word in low:
+            return price
+    return q["default_price"]

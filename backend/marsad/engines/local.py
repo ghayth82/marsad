@@ -152,6 +152,32 @@ def fit(m: dict, hw: dict) -> dict:
     return {"level": level, "text": text, "disk_ok": disk_ok}
 
 
+def recommended_tiers() -> list[dict]:
+    data = json.loads((HERE / "local_models.json").read_text(encoding="utf-8"))
+    return sorted(data.get("recommended", []), key=lambda t: t["min_ram_gb"])
+
+
+def recommend(hw: dict, models: list[dict] | None = None) -> dict | None:
+    """النموذج المقترح لهذا الجهاز في «المساعد الذكي»: أعلى شريحة ذاكرة لا تتجاوز ذاكرة الجهاز،
+    ثم ننزل شريحةً إن لم يكن النموذج منسوخًا للتنزيل أو لم تكفِ المساحة الحرة (إلا إن كان منزَّلًا).
+    يُرجع {model, name, why, size_gb, fit} أو None إن لم يصلح شيء."""
+    models = models if models is not None else catalog()
+    by_id = {m["id"]: m for m in models}
+    ram = hw.get("ram_gb", 0) or 0
+    tiers = [t for t in recommended_tiers() if t["model"] in by_id]
+    eligible = [t for t in tiers if ram >= t["min_ram_gb"]] or tiers[:1]
+    for t in reversed(eligible):
+        m = by_id[t["model"]]
+        have = installed(m)
+        if not have and not m.get("mirrored"):
+            continue
+        if not have and hw.get("disk_free_gb", 0) < m["size_gb"] + 1:
+            continue
+        return {"model": m["id"], "name": m["name"], "why": t["why"], "size_gb": m["size_gb"],
+                "installed": have, "fit": fit(m, hw)}
+    return None
+
+
 # ------------------------------------------------------------------ التنزيل
 
 _DL: dict[str, dict] = {}
