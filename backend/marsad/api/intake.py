@@ -21,7 +21,7 @@ from marsad.models import User
 from marsad.monitor import source_import
 from marsad.monitor.discover import canonical_url, clean_url, guess_kind, looks_like_url
 from marsad.rbac.service import effective_permissions
-from marsad.core.arabic import LINK, count_ar
+from marsad.core.arabic import EXEC_MESSAGE, LINK, count_ar, is_executable
 
 router = APIRouter(prefix="/api/intake", tags=["intake"])
 SAMPLE = 6 * 1024 * 1024  # يكفي لمعرفة النوع ولقراءة جدول أو نص؛ الصور والفيديو يرفعها المتصفح كاملة إلى المختبر
@@ -35,6 +35,7 @@ ACTIONS = {
     "audio_lab": ("افحصه في مختبر الصوت", "مدة التسجيل وبصمته ومقارنته بتسجيلات أخرى", ("labs.use",)),
     "media_url": ("افحص الملف من رابطه", "يُنزَّل الملف من الرابط ويُفحص في المختبر", ("labs.use",)),
     "case": ("أضفه إلى تحقيق", "يُرفع إلى ملفات التحقيق الذي تختاره ويُقرأ نصه", ("cases.create", "stories.write")),
+    "case_keep": ("أضفه إلى تحقيق", "يُحفظ في ملفات التحقيق كما هو، دون قراءة محتواه", ("cases.create", "stories.write")),
     "import_sources": ("استورد مصادر", "معاينة الجدول قبل إضافة ما فيه من روابط", ("sources.manage",)),
     "rumor": ("سجّله شائعة للتحقق", "يُحفظ نصًا نظيفًا، والأصل محفوظ معه", ("claims.create",)),
 }
@@ -132,6 +133,9 @@ def _table_links(raw: bytes, name: str) -> dict | None:
 
 
 def _detect_file(user: User, raw: bytes, name: str, size: int) -> dict:
+    if is_executable(raw, name):
+        return {"kind": "blocked", "label": "برنامج تنفيذي", "filename": name, "size": size, "details": [EXEC_MESSAGE],
+                "actions": [], "hidden": []}
     f = sniff_file(raw, name)
     k = f["kind"]
     out = {"kind": k, "label": f["label"], "filename": name, "size": size, "details": []}
@@ -143,7 +147,7 @@ def _detect_file(user: User, raw: bytes, name: str, size: int) -> dict:
         out["actions"] = _actions(user, ["audio_lab"])
         out["hidden"] = _hidden(user, ["audio_lab"])
         return out
-    ids = ["case"]
+    ids = ["case_keep"] if k == "unknown" else ["case"]
     if k in ("excel", "table", "text"):
         tl = _table_links(raw, name)
         if tl:
@@ -163,7 +167,7 @@ def _detect_file(user: User, raw: bytes, name: str, size: int) -> dict:
     out["actions"] = _actions(user, ids)
     out["hidden"] = _hidden(user, ids)
     if k == "unknown":
-        out["details"].append("يمكن حفظه في ملفات تحقيق، لكن لا نستطيع قراءة محتواه.")
+        out["details"].append("لا نستطيع قراءة محتواه، لكن يمكن حفظه كما هو في ملفات تحقيق.")
     return out
 
 
@@ -243,11 +247,13 @@ def _detect_text(user: User, text: str) -> dict:
     if wa:
         details.append(f"المرسل: {wa['sender']}" + (f" · عدد الرسائل: {wa['messages']}" if wa["messages"] > 1 else ""))
     if p["links"]:
-        details.append(f"روابط فيه: {len(p['links'])}")
+        details.append(f"فيه {count_ar(len(p['links']), LINK)}")
     if p["phones"]:
         details.append("أرقام هواتف: " + "، ".join(p["phones"][:3]))
     if p["dates"]:
-        details.append("تواريخ مذكورة: " + "، ".join(p["dates"][:3]))
+        details.append("تواريخ مذكورة: " + "، ".join(claim_parse.date_display(d) for d in p["dates"][:3]))
+    if p.get("amounts"):
+        details.append("مبالغ مذكورة: " + "، ".join(p["amounts"][:4]))
     if p["removed"]:
         details.append("سيُحذف من النص المحفوظ: " + "، ".join(p["removed"]))
     ids = ["rumor"]

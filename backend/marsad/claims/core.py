@@ -187,7 +187,7 @@ def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, e
     if label not in VERDICT_LABELS or grade not in EVIDENCE_GRADES:
         raise ClaimError("الحكم أو درجة الدليل غير معروفين")
     if grade == "قاطع" and not any(e.is_conclusive or e.grade == "قاطع" for e in c.evidence):
-        raise ClaimError("لا حكم بدرجة «قاطع» دون دليل قاطع مرفق (مثل توقيع C2PA أو نسخة أصلية أقدم)")
+        raise ClaimError('درجة "قاطع" تحتاج دليلًا قاطعًا مرفقًا. أرفق الدليل أو اختر "مؤشر قوي"')
     if len(explanation.strip()) < 10:
         raise ClaimError("اكتب شرحًا للحكم")
     before = current_verdict(c)

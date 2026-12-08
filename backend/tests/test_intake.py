@@ -311,3 +311,33 @@ def test_platform_channels_are_separate_outlets_named_by_handle(admin, site):  #
     # موقع عادي ما زال يُجمع بخلاصاته تحت جهة واحدة
     admin.post("/api/sources", json={"url": site.url})
     assert sum(1 for o in admin.get("/api/outlets").json() if o["name"] == "صحيفة الاختبار") == 1
+
+
+def test_whatsapp_amounts_and_dates_in_plain_form(admin):
+    """المبالغ تُستخرج (بالأرقام العربية والهندية والفواصل)، والتواريخ تُعرض يوم/شهر/سنة."""
+    from marsad.claims.parse import date_display, extract_amounts
+
+    assert extract_amounts("تبرعوا بـ 50 دينار و1,000 دولار و ٥٠٠ ريال و$20") == ["50 دينار", "1,000 دولار", "500 ريال", "$20"]
+    assert extract_amounts("خصم ٢٫٥ مليون دولار عام 2026 للدينار") == ["2.5 مليون دولار"]
+    assert date_display("2026-12-14") == "14/12/2026" and date_display("12-14") == "14/12"
+    msg = "[14/12/2026, 9:41 PM] أبو أحمد: عاجل: صرف 50 دينار لكل أسرة يوم 15/12/2026 والدعم 1,000 دولار"
+    d = admin.post("/api/intake/detect", json={"text": msg}).json()
+    det = "\n".join(d["details"])
+    assert "مبالغ مذكورة: 50 دينار، 1,000 دولار" in det and "15/12/2026" in det and "2026-12-15" not in det
+    assert d["parsed"]["amounts"] == ["50 دينار", "1,000 دولار"]
+
+
+def test_executables_blocked_and_unknown_not_promised_reading(admin):
+    from marsad.core.arabic import is_executable
+
+    assert is_executable(b"MZ\x90\x00", "x.bin") and is_executable(b"hello", "setup.EXE") and not is_executable(b"%PDF", "a.pdf")
+    d = admin.post("/api/intake/detect", files={"file": ("bad.exe", b"MZ\x90\x00" + b"\x00" * 200, "application/octet-stream")},
+                   data={"size": "204"}).json()
+    assert d["kind"] == "blocked" and d["actions"] == [] and "لا يُقبل" in d["details"][0]
+    u = admin.post("/api/intake/detect", files={"file": ("blob.dat", b"\x01\x02\x00\x03" * 300, "application/octet-stream")},
+                   data={"size": "1200"}).json()
+    assert u["kind"] == "unknown" and [a["id"] for a in u["actions"]] == ["case_keep"]
+    assert "يُقرأ نصه" not in u["actions"][0]["hint"]
+    case = admin.post("/api/cases", json={"title": "تحقيق للاختبار"}).json()["id"]
+    r = admin.post(f"/api/cases/{case}/documents", files={"files": ("bad.exe", b"MZ\x90\x00" * 10, "application/octet-stream")}).json()
+    assert r["added"] == [] and "برنامج تنفيذي" in r["errors"][0]["error"]

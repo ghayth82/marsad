@@ -139,6 +139,35 @@ def extract_dates(text: str) -> list[str]:
     return out
 
 
+_CUR = (r"دنانير|دينارًا|دينارا|دينار|دولارات|دولارًا|دولارا|دولار|ريالات|ريالًا|ريالا|ريال|دراهم|درهمًا|درهما|درهم|جنيهات|جنيهًا|جنيها|جنيه|"
+        r"ليرات|ليرة|يورو|شيكل|شواقل|فلسًا|فلسا|فلس|قرشًا|قرشا|قرش|JOD|JD|USD|EUR|SAR|AED|EGP|\$|€|£")
+_NUM = r"\d{1,3}(?:[,٬]\d{3})+(?:[.٫]\d+)?|\d+(?:[.٫]\d+)?"
+_SCALE = r"(?:\s*(?:ألف|الف|آلاف|الاف|مليون|ملايين|مليار|مليارات))?"
+_AMOUNT = re.compile(rf"(?<![\d.,])(?:(?P<pre>\$|€|£|USD|JOD|JD)\s?(?P<n1>{_NUM})|(?P<n2>{_NUM}){_SCALE}\s*(?P<cur>{_CUR}))(?![\w])".replace(
+    "{_SCALE}", _SCALE), re.I)
+
+
+def extract_amounts(text: str) -> list[str]:
+    """المبالغ المذكورة كما تُقرأ: «50 دينار»، «1,000 دولار»، «٥٠ دينارًا» ← «50 دينارًا»، «$20»."""
+    t = text.translate(DIGITS).replace("٬", ",").replace("٫", ".")
+    out = []
+    for m in _AMOUNT.finditer(t):
+        s = " ".join(m.group(0).split())
+        if s not in out:
+            out.append(s)
+    return out
+
+
+def date_display(iso: str) -> str:
+    """«2026-12-14» ← «14/12/2026»؛ «12-14» (دون سنة) ← «14/12»."""
+    parts = iso.split("-")
+    if len(parts) == 3:
+        return f"{int(parts[2])}/{int(parts[1])}/{int(parts[0])}"
+    if len(parts) == 2:
+        return f"{int(parts[1])}/{int(parts[0])}"
+    return iso
+
+
 def clean_text(text: str) -> tuple[str, list[str]]:
     """النص دون ما يضيفه التطبيق ودون الرموز التعبيرية. يُرجع (النص، ما أُزيل)."""
     removed: list[str] = []
@@ -170,7 +199,7 @@ def parse(text: str) -> dict:
               "messages": len(msgs), "senders": list(dict.fromkeys(m["sender"] for m in msgs))[:10]}
         removed.insert(0, "ترويسة واتساب (الوقت والمرسل)")
     return {"original": original, "clean": clean, "links": extract_links(clean), "phones": extract_phones(clean),
-            "dates": extract_dates(clean), "whatsapp": wa, "removed": removed,
+            "dates": extract_dates(clean), "amounts": extract_amounts(clean), "whatsapp": wa, "removed": removed,
             "first_seen": next((m["time"] for m in msgs if m["time"]), None)}
 
 

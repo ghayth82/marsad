@@ -158,8 +158,10 @@ def ingest(db: Session, raw: bytes, filename: str = "", *, origin: str = "upload
                 analyze(db, old)
             return old
     kind, mime, ext = sniff(raw, filename)
-    if len(raw) > (IMAGE_MAX if kind == "image" else VIDEO_MAX):
-        raise LabError("الملف أكبر من المسموح")
+    if kind == "image" and len(raw) > IMAGE_MAX:
+        raise LabError("الصورة أكبر من الحد (30 ميغابايت). صغّرها أو خذ لقطة شاشة منها ثم أعد المحاولة.")
+    if len(raw) > VIDEO_MAX:
+        raise LabError("الملف أكبر من الحد (600 ميغابايت). قصّ الفيديو أو التسجيل إلى الجزء المهم ثم أعد المحاولة.")
     rel, sha = _store_original(raw, kind, filename, ext, seen_at)
     m = MediaFile(sha256=sha, kind=kind, mime=mime, filename=Path(filename).name[:300], size=len(raw), path=rel, origin=origin,
                   url=url, uploaded_by=user_id, source_item_id=item_id, seen_at=seen_at or utcnow())

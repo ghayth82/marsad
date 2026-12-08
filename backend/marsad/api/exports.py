@@ -311,7 +311,7 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
     else:
         blocks.append(("notice", "لا حكم معتمد بعد." + (f" مقترح بانتظار الاعتماد: «{pending.label}»." if pending else "")))
     blocks.append(("h", f"الأدلة ({len(c.evidence)})"))
-    kinds = {"link": "رابط", "item": "مادة مؤرشفة", "file": "ملف", "check": "نتيجة فحص", "official": "مصدر رسمي"}
+    kinds = {"note": "ملاحظة", "link": "رابط", "item": "مادة مؤرشفة", "file": "ملف", "check": "نتيجة فحص", "official": "مصدر رسمي"}
     blocks.append(("table", Table("الأدلة", [("n", "#"), ("kind", "النوع"), ("title", "الدليل"), ("grade", "الدرجة"),
                                             ("conclusive", "قاطع"), ("note", "ملاحظة"), ("url", "الرابط", "url"), ("sha", "البصمة")],
                                   [{"n": n, "kind": kinds.get(x.kind, x.kind), "title": x.title, "grade": x.grade,

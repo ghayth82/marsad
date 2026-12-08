@@ -174,7 +174,7 @@ def edit_claim(cid: int, body: ClaimEdit, user: User = Depends(create), db: Sess
 
 
 class EvidenceIn(BaseModel):
-    kind: str  # link | item | check | official
+    kind: str  # note | link | item | check | official | file
     title: str = ""
     url: str = ""
     item_id: int | None = None
@@ -187,7 +187,7 @@ class EvidenceIn(BaseModel):
 @router.post("/claims/{cid}/evidence")
 def add_evidence(cid: int, body: EvidenceIn, user: User = Depends(create), db: Session = Depends(get_db)):
     c = db.get(Claim, cid) or _404()
-    if body.kind not in ("link", "item", "check", "official", "file"):
+    if body.kind not in ("note", "link", "item", "check", "official", "file"):
         raise HTTPException(422, "نوع دليل غير معروف")
     if body.is_conclusive and body.kind not in ("check", "file", "item"):
         raise HTTPException(422, "الدليل القاطع يكون نتيجة فحص أو ملفًا أو مادة مؤرشفة")

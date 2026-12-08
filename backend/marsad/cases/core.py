@@ -25,7 +25,7 @@ from marsad.db import utcnow
 from marsad.models import User
 from marsad.models.cases import Case, CaseDocument, CaseMember, CaseRecord, CustodyLog, Draft, SanctionEntry
 from marsad.text import normalize_ar, similar
-from marsad.core.arabic import ENTITY, PAGE, count_ar
+from marsad.core.arabic import ENTITY, EXEC_MESSAGE, PAGE, count_ar, is_executable
 
 MAX_DOC = 200 * 1024 * 1024
 LEVEL = {"view": 1, "edit": 2, "owner": 3}
@@ -209,7 +209,9 @@ def add_document(db: Session, c: Case, user: User, raw: bytes, filename: str) ->
     if not raw:
         raise CaseError("الملف فارغ")
     if len(raw) > MAX_DOC:
-        raise CaseError("الملف أكبر من 200 ميغابايت")
+        raise CaseError("الملف أكبر من الحد (200 ميغابايت). قسّمه أو اضغطه ثم ارفعه.")
+    if is_executable(raw, filename):
+        raise CaseError(EXEC_MESSAGE)
     kind = _kind(raw, filename)
     sha = hashlib.sha256(raw).hexdigest()
     dup = db.scalars(select(CaseDocument).where(CaseDocument.case_id == c.id, CaseDocument.sha256 == sha)).first()

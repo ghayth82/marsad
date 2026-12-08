@@ -41,7 +41,8 @@ def test_verdict_cycle_four_eyes_conclusive_rule_and_history(admin, make_client)
     ed, _ = invite_user(admin, make_client, "ed@example.com", ["editor"])
     cid = j.post("/api/claims", json={"text": "صورة لطوابير أمام محطات الوقود اليوم في عمان"}).json()["id"]
     r = j.post(f"/api/claims/{cid}/verdict", json={"label": "مضلل", "evidence_grade": "قاطع", "explanation": "صورة قديمة كما يبدو"})
-    assert r.status_code == 422 and "قاطع" in r.json()["detail"]  # لا حكم قاطع دون دليل قاطع
+    assert r.status_code == 422 and "قاطع" in r.json()["detail"] and "مؤشر قوي" in r.json()["detail"]  # بكلمات بسيطة مع الحل
+    assert "C2PA" not in r.json()["detail"]
     assert j.post(f"/api/claims/{cid}/verdict", json={"label": "مضلل", "evidence_grade": "مؤشر قوي", "explanation": "شعار المحطة قديم وتغيّر في 2025."}).status_code == 200
     assert j.post(f"/api/claims/{cid}/approve", json={}).status_code == 403  # الصحفي لا يعتمد
     admin.put("/api/admin/settings/four-eyes", json={"enabled": True})
