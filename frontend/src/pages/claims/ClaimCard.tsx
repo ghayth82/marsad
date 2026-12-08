@@ -5,18 +5,22 @@ import { DropZone, MEDIA_LIMITS } from "../../components/DropZone";
 import { Presence } from "../../components/Presence";
 import { countAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
+import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
+import { useDialog } from "../../ui/useDialog";
 import "../../styles/evidence.css";
 import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/common";
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
 
 type V = { id: number; label: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
+type Proposal = { id: number; label: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string };
 type Node = { item_id: number; parent_item_id: number | null; title: string; outlet: string; url: string; time: string; kind: string; source_kind: string };
 type Ev = { id: number; kind: string; title: string; url: string; sha256: string; grade: string; note: string; is_conclusive: boolean; added_at: string;
   data?: { media_id?: number; media_kind?: string; date_check?: { older: boolean; text: string } | null; gps?: { lat: number; lon: number } | null } };
 type Full = ClaimRow & { speaker: string; first_item: { id: number; title: string; url: string; outlet: string } | null;
   official_item: { id: number; title: string; url: string } | null; official_suggestions: { item_id: number; title: string; outlet: string; denial: boolean; url: string }[];
   spread: { nodes: Node[]; coordination: { start: string; outlets: string[]; note: string }[] }; evidence: Ev[]; history: V[]; claimreview: object | null;
+  proposals: Proposal[]; disagreement: boolean;
   factcheck: FactCheck; tip: string | null; assignee_id: number | null; priority: string; due_at: string | null; has_approved: boolean; transcript: { media_id: number; start: number } | null };
 
 const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
@@ -52,21 +56,22 @@ export function Claims() {
 function Card() {
   const { id } = useParams();
   const can = useCan();
-  const [c, setC] = useState<Full | null>(null);
+  const l = useLoad(() => api<Full>(`/api/claims/${id}`), [id], { notFound: true });
+  const c = l.data;
   const [msg, setMsg] = useState<Msg | null>(null);
+  const [reopened, setReopened] = useState("");
   const [ev, setEv] = useState({ kind: "note", title: "", url: "", grade: "", note: "", is_conclusive: false });
   const [vf, setVf] = useState({ label: "", evidence_grade: "", explanation: "", correction_reason: "" });
   const [edit, setEdit] = useState<{ text: string; speaker: string } | null>(null);
-  const load = () => api<Full>(`/api/claims/${id}`).then(setC);
-  useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const load = l.reload;
+  const [saving, submit] = useSubmit();
   const run = async (fn: () => Promise<unknown>, ok: string, at: Where) => {
     setMsg(null);
     try { await fn(); await load(); setMsg({ kind: "ok", text: ok, at }); return true; }
     catch (e) { setMsg({ kind: "err", text: (e as Error).message, at }); return false; }
   };
-  if (!c) return null;
-  const cur = c.history.at(-1);
-  const pending = cur?.status === "proposed";
+  if (l.notFound || !/^\d+$/.test(id ?? "")) return <NotFound what="الادّعاء" back="/rumors" backLabel="إلى الشائعات" />;
+  if (!c) return <LoadState l={l} what="الادّعاء" />;
 
   return (
     <div className="cols">
@@ -76,13 +81,19 @@ function Card() {
           <Presence path={`/claims/${c.id}`} editing={!!edit} />
           {edit ? (
             <form onSubmit={async (e) => {
-              e.preventDefault(); setMsg(null);
-              try { await api(`/api/claims/${c.id}`, { method: "PUT", body: { text: edit.text, speaker: edit.speaker, base: { text: c.text, speaker: c.speaker } } }); setEdit(null); await load(); setMsg({ kind: "ok", text: "حُفظ.", at: "title" }); }
-              catch (x) { setMsg({ kind: "err", text: (x as Error).message, at: "title" }); if (x instanceof ApiError && x.status === 409) await load(); }
+              e.preventDefault(); setMsg(null); setReopened("");
+              await submit(async () => {
+                try {
+                  const r = await api<{ verdict_reopened?: boolean; message?: string }>(`/api/claims/${c.id}`, { method: "PUT", body: { text: edit.text, speaker: edit.speaker, base: { text: c.text, speaker: c.speaker } } });
+                  setEdit(null); await load(); setMsg({ kind: "ok", text: "حُفظ.", at: "title" });
+                  if (r?.verdict_reopened) setReopened(r.message || "تغيّر نص الادّعاء بعد اعتماد حكمه، فأُعيد الحكم إلى المراجعة.");
+                }
+                catch (x) { setMsg({ kind: "err", text: (x as Error).message, at: "title" }); if (x instanceof ApiError && x.status === 409) await load(); }
+              });
             }} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
               <label className="fld">نص الادّعاء<textarea className="inp" rows={2} value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} /></label>
               <label className="fld">القائل<input className="inp" value={edit.speaker} onChange={(e) => setEdit({ ...edit, speaker: e.target.value })} /></label>
-              <div style={{ display: "flex", gap: 6 }}><button className="btn sm pri">حفظ</button><button type="button" className="btn sm" onClick={() => setEdit(null)}>إلغاء</button></div>
+              <div style={{ display: "flex", gap: 6 }}><button className="btn sm pri" disabled={saving}>{saving ? "يُحفظ…" : "حفظ"}</button><button type="button" className="btn sm" onClick={() => setEdit(null)}>إلغاء</button></div>
             </form>
           ) : (
             <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}>
@@ -98,6 +109,7 @@ function Card() {
           </div>
           {c.first_item && <span className="mu">أول ظهور: <a href={c.first_item.url} target="_blank" rel="noreferrer noopener">{c.first_item.outlet}</a>{c.first_seen_at && ` · ${fmt(c.first_seen_at)}`}</span>}
           <ActionMsg msg={msg} at="title" />
+          {reopened && <div className="msg warn" role="status" data-reopened>{reopened}</div>}
         </section>
 
         <section className="card">
@@ -120,7 +132,7 @@ function Card() {
           {!c.evidence.length && <span className="mu">لا أدلة بعد. أرفق صورة أو فيديو أو تسجيلًا، أو رابطًا، أو اكتب الدليل.</span>}
           {c.evidence.map((e) => <EvidenceRow key={e.id} e={e} />)}
           {can("claims.create") && <AddEvidence cid={c.id} canLab={can("labs.use")} onDone={load} manual={
-            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (x) => { x.preventDefault(); if (await run(() => api(`/api/claims/${c.id}/evidence`, { method: "POST", body: ev }), "أُضيف الدليل.", "evidence")) setEv({ ...ev, title: "", url: "", note: "" }); }}>
+            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (x) => { x.preventDefault(); if (await submit(() => run(() => api(`/api/claims/${c.id}/evidence`, { method: "POST", body: ev }), "أُضيف الدليل.", "evidence"))) setEv({ ...ev, title: "", url: "", note: "" }); }}>
               <label className="fld" htmlFor="ev-kind">نوع الدليل
                 <select id="ev-kind" aria-label="نوع الدليل" className="inp" style={{ maxWidth: 220 }} value={ev.kind} onChange={(x) => setEv({ ...ev, kind: x.target.value, is_conclusive: x.target.value === "check" && ev.is_conclusive })}>
                   <option value="note">ملاحظة</option><option value="official">بيان رسمي</option><option value="check">نتيجة فحص</option><option value="link">رابط</option>
@@ -136,7 +148,7 @@ function Card() {
                     <option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}
                   </select></label>
                 <label className="chk"><input type="checkbox" checked={ev.is_conclusive} disabled={ev.kind !== "check"} onChange={(x) => setEv({ ...ev, is_conclusive: x.target.checked })} />دليل قاطع (نتيجة فحص)</label>
-                <button className="btn" disabled={!ev.title.trim()}>إضافة دليل</button>
+                <button className="btn" disabled={saving || !ev.title.trim()}>إضافة دليل</button>
               </div>
               <ActionMsg msg={msg} at="evidence" />
             </form>
@@ -150,23 +162,17 @@ function Card() {
           <span className="mu">الاقتراحات للاستئناس. الحكم لك، ويعتمده محرّر.</span>
           {can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, evidence_grade: o.evidence, explanation: o.reasoning })} />}
           {can("verdicts.propose") && (
-            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="اقتراح الحكم" onSubmit={(x) => { x.preventDefault(); run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), "اقتُرح الحكم، وينتظر اعتماد محرّر.", "verdict"); }}>
+            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="اقتراح الحكم" onSubmit={(x) => { x.preventDefault(); submit(() => run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), "اقتُرح الحكم، وينتظر اعتماد محرّر.", "verdict")); }}>
               <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" aria-label="الحكم" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
               <label className="fld" htmlFor="vf-grade">درجة الدليل<select id="vf-grade" aria-label="درجة الدليل" className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></label>
               <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" aria-label="الشرح" className="inp" rows={4} style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
               {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر في سجل التصحيحات)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
-              <button className="btn pri" disabled={!vf.label || !vf.evidence_grade || (c.has_approved && vf.correction_reason.trim().length < 5)}>{c.has_approved ? "اقتراح تصحيح" : "اقتراح الحكم"}</button>
+              <button className="btn pri" disabled={saving || !vf.label || !vf.evidence_grade || (c.has_approved && vf.correction_reason.trim().length < 5)}>{c.has_approved ? "اقتراح تصحيح" : "اقتراح الحكم"}</button>
               <ActionMsg msg={msg} at="verdict" />
             </form>
           )}
-          {pending && can("verdicts.approve") && (
-            <div className="msg warn" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <span>بانتظار الاعتماد: <b>{cur!.label}</b> ({cur!.evidence_grade}) — {cur!.explanation}</span>
-              <div className="tabs">
-                <button className="btn sm pri" onClick={() => run(() => api(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: true } }), "اعتُمد الحكم وسُجّل اسمك ووقته.", "approve")}>اعتماد</button>
-                <button className="btn sm" onClick={() => run(() => api(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: false } }), "رُفض الحكم المقترح.", "approve")}>رفض</button>
-              </div>
-            </div>
+          {can("verdicts.approve") && (c.proposals?.length ?? 0) > 0 && (
+            <Approvals c={c} onDone={load} setMsg={(m) => setMsg(m && { ...m, at: "approve" })} />
           )}
           <ActionMsg msg={msg} at="approve" />
         </section>
@@ -198,6 +204,84 @@ function Card() {
         </section>
         <Link className="btn" to="/claims">كل الادّعاءات</Link>
       </div>
+    </div>
+  );
+}
+
+/** الاقتراحات المنتظرة كلها أمام المعتمِد. إن اختلفت يُقال ذلك صراحة، ويختار هو واحدًا (تُستبدل البقية وتبقى في السجل). */
+function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unknown>; setMsg: (m: { kind: "ok" | "err"; text: string } | null) => void }) {
+  const [list, setList] = useState<Proposal[] | null>(null);  // قائمة أحدث من الخادم حين يرد 409
+  const [differ, setDiffer] = useState(false);
+  const [rejecting, setRejecting] = useState<Proposal | null>(null);
+  const [warning, setWarning] = useState("");
+  const [busy, submit] = useSubmit();
+  const props = list ?? c.proposals;
+  const disagree = differ || c.disagreement;
+  const many = props.length > 1;
+  const approve = (p: Proposal) => submit(async () => {
+    setMsg(null); setWarning("");
+    try {
+      const r = await api<{ warning?: string }>(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: true, verdict_id: p.id, resolve_others: true } });
+      setList(null); setDiffer(false);
+      await onDone();
+      setMsg({ kind: "ok", text: many ? `اعتُمد «${p.label}» وسُجّل اسمك ووقته؛ الاقتراحات الأخرى صارت «مستبدَلة» وبقيت في السجل.` : "اعتُمد الحكم وسُجّل اسمك ووقته." });
+      if (r?.warning) setWarning(r.warning);
+    } catch (x) {
+      // 409: اقتراحات مختلفة لم تكن ظاهرة (أضافها زميل في الأثناء): تُعرض كلها والقرار لك
+      if (x instanceof ApiError && x.status === 409) { await onDone(); setDiffer(true); }
+      setMsg({ kind: "err", text: (x as Error).message });
+    }
+  });
+  return (
+    <div className="msg warn approvals" style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="الأحكام بانتظار الاعتماد" data-disagreement={disagree ? "1" : "0"}>
+      {disagree ? <>
+        <b role="status">المقترحات مختلفة — القرار لك</b>
+        <span>{countAr(props.length, { one: "اقتراح", two: "اقتراحان", few: "اقتراحات", many: "اقتراحًا" })} بانتظار الاعتماد بأحكام مختلفة. اختر الحكم الذي تعتمده؛ تصير البقية «مستبدَلة» ويبقى أثرها في السجل، ويُبلَّغ أصحابها.</span>
+      </> : <b>بانتظار الاعتماد</b>}
+      {props.map((p) => (
+        <div key={p.id} className="row" data-proposal={p.id} style={{ alignItems: "flex-start", flexWrap: "wrap" }}>
+          <span className="f" style={{ minWidth: 160 }}>
+            <b>{p.label}</b> ({p.evidence_grade}){p.explanation && <> — {p.explanation}</>}
+            {(p.created_at || p.note) && <><br /><span className="mu" style={{ fontSize: 12 }}>{p.created_at ? fmt(p.created_at) : ""}{p.note ? ` · ${p.note}` : ""}</span></>}
+          </span>
+          <span style={{ display: "flex", gap: 6 }}>
+            <button type="button" className="btn sm pri" disabled={busy} onClick={() => approve(p)} aria-label={many ? `اعتماد «${p.label}»` : "اعتماد"}>{many ? "اعتماد هذا" : "اعتماد"}</button>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => setRejecting(p)} aria-label={many ? `رفض «${p.label}»` : "رفض"}>رفض</button>
+          </span>
+        </div>
+      ))}
+      {warning && <div className="msg warn" role="status" data-warning>{warning}</div>}
+      {rejecting && <RejectDialog p={rejecting} onCancel={() => setRejecting(null)} onConfirm={(note) => submit(async () => {
+        setMsg(null);
+        try {
+          await api(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: false, verdict_id: rejecting.id, note } });
+          setRejecting(null); await onDone(); setMsg({ kind: "ok", text: "رُفض الحكم المقترح، ووصل السبب إلى من اقترحه." });
+        } catch (x) { setMsg({ kind: "err", text: (x as Error).message }); }
+      })} busy={busy} />}
+    </div>
+  );
+}
+
+/** تأكيد الرفض بسبب إلزامي: يصل السبب إلى صاحب الاقتراح. */
+function RejectDialog({ p, onCancel, onConfirm, busy }: { p: Proposal; onCancel: () => void; onConfirm: (note: string) => unknown; busy: boolean }) {
+  const [note, setNote] = useState("");
+  const box = useDialog<HTMLFormElement>(onCancel);
+  const ok = note.trim().length >= 3;
+  return (
+    <div role="dialog" aria-modal="true" aria-label="رفض الحكم المقترح"
+      style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", display: "grid", placeItems: "center", zIndex: 90, padding: 16 }} onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
+      <form ref={box} className="card" style={{ maxWidth: 460, width: "100%", display: "flex", flexDirection: "column", gap: 10 }}
+        onSubmit={(e) => { e.preventDefault(); if (ok) onConfirm(note.trim()); }}>
+        <h2>رفض الحكم المقترح «{p.label}»؟</h2>
+        <label className="fld" htmlFor="reject-reason">سبب الرفض (يصل إلى من اقترحه)
+          <textarea id="reject-reason" className="inp" rows={3} style={{ height: "auto", padding: 10 }} required value={note} onChange={(e) => setNote(e.target.value)}
+            placeholder="مثال: الدليل لا يكفي للحكم بالفبركة؛ نحتاج تأكيدًا من الجهة الرسمية." /></label>
+        {!ok && note.length > 0 && <span className="mu" style={{ fontSize: 12 }}>اكتب سببًا من ثلاثة أحرف على الأقل.</span>}
+        <div style={{ display: "flex", gap: 8 }}>
+          <button className="btn danger" disabled={!ok || busy}>{busy ? "يُرفض…" : "تأكيد الرفض"}</button>
+          <button type="button" className="btn" onClick={onCancel}>إلغاء</button>
+        </div>
+      </form>
     </div>
   );
 }
