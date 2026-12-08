@@ -5,7 +5,7 @@ import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
 import { RumorReturn } from "../../components/RumorReturn";
 import { countAr, fmtDateAr } from "../../lib/i18n";
-import { summary, type CampaignRow } from "../campaigns/campaigns";
+import { summary, type CampaignRow } from "../campaigns/campaignsLib";
 import "../../styles/intake.css";
 import { LoadState, useLoad, useSubmit, wait } from "../../ui/LoadState";
 

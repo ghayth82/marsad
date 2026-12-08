@@ -8,7 +8,7 @@ import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 import "../../styles/campaigns.css";
-import { hoursAr, kindsAr, pct, summary, type CampaignFull, type CampaignRow, type Settings } from "./campaigns";
+import { hoursAr, kindsAr, pct, summary, type CampaignFull, type CampaignRow, type Settings } from "./campaignsLib";
 
 type List = { campaigns: CampaignRow[]; settings: Settings; limits: Record<keyof Settings, [number, number]>; note: string;
   statuses: Record<string, string>; last_scan: string | null };

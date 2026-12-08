@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hoursAr, kindsAr, pct, summary } from "./campaigns";
+import { hoursAr, kindsAr, pct, summary } from "./campaignsLib";
 
 describe("الحملات المنسّقة", () => {
   it("يلخّص المجموعة بعدد صحيح", () => {
