@@ -1,0 +1,79 @@
+/* «المساعد الذكي»، وأدوات التحقق، والدليل، والإدارة (الفريق د). الألوان من متغيرات theme.css فقط. */
+
+.as-page{display:flex;flex-direction:column;gap:14px}
+.as-back{display:inline-block;margin-bottom:10px;color:var(--mu);text-decoration:none}
+.as-back:hover{color:var(--ac);text-decoration:underline}
+
+.as-setup{gap:14px}
+.as-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.as-head h2{margin:0}
+.as-lead{margin:0;line-height:1.8}
+
+/* مفتاح تشغيل كبير وواضح، يعمل بلوحة المفاتيح (زر بدور switch) */
+.as-switch{display:inline-flex;align-items:center;gap:10px;border:1px solid var(--bd);background:var(--sf2);color:var(--tx);
+  border-radius:999px;padding:6px 14px 6px 6px;font:inherit;font-weight:700;cursor:pointer;min-height:44px}
+.as-knob{width:44px;height:26px;border-radius:999px;background:var(--bd);position:relative;flex:none;transition:background .15s}
+.as-knob::after{content:"";position:absolute;top:3px;inset-inline-start:3px;width:20px;height:20px;border-radius:50%;background:var(--sf);
+  box-shadow:0 1px 2px rgba(0,0,0,.25);transition:inset-inline-start .15s}
+.as-switch.on .as-knob{background:var(--ac)}
+.as-switch.on .as-knob::after{inset-inline-start:21px}
+.as-switch:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+
+/* الخياران الكبيران */
+.as-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.as-choice{display:flex;flex-direction:column;gap:6px;text-align:start;border:2px solid var(--bd);background:var(--sf);color:var(--tx);
+  border-radius:12px;padding:16px;font:inherit;cursor:pointer;line-height:1.7;min-height:96px}
+.as-choice b{font-size:1.1em}
+.as-choice span{color:var(--mu)}
+.as-choice:hover{border-color:var(--ac)}
+.as-choice.on{border-color:var(--ac);background:var(--acs)}
+.as-choice.on b{color:var(--act)}
+.as-choice:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+
+.as-panel{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:12px;background:var(--sf2);border:1px solid var(--bd)}
+.as-rec{display:flex;flex-direction:column;gap:4px;line-height:1.7}
+.as-model{font-size:1.25em;color:var(--act)}
+.as-progress{display:flex;flex-direction:column;gap:6px}
+.as-progress progress{width:100%;height:14px;accent-color:var(--ac)}
+.as-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn.big{min-height:46px;padding-inline:22px;font-size:1.02em}
+
+.as-try{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:12px;border:1px dashed var(--bd)}
+.as-try.hl{border:2px solid var(--ac);background:var(--acs)}
+.as-try-head{display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+
+.as-answer{display:flex;flex-direction:column;gap:8px;line-height:1.8}
+.as-answer p{margin:0}
+.as-verdict{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:1.08em}
+.as-verdict .pill{font-size:1em;padding:3px 12px}
+.as-split{margin:0}
+
+.as-tasks{flex-wrap:wrap}
+.as-adv-links{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+
+/* أدوات التحقق: قائمة قصيرة بسطر لكل أداة قبل البطاقات */
+.tl-list{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}
+.tl-list a{display:flex;flex-direction:column;gap:2px;padding:10px 12px;border:1px solid var(--bd);border-radius:10px;background:var(--sf);
+  color:var(--tx);text-decoration:none;line-height:1.6;height:100%;box-sizing:border-box}
+.tl-list a:hover,.tl-list a:focus-visible{border-color:var(--ac)}
+.tl-list b{color:var(--act)}
+.tl-list span{color:var(--mu);font-size:.95em}
+
+/* الدليل: صفحة قصيرة لكل قسم */
+.hp-index{display:flex;flex-wrap:wrap;gap:6px}
+.hp-index button{border:1px solid var(--bd);background:var(--sf);color:var(--tx);border-radius:999px;padding:6px 12px;font:inherit;cursor:pointer}
+.hp-index button.on{background:var(--ac);border-color:var(--ac);color:var(--onac);font-weight:700}
+.hp-gloss{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:6px 14px;margin:0}
+.hp-gloss dt{font-weight:700}
+.hp-gloss dd{margin:0;color:var(--mu)}
+.hp-steps{margin:0;padding-inline-start:20px;line-height:1.9}
+
+/* الأدوار: وصف بكلمات المستخدمين */
+.rl-desc{color:var(--mu);line-height:1.7;margin:0}
+
+@media (max-width:640px){
+  .as-choice{min-height:0;padding:12px}
+  .as-switch{padding-inline-end:10px}
+  .hp-gloss{grid-template-columns:1fr}
+  .hp-gloss dd{margin-bottom:6px}
+}

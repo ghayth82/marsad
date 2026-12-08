@@ -1,17 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
-import { Library, ProviderCard, type ProviderInfo } from "./Library";
-import { Link, NavLink, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
+// «المساعد الذكي»: شاشة أولى بسيطة لغير التقنيين (مفتاح تشغيل وخياران كبيران وجرّب الآن)،
+// ثم «اسأل المساعد». كل ما هو تقني (عدة محركات ودمج، محرك لكل مهمة، العناوين، الأسعار، الدقة، المكتبة)
+// تحت «خيارات متقدمة». أي خلاف بين المحركات يُعرض دائمًا والقرار للصحفي.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Library, ProviderCard, type Catalog, type ProviderInfo } from "./Library";
+import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
-import { BatchView } from "./BatchView";
-import type { EngineT, EnginesPayload } from "./types";
-import { money, pct } from "./types";
-
-const TASKS = [
-  { key: "classify_verdict", name: "اقتراح حكم على ادّعاء" },
-  { key: "extract_claims", name: "استخراج الادّعاءات" },
-  { key: "summarize", name: "تلخيص مادة" },
-];
+import { fmtDateTimeAr } from "../../lib/i18n";
+import { BatchView, PlainAnswer } from "./BatchView";
+import type { Batch, EngineT, EnginesPayload } from "./types";
+import { TASKS, money, moneyAr, pct, taskName } from "./types";
+import "../../styles/assistant.css";
 
 export function Engines() {
   const can = useCan();
@@ -22,20 +21,17 @@ export function Engines() {
   if (err) return <div className="msg err">{err}</div>;
   if (!data) return null;
   return (
-    <>
-      <nav className="tabs" aria-label="أقسام المحركات">
-        <NavLink to="/engines" end className={({ isActive }) => (isActive ? "on" : "")}>تشغيل ومقارنة</NavLink>
-        <NavLink to="/engines/library" className={({ isActive }) => (isActive ? "on" : "")}>مكتبة المحركات</NavLink>
-        {can("engines.manage") && <NavLink to="/engines/settings" className={({ isActive }) => (isActive ? "on" : "")}>الإعداد</NavLink>}
-      </nav>
-      <Routes>
-        <Route index element={<RunPage data={data} />} />
-        <Route path="batch/:id" element={<BatchRoute engines={data.engines} />} />
-        <Route path="library" element={<Library reloadEngines={load} />} />
-        {can("engines.manage") && <Route path="settings" element={<SettingsPage data={data} reload={load} />} />}
-      </Routes>
-    </>
+    <Routes>
+      <Route index element={<Home data={data} reload={load} />} />
+      <Route path="batch/:id" element={<><Back /><BatchRoute engines={data.engines} /></>} />
+      <Route path="library" element={<><Back to="/engines/settings" label="خيارات متقدمة" /><Library reloadEngines={load} /></>} />
+      {can("engines.manage") && <Route path="settings" element={<><Back /><SettingsPage data={data} reload={load} /></>} />}
+    </Routes>
   );
+}
+
+function Back({ to = "/engines", label = "المساعد الذكي" }: { to?: string; label?: string }) {
+  return <Link className="as-back" to={to}>→ العودة إلى {label}</Link>;
 }
 
 function BatchRoute({ engines }: { engines: EngineT[] }) {
@@ -43,87 +39,302 @@ function BatchRoute({ engines }: { engines: EngineT[] }) {
   return <BatchView key={id} id={Number(id)} engines={engines} />;
 }
 
-function RunPage({ data }: { data: EnginesPayload }) {
+/** المساعد جاهز إن كان مفعّلًا وفيه محرك يعمل. */
+function readyEngine(d: EnginesPayload): EngineT | null {
+  const on = d.engines.filter((e) => e.enabled && (e.local || e.has_key || e.provider === "fake"));
+  if (!d.settings.enabled || !on.length) return null;
+  return on.find((e) => e.id === d.settings.default_engine_id) ?? on[0];
+}
+
+function Home({ data, reload }: { data: EnginesPayload; reload: () => Promise<void> }) {
+  const can = useCan();
+  const manage = can("engines.manage");
+  const ready = readyEngine(data);
+  return (
+    <div className="as-page">
+      {manage ? <SetupCard data={data} reload={reload} /> : !ready && (
+        <section className="card">
+          <h2>المساعد الذكي</h2>
+          <div className="empty"><span>{data.settings.enabled ? "المساعد الذكي لم يُعدّ بعد." : "المساعد الذكي متوقف الآن."} يُعدّه مدير البرنامج من هذه الصفحة في دقيقة، ثم يظهر لك هنا. البرنامج كله يعمل دونه.</span></div>
+        </section>
+      )}
+      {ready && <AskCard data={data} />}
+      {manage && (
+        <div className="as-adv-links">
+          <Link className="btn" to="/engines/settings">خيارات متقدمة</Link>
+          <span className="mu">عدة محركات معًا، محرك لكل مهمة، الأسعار وحدود الإنفاق، الدقة، وكل النماذج المحلية.</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ الإعداد في خطوة
+
+type Choice = "local" | "cloud";
+const CLOUD = [
+  { key: "anthropic", name: "Claude" },
+  { key: "gemini", name: "Gemini" },
+  { key: "openai", name: "OpenAI" },
+] as const;
+const SAMPLE = {
+  claim: "صورة تُظهر طوابير طويلة أمام محطات الوقود صباح اليوم",
+  text: "منشور متداول على فيسبوك مع الصورة. البحث العكسي عن الصورة يُظهر أنها نُشرت أول مرة في مارس 2024 في موقع إخباري.",
+};
+
+/** خطأ الخادم بنصّيه: المفهوم (detail) والتقني (details). */
+async function post<T>(path: string, body?: unknown): Promise<T> {
+  const r = await fetch(path, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json", "X-Marsad": "1" },
+    body: body === undefined ? undefined : JSON.stringify(body) }).catch(() => null);
+  if (!r) throw Object.assign(new Error("تعذّر الاتصال بالبرنامج. تأكد أنه يعمل ثم حاول ثانية."), { details: "" });
+  const j = await r.json().catch(() => null);
+  if (!r.ok) throw Object.assign(new Error(typeof j?.detail === "string" ? j.detail : "تعذّر تنفيذ الطلب. حاول ثانية."), { details: j?.details ?? "" });
+  return j as T;
+}
+
+function SetupCard({ data, reload }: { data: EnginesPayload; reload: () => Promise<void> }) {
+  const ready = readyEngine(data);
+  const on = data.settings.enabled;
+  const [choice, setChoice] = useState<Choice | null>(ready ? (ready.local ? "local" : "cloud") : null);
+  const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [justSet, setJustSet] = useState(false);
+  const flip = async () => {
+    setMsg(null);
+    try { await api("/api/engines/assistant/switch", { method: "PUT", body: { enabled: !on } }); await reload(); }
+    catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
+  };
+  const done = async () => { await reload(); setJustSet(true); };
+  return (
+    <section className="card as-setup" aria-labelledby="as-h">
+      <div className="as-head">
+        <h2 id="as-h">المساعد الذكي</h2>
+        <button className={`as-switch${on ? " on" : ""}`} role="switch" aria-checked={on} aria-label="تشغيل المساعد الذكي" onClick={flip}>
+          <span className="as-knob" aria-hidden="true" /><span>{on ? "يعمل" : "متوقف"}</span>
+        </button>
+      </div>
+      <p className="as-lead">يقترح حكمًا على ادّعاء، ويستخرج الادّعاءات من نص، ويلخّص الأخبار. اقتراحاته للاستئناس، <b>والقرار لك دائمًا</b>.</p>
+      {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
+      {!on ? <span className="mu">المساعد متوقف: لا يُرسل أي نص ولا يعمل أي نموذج. البرنامج كله يعمل دونه.</span> : (<>
+        {ready && <div className="msg ok" role="status">يعمل الآن بـ «{ready.name}» {ready.local ? "على هذا الجهاز" : "عبر خدمة سحابية"}.</div>}
+        <div className="as-choices" role="radiogroup" aria-label="أين يعمل المساعد؟">
+          <button role="radio" aria-checked={choice === "local"} className={`as-choice${choice === "local" ? " on" : ""}`} onClick={() => setChoice("local")}>
+            <b>على جهازي (مجاني وخاص)</b>
+            <span>النص لا يغادر جهازك ولا يحتاج حسابًا. يُنزَّل مرة واحدة، وأبطأ قليلًا.</span>
+          </button>
+          <button role="radio" aria-checked={choice === "cloud"} className={`as-choice${choice === "cloud" ? " on" : ""}`} onClick={() => setChoice("cloud")}>
+            <b>خدمة سحابية (أدق، بمفتاح مدفوع)</b>
+            <span>Claude أو Gemini أو OpenAI بمفتاح من حسابك. أدق وأسرع، ويُرسل النص إلى الشركة.</span>
+          </button>
+        </div>
+        {choice === "local" && <LocalSetup data={data} onDone={done} />}
+        {choice === "cloud" && <CloudSetup data={data} onDone={done} />}
+        {ready && <TryNow key={ready.id} engineId={ready.id} highlight={justSet} />}
+      </>)}
+    </section>
+  );
+}
+
+function LocalSetup({ data, onDone }: { data: EnginesPayload; onDone: () => Promise<void> }) {
+  const [c, setC] = useState<Catalog | null>(null);
+  const [err, setErr] = useState<{ text: string; details?: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const activating = useRef(false);
+  const load = useCallback(() => api<Catalog>("/api/engines/catalog").then(setC).catch((e) => setErr({ text: e.message })), []);
+  useEffect(() => { load(); }, [load]);
+  const rec = c?.recommended ?? null;
+  const m = rec ? c?.local.find((x) => x.id === rec.model) : undefined;
+  const st = m?.download.status ?? "";
+  const downloading = st === "downloading" || st === "verifying";
+  useEffect(() => {
+    if (!downloading) return;
+    const t = setInterval(load, 1500);
+    return () => clearInterval(t);
+  }, [downloading, load]);
+  const activate = useCallback(async (mid: string) => {
+    if (activating.current) return;
+    activating.current = true; setBusy(true); setErr(null);
+    try { await post(`/api/engines/quick/local/${mid}`); await onDone(); await load(); }
+    catch (e) { setErr({ text: (e as Error).message, details: (e as { details?: string }).details }); }
+    finally { activating.current = false; setBusy(false); }
+  }, [onDone, load]);
+  // اكتمل التنزيل الذي بدأناه: نفعّل وحدنا
+  const started = useRef(false);
+  useEffect(() => { if (m && started.current && st === "done" && m.installed && !m.engine_id) activate(m.id); }, [m, st, activate]);
+  if (!c) return err ? <div className="msg err">{err.text}</div> : <span className="mu">نفحص جهازك…</span>;
+  if (!rec || !m) return <div className="msg warn">لا يوجد نموذج يناسب المساحة الحرة في هذا الجهاز ({c.hardware.disk_free_gb} غيغابايت). حرّر مساحة ثم أعد فتح الصفحة، أو اختر الخدمة السحابية.</div>;
+  const active = m.engine_id != null && data.settings.default_engine_id === m.engine_id && data.engines.some((e) => e.id === m.engine_id && e.enabled);
+  const gb = (b?: number) => ((b ?? 0) / 2 ** 30).toFixed(1);
+  const start = async () => {
+    setErr(null); started.current = true;
+    try { await post(`/api/engines/local/${m.id}/download`); await load(); }
+    catch (e) { setErr({ text: (e as Error).message, details: (e as { details?: string }).details }); }
+  };
+  return (
+    <div className="as-panel" aria-label="المساعد على جهازي">
+      <div className="as-rec">
+        <span className="mu">المناسب لجهازك ({c.hardware.ram_gb} غيغابايت ذاكرة)</span>
+        <b className="as-model">{m.name}</b>
+        <span>{rec.why}. حجمه {m.size_gb} غيغابايت، يُنزَّل مرة واحدة. العربية: {m.arabic}.</span>
+        <span className="mu">{m.fit.text}.</span>
+      </div>
+      {!c.hardware.runtime && <div className="msg warn">تشغيل النماذج على الجهاز يعمل في نسخة ويندوز المثبَّتة. يمكنك التنزيل الآن، ويعمل المساعد هناك.</div>}
+      {downloading && (
+        <div className="as-progress" role="status">
+          <progress max={m.download.total} value={m.download.done} aria-label={`تنزيل ${m.name}`} />
+          <span>{st === "verifying" ? "نتأكد أن الملف سليم…" : `نُنزّل… ${gb(m.download.done)} من ${gb(m.download.total)} غيغابايت. يمكنك متابعة عملك؛ سيتفعّل وحده عند الانتهاء.`}</span>
+        </div>
+      )}
+      {st === "error" && <div className="msg err">التنزيل لم يكتمل. تأكد من الإنترنت ثم اضغط «نزّل وفعّل» ثانية؛ سيكمل من حيث توقف.<details><summary>تفاصيل</summary>{m.download.error}</details></div>}
+      {err && <div className="msg err">{err.text}{err.details && <details><summary>تفاصيل</summary>{err.details}</details>}</div>}
+      <div className="as-actions">
+        {active ? <span className="pill p-ok">يعمل الآن</span>
+          : downloading ? <button className="btn" onClick={() => api(`/api/engines/local/${m.id}/cancel`, { method: "POST" }).then(load)}>أوقف التنزيل</button>
+          : m.installed ? <button className="btn pri big" disabled={busy} onClick={() => activate(m.id)}>{busy ? "نفعّله…" : "فعّل"}</button>
+          : !m.mirrored ? <span className="mu">هذا النموذج غير متاح للتنزيل في هذه النسخة.</span>
+          : <button className="btn pri big" onClick={start}>نزّل وفعّل ({m.size_gb} غيغابايت)</button>}
+      </div>
+    </div>
+  );
+}
+
+function CloudSetup({ data, onDone }: { data: EnginesPayload; onDone: () => Promise<void> }) {
+  const [info, setInfo] = useState<Record<string, ProviderInfo>>({});
+  useEffect(() => { api<{ providers: Record<string, ProviderInfo> }>("/api/engines/catalog").then((c) => setInfo(c.providers)).catch(() => {}); }, []);
+  const current = data.engines.find((e) => e.id === data.settings.default_engine_id && !e.local);
+  const [provider, setProvider] = useState<string>(current && CLOUD.some((x) => x.key === current.provider) ? current.provider : "anthropic");
+  const [key, setKey] = useState("");
+  const [state, setState] = useState<{ kind: "idle" | "busy" | "ok" | "err"; text?: string; details?: string }>({ kind: "idle" });
+  const check = async (k = key) => {
+    if (!k.trim()) return;
+    setState({ kind: "busy" });
+    try {
+      const r = await post<{ model: string; model_label: string }>("/api/engines/quick/cloud", { provider, api_key: k.trim() });
+      setKey("");
+      setState({ kind: "ok", text: `المفتاح يعمل. اخترنا لك «${r.model_label}»، وحدّ إنفاق شهري ${data.settings.default_limit_usd} دولارًا يتوقف عنده المساعد ويصلك تنبيه.` });
+      await onDone();
+    } catch (e) { setState({ kind: "err", text: (e as Error).message, details: (e as { details?: string }).details }); }
+  };
+  const p = info[provider];
+  const name = CLOUD.find((x) => x.key === provider)?.name;
+  return (
+    <div className="as-panel" aria-label="المساعد عبر خدمة سحابية">
+      <div className="seg" role="radiogroup" aria-label="الخدمة">
+        {CLOUD.map((x) => <button key={x.key} role="radio" aria-checked={provider === x.key} className={provider === x.key ? "on" : ""} onClick={() => { setProvider(x.key); setState({ kind: "idle" }); }}>{x.name}</button>)}
+      </div>
+      {current?.provider === provider && <span className="mu">مفعّل الآن بمفتاح ينتهي بـ {current.key_hint}. الصق مفتاحًا جديدًا لتغييره.</span>}
+      <label className="fld">مفتاح {name}
+        <input className="inp" type="password" dir="ltr" autoComplete="off" value={key} placeholder="الصق المفتاح هنا"
+          onChange={(e) => setKey(e.target.value)}
+          onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.trim()) { e.preventDefault(); setKey(t.trim()); check(t); } }} />
+      </label>
+      <span className="mu">
+        {p?.key_url && <a href={p.key_url} target="_blank" rel="noreferrer">من أين أحصل على المفتاح؟ ↗</a>}
+        {" "}المفتاح يُحفظ مشفّرًا على هذا الجهاز ولا يظهر مرة أخرى. {p?.privacy ? `${p.privacy}.` : ""}
+      </span>
+      {provider === "gemini" && <div className="msg warn">في الفئة المجانية من Gemini قد تستعمل Google النصوص لتحسين خدماتها. لا ترسل عبرها وثائق حساسة.</div>}
+      {state.kind === "busy" && <div className="msg" role="status">نتحقق من المفتاح ونختار نموذجًا مناسبًا…</div>}
+      {state.kind === "ok" && <div className="msg ok" role="status">{state.text}</div>}
+      {state.kind === "err" && <div className="msg err" role="alert">{state.text}{state.details && <details><summary>تفاصيل</summary><span dir="ltr">{state.details}</span></details>}</div>}
+      <div className="as-actions"><button className="btn pri big" disabled={!key.trim() || state.kind === "busy"} onClick={() => check()}>تحقق وفعّل</button></div>
+    </div>
+  );
+}
+
+/** «جرّب الآن»: ادّعاء مثال، وجواب بكلمات بسيطة. */
+function TryNow({ engineId, highlight }: { engineId: number; highlight: boolean }) {
+  const [b, setB] = useState<Batch | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setErr(""); setB(null); setBusy(true);
+    try {
+      const r = await api<{ batch_id: number }>("/api/engines/runs", { method: "POST", body: { task: "classify_verdict", input: SAMPLE, mode: "single", engine_ids: [engineId] } });
+      for (let i = 0; i < 600; i++) {
+        const x = await api<Batch>(`/api/engines/batches/${r.batch_id}`);
+        setB(x);
+        if (x.status === "done") break;
+        await new Promise((ok) => setTimeout(ok, 1000));
+      }
+    } catch (e) { setErr((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  return (
+    <div className={`as-try${highlight ? " hl" : ""}`}>
+      <div className="as-try-head">
+        <span><b>جرّب الآن</b> <span className="mu">بادّعاء مثال: «{SAMPLE.claim}»</span></span>
+        <button className="btn pri" disabled={busy} onClick={go}>{busy ? "المساعد يفكر…" : "جرّب الآن"}</button>
+      </div>
+      {err && <div className="msg err">{err}</div>}
+      {b?.status === "done" && <PlainAnswer batch={b} />}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ اسأل المساعد
+
+function AskCard({ data }: { data: EnginesPayload }) {
   const nav = useNavigate();
+  const can = useCan();
   const st = data.settings;
   const enabled = data.engines.filter((e) => e.enabled);
-  const [task, setTask] = useState("classify_verdict");
+  const [task, setTask] = useState<string>("classify_verdict");
   const [claim, setClaim] = useState("");
   const [text, setText] = useState("");
-  const [mode, setMode] = useState<"single" | "multi">(st.mode);
-  const [picked, setPicked] = useState<number[]>(st.mode === "multi" ? st.multi_engine_ids : st.default_engine_id ? [st.default_engine_id] : []);
-  const [mergeId, setMergeId] = useState<number | "">(st.merge_engine_id ?? "");
-  const [est, setEst] = useState<{ max_total_usd: number; engines: { name: string; max_cost_usd: number | null; would_exceed: boolean }[] } | null>(null);
+  const [compare, setCompare] = useState(st.mode === "multi" && enabled.length >= 2);
+  const [est, setEst] = useState<{ max_total_usd: number; engines: { name: string; would_exceed: boolean }[] } | null>(null);
   const [err, setErr] = useState("");
-  const [recent, setRecent] = useState<{ id: number; task_name: string; preview: string; status: string; created_at: string; mode: string }[]>([]);
+  const [recent, setRecent] = useState<{ id: number; task: string; preview: string; created_at: string; mode: string }[]>([]);
   useEffect(() => { api<typeof recent>("/api/engines/batches").then(setRecent).catch(() => {}); }, []);
-
-  const body = () => ({
-    task, input: task === "classify_verdict" ? { claim, text } : { text }, mode,
-    engine_ids: mode === "single" ? picked.slice(0, 1) : picked, merge_engine_id: mode === "multi" && mergeId ? mergeId : null,
-  });
-  const toggle = (id: number) => setPicked(mode === "single" ? [id] : picked.includes(id) ? picked.filter((x) => x !== id) : [...picked, id]);
+  const multiIds = st.multi_engine_ids.filter((i) => enabled.some((e) => e.id === i));
+  const body = () => compare
+    ? { task, input: task === "classify_verdict" ? { claim, text } : { text }, mode: "multi",
+        engine_ids: multiIds.length >= 2 ? multiIds : enabled.map((e) => e.id), merge_engine_id: st.merge_engine_id }
+    : { task, input: task === "classify_verdict" ? { claim, text } : { text }, mode: "single",
+        engine_ids: st.task_engines[task] || st.default_engine_id ? undefined : enabled.slice(0, 1).map((e) => e.id) };
   const go = async () => {
     setErr("");
     try { const r = await api<{ batch_id: number }>("/api/engines/runs", { method: "POST", body: body() }); nav(`/engines/batch/${r.batch_id}`); }
     catch (e) { setErr((e as Error).message); }
   };
-
-  if (!enabled.length) return <section className="card"><h2>لا توجد محركات بعد</h2><div className="empty"><span>الذكاء الاصطناعي اختياري، والبرنامج يعمل دونه. لتجربته مجانًا نزّل نموذجًا محليًا من «مكتبة المحركات»، أو أضف محركًا مدفوعًا بمفتاحه.</span><Link className="btn pri" to="/engines/library">افتح مكتبة المحركات</Link></div></section>;
-
   return (
     <div className="cols">
       <div className="grow">
-        <section className="card">
-          <h2>تشغيل مهمة</h2>
-          <label className="fld">المهمة
-            <select className="inp" value={task} onChange={(e) => setTask(e.target.value)}>{TASKS.map((t) => <option key={t.key} value={t.key}>{t.name}</option>)}</select>
-          </label>
-          {task === "classify_verdict" && <label className="fld">الادّعاء<input className="inp" value={claim} onChange={(e) => setClaim(e.target.value)} /></label>}
-          <label className="fld">{task === "classify_verdict" ? "النص أو الأدلة المتاحة" : "النص"}
-            <textarea className="inp" rows={6} style={{ height: "auto", padding: 10, lineHeight: 1.8 }} value={text} onChange={(e) => setText(e.target.value)} />
-          </label>
-          <div className="seg" role="group" aria-label="وضع التشغيل">
-            <button className={mode === "single" ? "on" : ""} aria-pressed={mode === "single"} onClick={() => { setMode("single"); setPicked(picked.slice(0, 1)); }}>محرك واحد</button>
-            <button className={mode === "multi" ? "on" : ""} aria-pressed={mode === "multi"} onClick={() => setMode("multi")}>عدة محركات + دمج</button>
+        <section className="card" aria-labelledby="ask-h">
+          <h2 id="ask-h">اسأل المساعد</h2>
+          <div className="seg as-tasks" role="radiogroup" aria-label="ماذا تريد؟">
+            {TASKS.map((t) => <button key={t.key} role="radio" aria-checked={task === t.key} className={task === t.key ? "on" : ""} onClick={() => setTask(t.key)}>{t.name}</button>)}
           </div>
-          <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
-            <legend className="mu">{mode === "single" ? "المحرك" : "المحركات (اثنان أو أكثر)"}</legend>
-            <div className="tabs">
-              {enabled.map((e) => (
-                <label key={e.id} className="chk"><input type={mode === "single" ? "radio" : "checkbox"} name="eng" checked={picked.includes(e.id)} onChange={() => toggle(e.id)} />
-                  {e.name} {e.local ? <span className="pill p-ok">محلي</span> : null}</label>
-              ))}
-            </div>
-          </fieldset>
-          {mode === "multi" && (
-            <label className="fld">محرك الدمج
-              <select className="inp" value={mergeId} onChange={(e) => setMergeId(e.target.value ? Number(e.target.value) : "")}>
-                <option value="">دون دمج (مقارنة فقط)</option>{enabled.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
-              </select>
-            </label>
+          {task === "classify_verdict" && <label className="fld">الادّعاء<input className="inp" value={claim} onChange={(e) => setClaim(e.target.value)} placeholder="اكتب الادّعاء كما يتداوله الناس" /></label>}
+          <label className="fld">{task === "classify_verdict" ? "النص أو الأدلة المتاحة" : "النص"}
+            <textarea className="inp" rows={6} style={{ height: "auto", padding: 10, lineHeight: 1.8 }} value={text} onChange={(e) => setText(e.target.value)}
+              placeholder={task === "classify_verdict" ? "الصق المنشور وما وجدته من أدلة" : "الصق النص هنا"} />
+          </label>
+          {enabled.length >= 2 && (
+            <label className="chk"><input type="checkbox" checked={compare} onChange={(e) => { setCompare(e.target.checked); setEst(null); }} />
+              قارن عدة محركات <span className="mu">— يسأل أكثر من محرك ويعرض لك أين اتفقوا وأين اختلفوا</span></label>
           )}
-          {est && (
+          {est && can("engines.manage") && (
             <div className={`msg ${est.engines.some((x) => x.would_exceed) ? "err" : "ok"}`}>
-              الكلفة القصوى المقدّرة: {money(est.max_total_usd)}
-              {est.engines.filter((x) => x.would_exceed).map((x) => <div key={x.name}>«{x.name}» سيتجاوز حد إنفاقه ولن يعمل.</div>)}
+              أقصى كلفة متوقعة لهذا السؤال: {moneyAr(est.max_total_usd)}.
+              {est.engines.filter((x) => x.would_exceed).map((x) => <div key={x.name}>«{x.name}» بلغ حد إنفاقه الشهري ولن يعمل.</div>)}
             </div>
           )}
           {err && <div className="msg err">{err}</div>}
           <div className="tabs">
-            {mode === "multi" && <button className="btn" onClick={async () => { try { setEst(await api("/api/engines/estimate", { method: "POST", body: body() })); } catch (e) { setErr((e as Error).message); } }}>تقدير الكلفة</button>}
-            <button className="btn pri" disabled={!picked.length || (mode === "multi" && picked.length < 2) || !(text.trim() || claim.trim())} onClick={go}>تشغيل</button>
+            <button className="btn pri big" disabled={!(text.trim() || claim.trim())} onClick={go}>اسأل المساعد</button>
+            {compare && can("engines.manage") && <button className="btn" onClick={async () => { try { setEst(await api("/api/engines/estimate", { method: "POST", body: body() })); } catch (e) { setErr((e as Error).message); } }}>كم سيكلف؟</button>}
           </div>
+          <span className="mu">الاقتراح للاستئناس. لا يُعتمد شيء حتى تقرر أنت.</span>
         </section>
       </div>
       <div className="side">
         <section className="card">
-          <h2>آخر التشغيلات</h2>
+          <h2>أسئلتك الأخيرة</h2>
           {!recent.length && <span className="mu">لا شيء بعد.</span>}
-          {recent.map((r) => (
+          {recent.slice(0, 12).map((r) => (
             <div key={r.id} className="row">
-              <span className="f"><a href={`/engines/batch/${r.id}`} onClick={(e) => { e.preventDefault(); nav(`/engines/batch/${r.id}`); }}>{r.preview || r.task_name}</a><br />
-                <span className="mu">{r.task_name} · {r.mode === "multi" ? "عدة محركات" : "محرك واحد"}</span></span>
+              <span className="f"><Link to={`/engines/batch/${r.id}`} className="clamp2">{r.preview || taskName(r.task)}</Link>
+                <span className="mu">{taskName(r.task)}{r.mode === "multi" ? " · مقارنة" : ""} · {fmtDateTimeAr(r.created_at)}</span></span>
             </div>
           ))}
         </section>
@@ -132,11 +343,13 @@ function RunPage({ data }: { data: EnginesPayload }) {
   );
 }
 
+// ------------------------------------------------------------ خيارات متقدمة
+
 const PRESETS: Record<string, { provider: string; name: string; model: string; base_url?: string; price_in?: number; price_out?: number; note?: string }> = {
-  claude: { provider: "anthropic", name: "Claude Haiku", model: "", price_in: 0.1, price_out: 0.5, note: "السعر المقترح لـ Haiku من صفحة أسعار Claude في الخطة؛ تحقق منه، فالمزوّدون لا يرسلون الأسعار مع قائمة النماذج." },
+  claude: { provider: "anthropic", name: "Claude", model: "", price_in: 3, price_out: 15, note: "الأسعار المقترحة تقديرية؛ تحقق منها في صفحة أسعار Anthropic، فالمزوّدون لا يرسلون الأسعار مع قائمة النماذج." },
   gemini: { provider: "gemini", name: "Gemini Flash", model: "", note: "انتبه: الطبقة المجانية من Gemini قد تستخدم الطلبات لتحسين منتجات Google. لا ترسل عبرها وثائق حساسة." },
   openai: { provider: "openai", name: "OpenAI", model: "" },
-  ollama: { provider: "ollama", name: "Qwen محلي", model: "", base_url: "http://127.0.0.1:11434/v1", note: "يعمل على جهازك عبر Ollama؛ النص لا يغادر الجهاز. شغّل Ollama ثم اجلب النماذج المحمّلة فيه." },
+  ollama: { provider: "ollama", name: "Qwen محلي", model: "", base_url: "http://127.0.0.1:11434/v1", note: "يعمل على جهازك عبر برنامج Ollama؛ النص لا يغادر الجهاز. شغّل Ollama ثم اجلب النماذج المحمّلة فيه." },
   compatible: { provider: "openai_compatible", name: "", model: "", base_url: "" },
 };
 type Draft = { id?: number; name: string; provider: string; model: string; base_url: string; api_key: string; price_in: string; price_out: string; monthly_limit_usd: string; enabled: boolean; note?: string };
@@ -177,9 +390,10 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
   };
   const save = (c: Partial<typeof st>) => run(() => api("/api/engines/settings/current", { method: "PUT", body: c }), "حُفظ الإعداد.");
   const role = (e: EngineT) => [
-    st.mode === "single" && st.default_engine_id === e.id && "الافتراضي",
-    st.mode === "multi" && st.multi_engine_ids.includes(e.id) && "مشارك",
-    st.merge_engine_id === e.id && "الدمج",
+    st.mode === "single" && st.default_engine_id === e.id && "الأساسي",
+    st.mode === "multi" && st.multi_engine_ids.includes(e.id) && "مشارك في المقارنة",
+    st.merge_engine_id === e.id && "يدمج الأجوبة",
+    Object.entries(st.task_engines).filter(([, id]) => id === e.id).map(([k]) => taskName(k)).join("، "),
   ].filter(Boolean).join(" + ") || "—";
   const numOrNull = (s: string) => (s.trim() === "" ? null : Number(s));
   const submit = () => draft && run(async () => {
@@ -193,31 +407,36 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
   return (
     <div className="cols">
       <div className="grow">
+        <section className="card">
+          <h2>خيارات متقدمة</h2>
+          <span className="mu">لمن يدير المساعد: عدة محركات معًا، محرك لكل مهمة، العناوين والمزوّدات المتوافقة، الأسعار وحدود الإنفاق. الإعداد العادي لا يحتاج شيئًا من هنا.</span>
+          <div className="tabs"><Link className="btn sm" to="/engines/library">مكتبة المحركات</Link></div>
+        </section>
         {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
         <section className="card">
           <h2>وضع التشغيل</h2>
-          <div className="seg" role="group" aria-label="الوضع الافتراضي">
+          <div className="seg" role="group" aria-label="وضع التشغيل">
             <button className={st.mode === "single" ? "on" : ""} aria-pressed={st.mode === "single"} onClick={() => save({ mode: "single" })}>محرك واحد</button>
-            <button className={st.mode === "multi" ? "on" : ""} aria-pressed={st.mode === "multi"} onClick={() => save({ mode: "multi" })}>عدة محركات لكل المهام + محرك دمج</button>
+            <button className={st.mode === "multi" ? "on" : ""} aria-pressed={st.mode === "multi"} onClick={() => save({ mode: "multi" })}>عدة محركات + دمج</button>
           </div>
-          <span className="mu">كل محرك ينفّذ كل المهام وله مخرج كامل. محرك الدمج يقترح مخرجًا واحدًا. أي خلاف، صغيرًا أو كبيرًا، يُعرض عليك والقرار لك.</span>
+          <span className="mu">في «عدة محركات» يجيب كل محرك وحده، ثم يقترح محرك الدمج جوابًا واحدًا. أي خلاف، صغيرًا أو كبيرًا، يُعرض عليك والقرار لك.</span>
         </section>
         <section className="card">
           <h2>المحركات</h2>
           <div className="tw"><table>
-            <thead><tr><th>المحرك</th><th>النوع</th><th>الحالة</th><th>الكلفة هذا الشهر</th><th>اتفاق قراراته مع قراراتكم</th><th>دوره</th><th></th></tr></thead>
+            <thead><tr><th>المحرك</th><th>النوع</th><th>الحالة</th><th>الإنفاق هذا الشهر</th><th>اتفاقه مع قراراتكم</th><th>دوره</th><th></th></tr></thead>
             <tbody>{data.engines.map((e) => (
               <tr key={e.id}>
                 <td><b>{e.name}</b><br /><span className="mu" dir="ltr">{e.model}</span></td>
-                <td>{e.local ? "محلي · مجاني" : "سحابي"}</td>
-                <td>{!e.enabled ? <span className="pill p-n">معطّل</span> : !e.local && !e.has_key ? <span className="pill p-warn">بلا مفتاح</span> : <span className="pill p-ok">جاهز</span>}
+                <td>{e.local ? "على الجهاز · مجاني" : "سحابي"}</td>
+                <td>{!e.enabled ? <span className="pill p-n">متوقف</span> : !e.local && !e.has_key ? <span className="pill p-warn">ينقصه المفتاح</span> : <span className="pill p-ok">جاهز</span>}
                   {tests[e.id] && <><br /><span className="mu">{tests[e.id]}</span></>}</td>
-                <td>{e.local ? "0 $" : `${money(e.spent_usd)} / ${money(e.effective_limit_usd)}`}</td>
+                <td>{e.local ? "مجاني" : `${money(e.spent_usd)} من ${money(e.effective_limit_usd)}`}</td>
                 <td>{pct(e.agreement)}{e.decisions ? <span className="mu"> ({e.decisions})</span> : null}</td>
                 <td>{role(e)}</td>
                 <td style={{ whiteSpace: "nowrap" }}>
                   <button className="btn sm" onClick={() => openDraft({ id: e.id, name: e.name, provider: e.provider, model: e.model, base_url: e.base_url, api_key: "", price_in: e.price_in?.toString() ?? "", price_out: e.price_out?.toString() ?? "", monthly_limit_usd: e.monthly_limit_usd?.toString() ?? "", enabled: e.enabled })}>تعديل</button>{" "}
-                  <button className="btn sm" onClick={async () => { const r = await api<{ ok: boolean; error?: string; model_version?: string }>(`/api/engines/${e.id}/test`, { method: "POST" }); setTests({ ...tests, [e.id]: r.ok ? `يعمل · ${r.model_version}` : r.error ?? "فشل" }); }}>اختبار</button>
+                  <button className="btn sm" onClick={async () => { const r = await api<{ ok: boolean; error?: string; model_version?: string }>(`/api/engines/${e.id}/test`, { method: "POST" }); setTests({ ...tests, [e.id]: r.ok ? `يعمل · ${r.model_version}` : r.error ?? "لم يعمل" }); }}>اختبار</button>
                 </td>
               </tr>))}
             </tbody>
@@ -226,7 +445,7 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
         <section className="card">
           <h2>الأدوار</h2>
           <div className="g4">
-            <label className="fld">المحرك الافتراضي (وضع المحرك الواحد)
+            <label className="fld">المحرك الأساسي (محرك واحد)
               <select className="inp" value={st.default_engine_id ?? ""} onChange={(e) => save({ default_engine_id: e.target.value ? Number(e.target.value) : null })}>
                 <option value="">—</option>{data.engines.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
               </select></label>
@@ -234,23 +453,35 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
               <select className="inp" value={st.merge_engine_id ?? ""} onChange={(e) => save({ merge_engine_id: e.target.value ? Number(e.target.value) : null })}>
                 <option value="">دون دمج</option>{data.engines.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
               </select></label>
-            <label className="fld">حد الإنفاق الافتراضي لكل محرك مدفوع ($ شهريًا)
+            <label className="fld">حد الإنفاق الشهري لكل محرك مدفوع (دولار)
               <input className="inp" type="number" min={0} step="1" defaultValue={st.default_limit_usd} onBlur={(e) => save({ default_limit_usd: Number(e.target.value) })} /></label>
           </div>
-          <fieldset style={{ border: "none", padding: 0, margin: 0 }}><legend className="mu">المحركات المشاركة في وضع المحركات المتعددة</legend>
+          <fieldset style={{ border: "none", padding: 0, margin: 0 }}><legend className="mu">المحركات التي تُسأل معًا في «عدة محركات»</legend>
             <div className="tabs">{data.engines.map((e) => (
               <label key={e.id} className="chk"><input type="checkbox" checked={st.multi_engine_ids.includes(e.id)}
                 onChange={(x) => save({ multi_engine_ids: x.target.checked ? [...st.multi_engine_ids, e.id] : st.multi_engine_ids.filter((i) => i !== e.id) })} />{e.name}</label>
             ))}</div>
           </fieldset>
-          <span className="mu">عند بلوغ الحد يتوقف المحرك المدفوع ويصلك تنبيه، وتستمر المحركات المحلية.</span>
+          <fieldset style={{ border: "none", padding: 0, margin: 0 }}><legend className="mu">محرك لكل مهمة (فارغ = الأساسي)</legend>
+            <div className="g4">{TASKS.map((t) => (
+              <label key={t.key} className="fld">{t.short}
+                <select className="inp" value={st.task_engines[t.key] ?? ""} onChange={(e) => {
+                  const next = { ...st.task_engines };
+                  if (e.target.value) next[t.key] = Number(e.target.value); else delete next[t.key];
+                  save({ task_engines: next });
+                }}>
+                  <option value="">الأساسي</option>{data.engines.map((e) => <option key={e.id} value={e.id}>{e.name}</option>)}
+                </select></label>
+            ))}</div>
+          </fieldset>
+          <span className="mu">عند بلوغ الحد يتوقف المحرك المدفوع ويصلك تنبيه، وتستمر المحركات التي على الجهاز.</span>
         </section>
         {!!data.accuracy.length && (
           <section className="card">
             <h2>دقة المحركات حسب المهمة</h2>
-            <span className="mu">محسوبة من قراراتكم، للاستئناس لا للقرار.</span>
-            <div className="tw"><table><thead><tr><th>المحرك</th><th>المهمة</th><th>الاتفاق</th><th>العدد</th></tr></thead>
-              <tbody>{data.accuracy.map((a, i) => <tr key={i}><td>{a.engine}</td><td>{a.task_name}</td><td>{pct(a.rate)}</td><td>{a.total}</td></tr>)}</tbody></table></div>
+            <span className="mu">كم مرة وافق اقتراح المحرك قراركم النهائي. للاستئناس لا للقرار.</span>
+            <div className="tw"><table><thead><tr><th>المحرك</th><th>المهمة</th><th>الاتفاق</th><th>عدد القرارات</th></tr></thead>
+              <tbody>{data.accuracy.map((a, i) => <tr key={i}><td>{a.engine}</td><td>{taskName(a.task)}</td><td>{pct(a.rate)}</td><td>{a.total}</td></tr>)}</tbody></table></div>
           </section>
         )}
       </div>
@@ -258,9 +489,9 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
         <section className="card">
           <h2>{draft?.id ? "تعديل محرك" : "إضافة محرك"}</h2>
           {!draft ? (<>
-            <span className="mu">قبل الاختيار: «مكتبة المحركات» تشرح كل محرك ومتطلباته وكلفته، وفيها النماذج المحلية المجانية.</span>
+            <span className="mu">قبل الاختيار: «مكتبة المحركات» تشرح كل محرك ومتطلباته وكلفته، وفيها النماذج المجانية التي تعمل على الجهاز.</span>
             <div className="tabs">
-              {Object.entries({ claude: "Claude", gemini: "Gemini", openai: "OpenAI", ollama: "محلي (Ollama)", compatible: "مزوّد متوافق" }).map(([k, l]) => (
+              {Object.entries({ claude: "Claude", gemini: "Gemini", openai: "OpenAI", ollama: "برنامج Ollama", compatible: "مزوّد متوافق" }).map(([k, l]) => (
                 <button key={k} className="btn sm" onClick={() => { const p = PRESETS[k]; openDraft({ ...emptyDraft, ...p, base_url: p.base_url ?? "", price_in: p.price_in?.toString() ?? "", price_out: p.price_out?.toString() ?? "" }); }}>{l}</button>
               ))}
             </div></>
@@ -270,7 +501,7 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
               {draft.note && <div className="msg warn">{draft.note}</div>}
               <label className="fld">الاسم<input className="inp" required value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></label>
               {(draft.provider === "openai_compatible" || draft.provider === "ollama") && (
-                <label className="fld">العنوان<input className="inp" dir="ltr" required value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://…/v1" /></label>
+                <label className="fld">عنوان الخدمة<input className="inp" dir="ltr" required value={draft.base_url} onChange={(e) => setDraft({ ...draft, base_url: e.target.value })} placeholder="https://…/v1" /></label>
               )}
               {draft.provider !== "ollama" && (
                 <label className="fld">المفتاح {draft.id && <span className="mu">(اتركه فارغًا لإبقاء الحالي)</span>}
@@ -278,7 +509,7 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
               )}
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <button type="button" className="btn sm" disabled={loadingModels || (draft.provider !== "ollama" && !draft.api_key && !draft.id)} onClick={fetchModels}>
-                  {loadingModels ? "جارٍ الجلب…" : "جلب النماذج من المزوّد"}
+                  {loadingModels ? "نجلب القائمة…" : "اعرض النماذج المتاحة لهذا المفتاح"}
                 </button>
                 {modelsErr && <div className="msg err">{modelsErr}</div>}
                 {models.length > 0 ? (
@@ -289,22 +520,22 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
                     </select>
                   </label>
                 ) : (
-                  <label className="fld">اسم النموذج <span className="mu">اجلبه من المزوّد أو اكتبه</span>
+                  <label className="fld">اسم النموذج <span className="mu">اعرض القائمة أو اكتبه</span>
                     <input className="inp" dir="ltr" required value={draft.model} onChange={(e) => setDraft({ ...draft, model: e.target.value })} /></label>
                 )}
               </div>
               {draft.provider !== "ollama" && (
                 <div className="g4" style={{ gridTemplateColumns: "1fr 1fr" }}>
-                  <label className="fld">سعر المُدخل ($ لكل مليون رمز)<input className="inp" type="number" min={0} step="any" value={draft.price_in} onChange={(e) => setDraft({ ...draft, price_in: e.target.value })} /></label>
+                  <label className="fld">سعر المُدخل (دولار لكل مليون رمز)<input className="inp" type="number" min={0} step="any" value={draft.price_in} onChange={(e) => setDraft({ ...draft, price_in: e.target.value })} /></label>
                   <label className="fld">سعر الناتج<input className="inp" type="number" min={0} step="any" value={draft.price_out} onChange={(e) => setDraft({ ...draft, price_out: e.target.value })} /></label>
                 </div>
               )}
-              {draft.provider !== "ollama" && <label className="fld">حد الإنفاق الشهري ($) <span className="mu">فارغ = الافتراضي</span><input className="inp" type="number" min={0} step="any" value={draft.monthly_limit_usd} onChange={(e) => setDraft({ ...draft, monthly_limit_usd: e.target.value })} /></label>}
-              <label className="chk"><input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />مفعّل</label>
+              {draft.provider !== "ollama" && <label className="fld">حد الإنفاق الشهري (دولار) <span className="mu">فارغ = الافتراضي</span><input className="inp" type="number" min={0} step="any" value={draft.monthly_limit_usd} onChange={(e) => setDraft({ ...draft, monthly_limit_usd: e.target.value })} /></label>}
+              <label className="chk"><input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />يعمل</label>
               <div className="tabs">
                 <button className="btn pri">حفظ</button>
                 <button type="button" className="btn" onClick={() => openDraft(null)}>إلغاء</button>
-                {draft.id && <button type="button" className="btn danger" onClick={() => run(async () => { await api(`/api/engines/${draft.id}`, { method: "DELETE" }); openDraft(null); }, "حُذف المحرك.")}>حذف</button>}
+                {draft.id && <button type="button" className="btn danger" onClick={() => { if (confirm(`حذف «${draft.name}»؟ تبقى الأجوبة السابقة محفوظة.`)) run(async () => { await api(`/api/engines/${draft.id}`, { method: "DELETE" }); openDraft(null); }, "حُذف المحرك."); }}>حذف</button>}
               </div>
             </form>
           )}

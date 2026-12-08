@@ -16,10 +16,12 @@ type Local = {
   download: { status?: string; done?: number; total?: number; error?: string };
 };
 type HW = { ram_gb: number; vram_gb: number; gpus: { name: string; vram_gb: number }[]; disk_free_gb: number; cores: number; os: string; runtime: boolean };
-export type Catalog = { hardware: HW; providers: Record<string, ProviderInfo>; local: Local[] };
+export type Recommended = { model: string; name: string; why: string; size_gb: number; installed: boolean; fit: Fit };
+export type Catalog = { hardware: HW; providers: Record<string, ProviderInfo>; local: Local[]; recommended: Recommended | null };
 
 const FIT_CLS = { fast: "p-ok", ok: "p-warn", heavy: "p-bad" } as const;
 const FIT_WORD = { fast: "سريع على جهازك", ok: "يعمل على جهازك (أبطأ)", heavy: "ثقيل على جهازك" } as const;
+const gbAr = (n: number) => `${n} غيغابايت`;
 const PAID = ["anthropic", "openai", "gemini", "openai_compatible", "ollama"] as const;
 const PRESET_OF: Record<string, string> = { anthropic: "claude", openai: "openai", gemini: "gemini", openai_compatible: "compatible", ollama: "ollama" };
 
@@ -74,9 +76,9 @@ export function Library({ reloadEngines }: { reloadEngines: () => Promise<void> 
         {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
 
         <section className="card" aria-labelledby="loc-h">
-          <h2 id="loc-h">النماذج المحلية المجانية</h2>
+          <h2 id="loc-h">نماذج مجانية تعمل على جهازك</h2>
           <ProviderCard p={c.providers.local} compact />
-          {!hw.runtime && <div className="msg warn">المحرك المحلي (llama.cpp) غير مضمّن في هذه النسخة: يمكنك تنزيل النماذج، وتعمل في نسخة ويندوز المثبّتة أو على خادم فيه llama-server.</div>}
+          {!hw.runtime && <div className="msg warn">تشغيل النماذج على الجهاز يعمل في نسخة ويندوز المثبَّتة (أو على خادم أعدّه قسم التقنية). يمكنك التنزيل الآن.</div>}
           <div className="seg" role="group" aria-label="الحجم">
             <button className={tier === "" ? "on" : ""} onClick={() => setTier("")}>الكل</button>
             {tiers.map((t) => <button key={t} className={tier === t ? "on" : ""} onClick={() => setTier(t)}>{t}</button>)}
@@ -90,17 +92,18 @@ export function Library({ reloadEngines }: { reloadEngines: () => Promise<void> 
                   <div style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
                     <h3 style={{ margin: 0 }}>{m.name}</h3>
                     <span className="pill p-n">{m.tier}</span>
-                    {m.loaded && <span className="pill p-ok">محمّل الآن</span>}
+                    {c.recommended?.model === m.id && <span className="pill p-ac">المقترح لجهازك</span>}
+                    {m.loaded && <span className="pill p-ok">في الذاكرة الآن</span>}
                     {m.engine_id && <span className="pill p-ok">مفعَّل</span>}
                   </div>
                   <span className="mu">{m.family} · {m.params}</span>
                   <span>{m.strengths}</span>
                   <dl className="eng-facts">
-                    <dt>الحجم</dt><dd>{m.size_gb} غيغابايت على القرص</dd>
-                    <dt>الذاكرة</dt><dd>نحو {m.ram_gb} غيغابايت، أو بطاقة رسوم بذاكرة {m.vram_gb} غيغابايت للسرعة</dd>
+                    <dt>الحجم</dt><dd>{gbAr(m.size_gb)} على القرص</dd>
+                    <dt>الذاكرة</dt><dd>نحو {gbAr(m.ram_gb)}، أو بطاقة رسوم بذاكرة {gbAr(m.vram_gb)} للسرعة</dd>
                     <dt>اللغات</dt><dd>{m.languages}</dd>
                     <dt>العربية</dt><dd>{m.arabic}</dd>
-                    <dt>السياق</dt><dd>نحو {Math.round(m.context / 1000)} ألف رمز {m.context < 8000 ? "(قصير: لا يناسب الوثائق الطويلة)" : ""}</dd>
+                    <dt>طول النص</dt><dd>{m.context < 8000 ? "نصوص قصيرة فقط (لا يناسب الوثائق الطويلة)" : "يقرأ نصوصًا طويلة (عشرات الصفحات)"}</dd>
                     <dt>الترخيص</dt><dd>{m.license}{m.license_note ? ` — ${m.license_note}` : ""}</dd>
                     <dt>حدوده</dt><dd>{m.limits}</dd>
                   </dl>
@@ -109,32 +112,32 @@ export function Library({ reloadEngines }: { reloadEngines: () => Promise<void> 
                   {downloading && (
                     <div>
                       <progress max={d.total} value={d.done} style={{ width: "100%" }} aria-label={`تنزيل ${m.name}`} />
-                      <span className="mu">{d.status === "verifying" ? "يُتحقق من البصمة…" : `${gb(d.done)} من ${gb(d.total)} غيغابايت`}</span>
+                      <span className="mu">{d.status === "verifying" ? "نتأكد أن الملف سليم…" : `${gb(d.done)} من ${gb(d.total)} غيغابايت`}</span>
                     </div>
                   )}
                   {d.status === "error" && <div className="msg err">{d.error}</div>}
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    {!manage ? <span className="mu">{m.installed ? "منزَّل على الجهاز." : "التنزيل والتفعيل لمدير المحركات."}</span> : !m.mirrored ? <span className="mu">لم يُنسخ إلى حسابك على Hugging Face بعد.</span>
+                    {!manage ? <span className="mu">{m.installed ? "منزَّل على الجهاز." : "التنزيل والتفعيل لمدير المحركات."}</span> : !m.mirrored ? <span className="mu">غير متاح للتنزيل في هذه النسخة بعد.</span>
                       : downloading ? <button className="btn sm" onClick={() => act(() => api(`/api/engines/local/${m.id}/cancel`, { method: "POST" }), "أُلغي التنزيل؛ يُستأنف من حيث توقف إن نزّلته من جديد.")}>إلغاء</button>
-                      : !m.installed ? <button className="btn sm pri" onClick={() => act(() => api(`/api/engines/local/${m.id}/download`, { method: "POST" }), `بدأ تنزيل ${m.name} من نسختك على Hugging Face.`)}>تنزيل ({m.size_gb} غيغابايت)</button>
+                      : !m.installed ? <button className="btn sm pri" onClick={() => act(() => api(`/api/engines/local/${m.id}/download`, { method: "POST" }), `بدأ تنزيل ${m.name}. يمكنك متابعة عملك.`)}>تنزيل ({m.size_gb} غيغابايت)</button>
                       : <>
-                        {!m.engine_id && <button className="btn sm pri" onClick={() => act(() => api(`/api/engines/local/${m.id}/activate`, { method: "POST" }), `${m.name} صار محركًا تختاره في «تشغيل ومقارنة» وفي الأدوار.`)}>تفعيل</button>}
+                        {!m.engine_id && <button className="btn sm pri" onClick={() => act(() => api(`/api/engines/local/${m.id}/activate`, { method: "POST" }), `${m.name} صار جاهزًا، وتختاره في «خيارات متقدمة».`)}>تفعيل</button>}
                         {m.engine_id && <button className="btn sm" onClick={() => nav("/engines/settings")}>اختر دوره</button>}
                         <button className="btn sm" onClick={() => { if (confirm(`حذف ملف ${m.name} من القرص (${m.size_gb} غيغابايت)؟ يبقى في القائمة لتنزّله متى شئت.`)) act(() => api(`/api/engines/local/${m.id}`, { method: "DELETE" }), "حُذف الملف وتحررت المساحة."); }}>حذف من القرص</button>
                       </>}
-                    <a className="mu" href={`https://huggingface.co/${m.mirror}`} target="_blank" rel="noreferrer">نسختك ↗</a>
+                    <a className="mu" href={`https://huggingface.co/${m.mirror}`} target="_blank" rel="noreferrer">مصدر الملف ↗</a>
                   </div>
                 </article>
               );
             })}
           </div>
-          <span className="mu">نموذج واحد يبقى محمّلًا في الذاكرة. اختيار نموذج آخر لمهمة يُنزل الأول ويحمّل الثاني وحده (قد يأخذ دقيقة).
+          <span className="mu">نموذج واحد يبقى في الذاكرة. اختيار نموذج آخر يُخرج الأول ويحمّل الثاني وحده (قد يأخذ دقيقة).
             {" "}{manage && <button className="linkish" onClick={() => act(() => api("/api/engines/local/unload", { method: "POST" }), "أُفرغت الذاكرة.")}>إفراغ الذاكرة الآن</button>}</span>
         </section>
 
         <section className="card" aria-labelledby="paid-h">
-          <h2 id="paid-h">المحركات المدفوعة والسحابية</h2>
-          <span className="mu">أسماء النماذج تُجلب حيّة من المزوّد بمفتاحك عند الإضافة، والأسعار من صفحته لأنها تتغير؛ تُدخل السعر في المحرك ليحسب البرنامج الكلفة ويوقف الإنفاق عند حدّك.</span>
+          <h2 id="paid-h">الخدمات السحابية المدفوعة</h2>
+          <span className="mu">تحتاج مفتاحًا من حسابك لدى الشركة. الأسعار تتغير، فراجعها في صفحة الشركة؛ البرنامج يحسب الكلفة ويوقف الإنفاق عند الحد الشهري.</span>
           <div className="eng-grid">
             {PAID.map((k) => (
               <div key={k} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -150,12 +153,12 @@ export function Library({ reloadEngines }: { reloadEngines: () => Promise<void> 
         <section className="card" aria-labelledby="hw-h">
           <h2 id="hw-h">جهازك</h2>
           <dl className="eng-facts">
-            <dt>الذاكرة</dt><dd>{hw.ram_gb} غيغابايت</dd>
+            <dt>الذاكرة</dt><dd>{gbAr(hw.ram_gb)}</dd>
             <dt>بطاقة الرسوم</dt><dd>{hw.gpus.length ? hw.gpus.map((g) => `${g.name}${g.vram_gb ? ` (${g.vram_gb} غيغابايت)` : ""}`).join("، ") : "لم تُكتشف"}</dd>
             <dt>المعالج</dt><dd>{hw.cores} نواة</dd>
-            <dt>مساحة النماذج</dt><dd>{hw.disk_free_gb} غيغابايت حرة</dd>
+            <dt>المساحة الحرة</dt><dd>{gbAr(hw.disk_free_gb)}</dd>
           </dl>
-          <span className="mu">تُستعمل لعلامة «سريع/يعمل/ثقيل» فقط. على جهاز أقوى تتغير العلامات تلقائيًا.</span>
+          <span className="mu">تُستعمل لاقتراح النموذج المناسب ولعلامة «سريع/يعمل/ثقيل» فقط.</span>
           <button className="btn sm" onClick={() => load(true)}>أعد فحص الجهاز</button>
         </section>
       </div>
