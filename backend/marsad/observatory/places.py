@@ -145,6 +145,29 @@ def backfill(db: Session, limit: int = 5000) -> int:
     return n
 
 
+def backfill_task(chunk: int = 200, limit: int = 20000) -> None:
+    """في الخلفية بعد عرض الخريطة: يحفظ الاقتراحات الناقصة على دفعات صغيرة بجلسة خاصة (لا كتابة آلاف الصفوف داخل طلب القراءة)."""
+    from sqlalchemy import select
+    from sqlalchemy.exc import IntegrityError, OperationalError
+
+    from marsad.db import get_db
+
+    db = next(get_db())
+    try:
+        done = set(db.scalars(select(ClaimPlace.claim_id)))
+        todo = [cid for cid in db.scalars(select(Claim.id).order_by(Claim.id.desc()).limit(limit)) if cid not in done]
+        for k in range(0, len(todo), chunk):
+            try:
+                for c in db.scalars(select(Claim).where(Claim.id.in_(todo[k:k + chunk]))):
+                    if db.get(ClaimPlace, c.id) is None:
+                        ensure(db, c)
+                db.commit()
+            except (IntegrityError, OperationalError):
+                db.rollback()  # طلب آخر حفظها في الأثناء، أو القاعدة مشغولة: تُكمل في المرة القادمة
+    finally:
+        db.close()
+
+
 def view(p: ClaimPlace) -> dict:
     return {"claim_id": p.claim_id, "governorate": p.governorate, "topic": p.topic, "auto_governorate": p.auto_governorate,
             "auto_topic": p.auto_topic, "matched": p.matched or {}, "manual": p.manual,
@@ -167,14 +190,20 @@ def aggregate(db: Session, start=None, end=None, topic: str = "") -> dict:
     text = {c.id: c.text[:160] for c in rows}
     by_topic: dict[str, int] = {t: 0 for t in TOPICS}
     unknown: list[int] = []
+    missing = 0
     for c in rows:
-        p = have.get(c.id) or ensure(db, c)
-        t = p.topic or "أخرى"
+        p = have.get(c.id)
+        if p is not None:
+            gov, t = p.governorate, p.topic or "أخرى"
+        else:  # لم يُحفظ له مكان بعد: الاقتراح يُحسب هنا في الذاكرة، ويُحفظ لاحقًا في الخلفية
+            missing += 1
+            sg = suggest(c.text)
+            gov, t = sg["governorate"], sg["topic"] or "أخرى"
         by_topic[t] = by_topic.get(t, 0) + 1
         if topic and t != topic:
             continue
-        (by_gov[p.governorate] if p.governorate in by_gov else unknown).append(c.id)
+        (by_gov[gov] if gov in by_gov else unknown).append(c.id)
     return {"governorates": [{"name": g, "n": len(ids), "ids": ids[:500], "claims": [{"id": i, "text": text[i]} for i in ids[:30]]}
                              for g, ids in by_gov.items()],
             "unknown": {"n": len(unknown), "ids": unknown[:500]}, "topics": [{"name": t, "n": n} for t, n in by_topic.items()],
-            "total": sum(len(v) for v in by_gov.values()) + len(unknown)}
+            "total": sum(len(v) for v in by_gov.values()) + len(unknown), "missing": missing}

@@ -367,3 +367,35 @@ def test_prepublish_get_or_create_survives_duplicate_insert(admin, monkeypatch):
     r = admin.post(f"/api/prepublish/claim/{cid}/tick", json={"key": items[0]["key"], "done": True})
     assert r.status_code == 200, r.text
     assert r.json()["items"][0]["done"] is True
+
+
+# ---------- 7) خريطة الإشاعات لا تكتب داخل طلب القراءة ----------
+
+def test_rumor_map_get_computes_places_in_memory(admin, monkeypatch):
+    from sqlalchemy import func, select
+
+    from marsad.models.observatory import ClaimPlace
+    from marsad.observatory import places
+
+    for t in ("انقطاع المياه في إربد منذ يومين", "ارتفاع أسعار الخبز في الزرقاء غدًا"):
+        admin.post("/api/claims", json={"text": t})
+    db = _db()
+    db.query(ClaimPlace).delete()
+    db.commit()
+    db.close()
+    queued = []
+    monkeypatch.setattr(places, "backfill_task", lambda: queued.append(1))
+    r = admin.get("/api/observatory/map")
+    assert r.status_code == 200
+    out = r.json()
+    names = {g["name"]: g["n"] for g in out["governorates"]}
+    assert names.get("إربد") == 1 and names.get("الزرقاء") == 1 and "missing" not in out
+    db = _db()
+    assert db.scalar(select(func.count()).select_from(ClaimPlace)) == 0  # لم يُكتب شيء أثناء الطلب
+    db.close()
+    assert queued == [1]
+    monkeypatch.undo()
+    places.backfill_task()
+    db = _db()
+    assert db.scalar(select(func.count()).select_from(ClaimPlace)) == 2
+    db.close()

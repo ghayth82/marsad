@@ -237,12 +237,14 @@ def public_one(bid: int, db: Session = Depends(get_db)):
 # ---------- الخريطة والمكان ----------
 
 @router.get("/observatory/map")
-def rumor_map(start: str | None = Query(None, alias="from"), end: str | None = Query(None, alias="to"), topic: str = "",
-              _: User = Depends(viewer), db: Session = Depends(get_db)):
+def rumor_map(bg: BackgroundTasks, start: str | None = Query(None, alias="from"), end: str | None = Query(None, alias="to"),
+              topic: str = "", _: User = Depends(viewer), db: Session = Depends(get_db)):
     if topic and topic not in places.TOPICS:
         raise HTTPException(422, "موضوع غير معروف")
     s, e = _period(db, start, end)
-    out = _persist(db, lambda: places.aggregate(db, s, e, topic))  # ما اقتُرح من أماكن للادّعاءات القديمة يُحفظ
+    out = places.aggregate(db, s, e, topic)  # قراءة فقط: الاقتراحات الناقصة محسوبة في الذاكرة
+    if out.pop("missing", 0):
+        bg.add_task(places.backfill_task)  # وتُحفظ بعد الرد على دفعات صغيرة
     return {**out, "topic": topic, "all_topics": places.TOPICS, "all_governorates": places.GOVERNORATES}
 
 
@@ -256,7 +258,7 @@ def export_map(fmt: str = "xlsx", start: str | None = Query(None, alias="from"),
     if topic and topic not in places.TOPICS:
         raise HTTPException(422, "موضوع غير معروف")
     s, e = _period(db, start, end)
-    out = _persist(db, lambda: places.aggregate(db, s, e, topic))
+    out = places.aggregate(db, s, e, topic)
     rows = [{"name": g["name"], "n": g["n"]} for g in out["governorates"]] + [{"name": "غير محددة", "n": out["unknown"]["n"]}]
     t = ex.Table("خريطة الإشاعات حسب المحافظة", [("name", "المحافظة"), ("n", "عدد الادّعاءات")], rows,
                  {"period": (s, e - timedelta(seconds=1) if e else None) if (s or e) else None,
