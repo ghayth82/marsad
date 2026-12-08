@@ -547,8 +547,14 @@ def _cell_amount(v) -> tuple[float | None, str]:
 
 def table_rows(sheets: list[list[list]]) -> dict:
     """يتعرّف على جدول حركات بأعمدته (التاريخ/الجهة/المستفيد/المبلغ/العملة أو date/from/to/amount/currency)،
-    ويحوّل كل صف إلى حركة مال (إن كان فيه مبلغ) وحدث في الخط الزمني (إن كان فيه تاريخ)."""
+    ويحوّل كل صف إلى حركة مال (إن كان فيه مبلغ) وحدث في الخط الزمني (إن كان فيه تاريخ).
+
+    التواريخ والمبالغ والعملات كما يكتبها الناس (cases.ledger). كل صف لم يُستعمل أو فُهم جزئيًا يُذكر في «report»
+    بسببه، ليراه المستخدم بعد الرفع بدل أن يختفي بصمت."""
+    from marsad.cases import ledger
+
     money, events, columns = [], [], {}
+    report = {"rows": 0, "used": 0, "skipped": []}
     for pno, rows in enumerate(sheets, 1):
         head_i, cols = None, {}
         for i, r in enumerate(rows[:10]):
@@ -568,25 +574,49 @@ def table_rows(sheets: list[list[list]]) -> dict:
                 j = cols.get(k)
                 return r[j] if j is not None and j < len(r) else None
 
-            if not any(v not in (None, "") for v in r):
+            if not any(v not in (None, "") and str(v).strip() for v in r):
                 continue
-            date = _cell_date(cell("date"))
-            amount, cur_in = _cell_amount(cell("amount")) if "amount" in cols else (None, "")
+            report["rows"] += 1
+            problems = []
+            raw_date, raw_amount = cell("date"), cell("amount")
+            date, precision = ledger.parse_date(raw_date)
+            if raw_date not in (None, "") and str(raw_date).strip() and not date:
+                problems.append(f"التاريخ «{str(raw_date).strip()[:40]}» غير مفهوم")
+            amount, code_in = ledger.parse_amount(raw_amount) if "amount" in cols else (None, "")
+            if raw_amount not in (None, "") and str(raw_amount).strip() and amount is None:
+                problems.append(f"المبلغ «{str(raw_amount).strip()[:40]}» غير مفهوم")
             payer, payee = str(cell("from") or "").strip()[:200], str(cell("to") or "").strip()[:200]
-            cur = str(cell("currency") or "").strip()
-            cur = CURRENCIES.get(normalize_ar(cur), CURRENCY_CODES.get(cur.lower(), cur)) or cur_in
+            code, label = ledger.currency(cell("currency")) if str(cell("currency") or "").strip() else (code_in, ledger.currency_label(code_in))
             purpose = str(cell("purpose") or cell("event") or "").strip()[:300]
             if amount is not None:
-                money.append({"amount": amount, "currency": cur[:20], "from": payer, "to": payee, "purpose": purpose,
-                              "date": date, "page": pno, "row": i})
+                money.append({"amount": amount, "currency": label[:20], "currency_code": code, "from": payer, "to": payee,
+                              "purpose": purpose, "date": date, "precision": precision, "page": pno, "row": i})
             if date:
                 if amount is not None:
-                    title = f"{payer or 'جهة غير مذكورة'} ← {payee or 'جهة غير مذكورة'}: {amount:,.0f} {cur}".strip()
+                    title = f"{payer or 'جهة غير مذكورة'} ← {payee or 'جهة غير مذكورة'}: {ledger_amount(amount)} {label}".strip()
                     title += f" ({purpose})" if purpose else ""
                 else:
-                    title = purpose or " · ".join(str(v) for v in r if v not in (None, "") and str(v) != str(cell("date")))
-                events.append({"date": date, "title": title[:300], "page": pno, "row": i})
-    return {"money": money, "events": events, "columns": columns}
+                    title = purpose or " · ".join(str(v) for v in r if v not in (None, "") and str(v) != str(raw_date))
+                events.append({"date": date, "precision": precision, "title": title[:300], "page": pno, "row": i})
+            if amount is None and not date:
+                report["skipped"].append({"sheet": pno, "row": i, "reason": "؛ ".join(problems) or "لا تاريخ ولا مبلغ في هذا الصف"})
+            else:
+                report["used"] += 1
+                if problems:
+                    report["skipped"].append({"sheet": pno, "row": i, "partial": True,
+                                              "reason": "؛ ".join(problems) + ("؛ أُخذ المبلغ دون تاريخ" if amount is not None else "؛ أُخذ التاريخ دون مبلغ")})
+    return {"money": money, "events": events, "columns": columns, "report": report}
+
+
+def ledger_amount(x: float) -> str:
+    return f"{x:,.0f}" if float(x).is_integer() else f"{x:,.2f}"
+
+
+def _money_key(date, amount, payer, payee, code_or_label) -> tuple:
+    from marsad.cases import ledger
+
+    code, label = ledger.currency(code_or_label)
+    return ((date or "")[:10], round(float(amount or 0), 2), normalize_ar(payer or ""), normalize_ar(payee or ""), code or label)
 
 
 def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
@@ -604,7 +634,43 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
     meta = analyze_text(pages)
     if tables:
         rows = table_rows(tables)
+        if rows["money"] or rows["events"] or rows["report"]["rows"]:
+            meta["table_report"] = rows["report"]
         if rows["money"] or rows["events"]:
+            # صفوف رُفعت من قبل (الجدول نفسه بعد تعديل، أو جدول آخر بالصفوف نفسها): تحذير دون تكرار
+            seen_m, seen_e = set(), set()
+            for r_ in db.scalars(select(CaseRecord).where(CaseRecord.case_id == c.id, CaseRecord.kind.in_(("money", "event")),
+                                                         CaseRecord.doc_id != d.id)):
+                b_ = dec(c, r_.body_enc, {}) or {}
+                if b_.get("source") != "table":
+                    continue
+                day = r_.at_date.date().isoformat() if r_.at_date else ""
+                if r_.kind == "money":
+                    seen_m.add(_money_key(day, r_.amount, b_.get("from"), b_.get("to"), b_.get("currency_code") or b_.get("currency")))
+                else:
+                    seen_e.add((day, normalize_ar(b_.get("title", ""))))
+            dup_rows = set()
+            fresh_m = []
+            for x in rows["money"]:
+                k = _money_key(x["date"], x["amount"], x["from"], x["to"], x["currency_code"] or x["currency"])
+                if k in seen_m:
+                    dup_rows.add((x["page"], x["row"]))
+                    continue
+                seen_m.add(k)
+                fresh_m.append(x)
+            fresh_e = []
+            for x in rows["events"]:
+                k = (x["date"], normalize_ar(x["title"]))
+                if (x["page"], x["row"]) in dup_rows or k in seen_e:
+                    dup_rows.add((x["page"], x["row"]))
+                    continue
+                seen_e.add(k)
+                fresh_e.append(x)
+            rows["money"], rows["events"] = fresh_m, fresh_e
+            if dup_rows:
+                meta["table_report"]["duplicates"] = len(dup_rows)
+                meta["table_report"]["duplicate_rows"] = sorted(r for _, r in dup_rows)[:200]
+        if rows["money"] or rows["events"] or meta.get("table_report", {}).get("duplicates"):
             # جدول حركات: صفوفه نفسها هي الحركات والأحداث، فلا نستخرج منه بالتخمين مرة ثانية
             meta["dates"], meta["money"] = [], []
             meta["table_money"], meta["table_events"], meta["table_columns"] = rows["money"], rows["events"], rows["columns"]
@@ -655,20 +721,25 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
         db.add(CaseRecord(case_id=c.id, kind="event", status="suggested", doc_id=d.id,
                           at_date=datetime.fromisoformat(x["date"]).replace(tzinfo=timezone.utc),
                           body_enc=enc(c, {"title": x["sentence"][:160], "detail": x["sentence"], "page": x["page"]})))
+    from marsad.cases import ledger
+
     for x in meta["money"]:
+        code, label = ledger.currency(x["currency"])
         db.add(CaseRecord(case_id=c.id, kind="money", status="suggested", doc_id=d.id, amount=x["amount"],
-                          body_enc=enc(c, {"from": x.get("from", ""), "to": x.get("to", ""), "currency": x["currency"],
+                          body_enc=enc(c, {"from": x.get("from", ""), "to": x.get("to", ""), "currency": label, "currency_code": code,
                                            "purpose": x["sentence"][:200], "page": x["page"],
                                            **({"note": "الطرفان من الجملة السابقة في الوثيقة"} if x.get("inferred") else {})})))
     for x in meta.get("table_money", []):
         db.add(CaseRecord(case_id=c.id, kind="money", status="confirmed", doc_id=d.id, amount=x["amount"],
                           at_date=datetime.fromisoformat(x["date"]).replace(tzinfo=timezone.utc) if x.get("date") else None,
-                          body_enc=enc(c, {"from": x["from"], "to": x["to"], "currency": x["currency"], "purpose": x["purpose"],
-                                           "page": x["page"], "row": x["row"], "source": "table"})))
+                          body_enc=enc(c, {"from": x["from"], "to": x["to"], "currency": x["currency"], "currency_code": x.get("currency_code", ""),
+                                           "purpose": x["purpose"], "page": x["page"], "row": x["row"], "source": "table",
+                                           **({"precision": "month"} if x.get("precision") == "month" else {})})))
     for x in meta.get("table_events", []):
         db.add(CaseRecord(case_id=c.id, kind="event", status="confirmed", doc_id=d.id,
                           at_date=datetime.fromisoformat(x["date"]).replace(tzinfo=timezone.utc),
-                          body_enc=enc(c, {"title": x["title"], "detail": x["title"], "page": x["page"], "row": x["row"], "source": "table"})))
+                          body_enc=enc(c, {"title": x["title"], "detail": x["title"], "page": x["page"], "row": x["row"], "source": "table",
+                                           **({"precision": "month"} if x.get("precision") == "month" else {})})))
     custody(db, c, None, "extract", d, detail=f"استُخرج النص ({method}، {count_ar(len(pages), PAGE)}، {count_ar(len(meta['entities']), ENTITY, zero='دون أسماء')})")
     touch(c)
     return d
@@ -678,7 +749,8 @@ def doc_view(c: Case, d: CaseDocument, text: bool = False) -> dict:
     meta = dec(c, d.meta_enc, {}) or {}
     v = {"id": d.id, "number": d.number, "filename": dec(c, d.filename_enc, ""), "kind": d.kind, "size": d.size, "sha256": d.sha256,
          "status": d.status, "method": d.method, "pages": d.pages, "error": d.error, "added_at": d.added_at.isoformat(),
-         "entities": meta.get("entities", [])[:40], "entity_count": len(meta.get("entities", []))}
+         "entities": meta.get("entities", [])[:40], "entity_count": len(meta.get("entities", [])),
+         "table_report": meta.get("table_report")}
     if text:
         v["text"] = dec(c, d.text_enc, [])
     return v
@@ -687,9 +759,17 @@ def doc_view(c: Case, d: CaseDocument, text: bool = False) -> dict:
 # ---------- السجلات (ملاحظات، مهام، أحداث، صلات، مال) ----------
 
 def record_view(c: Case, r: CaseRecord, docs: dict[int, int]) -> dict:
-    return {"id": r.id, "kind": r.kind, "status": r.status, "date": r.at_date.date().isoformat() if r.at_date else None,
+    from marsad.cases import ledger
+
+    body = dec(c, r.body_enc, {}) or {}
+    if r.kind == "money":  # سجلات أقدم بـ«دينار» و«JOD»: عملة واحدة تُعرض «د.أ» فلا تنقسم المجاميع
+        code, label = ledger.currency(body.get("currency_code") or body.get("currency") or "")
+        body = {**body, "currency": label, "currency_code": code}
+    date = r.at_date.date().isoformat() if r.at_date else None
+    return {"id": r.id, "kind": r.kind, "status": r.status, "date": date,
+            "date_label": ledger.date_label(date, body.get("precision", "day")),
             "amount": r.amount, "doc": docs.get(r.doc_id) if r.doc_id else None, "author_id": r.author_id,
-            "assignee_id": r.assignee_id, "updated_at": r.updated_at.isoformat(), **(dec(c, r.body_enc, {}) or {})}
+            "assignee_id": r.assignee_id, "updated_at": r.updated_at.isoformat(), **body}
 
 
 def graph(c: Case, links: list[dict], include_suggested: bool = True) -> dict:
@@ -812,11 +892,10 @@ def _cite(doc: int | None, page=None, table: bool = False) -> str:
     return f" [وثيقة {doc}" + (f" ص {page}" if page and not table else "") + "]"
 
 
-def _d(iso: str | None) -> str:
-    if not iso:
-        return ""
-    y, m, d = iso[:10].split("-")
-    return f"{int(d)}/{int(m)}/{y}"
+def _d(iso: str | None, precision: str | None = "day") -> str:
+    from marsad.cases import ledger
+
+    return ledger.date_label(iso, precision or "day")
 
 
 def _amount(x: float) -> str:
@@ -841,11 +920,13 @@ def fact_sentences(links: list[dict], events: list[dict], money: list[dict]) -> 
         if e.get("source") == "table" and (e["doc"], e.get("row")) in money_rows:
             continue  # صف الجدول نفسه يرد في حركة المال
         title = (e.get("title") or "").strip().rstrip(".")
-        out.append(f"في {_d(e['date'])}، {title}{_cite(e['doc'], e.get('page'), e.get('source') == 'table')}.")
+        out.append(f"في {_d(e['date'], e.get('precision'))}، {title}{_cite(e['doc'], e.get('page'), e.get('source') == 'table')}.")
     for m in sorted(money, key=lambda m: m.get("date") or ""):
-        cur = (m.get("currency") or "").strip()
+        from marsad.cases import ledger
+
+        cur = ledger.currency_word(m.get("currency_code") or m.get("currency") or "").strip()
         amt = f"{_amount(m['amount'])} {cur}".strip()
-        when = f"في {_d(m['date'])}، " if m.get("date") else ""
+        when = f"في {_d(m['date'], m.get('precision'))}، " if m.get("date") else ""
         payer, payee = (m.get("from") or "").strip(), (m.get("to") or "").strip()
         if payer and payee:
             core_ = f"دفعت {payer} مبلغ {amt} إلى {payee}"

@@ -54,6 +54,14 @@ class CaseIn(BaseModel):
     summary: str = ""
 
 
+@router.get("/cases-info")
+def cases_info(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """ما تقوله صفحة التحقيقات عن التشفير يتبع الإعداد الفعلي."""
+    from marsad.rbac.service import has_permission
+
+    return {"encrypt_files": core.encrypt_files(db), "can_change": has_permission(user, "system.manage")}
+
+
 @router.get("/cases")
 def list_cases(user: User = Depends(current_user), db: Session = Depends(get_db)):
     if not ({"cases.create", "stories.write", "stories.approve"} & effective_permissions(user)):
@@ -84,7 +92,8 @@ def overview(cid: int, user: User = Depends(current_user), db: Session = Depends
     counts = dict(db.execute(select(CaseRecord.kind, func.count()).where(CaseRecord.case_id == c.id).group_by(CaseRecord.kind)).all())
     return {"id": c.id, "title": c.title, "status": c.status, "summary": core.dec(c, c.summary_enc, ""),
             "access": core.member(db, c, user).access, "created_at": c.created_at.isoformat(), "updated_at": c.updated_at.isoformat(),
-            "members": [{"user_id": u.id, "email": u.email, "name": u.full_name, "access": m.access} for m, u in members],
+            "members": [{"user_id": u.id, "email": u.email, "name": u.full_name, "access": m.access,
+                         "access_ar": ACCESS_AR.get(m.access, m.access)} for m, u in members],
             "documents": [core.doc_view(c, d) for d in _docs(db, c)], "counts": counts,
             "open_tasks": db.scalar(select(func.count()).select_from(CaseRecord).where(CaseRecord.case_id == c.id, CaseRecord.kind == "task",
                                                                                         CaseRecord.status != "done")),
@@ -115,16 +124,38 @@ def patch(cid: int, body: CasePatch, user: User = Depends(current_user), db: Ses
 
 
 class MemberIn(BaseModel):
-    email: str
+    email: str = ""
+    user_id: int | None = None  # الاختيار بالاسم من قائمة الزملاء
     access: str | None = "edit"
+
+
+CASE_PERMS = {"cases.create", "stories.write", "stories.approve"}
+ACCESS_AR = {"owner": "مالك", "edit": "تعديل", "view": "اطلاع"}
+
+
+@router.get("/cases/{cid}/people")
+def people(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """الزملاء الذين يمكن إضافتهم بالاسم: من يملك صلاحية التحقيقات فقط (غيرهم لن يرى القضية)."""
+    c = _case(db, cid, user, "owner")
+    inside = {m.user_id for m in db.scalars(select(CaseMember).where(CaseMember.case_id == c.id))}
+    rows = db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.full_name)).all()
+    return {"people": [{"id": u.id, "name": u.full_name or u.email, "email": u.email} for u in rows
+                       if u.id not in inside and CASE_PERMS & effective_permissions(u)],
+            "access": ACCESS_AR}
 
 
 @router.post("/cases/{cid}/members")
 def set_member(cid: int, body: MemberIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = _case(db, cid, user, "owner")
-    target = db.scalars(select(User).where(func.lower(User.email) == body.email.strip().lower())).first()
+    if body.user_id:
+        target = db.get(User, body.user_id)
+    else:
+        target = db.scalars(select(User).where(func.lower(User.email) == body.email.strip().lower())).first()
     if target is None:
-        raise HTTPException(404, "لا مستخدم بهذا البريد")
+        raise HTTPException(404, "لا يوجد زميل بهذا الاسم أو البريد")
+    if body.access is not None and not (CASE_PERMS & effective_permissions(target)):
+        raise HTTPException(422, f"{target.full_name or target.email} لا يملك صلاحية التحقيقات، فلن يستطيع فتح القضية ولو أُضيف. "
+                                 "اطلب من المدير منحه دورًا يتيح «إنشاء قضية» أو «كتابة القصص» أولًا.")
     try:
         core.set_member(db, c, user, target, body.access)
     except core.CaseError as e:
@@ -208,6 +239,8 @@ def reprocess(cid: int, num: int, bg: BackgroundTasks, user: User = Depends(curr
 # ---------- السجلات ----------
 
 KINDS = ("note", "task", "event", "link", "money")
+KIND_AR = {"note": "ملاحظة", "task": "مهمة", "event": "حدث", "link": "صلة", "money": "حركة مال"}
+STATUS_AR = {"confirmed": "مؤكد", "suggested": "مقترح", "rejected": "مرفوض", "open": "مفتوحة", "done": "منجزة"}
 FIELDS = {"note": ("text",), "task": ("title", "detail"), "event": ("title", "detail", "page"),
           "link": ("a", "a_kind", "b", "b_kind", "relation", "sources"), "money": ("from", "to", "currency", "purpose", "page")}
 
@@ -216,7 +249,7 @@ class RecordIn(BaseModel):
     kind: str
     status: str | None = None
     date: str | None = None
-    amount: float | None = None
+    amount: float | str | None = None  # يقبل «١٢٬٥٠٠٫٧٥» و«12,500.75 دينار» كما يكتبها الناس
     doc: int | None = None
     assignee_id: int | None = None
     data: dict = {}
@@ -232,10 +265,27 @@ def _date(s: str | None):
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
-def _body(kind: str, data: dict) -> dict:
+def _amount(v) -> float | None:
+    if v is None or v == "":
+        return None
+    from marsad.cases import ledger
+
+    x, _ = ledger.parse_amount(v)
+    if x is None:
+        raise HTTPException(422, f"المبلغ «{str(v)[:40]}» غير مفهوم. اكتبه أرقامًا، مثل 12500 أو ١٢٬٥٠٠٫٧٥")
+    return x
+
+
+def _body(kind: str, data: dict, amount=None) -> dict:
     from marsad.text import normalize_ar
 
     b = {k: data[k] for k in FIELDS[kind] if k in data}
+    if kind == "money":
+        from marsad.cases import ledger
+
+        code_in = ledger.parse_amount(amount)[1] if isinstance(amount, str) else ""
+        code, label = ledger.currency(b.get("currency") or code_in)
+        b["currency"], b["currency_code"] = label, code
     if kind == "link":
         if not str(b.get("a", "")).strip() or not str(b.get("b", "")).strip():
             raise HTTPException(422, "اكتب الطرفين")
@@ -263,12 +313,14 @@ def add_record(cid: int, body: RecordIn, user: User = Depends(current_user), db:
         raise HTTPException(422, "نوع غير معروف")
     doc_id = _doc(db, c, body.doc).id if body.doc else None
     status = body.status or {"task": "open", "note": ""}.get(body.kind, "confirmed")
-    r = CaseRecord(case_id=c.id, kind=body.kind, status=status, at_date=_date(body.date), amount=body.amount, doc_id=doc_id,
-                   body_enc=core.enc(c, _body(body.kind, body.data)), author_id=user.id, assignee_id=body.assignee_id)
+    r = CaseRecord(case_id=c.id, kind=body.kind, status=status, at_date=_date(body.date), amount=_amount(body.amount), doc_id=doc_id,
+                   body_enc=core.enc(c, _body(body.kind, body.data, body.amount)), author_id=user.id, assignee_id=body.assignee_id)
+    if body.kind == "money" and r.amount is None:
+        raise HTTPException(422, "اكتب المبلغ")
     db.add(r)
     core.touch(c)
     db.flush()
-    core.custody(db, c, user, "record", detail=f"إضافة {body.kind} #{r.id}")
+    core.custody(db, c, user, "record", detail=f"أُضيف {KIND_AR.get(body.kind, body.kind)} رقم {r.id}")
     db.commit()
     return core.record_view(c, r, {d.id: d.number for d in _docs(db, c)})
 
@@ -284,15 +336,16 @@ def update_record(cid: int, rid: int, body: RecordIn, user: User = Depends(curre
     if body.date is not None:
         r.at_date = _date(body.date)
     if body.amount is not None:
-        r.amount = body.amount
+        r.amount = _amount(body.amount)
     if body.data:
         cur = core.dec(c, r.body_enc, {}) or {}
-        r.body_enc = core.enc(c, {**cur, **_body(r.kind, {**cur, **body.data})})
+        r.body_enc = core.enc(c, {**cur, **_body(r.kind, {**cur, **body.data}, body.amount)})
     if body.assignee_id is not None:
         r.assignee_id = body.assignee_id or None
     r.updated_at = utcnow()
     core.touch(c)
-    core.custody(db, c, user, "record", detail=f"تعديل {r.kind} #{r.id}" + (f" → {r.status}" if body.status else ""))
+    core.custody(db, c, user, "record", detail=f"عُدّل {KIND_AR.get(r.kind, r.kind)} رقم {r.id}"
+                 + (f" ← {STATUS_AR.get(r.status, r.status)}" if body.status else ""))
     db.commit()
     return core.record_view(c, r, {d.id: d.number for d in _docs(db, c)})
 
@@ -365,11 +418,48 @@ async def import_sanctions(list_name: str = Form(...), file: UploadFile = File(.
 @router.get("/cases/{cid}/custody")
 def custody(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = _case(db, cid, user)
-    users = {u.id: u.full_name or u.email for u in db.scalars(select(User))}
+    everyone = list(db.scalars(select(User)))
+    users = {u.id: u.full_name or u.email for u in everyone}
+    users.update({u.email: u.full_name or u.email for u in everyone})  # سجل الأعضاء يحفظ البريد؛ يُعرض الاسم
     rows = db.scalars(select(CustodyLog).where(CustodyLog.case_id == c.id).order_by(CustodyLog.id.desc()).limit(500))
     return {"verify": core.verify_custody(db, c),
-            "rows": [{"at": e.at.isoformat(), "user": users.get(e.user_id, "النظام"), "action": e.action, "detail": e.detail,
+            "rows": [{"at": e.at.isoformat(), "user": users.get(e.user_id, "البرنامج"), "action": e.action,
+                      "action_ar": CUSTODY_AR.get(e.action, e.action), "text": custody_text(e, users), "detail": e.detail,
                       "sha256": e.sha256, "entry_hash": e.entry_hash} for e in rows]}
+
+
+CUSTODY_AR = {"create": "أُنشئت القضية", "member": "تغيّر الأعضاء", "upload": "رُفعت وثيقة", "extract": "قُرئت وثيقة",
+              "open": "اطّلاع على وثيقة", "download": "نُزّلت وثيقة", "record": "سجل", "edit": "عُدّلت بيانات القضية",
+              "draft": "مسودة", "checklist": "قائمة التحقق", "approve": "اعتماد", "export": "تصدير"}
+
+
+def custody_text(e: CustodyLog, users: dict) -> str:
+    """الحدث بجملة يفهمها الصحفي: «اطّلع فلان على وثيقة 2»، «رُفع جدول CSV (وثيقة 3)»."""
+    import re
+
+    who = users.get(e.user_id, "البرنامج")
+    d = e.detail or ""
+    if e.action == "upload":
+        m = re.match(r"وثيقة (\d+) \((\w+)\)", d)
+        if m:
+            kind = {"text": "ملف نصي أو جدول CSV", "xlsx": "جدول Excel", "pdf": "ملف PDF", "docx": "ملف Word", "image": "صورة",
+                    "audio": "تسجيل", "video": "فيديو"}.get(m.group(2), "ملف")
+            return f"رفع {who} {kind} (وثيقة {m.group(1)})"
+    if e.action == "open":
+        return f"اطّلع {who} على {d.replace('فتح ', '')}"
+    if e.action == "download":
+        return f"نزّل {who} {d.replace('تنزيل ', '')}"
+    if e.action == "extract":
+        return "قرأ البرنامج الوثيقة " + d.replace("استُخرج النص", "واستخرج نصها")
+    if e.action == "member":
+        email, _, acc = d.partition(": ")
+        name = users.get(email, email)
+        return f"أزال {who} {name} من القضية" if acc in ("أُزيل", "None") else f"أعطى {who} {name} صلاحية «{ACCESS_AR.get(acc, acc)}»"
+    if e.action == "create":
+        return f"أنشأ {who} القضية"
+    if e.action == "record":
+        return f"{d} ({who})"
+    return f"{CUSTODY_AR.get(e.action, e.action)}: {d} ({who})" if d else f"{CUSTODY_AR.get(e.action, e.action)} ({who})"
 
 
 # ---------- بناء القصة ----------
