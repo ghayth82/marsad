@@ -30,6 +30,14 @@ export async function prepublishGate(kind: Kind, id: number): Promise<{ ok: bool
   }
 }
 
+/** الخادم رفض الاعتماد أو التصدير (409 prepublish_required): تُبرز القائمة. يعيد true إن كان هذا هو السبب. */
+export function prepublishRefused(x: unknown, kind: Kind, id: number): boolean {
+  const d = (x as { status?: number; data?: Record<string, unknown> | null })?.data;
+  if ((x as { status?: number })?.status !== 409 || !d?.prepublish_required) return false;
+  window.dispatchEvent(new CustomEvent(EVT, { detail: { kind, id } }));
+  return true;
+}
+
 export function gateMessage(kind: Kind, stale = false): string {
   return `قبل ${WHAT[kind]}: ${stale ? "تغيّر النص بعد إكمال قائمة «قبل النشر»، فراجعها من جديد، ثم" : "راجع قائمة «قبل النشر»، ثم"} اضغط «أكملتُ القائمة» أو «تجاوز مع سبب».`;
 }

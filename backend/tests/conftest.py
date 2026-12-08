@@ -15,6 +15,13 @@ def _private_fetch(monkeypatch):
     monkeypatch.setenv("MARSAD_ALLOW_PRIVATE_FETCH", "1")
 
 
+@pytest.fixture(autouse=True)
+def _prepublish_gate(request, monkeypatch):
+    """فرض قائمة «قبل النشر» في الخادم يُختبر صراحةً (علامة prepublish_gate)؛ بقية الاختبارات تعتمد مباشرة."""
+    if request.node.get_closest_marker("prepublish_gate") is None:
+        monkeypatch.setattr("marsad.desk.prepublish.SERVER_GATE", False)
+
+
 @pytest.fixture
 def app_env(tmp_path, monkeypatch):
     monkeypatch.setenv("MARSAD_HOME", str(tmp_path / "app"))

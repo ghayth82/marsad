@@ -305,3 +305,65 @@ def test_org_display_name_blocks_academic_names_everywhere(admin):
     assert exports.context(db).org == "شبكة تحقق محلية"
     assert "شبكة تحقق محلية" in corrections.public_html(db)
     db.close()
+
+
+# ---------- 5) فرض «قبل النشر» في الخادم، والتزامن ----------
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.prepublish_gate
+def test_prepublish_confirm_mode_enforced_on_approve_and_export(admin):
+    cid = admin.post("/api/claims", json={"text": "ادّعاء يحتاج مراجعة قبل النشر عن أسعار الوقود"}).json()["id"]
+    admin.post(f"/api/claims/{cid}/evidence", json={"kind": "check", "title": "البصمة تطابق صورة من 2024", "grade": "قاطع",
+                                                   "is_conclusive": True})
+    r = admin.post(f"/api/claims/{cid}/verdict", json={"label": "مضلل", "evidence_grade": "قاطع",
+                                                      "explanation": "الصورة قديمة من 2024 ونُشرت على أنها حديثة."})
+    assert r.status_code == 200, r.text
+    r = admin.post(f"/api/claims/{cid}/approve", json={"approve": True})
+    assert r.status_code == 409
+    body = r.json()
+    assert body["prepublish_required"] is True and body["kind"] == "claim" and "قبل النشر" in body["detail"]
+    assert admin.post(f"/api/prepublish/claim/{cid}/override", json={"reason": "راجعه المحرر شفهيًا"}).status_code == 200
+    assert admin.post(f"/api/claims/{cid}/approve", json={"approve": True}).status_code == 200
+
+    case = admin.post("/api/cases", json={"title": "قضية"}).json()["id"]
+    d = admin.post(f"/api/cases/{case}/drafts", json={"title": "عقود", "body": "نص المسودة"}).json()
+    r = admin.get(f"/api/drafts/{d['id']}/export.docx")
+    assert r.status_code == 409 and r.json()["prepublish_required"] is True
+    admin.post(f"/api/prepublish/draft/{d['id']}/override", json={"reason": "مسودة داخلية"})
+    assert admin.get(f"/api/drafts/{d['id']}/export.docx").status_code == 200
+
+    # وضع «تنبيه فقط»: لا منع
+    s = admin.get("/api/prepublish/settings").json()
+    admin.put("/api/prepublish/settings", json={"items": s["items"], "mode": "warn"})
+    d2 = admin.post(f"/api/cases/{case}/drafts", json={"title": "ثانية", "body": "نص"}).json()
+    assert admin.get(f"/api/drafts/{d2['id']}/export.docx").status_code == 200
+
+
+def test_prepublish_get_or_create_survives_duplicate_insert(admin, monkeypatch):
+    """طلب متزامن أنشأ الصف أولًا: لا خطأ داخلي، ويُستعمل صفه."""
+    from marsad.desk import prepublish
+    from marsad.models.desk import PrepublishCheck
+
+    cid = admin.post("/api/claims", json={"text": "ادّعاء للتزامن في قائمة قبل النشر"}).json()["id"]
+    real_get = prepublish.get
+    calls = {"n": 0}
+
+    def racing_get(db, kind, tid, lock=False):
+        calls["n"] += 1
+        if calls["n"] == 1:  # أول بحث لا يجد شيئًا، ثم «زميل» يُنشئ الصف قبل أن نُدرج
+            from marsad.db import get_db
+
+            other = next(get_db())
+            other.add(PrepublishCheck(kind=kind, target_id=tid, state={}, history=[]))
+            other.commit()
+            other.close()
+            return None
+        return real_get(db, kind, tid, lock)
+
+    monkeypatch.setattr(prepublish, "get", racing_get)
+    items = admin.get("/api/prepublish/settings").json()["items"]
+    r = admin.post(f"/api/prepublish/claim/{cid}/tick", json={"key": items[0]["key"], "done": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["items"][0]["done"] is True

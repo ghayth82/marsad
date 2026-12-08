@@ -33,6 +33,7 @@ def claim(req, text: str, label: str = "مضلل", note: str = "") -> int:
         assert req.post(f"{BASE}/api/claims/{cid}/evidence", data={"kind": "note", "title": note, "grade": "مؤشر قوي"}, headers=H).ok
     assert req.post(f"{BASE}/api/claims/{cid}/verdict", data={"label": label, "evidence_grade": "مؤشر قوي",
                                                               "explanation": "شرح الحكم بجمل بسيطة."}, headers=H).ok
+    req.post(f"{BASE}/api/prepublish/claim/{cid}/override", data={"reason": "تهيئة الفحص الآلي"}, headers=H)  # «قبل النشر» يفرضها الخادم
     r = req.post(f"{BASE}/api/claims/{cid}/approve", data={}, headers=H)
     assert r.ok, r.text()
     return cid

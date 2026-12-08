@@ -653,6 +653,13 @@ def approve(did: int, user: User = Depends(require("stories.approve")), db: Sess
 @router.get("/drafts/{did}/export.docx")
 def export(did: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c, d = _draft(db, did, user)
+    from marsad.desk import prepublish
+
+    need = prepublish.required(db, "draft", did)
+    if need is not None:
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(need, status_code=409)
     data = core.export_docx(db, c, d, user)
     core.custody(db, c, user, "export", detail=f"تصدير Word للمسودة #{d.id}")
     db.commit()

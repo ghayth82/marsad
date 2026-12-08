@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from marsad.api.deps import current_user, require
@@ -73,6 +74,22 @@ def reset_settings(user: User = Depends(require("users.manage")), db: Session = 
     return svc.settings(db)
 
 
+BUSY = "زميل يعدّل هذه القائمة الآن. أعد المحاولة بعد لحظة."
+
+
+def _save(db: Session, fn) -> None:
+    """تعديل القائمة ثم الحفظ؛ تعارض متزامن نادر يُعاد مرة واحدة، ثم رسالة واضحة بدل خطأ داخلي."""
+    for attempt in (1, 2):
+        try:
+            fn()
+            db.commit()
+            return
+        except (IntegrityError, OperationalError):
+            db.rollback()
+            if attempt == 2:
+                raise HTTPException(409, BUSY) from None
+
+
 @router.get("/{kind}/{tid}")
 def get_check(kind: str, tid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     m = _target(db, user, kind, tid)
@@ -87,23 +104,29 @@ class TickIn(BaseModel):
 @router.post("/{kind}/{tid}/tick")
 def tick(kind: str, tid: int, body: TickIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     m = _target(db, user, kind, tid)
-    try:
-        svc.tick(db, user, kind, tid, body.key, body.done)
-    except svc.CheckError as e:
-        raise HTTPException(422, str(e)) from None
-    db.commit()
+
+    def go():
+        try:
+            svc.tick(db, user, kind, tid, body.key, body.done)
+        except svc.CheckError as e:
+            raise HTTPException(422, str(e)) from None
+
+    _save(db, go)
     return svc.view(db, kind, tid, m)
 
 
 @router.post("/{kind}/{tid}/complete")
 def complete(kind: str, tid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
     m = _target(db, user, kind, tid)
-    try:
-        svc.complete(db, user, kind, tid, m)
-    except svc.CheckError as e:
-        raise HTTPException(422, str(e)) from None
-    record(db, user, "prepublish.complete", kind, tid)
-    db.commit()
+
+    def go():
+        try:
+            svc.complete(db, user, kind, tid, m)
+        except svc.CheckError as e:
+            raise HTTPException(422, str(e)) from None
+        record(db, user, "prepublish.complete", kind, tid)
+
+    _save(db, go)
     return svc.view(db, kind, tid, m)
 
 
@@ -114,10 +137,13 @@ class OverrideIn(BaseModel):
 @router.post("/{kind}/{tid}/override")
 def override(kind: str, tid: int, body: OverrideIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     m = _target(db, user, kind, tid)
-    try:
-        svc.override(db, user, kind, tid, body.reason, m)
-    except svc.CheckError as e:
-        raise HTTPException(422, str(e)) from None
-    record(db, user, "prepublish.override", kind, tid, None, {"reason": body.reason.strip()[:500]})
-    db.commit()
+
+    def go():
+        try:
+            svc.override(db, user, kind, tid, body.reason, m)
+        except svc.CheckError as e:
+            raise HTTPException(422, str(e)) from None
+        record(db, user, "prepublish.override", kind, tid, None, {"reason": body.reason.strip()[:500]})
+
+    _save(db, go)
     return svc.view(db, kind, tid, m)

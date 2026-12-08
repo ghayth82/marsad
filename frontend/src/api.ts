@@ -1,7 +1,7 @@
 // عميل الخادم: كل الطلبات بنفس الأصل، مع ترويسة الحماية من الطلبات المزوّرة.
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public data: Record<string, unknown> | null = null) {
     super(message);
   }
 }
@@ -33,7 +33,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
     const msg = typeof d === "string" ? d : Array.isArray(d) ? "قيمة غير صحيحة في الحقول"
       : res.status >= 500 ? `حدث خطأ داخلي في الخادم (${res.status}). سُجّل في سجل الخادم.`
       : `تعذّر تنفيذ الطلب (${res.status})`;
-    throw new ApiError(res.status, msg);
+    throw new ApiError(res.status, msg, data && typeof data === "object" ? data : null);
   }
   return data as T;
 }

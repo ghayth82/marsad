@@ -186,6 +186,7 @@ def main() -> int:
         a.post(f"{BASE}/api/claims/{cid}/evidence", headers=H, data={"kind": "check", "title": "بيان سلطة المياه ينفي القطع", "grade": "قاطع", "is_conclusive": True})
         assert a.post(f"{BASE}/api/claims/{cid}/verdict", headers=H, data={"label": "مفبرك", "evidence_grade": "قاطع",
                                                                            "explanation": "الفارس لم يقل ذلك، وسلطة المياه نفته ببيان."}).ok
+        editor_ctx.request.post(f"{BASE}/api/prepublish/claim/{cid}/override", headers=H, data={"reason": "تهيئة الفحص الآلي"})  # «قبل النشر» يفرضها الخادم
         assert editor_ctx.request.post(f"{BASE}/api/claims/{cid}/approve", headers=H, data={}).ok
         e = editor_ctx.new_page()
         e.goto(f"{BASE}/claims/{cid}")

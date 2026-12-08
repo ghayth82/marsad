@@ -286,6 +286,12 @@ class ApproveIn(BaseModel):
 @router.post("/claims/{cid}/approve")
 def approve(cid: int, body: ApproveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     c = db.get(Claim, cid) or _404()
+    if body.approve:
+        from marsad.desk import prepublish
+
+        need = prepublish.required(db, "claim", cid)
+        if need is not None:
+            return JSONResponse(need, status_code=409)
     try:
         _, warning = core.approve_verdict(db, user, c, body.approve, body.note, body.verdict_id, body.resolve_others)
     except core.ChoiceNeeded as e:

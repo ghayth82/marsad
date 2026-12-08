@@ -58,6 +58,7 @@ def main() -> int:
         ctx.request.post(f"{BASE}/api/claims/{cid}/verdict", data={"label": "مضلل", "evidence_grade": "مؤشر قوي",
                                                                     "explanation": "آخر رقم رسمي 24.1٪."}, headers=H)
         rv = reviewer(browser, ctx)
+        rv.request.post(f"{BASE}/api/prepublish/claim/{cid}/override", data={"reason": "تهيئة الفحص الآلي"}, headers=H)  # «قبل النشر» يفرضها الخادم
         assert rv.request.post(f"{BASE}/api/claims/{cid}/approve", data={"approve": True}, headers=H).ok
         page.reload()
         expect(page.get_by_role("img", name="بطاقة: مضلل")).to_be_visible()

@@ -15,7 +15,7 @@ import { RumorReturn } from "../../components/RumorReturn";
 import { CopyToTraining } from "../training/Sandbox";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
 import { ObservatoryPanels } from "./ObservatoryPanels";
-import { PrepublishPanel, prepublishGate } from "../../components/Prepublish";
+import { PrepublishPanel, prepublishGate, prepublishRefused } from "../../components/Prepublish";
 import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
 
@@ -241,6 +241,7 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
       if (r?.warning) setWarning(r.warning);
     } catch (x) {
       // 409: اقتراحات مختلفة لم تكن ظاهرة (أضافها زميل في الأثناء): تُعرض كلها والقرار لك
+      if (prepublishRefused(x, "claim", c.id)) { setMsg({ kind: "err", text: (x as Error).message }); return; }
       if (x instanceof ApiError && x.status === 409) { await onDone(); setDiffer(true); }
       setMsg({ kind: "err", text: (x as Error).message });
     }

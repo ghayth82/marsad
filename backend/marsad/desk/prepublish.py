@@ -2,7 +2,7 @@
 
 - البنود يعدّلها المدير (الإعدادات). لكل بند: من علّمه ومتى.
 - الإنهاء صريح: «أكملتُ القائمة» (كل البنود معلّمة) أو «تجاوز مع سبب». والوضع يختاره المدير:
-  confirm (افتراضي): تطلب الواجهة أحدهما قبل الاعتماد أو التصدير، دون منع من الخادم.
+  confirm (افتراضي): يُطلب أحدهما قبل الاعتماد أو التصدير، في الواجهة وفي الخادم (409 برسالة واضحة).
   warn: القائمة والتنبيهات تظهر فقط.
 - تنبيهات آلية لبعض البنود: أرقام في النص لا توجد في أي دليل، أسماء أشخاص بلا مصدر، صور بلا مصدر معروف،
   وكلمات تدل على قاصرين أو ضحايا أو اتهام. هي تذكير لا حكم.
@@ -17,6 +17,7 @@ import json
 import re
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from marsad.db import utcnow
@@ -239,17 +240,48 @@ def hints(db: Session, kind: str, m: dict) -> list[dict]:
 
 # ---------- الحالة ----------
 
-def get(db: Session, kind: str, tid: int) -> PrepublishCheck | None:
-    return db.scalar(select(PrepublishCheck).where(PrepublishCheck.kind == kind, PrepublishCheck.target_id == tid))
+# الخادم يفرض وضع «اطلب» عند الاعتماد والتصدير. (اختبارات قديمة تعتمد مباشرة تعطّله؛ اختبارات الفرض تشغّله.)
+SERVER_GATE = True
+
+
+def get(db: Session, kind: str, tid: int, lock: bool = False) -> PrepublishCheck | None:
+    q = select(PrepublishCheck).where(PrepublishCheck.kind == kind, PrepublishCheck.target_id == tid)
+    if lock:
+        q = q.with_for_update()  # PostgreSQL: صف واحد يعدّله طلب واحد في كل لحظة (SQLite يسلسل الكتابة أصلًا)
+    return db.scalar(q)
 
 
 def get_or_create(db: Session, kind: str, tid: int) -> PrepublishCheck:
-    p = get(db, kind, tid)
+    """الصف مقفول للتعديل. طلبان متزامنان على قائمة جديدة: الثاني يجد صف الأول بدل خطأ التكرار."""
+    p = get(db, kind, tid, lock=True)
     if p is None:
-        p = PrepublishCheck(kind=kind, target_id=tid, state={}, history=[])
-        db.add(p)
-        db.flush()
+        try:
+            with db.begin_nested():
+                p = PrepublishCheck(kind=kind, target_id=tid, state={}, history=[])
+                db.add(p)
+                db.flush()
+        except IntegrityError:
+            p = get(db, kind, tid, lock=True)
+            if p is None:
+                raise
     return p
+
+
+def required(db: Session, kind: str, tid: int) -> dict | None:
+    """None: يُسمح بالاعتماد أو التصدير. وإلا: جسم رد 409 برسالة عربية وحقل تعرف به الواجهة أن تُظهر القائمة."""
+    if not SERVER_GATE or settings(db)["mode"] != "confirm":
+        return None
+    m = material(db, kind, tid)
+    if m is None:
+        return None
+    p = get(db, kind, tid)
+    stale = bool(p and p.outcome and p.text_hash and p.text_hash != text_hash(m["hash_text"]))
+    if p is not None and p.outcome and not stale:
+        return None
+    what = "اعتماد الحكم" if kind == "claim" else "التصدير"
+    lead = "تغيّر النص بعد إكمال قائمة «قبل النشر»، فراجعها من جديد، ثم" if stale else "راجع قائمة «قبل النشر»، ثم"
+    return {"detail": f"قبل {what}: {lead} اضغط «أكملتُ القائمة» أو «تجاوز مع سبب».",
+            "prepublish_required": True, "kind": kind, "target_id": tid, "stale": stale}
 
 
 def _log(p: PrepublishCheck, user: User, what: str) -> None:

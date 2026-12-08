@@ -72,6 +72,7 @@ def main() -> int:
         c2 = ctx.request.post(f"{BASE}/api/claims", data={"text": "صورة لجسر منهار في الطريق الصحراوي صباح اليوم"}, headers=H).json()["id"]
         ctx.request.post(f"{BASE}/api/claims/{c2}/verdict", data={"label": "مفبرك", "evidence_grade": "مؤشر قوي", "explanation": "الصورة من بلد آخر عام 2023."}, headers=H)
         rv = reviewer(browser, ctx)
+        rv.request.post(f"{BASE}/api/prepublish/claim/{c2}/override", data={"reason": "تهيئة الفحص الآلي"}, headers=H)  # «قبل النشر» يفرضها الخادم
         assert rv.request.post(f"{BASE}/api/claims/{c2}/approve", data={"approve": True}, headers=H).ok
         page.goto(f"{BASE}/claims/{c2}")
         fld = lambda t: page.locator("label.fld").filter(has_text=re.compile(rf"^{t}"))  # noqa: E731
