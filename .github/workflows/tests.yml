@@ -88,6 +88,7 @@ jobs:
             echo POSTGRES_PASSWORD=$(openssl rand -hex 20)
             echo MEILI_MASTER_KEY=$(openssl rand -hex 20)
             echo MARSAD_SECRET_KEY=$(openssl rand -hex 20)
+            echo MARSAD_ALLOW_PRIVATE_FETCH=1  # موقع الاختبار المحلي على عنوان الجهاز الداخلي
           } > $S/.env
           cd $S && docker compose up -d
           for i in $(seq 1 60); do curl -ksf https://localhost/api/health && break; sleep 3; done

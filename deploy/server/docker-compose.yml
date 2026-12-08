@@ -12,6 +12,7 @@ x-app: &app
     MARSAD_DATABASE_URL: postgresql+psycopg://marsad:${POSTGRES_PASSWORD}@postgres:5432/marsad
     MARSAD_COOKIE_SECURE: "true"
     MARSAD_MEILI_URL: http://meilisearch:7700
+    MARSAD_ALLOW_PRIVATE_FETCH: ${MARSAD_ALLOW_PRIVATE_FETCH:-0}  # 1 لرصد مواقع على الشبكة الداخلية فقط
   volumes:
     - ./data:/data
     - ./backups:/backups
