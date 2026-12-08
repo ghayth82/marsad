@@ -85,8 +85,8 @@ function Card() {
               <div style={{ display: "flex", gap: 6 }}><button className="btn sm pri">حفظ</button><button type="button" className="btn sm" onClick={() => setEdit(null)}>إلغاء</button></div>
             </form>
           ) : (
-            <div style={{ display: "flex", gap: 8, alignItems: "flex-start" }}>
-              <h2 style={{ fontSize: 18, flex: 1 }}>«{c.text}»</h2>
+            <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}>
+              <h2 style={{ fontSize: 18, flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>«{c.text}»</h2>
               <ClaimReport cid={c.id} />
               {can("claims.create") && <button className="btn sm" onClick={() => setEdit({ text: c.text, speaker: c.speaker ?? "" })}>تعديل</button>}
             </div>

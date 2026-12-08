@@ -276,7 +276,8 @@ label.fld[data-h]::after{content:none}
 }
 
 /* الروابط والنصوص الطويلة (روابط في نص الادّعاء) لا تمدّ الصفحة على الهاتف */
-a,.row .f,.card h2,.card h3,.msg,.mu,bdi{overflow-wrap:anywhere}
+a{overflow-wrap:break-word}
+.row .f,.msg,bdi,.clamp2{overflow-wrap:anywhere}
 .more-group button.goal{font:inherit;cursor:pointer;text-align:start;width:100%}
 /* جدول أعرض من الشاشة: يُسحب جانبًا، مع تنبيه بذلك */
 @media (max-width:720px){
