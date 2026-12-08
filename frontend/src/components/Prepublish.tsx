@@ -1,0 +1,165 @@
+// «قبل النشر»: قائمة تذكير على الادّعاء قبل اعتماد حكمه، وعلى مسودة القصة قبل تصديرها.
+// لا تمنع شيئًا منعًا صارمًا: تنبّه، وتطلب «أكملتُ القائمة» أو «تجاوز مع سبب» حسب إعداد المدير.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { api } from "../api";
+import { fmtDateTimeAr } from "../lib/i18n";
+import { useCan } from "../session";
+import { useSubmit } from "../ui/LoadState";
+import "../styles/desk.css";
+
+type Hint = { item: string; text: string; values?: string[] };
+type Item = { key: string; label: string; hint: string; done: boolean; by: string; at: string | null; hints: Hint[] };
+export type Check = {
+  kind: string; target_id: number; mode: "confirm" | "warn"; disclaimer: string; items: Item[]; other_hints: Hint[]; hint_count: number;
+  outcome: "" | "completed" | "override"; stale: boolean; reason: string; decided_by: string; decided_at: string | null; ready: boolean;
+  history: { at: string; by_name: string; what: string }[];
+};
+type Kind = "claim" | "draft";
+const EVT = "marsad:prepublish";
+const WHAT: Record<Kind, string> = { claim: "الاعتماد", draft: "التصدير" };
+
+/** هل يُكمَل الإجراء (اعتماد أو تصدير)؟ إن لم تكتمل القائمة في وضع «اطلب» تُبرز اللوحة ويُعاد السبب. خطأ الشبكة لا يمنع. */
+export async function prepublishGate(kind: Kind, id: number): Promise<{ ok: boolean; message: string }> {
+  try {
+    const c = await api<Check>(`/api/prepublish/${kind}/${id}`);
+    if (c.ready) return { ok: true, message: "" };
+    window.dispatchEvent(new CustomEvent(EVT, { detail: { kind, id } }));
+    return { ok: false, message: gateMessage(kind, c.stale) };
+  } catch {
+    return { ok: true, message: "" };
+  }
+}
+
+export function gateMessage(kind: Kind, stale = false): string {
+  return `قبل ${WHAT[kind]}: ${stale ? "تغيّر النص بعد إكمال قائمة «قبل النشر»، فراجعها من جديد، ثم" : "راجع قائمة «قبل النشر»، ثم"} اضغط «أكملتُ القائمة» أو «تجاوز مع سبب».`;
+}
+
+/** رابط تصدير يمر بالقائمة أولًا: إن لم تكتمل يُبرزها ويقول السبب، وإلا ينزّل الملف. */
+export function gatedDownload(kind: Kind, id: number, href: string, onBlocked: (msg: string) => void) {
+  return async (e: React.MouseEvent) => {
+    e.preventDefault();
+    const g = await prepublishGate(kind, id);
+    if (!g.ok) { onBlocked(g.message); return; }
+    const a = document.createElement("a");
+    a.href = href; a.download = ""; document.body.appendChild(a); a.click(); a.remove();
+  };
+}
+
+export function PrepublishPanel({ kind, id, title = "قبل النشر" }: { kind: Kind; id: number; title?: string }) {
+  const can = useCan();
+  const [c, setC] = useState<Check | null>(null);
+  const [err, setErr] = useState("");
+  const [attn, setAttn] = useState(false);
+  const [open, setOpen] = useState<boolean | null>(null);
+  const [overriding, setOverriding] = useState(false);
+  const [reason, setReason] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [busy, submit] = useSubmit();
+  const box = useRef<HTMLElement>(null);
+  const load = useCallback(() => api<Check>(`/api/prepublish/${kind}/${id}`).then((x) => { setC(x); setErr(""); }).catch((x) => setErr((x as Error).message)), [kind, id]);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as { kind: string; id: number };
+      if (d.kind !== kind || d.id !== id) return;
+      load(); setOpen(true); setAttn(true);
+      box.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      setTimeout(() => setAttn(false), 4000);
+    };
+    addEventListener(EVT, on);
+    return () => removeEventListener(EVT, on);
+  }, [kind, id, load]);
+  const post = (path: string, body?: unknown) => submit(async () => {
+    setErr("");
+    try { setC(await api<Check>(`/api/prepublish/${kind}/${id}/${path}`, { method: "POST", body })); return true; }
+    catch (x) { setErr((x as Error).message); return false; }
+  });
+  if (!c) return err ? <div className="msg warn">تعذّر تحميل قائمة «قبل النشر»: {err}</div> : null;
+  const allDone = c.items.every((i) => i.done);
+  const state = c.outcome === "completed" ? <span className="pill p-ok">أُكملت</span>
+    : c.outcome === "override" ? <span className="pill p-warn">تُجووزت بسبب</span>
+      : <span className="pill p-n">{c.items.filter((i) => i.done).length} من {c.items.length}</span>;
+  const isOpen = open ?? !c.ready;
+  return (
+    <section ref={box} className={`prepub${c.ready && c.outcome ? " ready" : ""}${attn ? " attn" : ""}`} aria-labelledby={`pp-${kind}-${id}`} data-prepublish={kind}>
+      <div className="desk-head">
+        <h3 id={`pp-${kind}-${id}`} style={{ flex: 1 }}>{title} {c.hint_count > 0 && <span className="pill p-warn" title="تنبيهات آلية">{c.hint_count} تنبيه</span>}</h3>
+        {state}
+        <button type="button" className="btn sm" onClick={() => setOpen(!isOpen)} aria-expanded={isOpen}>{isOpen ? "طيّ" : "افتح القائمة"}</button>
+      </div>
+      <span className="prepub-disclaimer">{c.disclaimer} {c.mode === "confirm" ? `يُطلب قبل ${WHAT[kind]} أن تؤكد إكمالها أو تتجاوزها بسبب.` : "للتذكير فقط."}</span>
+      {c.stale && <div className="msg warn" role="status">تغيّر النص بعد إكمال القائمة؛ راجعها من جديد.</div>}
+      {c.outcome && <span className="mu" style={{ fontSize: 13 }}>{c.outcome === "completed" ? "أكملها" : "تجاوزها"} {c.decided_by} · {fmtDateTimeAr(c.decided_at)}{c.reason && ` — السبب: ${c.reason}`}</span>}
+      {isOpen && !editing && <>
+        {c.items.map((i) => (
+          <div key={i.key} className="prepub-item" data-item={i.key}>
+            <label><input type="checkbox" checked={i.done} disabled={busy} onChange={(e) => post("tick", { key: i.key, done: e.target.checked })} />
+              <span>{i.label}{i.hint && <span className="mu" style={{ display: "block", fontWeight: 400, fontSize: 14 }}>{i.hint}</span>}</span></label>
+            {i.done && i.by && <span className="mu" style={{ fontSize: 12, marginInlineStart: 28 }}>علّمه {i.by} · {fmtDateTimeAr(i.at)}</span>}
+            {i.hints.map((h, k) => <div key={k} className="prepub-hint" role="note">⚠ {h.text}</div>)}
+          </div>
+        ))}
+        {c.other_hints.map((h, k) => <div key={k} className="prepub-hint" role="note">⚠ {h.text}</div>)}
+        {err && <div className="msg err" role="alert">{err}</div>}
+        {!overriding ? (
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+            <button type="button" className="btn sm pri" disabled={busy || !allDone || c.outcome === "completed"} onClick={() => post("complete")}
+              title={allDone ? "" : "علّم كل البنود أولًا"}>أكملتُ القائمة</button>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => setOverriding(true)}>تجاوز مع سبب</button>
+            {can("users.manage") && <button type="button" className="btn sm" onClick={() => setEditing(true)}>تعديل البنود</button>}
+          </div>
+        ) : (
+          <form className="desk-form" onSubmit={async (e) => { e.preventDefault(); if (await post("override", { reason })) { setOverriding(false); setReason(""); } }}>
+            <label className="fld">لماذا تتجاوز القائمة؟ (يُحفظ مع اسمك)<textarea className="inp" rows={2} required value={reason} onChange={(e) => setReason(e.target.value)}
+              placeholder="مثال: خبر عاجل، راجعه المحرر المناوب شفهيًا" /></label>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button className="btn sm pri" disabled={busy || reason.trim().length < 5}>تجاوز</button>
+              <button type="button" className="btn sm" onClick={() => setOverriding(false)}>إلغاء</button>
+            </div>
+          </form>
+        )}
+        {!!c.history.length && <details><summary className="mu">من علّم ماذا</summary>
+          {c.history.slice().reverse().map((h, k) => <div key={k} className="mu" style={{ fontSize: 13 }}>{h.what} — {h.by_name} · {fmtDateTimeAr(h.at)}</div>)}</details>}
+      </>}
+      {editing && <ItemsEditor onDone={() => { setEditing(false); load(); }} />}
+    </section>
+  );
+}
+
+type Settings = { items: { key: string; label: string; hint: string }[]; mode: string; modes: Record<string, string> };
+
+/** للمدير: بنود القائمة وطريقة عملها. */
+export function ItemsEditor({ onDone }: { onDone: () => void }) {
+  const [s, setS] = useState<Settings | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, submit] = useSubmit();
+  useEffect(() => { api<Settings>("/api/prepublish/settings").then(setS).catch((x) => setErr((x as Error).message)); }, []);
+  if (!s) return err ? <div className="msg err">{err}</div> : <span className="mu">جارٍ التحميل…</span>;
+  const set = (i: number, k: "label" | "hint", v: string) => setS({ ...s, items: s.items.map((x, j) => (j === i ? { ...x, [k]: v } : x)) });
+  const save = (path: string, method: string, body?: unknown) => submit(async () => {
+    setErr("");
+    try { await api(path, { method, body }); onDone(); } catch (x) { setErr((x as Error).message); }
+  });
+  return (
+    <div className="desk-form" aria-label="تعديل بنود القائمة">
+      <b>بنود قائمة «قبل النشر» (لكل المستخدمين)</b>
+      {s.items.map((it, i) => (
+        <div key={i} className="method-row">
+          <input className="inp" aria-label={`البند ${i + 1}`} value={it.label} onChange={(e) => set(i, "label", e.target.value)} style={{ flex: "1 1 160px" }} />
+          <input className="inp" aria-label={`شرح البند ${i + 1}`} value={it.hint} onChange={(e) => set(i, "hint", e.target.value)} placeholder="شرح قصير" style={{ flex: "2 1 220px" }} />
+          <button type="button" className="btn sm" aria-label={`احذف البند ${i + 1}`} onClick={() => setS({ ...s, items: s.items.filter((_, j) => j !== i) })}>✕</button>
+        </div>
+      ))}
+      <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setS({ ...s, items: [...s.items, { key: "", label: "", hint: "" }] })}>أضف بندًا</button>
+      <fieldset style={{ border: 0, padding: 0, margin: 0 }}><legend className="mu">طريقة العمل</legend>
+        {Object.entries(s.modes).map(([k, ar]) => <label key={k} style={{ display: "flex", gap: 8, alignItems: "center" }}><input type="radio" name="pp-mode" checked={s.mode === k} onChange={() => setS({ ...s, mode: k })} />{ar}</label>)}
+      </fieldset>
+      {err && <div className="msg err" role="alert">{err}</div>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="btn sm pri" disabled={busy} onClick={() => save("/api/prepublish/settings", "PUT", { items: s.items, mode: s.mode })}>حفظ البنود</button>
+        <button type="button" className="btn sm" disabled={busy} onClick={() => save("/api/prepublish/settings/reset", "POST")}>أعد البنود الأصلية</button>
+        <button type="button" className="btn sm" onClick={onDone}>إلغاء</button>
+      </div>
+    </div>
+  );
+}

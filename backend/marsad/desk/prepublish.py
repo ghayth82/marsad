@@ -1,0 +1,318 @@
+"""قائمة «قبل النشر»: تذكير بما يُراجَع قبل اعتماد حكم على ادّعاء أو تصدير مسودة قصة.
+
+- البنود يعدّلها المدير (الإعدادات). لكل بند: من علّمه ومتى.
+- الإنهاء صريح: «أكملتُ القائمة» (كل البنود معلّمة) أو «تجاوز مع سبب». والوضع يختاره المدير:
+  confirm (افتراضي): تطلب الواجهة أحدهما قبل الاعتماد أو التصدير، دون منع من الخادم.
+  warn: القائمة والتنبيهات تظهر فقط.
+- تنبيهات آلية لبعض البنود: أرقام في النص لا توجد في أي دليل، أسماء أشخاص بلا مصدر، صور بلا مصدر معروف،
+  وكلمات تدل على قاصرين أو ضحايا أو اتهام. هي تذكير لا حكم.
+- إن تغيّر النص بعد الإكمال تُعاد القائمة إلى المراجعة.
+- «قائمة تذكير وليست رأيًا قانونيًا».
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from marsad.db import utcnow
+from marsad.models import User
+from marsad.models.desk import PrepublishCheck
+from marsad.rbac.service import get_setting
+from marsad.text import normalize_ar
+
+DISCLAIMER = "قائمة تذكير وليست رأيًا قانونيًا."
+SETTINGS_KEY = "prepublish.settings"
+MODES = {"confirm": "تطلب «أكملتُ القائمة» أو «تجاوز مع سبب» قبل الاعتماد والتصدير",
+         "warn": "تُعرض القائمة وتنبيهاتها فقط، دون طلب"}
+DEFAULT_ITEMS = [
+    {"key": "privacy", "label": "الخصوصية", "hint": "لا معلومات شخصية لا تخدم المصلحة العامة: عنوان، هاتف، حالة صحية، صور خاصة."},
+    {"key": "minors", "label": "القاصرون", "hint": "لا اسم ولا صورة ولا تفصيل يكشف هوية طفل أو قاصر."},
+    {"key": "victims", "label": "ضحايا الجرائم", "hint": "لا يُكشف اسم ضحية أو ما يدل عليها، خاصة في الجرائم الجنسية والعنف الأسري."},
+    {"key": "defamation", "label": "التشهير", "hint": "كل اتهام لشخص أو جهة مسنود بدليل، ومصوغ بحذر (يُتهم، بحسب الوثيقة...)."},
+    {"key": "quotes", "label": "نسبة الاقتباس لصاحبه", "hint": "كل اقتباس بنصه، ومنسوب لصاحبه بالاسم والصفة."},
+    {"key": "numbers", "label": "الأرقام مطابقة للمصدر", "hint": "كل رقم في النص راجعته على مصدره، بالوحدة والتاريخ نفسيهما."},
+    {"key": "names", "label": "الأسماء والألقاب", "hint": "الأسماء مكتوبة صحيحة، والمناصب والألقاب حالية لا سابقة."},
+    {"key": "images", "label": "الصور: حقوقها وتعديلها", "hint": "حق النشر مضمون، والمصدر مذكور، ولا قصّ أو تعديل يغيّر المعنى."},
+    {"key": "reply", "label": "حق الرد", "hint": "من يُتهم أو يُنتقد أُتيح له الرد، وذُكر رده أو امتناعه."},
+]
+OTHER = "تنبيهات أخرى"
+
+
+class CheckError(ValueError):
+    pass
+
+
+# ---------- الإعدادات ----------
+
+def settings(db: Session) -> dict:
+    s = get_setting(db, SETTINGS_KEY, {}) or {}
+    items = s.get("items") or DEFAULT_ITEMS
+    mode = s.get("mode") if s.get("mode") in MODES else "confirm"
+    return {"items": items, "mode": mode, "modes": MODES, "disclaimer": DISCLAIMER}
+
+
+def clean_settings(items: list[dict], mode: str) -> dict:
+    if mode not in MODES:
+        raise CheckError("اختر طريقة عمل القائمة من الخيارين.")
+    out, keys = [], set()
+    for i, it in enumerate(items[:30]):
+        label = str(it.get("label", "")).strip()[:120]
+        if not label:
+            continue
+        key = re.sub(r"[^a-z0-9_]", "", str(it.get("key") or "").lower())[:30] or f"item{i + 1}"
+        while key in keys:
+            key += "_"
+        keys.add(key)
+        out.append({"key": key, "label": label, "hint": str(it.get("hint", "")).strip()[:400]})
+    if not out:
+        raise CheckError("القائمة تحتاج بندًا واحدًا على الأقل.")
+    return {"items": out, "mode": mode}
+
+
+# ---------- النص والأدلة لكل هدف ----------
+
+def _claim_material(db: Session, cid: int) -> dict | None:
+    from marsad.models.claims import Claim
+    from marsad.models.labs import MediaFile
+    from marsad.models.monitoring import Item
+
+    c = db.get(Claim, cid)
+    if c is None:
+        return None
+    pending = [v for v in c.verdicts if v.status == "proposed"]
+    text = "\n".join([c.text] + [v.explanation for v in pending if v.explanation])
+    corpus, images = [], []
+    item_ids = [e.item_id for e in c.evidence if e.item_id]
+    items = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_(item_ids or [-1])))}
+    for e in c.evidence:
+        corpus += [e.title, e.note, e.url, json.dumps(e.data or {}, ensure_ascii=False)]
+        if e.item_id and e.item_id in items:
+            corpus += [items[e.item_id].title, items[e.item_id].text]
+        mid = (e.data or {}).get("media_id")
+        if mid and (e.data or {}).get("media_kind", "image") in ("image", "video", "keyframe"):
+            mf = db.get(MediaFile, mid)
+            if mf is not None and not (mf.url or mf.source_item_id or e.url):
+                images.append(e.title or mf.filename or f"دليل #{e.id}")
+    return {"text": text, "hash_text": c.text, "corpus": "\n".join(x for x in corpus if x), "images": images,
+            "speaker": c.speaker or "", "linked_contacts": _contact_entities(db, "claim", cid)}
+
+
+def _draft_material(db: Session, did: int) -> dict | None:
+    from marsad.cases import core
+    from marsad.models.cases import Case, CaseDocument, Draft
+
+    d = db.get(Draft, did)
+    if d is None:
+        return None
+    c = db.get(Case, d.case_id)
+    content = core.dec(c, d.body_enc, {}) or {}
+    body = content.get("body", "")
+    corpus, images = [], []
+    cited = set(core.draft_check(db, c, body)["cited_docs"]) if body else set()
+    for doc in db.scalars(select(CaseDocument).where(CaseDocument.case_id == c.id)):
+        try:
+            corpus.append(json.dumps(core.dec(c, doc.text_enc, ""), ensure_ascii=False))
+        except Exception:  # noqa: BLE001 — وثيقة لم تُقرأ بعد أو تعذّر فكها: لا تمنع بقية الفحص
+            pass
+        if doc.kind == "image" and doc.number in cited:
+            images.append(f"[وثيقة {doc.number}]")
+    return {"text": "\n".join([d.title or "", body]), "hash_text": body, "corpus": "\n".join(corpus), "images": images,
+            "speaker": "", "linked_contacts": set()}
+
+
+def _contact_entities(db: Session, kind: str, tid: int) -> set[int]:
+    """الكيانات التي لها مصدر بشري مربوط بالادّعاء نفسه (أي مصدر استُشير فيه وربطه صاحبه بالكيان)."""
+    from marsad.models.desk import ContactLink
+
+    contacts = [x for x in db.scalars(select(ContactLink.contact_id).where(ContactLink.kind == kind, ContactLink.target_id == tid))]
+    if not contacts:
+        return set()
+    return set(db.scalars(select(ContactLink.target_id).where(ContactLink.kind == "entity", ContactLink.contact_id.in_(contacts))))
+
+
+def material(db: Session, kind: str, tid: int) -> dict | None:
+    return _claim_material(db, tid) if kind == "claim" else _draft_material(db, tid) if kind == "draft" else None
+
+
+def text_hash(text: str) -> str:
+    return hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
+
+
+# ---------- التنبيهات الآلية ----------
+
+_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫", "01234567890123456789.")
+_NUM = re.compile(r"(?<![\w.])(\d{1,3}(?:[,٬]\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(%|٪)?")
+
+
+def numbers(text: str) -> list[tuple[str, float]]:
+    t = (text or "").translate(_DIGITS)
+    out, seen = [], set()
+    for m in _NUM.finditer(t):
+        raw = m.group(1)
+        try:
+            v = float(raw.replace(",", "").replace("٬", ""))
+        except ValueError:
+            continue
+        pct = bool(m.group(2))
+        if not pct and (v < 10 and "." not in raw):
+            continue  # الأعداد الصغيرة (ثلاثة أيام، المرحلة 2) كثيرة الضجيج
+        if not pct and float(v).is_integer() and 1900 <= v <= 2100:
+            continue  # السنوات
+        if v in seen:
+            continue
+        seen.add(v)
+        out.append((raw + ("٪" if pct else ""), v))
+    return out
+
+
+def _words(t: str) -> list[str]:
+    return normalize_ar(t).split()
+
+
+MINORS = ["طفل", "طفلة", "أطفال", "طفلين", "قاصر", "قاصرة", "قاصرين", "تلميذ", "تلميذة", "رضيع", "رضيعة", "طالب مدرسة", "طالبة مدرسة"]
+VICTIMS = ["ضحية", "ضحايا", "اغتصاب", "تحرش", "اعتداء جنسي", "المجني عليه", "المجني عليها", "عنف أسري", "قتيلة"]
+ACCUSE = ["فساد", "فاسد", "اختلاس", "رشوة", "احتيال", "تزوير", "سرقة", "متهم", "متورط", "غسيل أموال", "غسل أموال"]
+_AGE = re.compile(r"(?:عمره|عمرها|ابن|ابنة|بعمر|يبلغ من العمر|تبلغ من العمر)\s*(\d{1,2})\s*(?:عام|عاما|سنة|سنوات)")
+
+
+def _found(text_norm: str, words: list[str]) -> list[str]:
+    """الكلمات الموجودة في النص، بسوابقها (والطفل، بطفل) وتنوين النصب (طفلًا)."""
+    from marsad.text import strip_prefix
+
+    toks = text_norm.split()
+    forms = set(toks) | {strip_prefix(t) for t in toks}
+    forms |= {f[:-1] for f in list(forms) if f.endswith("ا") and len(f) > 3}
+    padded = f" {text_norm} "
+    hits = []
+    for w in words:
+        n = normalize_ar(w)
+        if n and ((" " in n and f" {n} " in padded) or n in forms):
+            hits.append(w)
+    return hits
+
+
+def hints(db: Session, kind: str, m: dict) -> list[dict]:
+    from marsad.models.analysis import Entity
+
+    out: list[dict] = []
+    text, corpus = m["text"], m["corpus"]
+    corpus_nums = {v for _, v in numbers(corpus)}
+    corpus_norm = f" {normalize_ar(corpus)} "
+    where = "الأدلة" if kind == "claim" else "وثائق التحقيق"
+    missing = [s for s, v in numbers(text) if v not in corpus_nums]
+    if missing:
+        out.append({"item": "numbers", "text": f"أرقام في النص لا نجدها في {where}: {'، '.join(missing[:8])}. راجعها على مصدرها.",
+                    "values": missing[:20]})
+    toks = _words(text)
+    grams = {" ".join(toks[i:i + n]) for n in (2, 3, 4) for i in range(len(toks) - n + 1)}
+    people = []
+    if grams:
+        for e in db.scalars(select(Entity).where(Entity.kind == "person", Entity.norm.in_(list(grams)[:3000]))):
+            if f" {e.norm} " not in corpus_norm and e.id not in m["linked_contacts"]:
+                people.append(e.name)
+    if people:
+        out.append({"item": "names", "text": f"أسماء أشخاص في النص بلا مصدر في {where}: {'، '.join(sorted(set(people))[:8])}. "
+                                             "تأكد من كتابتها وصفتها ومن مصدر ما يُنسب إليها.", "values": sorted(set(people))[:20]})
+    if m["images"]:
+        out.append({"item": "images", "text": f"صور أو مقاطع بلا مصدر معروف: {'، '.join(m['images'][:6])}. من التقطها؟ وهل يحق نشرها؟ وهل عُدّلت؟",
+                    "values": m["images"][:20]})
+    tn = normalize_ar(text)
+    minors = _found(tn, MINORS) + [f"عمره {a}" for a in _AGE.findall(text.translate(_DIGITS)) if int(a) < 18]
+    if minors:
+        out.append({"item": "minors", "text": f"يذكر النص قاصرًا ({'، '.join(minors[:4])}): هل يمكن التعرف عليه من الاسم أو الصورة أو التفاصيل؟"})
+    victims = _found(tn, VICTIMS)
+    if victims:
+        out.append({"item": "victims", "text": f"يذكر النص ضحية ({'، '.join(victims[:4])}): هل يُكشف اسمها أو ما يدل عليها؟"})
+    accuse = _found(tn, ACCUSE)
+    if accuse:
+        out.append({"item": "defamation", "text": f"في النص اتهام ({'، '.join(accuse[:4])}): هل هو مسنود بدليل ومصوغ بحذر؟"})
+        out.append({"item": "reply", "text": "النص يتهم طرفًا: هل أُتيح له حق الرد، وذُكر رده أو امتناعه؟"})
+    if re.search(r"«[^»]{3,}»|\"[^\"]{3,}\"", text) and kind == "claim" and not m["speaker"].strip():
+        out.append({"item": "quotes", "text": "في النص اقتباس، ولم يُسجَّل القائل في الادّعاء: من قاله وبأي صفة؟"})
+    return out
+
+
+# ---------- الحالة ----------
+
+def get(db: Session, kind: str, tid: int) -> PrepublishCheck | None:
+    return db.scalar(select(PrepublishCheck).where(PrepublishCheck.kind == kind, PrepublishCheck.target_id == tid))
+
+
+def get_or_create(db: Session, kind: str, tid: int) -> PrepublishCheck:
+    p = get(db, kind, tid)
+    if p is None:
+        p = PrepublishCheck(kind=kind, target_id=tid, state={}, history=[])
+        db.add(p)
+        db.flush()
+    return p
+
+
+def _log(p: PrepublishCheck, user: User, what: str) -> None:
+    p.history = [*(p.history or []), {"at": utcnow().isoformat(), "by": user.id, "what": what}][-200:]
+    p.updated_at = utcnow()
+
+
+def tick(db: Session, user: User, kind: str, tid: int, key: str, done: bool) -> PrepublishCheck:
+    st = settings(db)
+    labels = {i["key"]: i["label"] for i in st["items"]}
+    if key not in labels:
+        raise CheckError("بند غير موجود في القائمة.")
+    p = get_or_create(db, kind, tid)
+    p.state = {**(p.state or {}), key: {"done": bool(done), "by": user.id, "at": utcnow().isoformat()}}
+    if not done and p.outcome == "completed":
+        p.outcome, p.decided_by, p.decided_at = "", None, None
+    _log(p, user, f"{'علّم' if done else 'أزال علامة'} «{labels[key]}»")
+    return p
+
+
+def complete(db: Session, user: User, kind: str, tid: int, m: dict) -> PrepublishCheck:
+    st = settings(db)
+    p = get_or_create(db, kind, tid)
+    left = [i["label"] for i in st["items"] if not (p.state or {}).get(i["key"], {}).get("done")]
+    if left:
+        raise CheckError("بنود لم تُعلَّم بعد: " + "، ".join(left) + ". علّمها، أو اختر «تجاوز مع سبب».")
+    p.outcome, p.reason, p.decided_by, p.decided_at = "completed", "", user.id, utcnow()
+    p.text_hash = text_hash(m["hash_text"])
+    _log(p, user, "أكمل القائمة")
+    return p
+
+
+def override(db: Session, user: User, kind: str, tid: int, reason: str, m: dict) -> PrepublishCheck:
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise CheckError("اكتب سبب التجاوز (خمسة أحرف على الأقل). يُحفظ مع اسمك.")
+    p = get_or_create(db, kind, tid)
+    p.outcome, p.reason, p.decided_by, p.decided_at = "override", reason[:2000], user.id, utcnow()
+    p.text_hash = text_hash(m["hash_text"])
+    _log(p, user, f"تجاوز القائمة: {reason[:200]}")
+    return p
+
+
+def view(db: Session, kind: str, tid: int, m: dict) -> dict:
+    st = settings(db)
+    p = get(db, kind, tid)
+    state = (p.state if p else {}) or {}
+    ids = {v.get("by") for v in state.values() if isinstance(v, dict)} | ({p.decided_by} if p else set())
+    ids |= {h.get("by") for h in (p.history if p else []) or []}
+    ids.discard(None)
+    names = {u.id: u.full_name or u.email.split("@")[0] for u in db.scalars(select(User).where(User.id.in_(ids or {-1})))}
+    hs = hints(db, kind, m)
+    keys = {i["key"] for i in st["items"]}
+    items = []
+    for i in st["items"]:
+        s = state.get(i["key"]) or {}
+        items.append({**i, "done": bool(s.get("done")), "by": names.get(s.get("by"), "") if s.get("done") else "",
+                      "at": s.get("at") if s.get("done") else None, "hints": [h for h in hs if h["item"] == i["key"]]})
+    other = [h for h in hs if h["item"] not in keys]
+    stale = bool(p and p.outcome and p.text_hash and p.text_hash != text_hash(m["hash_text"]))
+    outcome = (p.outcome if p else "") if not stale else ""
+    return {"kind": kind, "target_id": tid, "mode": st["mode"], "disclaimer": DISCLAIMER, "items": items, "other_hints": other,
+            "hint_count": len(hs), "outcome": outcome, "stale": stale, "reason": p.reason if p and outcome == "override" else "",
+            "decided_by": names.get(p.decided_by, "") if p and outcome else "", "decided_at": p.decided_at.isoformat() if p and outcome and p.decided_at else None,
+            "ready": st["mode"] == "warn" or bool(outcome),
+            "history": [{**h, "by_name": names.get(h.get("by"), "")} for h in ((p.history if p else []) or [])][-30:]}
