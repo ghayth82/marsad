@@ -252,9 +252,11 @@ def _local(s: str | None, z: ZoneInfo, field: str) -> datetime | None:
         return None
     try:
         d = datetime.fromisoformat(s.strip().replace("Z", "+00:00").replace(" ", "T"))
-    except ValueError:
-        raise PlaceTimeError(f"صيغة {field} غير صحيحة") from None
-    return d.astimezone(z) if d.tzinfo else d.replace(tzinfo=z)
+        if not 1900 <= d.year <= 2100:
+            raise ValueError
+        return d.astimezone(z) if d.tzinfo else d.replace(tzinfo=z)
+    except (ValueError, OverflowError):
+        raise PlaceTimeError(f"صيغة {field} غير صحيحة (السنة بين 1900 و2100)") from None
 
 
 def analyze(lat: float, lon: float, day: str, tz: str | None = None, shadow_azimuth: float | None = None,
@@ -266,6 +268,8 @@ def analyze(lat: float, lon: float, day: str, tz: str | None = None, shadow_azim
         d = date.fromisoformat((day or "").strip()[:10])
     except ValueError:
         raise PlaceTimeError("التاريخ غير صحيح. اكتبه يومًا/شهرًا/سنة من حقل التاريخ.") from None
+    if not 1900 <= d.year <= 2100:
+        raise PlaceTimeError("اختر تاريخًا بين سنة 1900 وسنة 2100.")
     r = possible_times(lat, lon, d, z.key, shadow_azimuth, shadow_ratio, precision)
     claimed_dt, exif_dt = _local(claimed, z, "الوقت المدّعى"), _local(exif_time, z, "وقت الالتقاط")
     comps = [c for c in (compare(r["windows"], claimed_dt, "الوقت المدّعى"),

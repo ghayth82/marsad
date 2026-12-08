@@ -59,6 +59,29 @@ DATASETS: dict[str, dict] = {
 }
 
 
+# قواعد التصدير خارج «تصدير البيانات» (data.export)، صريحة ومختبرة (tests/test_accounts_permissions.py):
+# البيانات الشخصية تُنقل لصاحبها، وعمل المدرّس لصفه، والنشرة حسب حالتها. كل ما عداها يحتاج data.export.
+EXPORT_RULES: dict[str, dict] = {
+    "foi": {"needs_any": {"foi.use"}, "data_export": False, "saved": False,
+            "why": "طلباتي (وما شوركه معي) بياناتي أنا: أنقلها دون «تصدير البيانات»، ولا تُحفظ نسخة في المجلد المشترك"},
+    "contacts": {"needs_any": {"contacts.use"}, "data_export": False, "saved": False,
+                 "why": "دفتر مصادري الخاص: لصاحبه وحده، ولا تُحفظ نسخة في مجلدات البرنامج"},
+    "gradebook": {"needs_any": {"classes.teach", "users.manage"}, "data_export": False, "saved": True,
+                  "why": "مدرّس الصف (أو المدير) يصدّر درجات صفه هو فقط"},
+    "bulletin_draft": {"needs_any": {"claims.create", "verdicts.propose", "verdicts.approve"}, "data_export": False, "saved": False,
+                       "why": "مسودة النشرة لمن يحرّرها فقط، ولا تُحفظ"},
+    "bulletin_approved": {"needs_any": {"monitor.view", "claims.create", "verdicts.propose", "verdicts.approve"}, "data_export": False,
+                          "saved": True, "why": "النشرة المعتمدة لكل من يرى المرصد"},
+    "audit": {"needs_all": {"audit.view", "data.export"}, "data_export": True, "saved": True,
+              "why": "سجل العمليات يحتاج «عرض سجل التدقيق» و«تصدير البيانات» معًا"},
+}
+
+
+def rule_allows(rule: str, perms: set[str]) -> bool:
+    r = EXPORT_RULES[rule]
+    return (not r.get("needs_any") or bool(r["needs_any"] & perms)) and r.get("needs_all", set()) <= perms
+
+
 def _allowed(spec: dict, perms: set[str]) -> bool:
     return spec.get("all", set()) <= perms and (not spec.get("any") or bool(spec["any"] & perms))
 

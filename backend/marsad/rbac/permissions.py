@@ -49,7 +49,8 @@ LEGACY_PERMISSIONS = frozenset({
 ADMIN_PERMISSION = "users.manage"
 
 _JOURNALIST = ["sources.view", "monitor.view", "claims.create", "verdicts.propose", "labs.use",
-               "cases.create", "stories.write", "ratings.view", "engines.use", "stats.view", "contacts.use", "foi.use"]
+               "cases.create", "stories.write", "ratings.view", "engines.use", "stats.view", "contacts.use", "foi.use",
+               "training.participate"]  # الصحفي يتعلّم أيضًا: الدروس والتمارين وصفوفه (8 ديسمبر 2026، ترحيل 0020)
 
 BUILTIN_ROLES: list[dict] = [
     {"key": "admin", "name_ar": "المدير", "name_en": "Administrator", "priority": 10,

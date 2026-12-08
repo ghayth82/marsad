@@ -117,9 +117,15 @@ export function AcceptInvite() {
   const { setMe } = useSession();
   const nav = useNavigate();
   const [params] = useSearchParams();
-  const [f, setF] = useState({ full_name: "", password: "", confirm: "" });
+  const [f, setF] = useState({ full_name: "", password: "", confirm: "", totp: "" });
+  const [needTotp, setNeedTotp] = useState(false);
   const { err, errs, busy, onSubmit } = useSubmit(async () => {
-    setMe(await api<Me>("/api/invite/accept", { method: "POST", body: { token: params.get("token") ?? "", password: f.password, full_name: f.full_name } }));
+    try {
+      setMe(await api<Me>("/api/invite/accept", { method: "POST", body: { token: params.get("token") ?? "", password: f.password, full_name: f.full_name, totp: f.totp || null } }));
+    } catch (e) {
+      if ((e as Error).message.includes("رمز التحقق")) setNeedTotp(true);
+      throw e;
+    }
     nav("/?welcome=1");
   }, () => checks(f, { newPassword: true, confirm: true }));
   return (
@@ -128,6 +134,9 @@ export function AcceptInvite() {
         <label className="fld">اسمك الكامل (يظهر في الشهادة وقوائم الصف)<input className="inp" name="full_name" value={f.full_name} maxLength={200} autoComplete="name" onChange={(e) => setF({ ...f, full_name: e.target.value })} /></label>
         <label className="fld">كلمة المرور (10 أحرف على الأقل)<input className="inp" name="password" type="password" required minLength={10} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>
         <label className="fld">تأكيد كلمة المرور<input className="inp" name="confirm" type="password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" {...inv("confirm", errs)} /><FieldErr id="confirm" errs={errs} /></label>
+        {needTotp && (
+          <label className="fld">رمز التحقق بخطوتين (من تطبيقك)<input className="inp" inputMode="numeric" dir="ltr" autoFocus value={f.totp} onChange={(e) => setF({ ...f, totp: e.target.value })} autoComplete="one-time-code" /></label>
+        )}
         {err && <div className="msg err" role="alert">{err}</div>}
         <button className="btn pri" disabled={busy}>متابعة</button>
       </form>

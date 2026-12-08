@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from marsad import preferences as prefs
 from marsad.api.deps import require
 from marsad.auth import service as auth
+from marsad.auth import throttle
 from marsad.core import storage_config
 from marsad.db import get_db
 from marsad.models import AuditLog, Role, User
@@ -46,7 +47,7 @@ def user_out(u: User) -> dict:
     return {"id": u.id, "email": u.email, "full_name": u.full_name, "is_active": u.is_active,
             "totp_enabled": u.totp_enabled, "has_password": bool(u.password_hash),
             "last_login_at": u.last_login_at.isoformat() if u.last_login_at else None,
-            "locked": bool(u.locked_until), **rbac.explain(u)}
+            "locked": throttle.locked(u.email), **rbac.explain(u)}
 
 
 def role_out(r: Role) -> dict:
@@ -193,10 +194,30 @@ def create_user(body: UserIn, actor: User = Depends(manage_users), db: Session =
 
 @router.post("/users/{user_id}/invite")
 def reinvite(user_id: int, actor: User = Depends(manage_users), db: Session = Depends(get_db)):
+    """رابط دعوة جديد لحساب لم يُفعَّل بعد فقط. الحساب المفعّل لا يُستولى عليه برابط دعوة."""
     user = _user(db, user_id)
-    token = auth.create_invite(db, actor, user)
+    try:
+        token = auth.create_invite(db, actor, user)
+    except auth.AuthError as e:
+        _fail(e)
     db.commit()
     return {"invite_token": token}
+
+
+@router.post("/users/{user_id}/password-reset")
+def password_reset(user_id: int, actor: User = Depends(manage_users), db: Session = Depends(get_db)):
+    """«إعادة تعيين كلمة السر» صراحةً: تُمسح كلمة السر وتُنهى الجلسات وتُلغى رموز الإرسال ويُبلَّغ صاحب الحساب،
+    ويُسجَّل باسم المدير. المدير لا يعيد تعيين كلمة سرّه هو من هنا (يغيّرها من «تفضيلاتي»)."""
+    user = _user(db, user_id)
+    if user.id == actor.id:
+        raise HTTPException(409, "غيّر كلمة سرّك من «تفضيلاتي ← الأمان».")
+    if not user.password_hash:
+        raise HTTPException(409, "هذا الحساب لم يُفعَّل بعد؛ أنشئ «رابط دعوة جديد» بدلًا من ذلك.")
+    token, n = auth.reset_password(db, actor, user)
+    throttle.unlock(user.email)
+    db.commit()
+    return {"invite_token": token, "share_tokens_revoked": n, "two_step_kept": bool(user.totp_enabled),
+            "user": user_out(user)}
 
 
 class RolesSet(BaseModel):
@@ -243,6 +264,8 @@ def set_active(user_id: int, body: ActiveIn, actor: User = Depends(manage_users)
         rbac.set_user_active(db, actor, user, body.active)
         if not body.active:
             auth.end_all_sessions(db, user)
+            # الإيقاف يلغي رموز «أرسل إلى المرصد» نهائيًا؛ لا تعود صالحة إن فُعّل الحساب لاحقًا
+            auth.revoke_share_tokens(db, user)
     except rbac.PermissionError_ as e:
         _fail(e)
     db.commit()
@@ -253,6 +276,7 @@ def set_active(user_id: int, body: ActiveIn, actor: User = Depends(manage_users)
 def unlock(user_id: int, actor: User = Depends(manage_users), db: Session = Depends(get_db)):
     user = _user(db, user_id)
     user.locked_until, user.failed_logins = None, 0
+    throttle.unlock(user.email)
     from marsad.audit import record
 
     record(db, actor, "user.unlock", "user", str(user.id))
@@ -323,9 +347,18 @@ FOLDER_PURPOSE = {
     "stories": "مسودات القصص بصيغة Word",
     "reports": "الموجز الصباحي والتقرير الأسبوعي وتصدير الإحصاءات",
     "tools": "الصفحات التي حفظتها قبل أن تُحذف ولقطاتها",
+    "training": "جداول درجات الصفوف ونتائج التدريب المصدّرة",
+    "foi": "ردود الجهات على طلبات المعلومات ومرفقاتها وتقاريرها",
     "backups": "النسخ الاحتياطية اليومية لقاعدة البيانات",
     "exports": "ملفات النقل إلى جهاز آخر",
 }
+
+
+def content_folders() -> list[str]:
+    """مجلدات المحتوى من SUBDIRS نفسها (ذات الأسماء العربية)، فلا يغيب مجلد جديد عن «أين ملفاتي؟»."""
+    from marsad.core.paths import SUBDIRS
+
+    return [k for k, name in SUBDIRS.items() if not name.isascii()]
 
 
 @router.get("/storage/folders")
@@ -339,7 +372,8 @@ def storage_folders(_: User = Depends(manage_system), db: Session = Depends(get_
 
     paths = ensure_storage()
     rows = []
-    for key, purpose in FOLDER_PURPOSE.items():
+    for key in content_folders():
+        purpose = FOLDER_PURPOSE.get(key, "")
         d = paths.dirs[key]
         files = size = 0
         for base, _dirs, names in os.walk(d):
@@ -461,7 +495,7 @@ def backup_run(pid: str, tasks: BackgroundTasks, actor: User = Depends(manage_sy
         raise HTTPException(404, "الباقة غير موجودة")
     if pkg.get("last_status") == "running":
         raise HTTPException(409, "الباقة تعمل الآن")
-    record(db, actor, "backup.run", "backup", pid)
+    record(db, actor, "backup.run", "backup", pid, None, {"name": pkg["name"]})
     # «تعمل الآن» قبل الرد، فتتابعها الواجهة حتى تنتهي مهما تأخر بدء العمل في الخلفية
     backups._set_status(db, pid, last_status="running", last_started_at=datetime.now().astimezone().isoformat())
 

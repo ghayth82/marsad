@@ -12,7 +12,7 @@ import {
   type Criterion, type Result,
 } from "./grading";
 
-type ClassRow = { id: number; name: string; teacher: string; students: number; archived: boolean; is_teacher: boolean; join_code?: string };
+type ClassRow = { id: number; name: string; teacher: string; students: number; archived: boolean; is_teacher: boolean; as_admin?: boolean; join_code?: string };
 type AssignRow = { id: number; title: string; due_at: string | null; published: boolean; exercises: number; overdue: boolean; mine?: Result };
 type Member = { user_id: number; name: string; email: string; joined_at: string; activated: boolean; has_name: boolean };
 type ClassFull = ClassRow & { assignments: AssignRow[]; members?: Member[]; show_name?: boolean };
@@ -66,8 +66,8 @@ export function Classes() {
             {d.teaching.map((c) => (
               <div key={c.id} className="row">
                 <span className="f"><Link to={`/training/classes/${c.id}`}><b>{c.name}</b></Link><br />
-                  <span className="mu" style={{ fontSize: 14 }}>{countAr(c.students, STUDENTS)}{c.archived ? " · مؤرشف" : ""}</span></span>
-                <span className="pill p-n" title="رمز الانضمام">الرمز: <b dir="ltr">{c.join_code}</b></span>
+                  <span className="mu" style={{ fontSize: 14 }}>{countAr(c.students, STUDENTS)}{c.archived ? " · مؤرشف" : ""}{c.as_admin ? ` · المدرّس: ${c.teacher}` : ""}</span></span>
+                {c.join_code && <span className="pill p-n" title="رمز الانضمام">الرمز: <b dir="ltr">{c.join_code}</b></span>}
               </div>
             ))}
           </section>
@@ -130,10 +130,11 @@ export function ClassPage() {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <section className="card">
-        <span className="mu"><Link to="/training/classes">الصفوف</Link> › {c.is_teacher ? "أنت المدرّس" : `المدرّس: ${c.teacher}`}</span>
+        <span className="mu"><Link to="/training/classes">الصفوف</Link> › {c.is_teacher && !c.as_admin ? "أنت المدرّس" : `المدرّس: ${c.teacher}`}</span>
         <h2>{c.name}</h2>
         <span className="mu">{countAr(c.students, STUDENTS)}{c.archived ? " · مؤرشف: لا ينضم إليه أحد برمزه" : ""}</span>
-        {c.is_teacher && <CodeBox c={c} onDone={l.reload} />}
+        {c.as_admin && <div className="msg" role="note">أنت تطّلع على هذا الصف بصفتك مديرًا. رمز الانضمام عند مدرّسه.</div>}
+        {c.is_teacher && !c.as_admin && <CodeBox c={c} onDone={l.reload} />}
         {c.is_teacher && <ClassSettings c={c} onDone={l.reload} />}
       </section>
       <div className="tabs" role="tablist" aria-label="أقسام الصف">

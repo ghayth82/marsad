@@ -57,25 +57,40 @@ def settings(db: Session) -> dict:
     return {"items": items, "mode": mode, "modes": MODES, "disclaimer": DISCLAIMER}
 
 
+MAX_ITEMS = 30
+
+
 def clean_settings(items: list[dict], mode: str) -> dict:
+    """بنود القائمة: 30 بندًا على الأكثر، ولا بندين بالاسم نفسه، ودون محارف تحكم."""
+    from marsad.text import clean_input
+
     if mode not in MODES:
         raise CheckError("اختر طريقة عمل القائمة من الخيارين.")
-    out, keys = [], set()
-    for i, it in enumerate(items[:30]):
-        label = str(it.get("label", "")).strip()[:120]
+    if len(items) > MAX_ITEMS:
+        raise CheckError(f"القائمة {MAX_ITEMS} بندًا على الأكثر؛ قائمة أطول لا يراجعها أحد. احذف بعض البنود أو ادمجها.")
+    out, keys, labels = [], set(), {}
+    for i, it in enumerate(items):
+        label = clean_input(it.get("label", ""))[:120]
         if not label:
             continue
+        n = normalize_ar(label)
+        if n in labels:
+            raise CheckError(f"البند «{label}» مكرر (هو نفسه «{labels[n]}»). اترك واحدًا منهما.")
+        labels[n] = label
         key = re.sub(r"[^a-z0-9_]", "", str(it.get("key") or "").lower())[:30] or f"item{i + 1}"
         while key in keys:
             key += "_"
         keys.add(key)
-        out.append({"key": key, "label": label, "hint": str(it.get("hint", "")).strip()[:400]})
+        out.append({"key": key, "label": label, "hint": clean_input(it.get("hint", ""))[:400]})
     if not out:
         raise CheckError("القائمة تحتاج بندًا واحدًا على الأقل.")
     return {"items": out, "mode": mode}
 
 
 # ---------- النص والأدلة لكل هدف ----------
+
+HUMAN_DATA = ("text", "quote", "summary", "transcript", "excerpt", "translation", "ocr_text", "caption", "description")
+
 
 def _claim_material(db: Session, cid: int) -> dict | None:
     from marsad.models.claims import Claim
@@ -91,7 +106,8 @@ def _claim_material(db: Session, cid: int) -> dict | None:
     item_ids = [e.item_id for e in c.evidence if e.item_id]
     items = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_(item_ids or [-1])))}
     for e in c.evidence:
-        corpus += [e.title, e.note, e.url, json.dumps(e.data or {}, ensure_ascii=False)]
+        # النصوص البشرية فقط: لا أرقام الملفات والإحداثيات والبصمات في بيانات الدليل الداخلية (فلا يُظن الرقم «موجودًا»)
+        corpus += [e.title, e.note] + [str(v) for k, v in (e.data or {}).items() if k in HUMAN_DATA and isinstance(v, str)]
         if e.item_id and e.item_id in items:
             corpus += [items[e.item_id].title, items[e.item_id].text]
         mid = (e.data or {}).get("media_id")
@@ -147,11 +163,13 @@ def text_hash(text: str) -> str:
 # ---------- التنبيهات الآلية ----------
 
 _DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹٫", "01234567890123456789.")
+_URL = re.compile(r"(?:https?://|www\.)\S+|\b[\w-]+(?:\.[\w-]+)*\.(?:com|net|org|gov|edu|jo|info|io|me|ly|co)(?:/\S*)?", re.I)
 _NUM = re.compile(r"(?<![\w.])(\d{1,3}(?:[,٬]\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)\s*(%|٪)?")
 
 
 def numbers(text: str) -> list[tuple[str, float]]:
-    t = (text or "").translate(_DIGITS)
+    """الأرقام في النص، دون ما في الروابط (أرقام المقالات والصفحات ليست أرقامًا تُراجع)."""
+    t = _URL.sub(" ", (text or "").translate(_DIGITS))
     out, seen = [], set()
     for m in _NUM.finditer(t):
         raw = m.group(1)
@@ -197,6 +215,60 @@ def _found(text_norm: str, words: list[str]) -> list[str]:
     return hits
 
 
+TITLES = ["الناطق", "الناطقة", "المتحدث", "المتحدثة", "الوزير", "الوزيرة", "النائب", "النائبة", "الدكتور", "الدكتورة", "د.",
+          "المهندس", "المهندسة", "العميد", "اللواء", "العقيد", "المقدم", "الرائد", "الشيخ", "السيد", "السيدة", "الأستاذ", "الأستاذة",
+          "المحامي", "المحامية", "الرئيس", "الرئيسة", "المدير", "المديرة", "الطبيب", "الطبيبة", "الإعلامي", "الإعلامية", "الفنان",
+          "الفنانة", "المحافظ", "العين", "الأمين العام", "النقيب", "القاضي", "الباحث", "الباحثة", "الخبير", "الخبيرة"]
+SAYS = ["قال", "قالت", "صرح", "صرحت", "أكد", "أكدت", "أوضح", "أوضحت", "أفاد", "أفادت", "ذكر", "ذكرت", "كشف", "كشفت",
+        "أعلن", "أعلنت", "أضاف", "أضافت", "نفى", "نفت"]
+# كلمات تأتي بعد «قال» أو اللقب وليست أسماء
+NOT_NAME = {normalize_ar(w) for w in [
+    "إن", "أن", "ان", "إنه", "أنه", "انه", "إنها", "أنها", "انها", "في", "على", "عن", "من", "إلى", "الى", "مع", "لـ", "له", "لها",
+    "لنا", "هذا", "هذه", "ذلك", "تلك", "إنهم", "أنهم", "بأن", "بان", "بعد", "قبل", "مصدر", "مصادر", "مسؤول", "مسؤولة", "مسؤولون",
+    "شهود", "شاهد", "متحدث", "متحدثة", "وزير", "وزيرة", "رئيس", "مدير", "مديرة", "ناطق", "عضو", "نائب", "خبير", "خبراء", "باحث",
+    "أحد", "احد", "بيان", "تقرير", "مصدرا", "مسؤولا", "اليوم", "أمس", "امس", "غدا", "صباح", "مساء", "خلال", "حول", "باسم", "لدى",
+    "كل", "بعض", "جميع", "عدد", "نحو", "أكثر", "اكثر", "أقل", "اقل", "الذي", "التي", "ما", "لا", "لم", "لن", "قد", "كان", "كانت",
+    "يوم", "عام", "سنة", "شهر", "رسمي", "رسميا", "مطلع", "مطلعة", "إنما", "حيث", "كما", "أيضا", "ايضا"]}
+_AR_WORD = re.compile(r"^[\u0621-\u064A]{2,}$")
+
+
+def name_candidates(text: str) -> list[str]:
+    """أسماء أشخاص محتملة ليست في جدول الأشخاص: لقب ثم اسمان («الناطق أحمد خالد»)، أو فعل قول ثم اسمان
+    («قال أحمد خالد»). تخمين للتذكير فقط: الاسم الأول لا يبدأ بـ«ال» وليس من كلمات الربط والصفات الشائعة."""
+    raw = _URL.sub(" ", text or "").split()
+    toks = [re.sub(r"[^\u0621-\u064A.]", "", t) for t in raw]
+    norm = [normalize_ar(t) for t in toks]
+    titles = {normalize_ar(t) for t in TITLES}
+    says = {normalize_ar(t) for t in SAYS}
+    out: list[str] = []
+
+    def take(i: int) -> None:
+        if i + 1 >= len(toks):
+            return
+        a, b = toks[i], toks[i + 1]
+        if not (_AR_WORD.match(a) and _AR_WORD.match(b)):
+            return
+        if norm[i].startswith("ال") or norm[i] in NOT_NAME or norm[i + 1] in NOT_NAME or norm[i] in titles or norm[i + 1] in says:
+            return
+        name = f"{a} {b}"
+        if name not in out:
+            out.append(name)
+
+    for i, w in enumerate(norm):
+        w2 = w[1:] if w[:1] in ("و", "ف") and w[1:] in (titles | says) else w
+        if w2 in titles:
+            j = i + 1
+            skipped = 0
+            # «الناطق الرسمي باسم الوزارة أحمد خالد»: يُتخطى ما بين اللقب والاسم (حتى ثلاث كلمات)
+            while j < len(norm) and skipped < 3 and (norm[j].startswith("ال") or norm[j] == "باسم"):
+                j += 1
+                skipped += 1
+            take(j)
+        elif w2 in says:
+            take(i + 1)
+    return out
+
+
 def hints(db: Session, kind: str, m: dict) -> list[dict]:
     from marsad.models.analysis import Entity
 
@@ -216,6 +288,12 @@ def hints(db: Session, kind: str, m: dict) -> list[dict]:
         for e in db.scalars(select(Entity).where(Entity.kind == "person", Entity.norm.in_(list(grams)[:3000]))):
             if f" {e.norm} " not in corpus_norm and e.id not in m["linked_contacts"]:
                 people.append(e.name)
+    known = {normalize_ar(p) for p in people}
+    for cand in name_candidates(text):
+        n = normalize_ar(cand)
+        if n not in known and f" {n} " not in corpus_norm and not any(n in k or k in n for k in known):
+            people.append(cand)
+            known.add(n)
     if people:
         out.append({"item": "names", "text": f"أسماء أشخاص في النص بلا مصدر في {where}: {'، '.join(sorted(set(people))[:8])}. "
                                              "تأكد من كتابتها وصفتها ومن مصدر ما يُنسب إليها.", "values": sorted(set(people))[:20]})

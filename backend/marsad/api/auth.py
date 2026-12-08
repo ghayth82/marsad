@@ -143,13 +143,14 @@ class PasswordIn(BaseModel):
 
 
 @router.post("/me/password")
-def change_password(body: PasswordIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+def change_password(body: PasswordIn, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """تغيير كلمة المرور ينهي الجلسات على الأجهزة الأخرى، ويُبقي هذه الجلسة."""
     try:
-        auth.change_password(db, user, body.old, body.new)
+        n = auth.change_password(db, user, body.old, body.new, keep_token=request.cookies.get(SESSION_COOKIE))
     except auth.AuthError as e:
         raise HTTPException(400, str(e)) from None
     db.commit()
-    return {"ok": True}
+    return {"ok": True, "other_sessions_ended": n}
 
 
 @router.post("/me/totp/start")
@@ -177,15 +178,18 @@ class AcceptIn(BaseModel):
     token: str
     password: str
     full_name: str = Field("", max_length=200)
+    totp: str | None = Field(None, max_length=12)
 
 
 @router.post("/invite/accept")
 def accept_invite(body: AcceptIn, request: Request, response: Response, db: Session = Depends(get_db)):
     try:
-        user = auth.accept_invite(db, body.token, body.password)
+        user = auth.accept_invite(db, body.token, body.password, body.totp)
     except auth.AuthError as e:
         raise HTTPException(400, str(e)) from None
-    name = " ".join(body.full_name.split())
+    from marsad.text import clean_input
+
+    name = " ".join(clean_input(body.full_name).split())
     if name:
         user.full_name = name  # الاسم الكامل كما يريد أن يظهر (في الشهادة وقوائم الصف)
     token = auth.create_session(db, user, client_ip(request), request.headers.get("user-agent", ""))
@@ -201,9 +205,14 @@ class NameIn(BaseModel):
 @router.put("/me/name")
 def set_name(body: NameIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     """يعدّل المستخدم اسمه الظاهر بنفسه (في الشهادة وقوائم الصف وسجل العمل)."""
-    name = " ".join(body.full_name.split())
+    from marsad.audit import record
+    from marsad.text import clean_input
+
+    name = " ".join(clean_input(body.full_name).split())
     if len(name) < 2:
         raise HTTPException(422, "اكتب اسمك الكامل")
+    if name != user.full_name:
+        record(db, user, "user.rename", "user", str(user.id), {"full_name": user.full_name or ""}, {"full_name": name})
     user.full_name = name
     db.commit()
     return me_payload(db, user)

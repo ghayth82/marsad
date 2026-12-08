@@ -29,9 +29,11 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.delenv("MARSAD_BACKUP_DIR", raising=False)
     url = os.environ.get("MARSAD_TEST_DATABASE_URL") or f"sqlite:///{tmp_path / 'test.db'}"
     monkeypatch.setenv("MARSAD_DATABASE_URL", url)
+    from marsad.auth import throttle
     from marsad.config import get_settings
 
     get_settings.cache_clear()
+    throttle.reset()  # إبطاء الدخول في ذاكرة الخادم: كل اختبار يبدأ بلا محاولات سابقة
     if url.startswith("postgresql"):
         from sqlalchemy import create_engine, text
 

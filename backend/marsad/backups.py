@@ -650,11 +650,24 @@ def remove(db: Session, pid: str, actor=None) -> None:
 
 
 def _set_status(db: Session, pid: str, **kw) -> None:
-    rows = packages(db)
+    """حالة التشغيل (تعمل، نجحت، فشلت) تُكتب مباشرة دون سجل العمليات: ليست تغيير إعداد من أحد.
+    التشغيل نفسه يُسجَّل مرة واحدة: باسم المدير إن شغّله بيده (backup.run)، وباسم البرنامج إن كان مجدولًا."""
+    import copy
+
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from marsad.models import SystemSetting
+
+    rows = copy.deepcopy(packages(db))
     for r in rows:
         if r["id"] == pid:
             r.update(kw)
-    _save(db, rows)
+    row = db.get(SystemSetting, SETTING)
+    if row is None:
+        db.add(SystemSetting(key=SETTING, value=rows))
+    else:
+        row.value = rows
+        flag_modified(row, "value")
     db.commit()
 
 
@@ -727,4 +740,14 @@ def due(db: Session, now: datetime | None = None) -> list[str]:
 
 
 def run_due(db: Session, now: datetime | None = None) -> list[dict]:
-    return [run_package(db, pid) for pid in due(db, now)]
+    from marsad.audit import record
+
+    out = []
+    for pid in due(db, now):
+        r = run_package(db, pid)
+        name = next((p["name"] for p in packages(db) if p["id"] == pid), pid)
+        record(db, None, "backup.scheduled", "backup", pid, None,
+               {"name": name, "status": "ok" if r.get("ok") else "error", **({"reason": r["error"]} if r.get("error") else {})})
+        db.commit()
+        out.append(r)
+    return out

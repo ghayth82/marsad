@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import random
 import secrets
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -94,7 +94,9 @@ def new_code(db: Session) -> str:
 
 
 def create_class(db: Session, user: User, name: str) -> TrainingClass:
-    name = (name or "").strip()
+    from marsad.text import clean_input
+
+    name = clean_input(name)
     if not name:
         raise ClassError("اكتب اسم الصف")
     if len(name) > 200:
@@ -224,8 +226,31 @@ def _exercises(db: Session, ids: list[int]) -> list[Exercise]:
     return [found[i] for i in ids]
 
 
+def _due(db: Session, due) -> datetime | None:
+    """موعد التسليم: نص أو تاريخ، وإن جاء بلا منطقة زمنية فهو بتوقيت البرنامج. سنة بين 1900 و2100."""
+    if due in (None, ""):
+        return None
+    if isinstance(due, str):
+        try:
+            due = datetime.fromisoformat(due)
+        except ValueError:
+            raise ClassError("موعد التسليم غير صحيح. اختره من التقويم.") from None
+    if not isinstance(due, datetime) or not 1900 <= due.year <= 2100:
+        raise ClassError("موعد التسليم غير صحيح. اختره من التقويم.")
+    if due.tzinfo is None:
+        from zoneinfo import ZoneInfo
+
+        from marsad.core.exports import context
+
+        tz = context(db).tz
+        due = due.replace(tzinfo=ZoneInfo(tz) if isinstance(tz, str) else tz)
+    return due
+
+
 def save_assignment(db: Session, user: User, c: TrainingClass, data: dict, a: Assignment | None = None) -> Assignment:
-    title = (data.get("title") or "").strip()
+    from marsad.text import clean_input
+
+    title = clean_input(data.get("title"))
     if not title:
         raise ClassError("اكتب عنوان الواجب")
     ids = list(dict.fromkeys(int(x) for x in data.get("exercise_ids") or []))
@@ -233,11 +258,11 @@ def save_assignment(db: Session, user: User, c: TrainingClass, data: dict, a: As
         raise ClassError("ثلاثون تمرينًا على الأكثر في الواجب")
     _exercises(db, ids)
     rubric = validate_rubric(data.get("rubric"))
-    due = data.get("due_at")
+    due = _due(db, data.get("due_at"))  # يُتحقق منه قبل أي تعديل، فلا يُحفظ واجب بموعد معطوب
     if a is None:
         a = Assignment(class_id=c.id, created_by=user.id)
         db.add(a)
-    a.title, a.instructions = title[:300], (data.get("instructions") or "").strip()[:5000]
+    a.title, a.instructions = title[:300], clean_input(data.get("instructions"), multiline=True)[:5000]
     a.exercise_ids, a.due_at = ids, due
     old_rubric = a.rubric or []
     a.rubric = rubric
@@ -288,7 +313,10 @@ def publish_assignment(db: Session, c: TrainingClass, a: Assignment) -> int:
 
 
 def is_late(a: Assignment, at: datetime | None = None) -> bool:
-    return bool(a.due_at and (at or utcnow()) > a.due_at)
+    if not a.due_at:
+        return False
+    due = a.due_at if a.due_at.tzinfo else a.due_at.replace(tzinfo=timezone.utc)  # قيم قديمة بلا منطقة: محفوظة بتوقيت UTC
+    return (at or utcnow()) > due
 
 
 def submit_answer(db: Session, user: User, a: Assignment, exercise_id: int, response: dict) -> AssignmentAnswer:

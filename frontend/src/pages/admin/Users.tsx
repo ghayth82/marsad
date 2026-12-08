@@ -131,11 +131,11 @@ function NewUser({ roles, onCreated }: { roles: Role[]; onCreated: () => Promise
   );
 }
 
-function InviteBox({ link }: { link: string }) {
+function InviteBox({ link, reset = false }: { link: string; reset?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="msg ok" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-      <span>رابط الدعوة صالح 7 أيام. انسخه وأرسله بنفسك؛ البرنامج لا يرسل بريدًا باسمك.</span>
+      <span>{reset ? "رابط إعادة تعيين كلمة السر صالح يومين ولمرة واحدة." : "رابط الدعوة صالح 7 أيام."} انسخه وأرسله بنفسك؛ البرنامج لا يرسل بريدًا باسمك.</span>
       <code className="blk">{link}</code>
       <button className="btn sm" onClick={() => navigator.clipboard?.writeText(link).then(() => setCopied(true))}>{copied ? "نُسخ" : "نسخ الرابط"}</button>
     </div>
@@ -147,6 +147,7 @@ function UserEditor({ user, roles, perms, onSaved }: { user: U; roles: Role[]; p
   const [sel, setSel] = useState<Record<string, string | null>>(Object.fromEntries(user.roles.map((r) => [r.key, r.expires_at])));
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [link, setLink] = useState("");
+  const [resetLink, setResetLink] = useState(false);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setMsg(null);
     try { await fn(); await onSaved(); if (user.id === me?.id) await refresh(); setMsg({ kind: "ok", text: ok }); }
@@ -191,12 +192,17 @@ function UserEditor({ user, roles, perms, onSaved }: { user: U; roles: Role[]; p
 
       <h3>الحساب</h3>
       <div className="tabs">
-        <button className="btn sm" onClick={() => run(async () => { const r = await api<{ invite_token: string }>(`/api/admin/users/${user.id}/invite`, { method: "POST" }); setLink(inviteLink(r.invite_token)); }, "أُنشئ رابط دعوة جديد، والرابط السابق لم يعد يعمل.")}>رابط دعوة جديد</button>
+        {!user.has_password && <button className="btn sm" onClick={() => run(async () => { const r = await api<{ invite_token: string }>(`/api/admin/users/${user.id}/invite`, { method: "POST" }); setLink(inviteLink(r.invite_token)); setResetLink(false); }, "أُنشئ رابط دعوة جديد، والرابط السابق لم يعد يعمل.")}>رابط دعوة جديد</button>}
+        {user.has_password && user.id !== me?.id && <button className="btn sm" onClick={() => {
+          if (!confirm(`إعادة تعيين كلمة سرّ «${user.full_name || user.email}»؟\nتُمسح كلمة سرّه الحالية، وتُنهى جلساته على كل الأجهزة، وتُلغى رموز «أرسل إلى المرصد» التي أنشأها، ويصله تنبيه بذلك، ويُسجَّل باسمك في سجل العمليات. أرسل إليه الرابط بنفسك ليختار كلمة سر جديدة.`)) return;
+          run(async () => { const r = await api<{ invite_token: string; two_step_kept: boolean }>(`/api/admin/users/${user.id}/password-reset`, { method: "POST" }); setLink(inviteLink(r.invite_token)); setResetLink(true); },
+            "أُعيد تعيين كلمة السر وأُنهيت جلساته. أرسل إليه الرابط أدناه بنفسك؛ يعمل يومين ومرة واحدة.");
+        }}>إعادة تعيين كلمة السر</button>}
         {user.locked && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/unlock`, { method: "POST" }), "فُتح الحساب، ويستطيع الدخول الآن.")}>فتح القفل</button>}
         {user.totp_enabled && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/totp`, { method: "DELETE" }), "أُلغي التحقق بخطوتين لهذا الحساب. يدخل بكلمة المرور، ويمكنه تفعيله من جديد من «تفضيلاتي».")}>إعادة ضبط التحقق بخطوتين</button>}
         <button className={`btn sm ${user.is_active ? "danger" : ""}`} onClick={() => { if (user.is_active && !confirm(`إيقاف حساب «${user.full_name || user.email}»؟ لن يستطيع الدخول، ويبقى عمله محفوظًا. يمكنك تفعيله لاحقًا.`)) return; run(() => api(`/api/admin/users/${user.id}/active`, { method: "PUT", body: { active: !user.is_active } }), user.is_active ? "أُوقف الحساب، وعمله محفوظ." : "فُعّل الحساب، ويستطيع الدخول الآن."); }}>{user.is_active ? "إيقاف الحساب" : "تفعيل الحساب"}</button>
       </div>
-      {link && <InviteBox link={link} />}
+      {link && <InviteBox link={link} reset={resetLink} />}
     </section>
   );
 }

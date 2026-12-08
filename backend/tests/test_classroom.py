@@ -32,8 +32,8 @@ def test_teacher_role_class_join_and_permissions(admin, make_client):
     c = _class(t)
     assert len(c["join_code"]) == 6
     st, sid = invite_user(admin, make_client, "s1@example.com", ["trainee"])
-    j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
-    # الصحفي دون تدريب لا ينضم؛ الرمز الخطأ برسالة؛ الرمز بأحرف صغيرة ومسافات يُقبل
+    j, _ = invite_user(admin, make_client, "j@example.com", ["researcher"])
+    # الباحث (دون تدريب) لا ينضم؛ الرمز الخطأ برسالة؛ الرمز بأحرف صغيرة ومسافات يُقبل
     assert j.post("/api/classroom/join", json={"code": c["join_code"]}).status_code == 403
     assert st.post("/api/classroom/join", json={"code": "ZZZZZZ"}).status_code == 422
     code = c["join_code"].lower()
@@ -67,7 +67,7 @@ def test_invite_by_email_creates_trainee_only(admin, make_client):
     s = make_client()
     assert s.post("/api/invite/accept", json={"token": r.json()["invite_token"], "password": "student-pass-1"}).status_code == 200
     assert [x["id"] for x in s.get("/api/classroom/classes").json()["enrolled"]] == [c["id"]]
-    invite_user(admin, make_client, "j@example.com", ["journalist"])
+    invite_user(admin, make_client, "j@example.com", ["researcher"])
     assert t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "j@example.com"}).status_code == 409
     assert t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "bad"}).status_code == 422
     assert any(a["action"] == "class.invite" for a in admin.get("/api/admin/audit").json())
@@ -388,7 +388,7 @@ def test_lessons_instant_feedback_progress_and_certificate(admin, make_client):
             st.post(f"/api/classroom/lessons/{d2['key']}/check", json={"question": i, "choice": q["answer"]})
     html = st.get("/api/classroom/certificate").text
     assert "شهادة إتمام" in html and "أكمل جميع دروس التحقق التفاعلية" in html
-    j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
+    j, _ = invite_user(admin, make_client, "j@example.com", ["researcher"])
     assert j.get("/api/classroom/lessons").status_code == 403
 
 

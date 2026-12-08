@@ -8,7 +8,7 @@ from __future__ import annotations
 from datetime import datetime
 from html import escape
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import select
@@ -67,12 +67,14 @@ def _iso(d: datetime | None) -> str | None:
     return d.isoformat() if d else None
 
 
-def _class_row(db: Session, c: TrainingClass, teacher: bool) -> dict:
+def _class_row(db: Session, c: TrainingClass, teacher: bool, viewer: User | None = None) -> dict:
+    """is_teacher: يملك أدوات المدرّس في هذا الصف (مدرّسه أو المدير). as_admin: مدير يطّلع على صف غيره."""
     n = len(core.members(db, c))
+    as_admin = teacher and viewer is not None and c.teacher_id != viewer.id
     out = {"id": c.id, "name": c.name, "teacher": core.name_of(db.get(User, c.teacher_id) if c.teacher_id else None),
-           "students": n, "archived": c.archived, "is_teacher": teacher, "created_at": _iso(c.created_at)}
-    if teacher:
-        out["join_code"] = c.join_code
+           "students": n, "archived": c.archived, "is_teacher": teacher, "as_admin": as_admin, "created_at": _iso(c.created_at)}
+    if teacher and not as_admin:
+        out["join_code"] = c.join_code  # رمز الانضمام لمدرّس الصف؛ المدير يطّلع على الصف ولا يوزّع رمزه
     return out
 
 
@@ -87,7 +89,7 @@ def my_classes(user: User = Depends(participant), db: Session = Depends(get_db))
     enrolled = list(db.scalars(select(TrainingClass).join(ClassMember, ClassMember.class_id == TrainingClass.id)
                                .where(ClassMember.user_id == user.id).order_by(TrainingClass.id.desc())))
     return {"can_teach": core.can_teach(user) or core.is_admin(user),
-            "teaching": [_class_row(db, c, True) for c in teaching],
+            "teaching": [_class_row(db, c, True, user) for c in teaching],
             "enrolled": [_class_row(db, c, False) for c in enrolled if c.id not in {t.id for t in teaching}]}
 
 
@@ -116,9 +118,12 @@ def update_class(cid: int, body: ClassUpdate, user: User = Depends(current_user)
     c = _class(db, cid)
     _teacher(user, c)
     if body.name is not None:
-        if not body.name.strip():
+        from marsad.text import clean_input
+
+        name = clean_input(body.name)
+        if not name:
             raise HTTPException(422, "اكتب اسم الصف")
-        c.name = body.name.strip()
+        c.name = name
     if body.archived is not None:
         c.archived = body.archived
     db.commit()
@@ -135,15 +140,33 @@ def new_code(cid: int, user: User = Depends(current_user), db: Session = Depends
     return {"join_code": c.join_code}
 
 
+JOIN_TRIES = 10
+JOIN_WINDOW = 15 * 60
+
+
 class JoinIn(BaseModel):
     code: str = Field(max_length=40)
 
 
 @router.post("/classroom/join")
-def join(body: JoinIn, user: User = Depends(participant), db: Session = Depends(get_db)):
+def join(body: JoinIn, request: Request, user: User = Depends(participant), db: Session = Depends(get_db)):
+    """رمز الانضمام قصير، فتُحدّ المحاولات الخاطئة لكل حساب ولكل جهاز (10 كل ربع ساعة) فلا يُخمَّن."""
+    from marsad.api.deps import client_ip
+    from marsad.auth import throttle
+
+    keys = [("join.user", str(user.id)), ("join.ip", client_ip(request))]
+    try:
+        for b, k in keys:
+            throttle.guard(b, k, JOIN_TRIES if b == "join.user" else JOIN_TRIES * 3, JOIN_WINDOW)
+    except throttle.Throttled as e:
+        raise HTTPException(429, str(e)) from None
     try:
         c = core.join(db, user, body.code)
+    except core.Forbidden as e:
+        _fail(e)
     except core.ClassError as e:
+        for b, k in keys:
+            throttle.miss(b, k)
         _fail(e)
     db.commit()
     return _class_row(db, c, False)
@@ -153,7 +176,7 @@ def join(body: JoinIn, user: User = Depends(participant), db: Session = Depends(
 def class_detail(cid: int, user: User = Depends(participant), db: Session = Depends(get_db)):
     c = _class(db, cid)
     teacher = _access(db, user, c)
-    out = _class_row(db, c, teacher)
+    out = _class_row(db, c, teacher, user)
     stmt = select(Assignment).where(Assignment.class_id == c.id).order_by(Assignment.id.desc())
     if not teacher:
         stmt = stmt.where(Assignment.published.is_(True))
@@ -225,14 +248,16 @@ def invite(cid: int, body: InviteIn, user: User = Depends(current_user), db: Ses
         record(db, user, "class.invite", "class", c.id, None, {"user_id": existing.id, "new_account": False})
         out = {"status": "added" if added else "already", "name": core.name_of(existing), "user_id": existing.id}
         if not existing.password_hash and existing.is_active:
-            # لم يفعّل حسابه بعد: رابط جديد يرسله المدرّس بنفسه (الرابط القديم يبقى صالحًا حتى ينتهي)
+            # لم يفعّل حسابه بعد: رابط جديد يرسله المدرّس بنفسه (ويُبطل الرابط السابق)
             out.update({"status": "added" if added else "reinvite", "invite_token": _student_invite(db, user, existing)})
         db.commit()
         return out
     role = db.scalar(select(Role).where(Role.key == "trainee"))
     if role is None:
         raise HTTPException(422, "دور «المتدرّب» غير موجود. اطلب من المدير إعادته.")
-    student = User(email=email, full_name=body.full_name.strip())
+    from marsad.text import clean_input
+
+    student = User(email=email, full_name=clean_input(body.full_name)[:200])
     db.add(student)
     db.flush()
     rbac.assign_role(db, user, student, role)  # دور المتدرّب وحده: المدرّس لا يمنح غيره

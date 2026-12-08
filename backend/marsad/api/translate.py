@@ -101,7 +101,8 @@ def run(kind: str, tid: int, body: RunIn, bg: BackgroundTasks, user: User = Depe
     target = body.target if body.target in svc.TARGETS else "ar"
     lang = svc.detect(text)
     if lang == target:
-        raise HTTPException(422, f"هذا النص بـ{svc.lang_ar(lang)} أصلًا؛ لا حاجة لترجمته.")
+        # «النص بالعربية أصلًا»: الباء متصلة بأداة التعريف (لا «بـالعربية»)
+        raise HTTPException(422, f"النص {lang_in(svc.lang_ar(lang))} أصلًا؛ لا حاجة لترجمته.")
     truncated = len(text) > svc.MAX_CHARS
     original = text[:svc.MAX_CHARS]
     case_id = None
@@ -163,3 +164,8 @@ def choose(kind: str, tid: int, body: ChooseIn, user: User = Depends(current_use
     record(db, user, "translate.choose", kind, tid, None, {"translation_id": t.id, "source": source})
     db.commit()
     return svc.view(db, t)
+
+
+def lang_in(name: str) -> str:
+    """«العربية» ← «بالعربية»، واسم بلا «ال» ← «بلغة …»."""
+    return f"ب{name}" if name.startswith("ال") else f"بلغة «{name}»"

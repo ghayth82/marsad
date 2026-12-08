@@ -47,6 +47,8 @@ def _date(s: str | None, what: str) -> datetime | None:
         return None
     try:
         d = datetime.fromisoformat(s)
+        if not 1900 <= d.year <= 2100:
+            raise ValueError
     except ValueError:
         raise HTTPException(422, f"{what} غير صحيح. اختره من التقويم.") from None
     return d if d.tzinfo else d.replace(tzinfo=ZoneInfo("Asia/Amman"))
@@ -124,7 +126,9 @@ def _check_case(db: Session, user: User, case_id: int | None) -> None:
 
 
 def _apply(db: Session, r: InfoRequest, body: RequestIn) -> None:
-    authority, subject = body.authority.strip()[:300], body.subject.strip()[:500]
+    from marsad.text import clean_input
+
+    authority, subject = clean_input(body.authority)[:300], clean_input(body.subject)[:500]
     if not authority:
         raise HTTPException(422, "اكتب الجهة التي قُدّم إليها الطلب.")
     if not subject:
@@ -136,7 +140,8 @@ def _apply(db: Session, r: InfoRequest, body: RequestIn) -> None:
         days = svc.check_days(body.deadline_days if body.deadline_days is not None else (r.deadline_days or svc.settings(db)["deadline_days"]))
     except svc.FoiError as e:
         raise HTTPException(422, str(e)) from None
-    r.authority, r.subject, r.details, r.reference = authority, subject, body.details.strip()[:10000], body.reference.strip()[:120]
+    r.authority, r.subject = authority, subject
+    r.details, r.reference = clean_input(body.details, multiline=True)[:10000], clean_input(body.reference)[:120]
     r.submitted_at, r.deadline_days, r.shared = sub, days, bool(body.shared)
     if r.id is None or "case_id" in body.model_fields_set:  # التعديل دون حقل القضية لا يفك الربط
         r.case_id = body.case_id
@@ -183,7 +188,8 @@ def export(fmt: str = "xlsx", status: str = "", user: User = Depends(use), db: S
                  {"subtitle": f"المتأخر منها: {sum(1 for v in views if v['status'] == 'late')}"})
     record(db, user, "foi.export", "foi", "", None, {"fmt": fmt, "count": len(views)})
     db.commit()
-    return ex.respond(t, fmt, ex.context(db), key="foi", label="تقرير طلبات المعلومات", title="الطلبات")
+    # طلبات المستخدم الخاصة لا تُحفظ نسخة منها في مجلد البيانات المشترك (ولا تدخل النسخ الاحتياطي): تُنزَّل له فقط
+    return ex.respond(t, fmt, ex.context(db), key="foi", label="تقرير طلبات المعلومات", title="الطلبات", save=False)
 
 
 @router.get("/{rid}")
@@ -226,7 +232,9 @@ def set_status(rid: int, body: StatusIn, user: User = Depends(use), db: Session 
     old = r.status
     r.status = body.status
     if body.reply_text is not None:
-        r.reply_text = body.reply_text.strip()[:50000]
+        from marsad.text import clean_input
+
+        r.reply_text = clean_input(body.reply_text, multiline=True)[:50000]
     if body.status in ("partial", "answered", "refused"):
         r.replied_at = _date(body.replied_at, "تاريخ الرد") or r.replied_at or utcnow()
     elif body.status in ("submitted", "waiting"):

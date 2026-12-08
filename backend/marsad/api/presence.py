@@ -11,15 +11,42 @@ import time
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy.orm import Session
 
 from marsad.api.deps import current_user
+from marsad.db import get_db
 from marsad.models import User
 
 router = APIRouter(prefix="/api", tags=["presence"])
 _LOCK = threading.Lock()
 _SEEN: dict[str, dict[int, tuple[str, float, bool]]] = {}
 TTL = 20
-PATH = re.compile(r"^/(claims|story-builder|cases)/\d+")
+PATH = re.compile(r"^/(claims|story-builder|cases)/(\d{1,12})(?!\d)")
+
+
+def can_see(db: Session, user: User, kind: str, oid: int) -> bool:
+    """الحضور لمن يستطيع فتح الصفحة نفسها فقط: لا يظهر اسم في تحقيق ليس عضوًا فيه، ولا يُكشف أن التحقيق موجود.
+
+    التحقيق ومسودته لأعضائه (ولو كان مديرًا)، والادّعاء لمن يرى الادّعاءات."""
+    from marsad.rbac.service import effective_permissions
+
+    perms = effective_permissions(user)
+    if kind == "claims":
+        from marsad.models.claims import Claim
+
+        return bool({"monitor.view", "claims.create", "verdicts.approve"} & perms) and db.get(Claim, oid) is not None
+    if not ({"cases.create", "stories.write", "stories.approve"} & perms):
+        return False
+    from marsad.cases.core import member
+    from marsad.models.cases import Case, Draft
+
+    if kind == "story-builder":
+        d = db.get(Draft, oid)
+        if d is None:
+            return False
+        oid = d.case_id
+    c = db.get(Case, oid)
+    return c is not None and member(db, c, user) is not None
 
 
 class Beat(BaseModel):
@@ -28,10 +55,13 @@ class Beat(BaseModel):
 
 
 @router.post("/presence")
-def beat(body: Beat, user: User = Depends(current_user)):
+def beat(body: Beat, user: User = Depends(current_user), db: Session = Depends(get_db)):
     m = PATH.match(body.path)
     if not m:
         raise HTTPException(422, "مسار غير متابع")
+    if not can_see(db, user, m.group(1), int(m.group(2))):
+        # الرد نفسه للموجود وغير الموجود: لا يُعرف من الحضور أن تحقيقًا ما موجود ولا من يعمل فيه
+        raise HTTPException(404, "غير موجود")
     key, now = m.group(0), time.time()
     with _LOCK:
         room = _SEEN.setdefault(key, {})

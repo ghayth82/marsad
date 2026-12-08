@@ -21,7 +21,7 @@ ACTIONS: dict[str, str] = {
     "share.receive": "مادة وصلت عبر «أرسل إلى المرصد»",
     "api.claim.create": "ادّعاء وصل من نظام خارجي", "api.token.create": "إنشاء رمز وصول لنظام خارجي",
     "api.token.revoke": "إلغاء رمز وصول", "api.webhook.create": "إضافة عنوان إشعارات خارجي", "api.webhook.disable": "إيقاف عنوان إشعارات خارجي",
-    "backup.create": "نسخة احتياطية يدوية", "backup.run": "نسخة احتياطية تلقائية", "backup.restore": "استعادة نسخة احتياطية",
+    "backup.create": "نسخة احتياطية يدوية", "backup.run": "تشغيل باقة نسخ احتياطي الآن", "backup.scheduled": "نسخة احتياطية مجدولة", "backup.restore": "استعادة نسخة احتياطية",
     "backup.package_create": "إنشاء حزمة نسخ", "backup.package_update": "تعديل حزمة نسخ", "backup.package_delete": "حذف حزمة نسخ",
     "cases.create": "إنشاء تحقيق", "cases.member": "تغيير أعضاء تحقيق",
     "claim.create": "تسجيل ادّعاء", "claim.update": "تعديل ادّعاء", "claim.report": "إخراج تقرير ادّعاء",
@@ -73,6 +73,12 @@ ACTIONS: dict[str, str] = {
     "class.create": "إنشاء صف دراسي", "class.code": "تغيير رمز انضمام صف", "class.invite": "دعوة طالب إلى صف",
     "class.member_remove": "إخراج طالب من صف", "assignment.publish": "نشر واجب", "assignment.grade": "تصحيح واجب",
     "transfer.export": "إخراج ملف نقل كامل",
+    "user.password_reset": "إعادة تعيين كلمة سر مستخدم (أُنهيت جلساته وأُلغيت رموز الإرسال)",
+    "user.rename": "تعديل الاسم الظاهر",
+    "login.success": "دخول", "login.failed": "محاولة دخول خاطئة", "login.totp_failed": "رمز تحقق بخطوتين خاطئ عند الدخول",
+    "login.lockout": "قفل الدخول مؤقتًا من جهاز بعد محاولات خاطئة", "login.locked": "محاولة دخول أثناء القفل",
+    "login.ip_throttled": "إبطاء الدخول من جهاز بعد محاولات خاطئة كثيرة",
+    "password.changed": "تغيير كلمة المرور",
     "user.activate": "تفعيل مستخدم", "user.deactivate": "إيقاف مستخدم", "user.permission": "صلاحية فردية لمستخدم",
     "user.role.assign": "إسناد دور", "user.role.remove": "سحب دور", "user.roles.set": "تغيير أدوار مستخدم", "user.unlock": "فتح حساب مقفل",
     "verdict.propose": "اقتراح حكم", "verdict.approve": "اعتماد حكم", "verdict.reject": "رفض حكم مقترح",
@@ -85,13 +91,17 @@ GROUPS = {"login": "الدخول", "user": "المستخدمون", "role": "ال
           "workflow": "سير العمل", "evidence": "الأدلة", "labs": "المختبرات", "figure": "الأرقام المرجعية", "story": "القصص",
           "stories": "القصص", "tip": "البلاغات", "promise": "الوعود", "invite": "المستخدمون", "totp": "الدخول",
           "password": "الدخول", "transfer": "التخزين", "snapshot": "الأرشفة", "entity": "الأشخاص والجهات",
-          "contacts": "دفتر المصادر", "foi": "طلبات المعلومات", "prepublish": "قبل النشر", "translate": "الترجمة"}
+          "contacts": "دفتر المصادر", "foi": "طلبات المعلومات", "prepublish": "قبل النشر", "translate": "الترجمة",
+          "share": "أرسل إلى المرصد", "class": "التدريب", "assignment": "التدريب", "training": "التدريب",
+          "bulletin": "المرصد العام", "season": "المرصد العام", "howwe": "المرصد العام", "campaign": "الحملات المنسّقة"}
 
 TARGET = {"claim": "ادّعاء", "user": "مستخدم", "role": "دور", "setting": "إعداد", "case": "تحقيق", "source": "مصدر",
           "outlet": "جهة إعلامية", "engine": "محرك", "file": "ملف", "storage": "التخزين", "email": "بريد", "snapshot": "صفحة مؤرشفة",
           "story": "قصة", "entity": "شخص أو جهة", "backup": "نسخة احتياطية", "token": "رمز وصول", "webhook": "عنوان إشعارات",
           "figure": "رقم مرجعي", "promise": "وعد", "tip": "بلاغ", "draft": "مسودة", "sanctions": "قائمة عقوبات",
-          "contact": "مصدر بشري", "foi": "طلب معلومات", "item": "مادة مرصودة", "evidence": "دليل"}
+          "contact": "مصدر بشري", "foi": "طلب معلومات", "item": "مادة مرصودة", "evidence": "دليل",
+          "api_token": "رمز وصول", "ip": "جهاز", "class": "صف دراسي", "assignment": "واجب", "submission": "إجابة طالب",
+          "bulletin": "نشرة", "season": "قاعدة موسمية", "campaign": "حملة منسّقة", "media": "ملف وسائط"}
 
 SETTINGS = {"four_eyes": "قاعدة «العينان الأربع»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
             "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي",
@@ -104,11 +114,15 @@ KEYS = {"label": "الحكم", "grade": "درجة الدليل", "evidence_grade
         "roles": "الأدوار", "role": "الدور", "permission": "الصلاحية", "effect": "الأثر", "permissions": "الصلاحيات",
         "name": "الاسم", "email": "البريد", "evidence_id": "رقم الدليل", "provider": "الخدمة", "model": "النموذج",
         "self_approved": "اعتمد عمله بنفسه", "by": "بواسطة", "converted": "ملفات حُوّلت", "tables": "الجداول", "files": "الملفات",
-        "token": "الرمز", "entries": "العناصر", "wayback": "أرشيف الإنترنت", "official_item_id": "المصدر الرسمي"}
+        "token": "الرمز", "entries": "العناصر", "wayback": "أرشيف الإنترنت", "official_item_id": "المصدر الرسمي",
+        "count": "العدد", "expires_at": "ينتهي في", "users": "المستخدمون", "full_name": "الاسم",
+        "sessions_ended": "أُنهيت جلساته", "share_tokens_revoked": "رموز إرسال أُلغيت", "two_step_kept": "بقي التحقق بخطوتين",
+        "other_sessions_ended": "جلسات أخرى أُنهيت", "scopes": "الصلاحيات", "user_id": "المستخدم", "new_account": "حساب جديد"}
 STATUS = {"proposed": "مقترح", "approved": "معتمد", "rejected": "مرفوض", "superseded": "مستبدَل", "reopened": "أُعيد فتحه",
           "new": "جديد", "investigating": "قيد التحقق", "verdict": "محسوم", "dismissed": "مرفوض", "archived": "مؤرشف",
           "assigned": "مُسند", "open": "مفتوح", "closed": "مغلق", "urgent": "عاجل", "high": "مهم", "normal": "عادي",
-          "owner": "مالك", "edit": "تعديل", "view": "اطلاع", "grant": "منح", "deny": "منع"}
+          "owner": "مالك", "edit": "تعديل", "view": "اطلاع", "grant": "منح", "deny": "منع",
+          "ok": "نجحت", "error": "فشلت", "running": "تعمل الآن"}
 
 
 def action_ar(key: str) -> str:
@@ -140,6 +154,10 @@ def _val_raw(v, users: dict[int, str], key: str = "") -> str:
         return "—"
     if isinstance(v, bool):
         return "نعم" if v else "لا"
+    if key == "user_id" and isinstance(v, int):
+        return users.get(v, f"مستخدم {v}")
+    if key == "users" and isinstance(v, list):
+        return "، ".join(users.get(x, f"مستخدم {x}") if isinstance(x, int) else str(x) for x in v) or "—"
     if key.endswith("_id") and key in ("assignee_id", "by") and isinstance(v, int):
         return users.get(v, f"مستخدم {v}")
     if key in ("by",) and isinstance(v, int):
@@ -151,7 +169,11 @@ def _val_raw(v, users: dict[int, str], key: str = "") -> str:
                 return f"{d.day}/{d.month}/{d.year} {d:%H:%M}"
             except ValueError:
                 pass
-        return STATUS.get(v, v)
+        if v in STATUS:
+            return STATUS[v]
+        from marsad.desk.foi import STATUSES as _FOI
+
+        return _FOI.get(v, v)
     if isinstance(v, list):
         return "، ".join(_val_raw(x, users) for x in v) or "—"
     if isinstance(v, dict):
@@ -204,6 +226,12 @@ def _targets(db: Session, rows: list[AuditLog]) -> dict[tuple[str, str], str]:
                 names[(t, str(x.id))] = fn(x)
             except AttributeError:
                 continue
+    if want.get("api_token"):
+        from marsad.models.org import ApiToken
+
+        for t in db.scalars(select(ApiToken).where(ApiToken.id.in_(want["api_token"]))):
+            kind = "رمز إرسال" if "share.send" in (t.scopes or []) else "رمز وصول"
+            names[("api_token", str(t.id))] = f"{kind} «{t.name}»"
     roles = {r.key: r.name_ar for r in db.scalars(select(Role))}
     for a in rows:
         if a.target_type == "role" and a.target_id in roles:
@@ -221,9 +249,15 @@ def target_text(a: AuditLog, names: dict) -> str:
         return SETTINGS.get(a.target_id, f"إعداد {a.target_id}")
     if a.target_type == "case":
         return f"تحقيق رقم {a.target_id}"
+    if a.target_type == "backup" and isinstance(a.after, dict) and a.after.get("name"):
+        return f"باقة النسخ «{a.after['name']}»"
     n = names.get((a.target_type, a.target_id))
+    if n and a.target_type == "api_token":
+        return n
     if n:
         return f"{t} {n}"
+    if a.target_type == "api_token" and a.action.startswith("share."):
+        return f"رمز إرسال {a.target_id}"
     return f"{t} {a.target_id}".strip()
 
 
