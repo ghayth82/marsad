@@ -121,7 +121,16 @@ def test_encrypted_package_and_incremental_files(admin, tmp_path):
     assert copies[0].stat().st_mtime_ns == mtime and len(list(store.glob("*.marsad-backup"))) == 2
 
     path = admin.post("/api/admin/backup/list", json={"folder": str(store)}).json()[0]["path"]
-    assert "مشفّرة" in admin.post("/api/admin/backup/inspect", json={"path": path}).json()["detail"]
+    # نسخة الباقة على الجهاز نفسه: البرنامج يعرف عبارتها (s9-6)؛ نسخة منقولة إلى مكان آخر تطلبها
+    assert admin.post("/api/admin/backup/inspect", json={"path": path}).json()["passphrase_known"] is True
+    import shutil
+
+    moved = tmp_path / "elsewhere"
+    moved.mkdir()
+    shutil.copy2(path, moved)
+    shutil.copy2(store / ".marsad-backup-store", moved)
+    other = str(moved / __import__("pathlib").Path(path).name)
+    assert "مشفّرة" in admin.post("/api/admin/backup/inspect", json={"path": other}).json()["detail"]
     assert "غير صحيحة" in admin.post("/api/admin/backup/inspect", json={"path": path, "passphrase": "wrong pass 1"}).json()["detail"]
     (d / "وثيقة 01 - عقد - aaaaaaaa - 2026-11-27.pdf").unlink()
     r = admin.post("/api/admin/backup/restore", json={"path": path, "items": ["files:cases"], "passphrase": "correct horse 9"})

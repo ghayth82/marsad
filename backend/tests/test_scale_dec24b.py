@@ -38,7 +38,7 @@ def test_migrations_up_down_up_postgres():
     eng = create_engine(os.environ["MARSAD_TEST_DATABASE_URL"])
     with eng.begin() as conn:
         conn.execute(text("CREATE SCHEMA IF NOT EXISTS rt_check"))
-    eng2 = create_engine(os.environ["MARSAD_TEST_DATABASE_URL"], connect_args={"options": "-csearch_path=rt_check"})
+    eng2 = create_engine(os.environ["MARSAD_TEST_DATABASE_URL"], connect_args={"options": "-csearch_path=rt_check,public"})
     try:
         _roundtrip(eng2)
     finally:

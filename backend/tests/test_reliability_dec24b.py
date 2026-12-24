@@ -301,7 +301,8 @@ def test_sqlite_source_checks_serialised(app_env, monkeypatch):
     from marsad.db import get_db, init_engine, migrate
     from marsad.monitor import service
 
-    init_engine()
+    if not init_engine().dialect.name == "sqlite":
+        pytest.skip("القفل لـ SQLite وحده؛ PostgreSQL يفحص عدة مصادر معًا")
     migrate()
     live = {"n": 0, "max": 0}
 
