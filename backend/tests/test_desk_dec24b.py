@@ -266,7 +266,8 @@ def test_field_public_copy_strips_exif():
 
 def test_public_tip_form_off_by_default_then_flow(admin, make_client):
     pub = make_client()
-    assert pub.get("/public/tip").status_code == 404
+    r = pub.get("/public/tip")
+    assert r.status_code == 404 and "غير متاحة" in r.text  # صفحة عربية لا JSON
     assert admin.put("/api/admin/public-pages", json={"tip_form": True}).json()["tip_form"] is True
     page = pub.get("/public/tip")
     assert page.status_code == 200 and "cookies" in page.text and "default-src 'none'" in page.headers["content-security-policy"]
@@ -432,7 +433,8 @@ def test_verdict_page_off_by_default_publish_revoke(admin, make_client):
     pub = make_client()
     html = pub.get(p["path"]).text
     assert html.index("مضلل") < html.index("يُتداول") and "سجل التصحيحات" in html
-    assert pub.get("/public/v/guessed-token").status_code == 404
+    r = pub.get("/public/v/guessed-token")
+    assert r.status_code == 404 and "غير متاحة" in r.text
     assert admin.delete(f"/api/claims/{cid}/public-page").status_code == 200
     assert "سُحب هذا الحكم أو صُحّح" in pub.get(p["path"]).text
     j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])

@@ -46,7 +46,7 @@ export const SECTIONS: Section[] = [
   { path: "/link-check", ar: "افحص الرابط", en: "Link check", any: CLAIM_PERMS.concat("labs.use"), icon: "tools", hidden: true },
   { path: "/crisis", ar: "حدث جارٍ", en: "Running event", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "tools", hidden: true },
   { path: "/election", ar: "مكتب الانتخابات", en: "Election desk", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "tools", hidden: true },
-  { path: "/field", ar: "من الميدان", en: "Field capture", any: ["claims.create", "cases.create"], icon: "tools", hidden: true },
+  { path: "/field", ar: "التقط من الميدان", en: "Field capture", any: ["claims.create", "cases.create"], icon: "tools", hidden: true },
   { path: "/legal", ar: "المخاطر القانونية", en: "Legal risks", any: ["verdicts.approve"], icon: "tools", hidden: true },
 ];
 

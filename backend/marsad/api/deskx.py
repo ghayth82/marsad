@@ -748,12 +748,23 @@ def verdict_page_revoke(cid: int, user: User = Depends(EDITOR), db: Session = De
     return {"ok": True}
 
 
-def _html(body: str | None, status: int = 200) -> HTMLResponse:
+def _html(body: str | None, status: int = 200, db: Session | None = None) -> HTMLResponse:
     from marsad.deskx import pages
 
     if body is None:
+        if db is not None:
+            from marsad.core.public_page import unavailable
+
+            return unavailable(db)
         raise HTTPException(404, "غير موجود")
     return HTMLResponse(body, status_code=status, headers=pages.CSP)
+
+
+def _closed(db: Session):
+    """صفحة عامة مغلقة أو رابط غير صالح: صفحة عربية مقروءة لا JSON."""
+    from marsad.core.public_page import unavailable
+
+    return unavailable(db)
 
 
 @public.get("/public/v/{token}", include_in_schema=False)
@@ -765,7 +776,7 @@ def public_verdict(token: str, db: Session = Depends(get_db)):
         db.commit()
     except Exception:  # noqa: BLE001 — العدّاد لا يمنع العرض
         db.rollback()
-    return _html(html)
+    return _html(html, db=db)
 
 
 @public.get("/public/live/{token}", include_in_schema=False)
@@ -774,10 +785,10 @@ def public_live(token: str, db: Session = Depends(get_db)):
     from marsad.models.deskx import CrisisEvent
 
     if not pages.settings(db)["verdict_pages"]:
-        raise HTTPException(404, "غير موجود")
+        return _closed(db)
     e = db.scalar(select(CrisisEvent).where(CrisisEvent.public_token == token[:64]))
     if e is None:
-        raise HTTPException(404, "غير موجود")
+        return _closed(db)
     return _html(crisis.public_html(db, e, _tz(db), pages._org(db)))
 
 
@@ -786,8 +797,8 @@ def public_tip_form(db: Session = Depends(get_db)):
     from marsad.deskx import pages
 
     if not pages.settings(db)["tip_form"]:
-        raise HTTPException(404, "غير موجود")
-    return _html(pages.tip_form_html(db))
+        return _closed(db)
+    return _html(pages.tip_form_html(db), db=db)
 
 
 @public.post("/public/tip", include_in_schema=False)
@@ -796,18 +807,18 @@ def public_tip_submit(request: Request, text: str = Form(""), link: str = Form("
     from marsad.deskx import pages
 
     if not pages.settings(db)["tip_form"]:
-        raise HTTPException(404, "غير موجود")
+        return _closed(db)
     raw = None
     if image is not None and image.filename:
         f = image.file
         f.seek(0, 2)
         if f.tell() > pages.TIP_IMAGE_MAX:
-            return _html(pages.tip_form_html(db, "الصورة أكبر من 8 ميغابايت.", {"text": text, "link": link, "contact": contact}), 413)
+            return _html(pages.tip_form_html(db, "الصورة أكبر من 8 ميغابايت.", {"text": text, "link": link, "contact": contact}), 413, db=db)
         f.seek(0)
         raw = f.read(pages.TIP_IMAGE_MAX + 1) or None
     code, err = pages.submit_tip(db, client_ip(request), text, link, contact, website, raw, image.filename if image else "")
     if err:
-        return _html(pages.tip_form_html(db, err, {"text": text, "link": link, "contact": contact}), 429 if "كثيرة" in err else 422)
+        return _html(pages.tip_form_html(db, err, {"text": text, "link": link, "contact": contact}), 429 if "كثيرة" in err else 422, db=db)
     if code is None:
         return _html(pages.tip_done_html(db, "—"))  # حقل البرامج الآلية: لا يُحفظ شيء
     record(db, None, "tip.web", "tip", code)
@@ -820,10 +831,10 @@ def public_tip_lookup(request: Request, code: str = "", db: Session = Depends(ge
     from marsad.deskx import pages
 
     if not pages.settings(db)["tip_form"]:
-        raise HTTPException(404, "غير موجود")
+        return _closed(db)
     if code.strip():
         return RedirectResponse(f"/public/tip/status/{code.strip()[:12]}", status_code=303)
-    return _html(pages.tip_status_html(db, "", client_ip(request)))
+    return _html(pages.tip_status_html(db, "", client_ip(request)), db=db)
 
 
 @public.get("/public/tip/status/{code}", include_in_schema=False)
@@ -831,7 +842,7 @@ def public_tip_status(code: str, request: Request, new: int = 0, db: Session = D
     from marsad.deskx import pages
 
     if not pages.settings(db)["tip_form"]:
-        raise HTTPException(404, "غير موجود")
+        return _closed(db)
     if new:
-        return _html(pages.tip_done_html(db, code[:12]))
-    return _html(pages.tip_status_html(db, code[:12], client_ip(request)))
+        return _html(pages.tip_done_html(db, code[:12]), db=db)
+    return _html(pages.tip_status_html(db, code[:12], client_ip(request)), db=db)

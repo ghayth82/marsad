@@ -20,7 +20,7 @@ export function SetupImport({ needCode, code }: { needCode: boolean; code: strin
     try {
       const first = await apiForm<Job<ImportResult>>("/api/setup/import", form);
       const r = await waitImport(first, (t) => setMsg({ ok: true, text: t }));
-      setMsg({ ok: true, text: `فُتح ملف النقل (${r.records.toLocaleString("en")} سجل). ادخل الآن بحسابك وكلمة سرّك من الجهاز السابق.` + (r.warnings?.length ? ` ${r.warnings.join(" ")}` : "") });
+      setMsg({ ok: true, text: `فُتح ملف النقل (${r.records.toLocaleString("en")} سجل). ادخل الآن بحسابك وكلمة المرور من الجهاز السابق.` + (r.warnings?.length ? ` ${r.warnings.join(" ")}` : "") });
       setTimeout(() => { window.location.href = "/login"; }, 3500);
     } catch (x) { setMsg({ ok: false, text: (x as Error).message }); } finally { setBusy(false); }
   };
