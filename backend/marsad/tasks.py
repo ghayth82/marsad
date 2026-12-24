@@ -311,3 +311,24 @@ def stats_facets(timestamp: int) -> int:
         return n
     finally:
         db.close()
+
+
+@bp.periodic(cron="*/15 * * * *", periodic_id="capabilities-tick")
+@bp.task(name="capabilities.tick", queue="system")
+def capabilities_tick(timestamp: int) -> dict:
+    """كل ربع ساعة: متجهات المعنى لما جدّ (إن فُعّلت)، موجزات المراصد الشريكة (كل ست ساعات)، ومواعيد طلبات أصحاب البيانات."""
+    from marsad import federation, pdpl, semantic
+    from marsad.db import get_db
+
+    db = next(get_db())
+    try:
+        out = {"partners": federation.refresh_all(db)}
+        db.commit()
+        out["vectors"] = semantic.index_pending(db)
+        db.commit()
+        out["pdpl_due"] = pdpl.due_notifications(db)
+        db.commit()
+        return out
+    finally:
+        db.close()
+

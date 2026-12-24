@@ -89,7 +89,14 @@ def _store_tip(db: Session, token: str, msg: dict) -> Tip:
             tip.note = "الملف المرفق أكبر من المسموح أو تعذّر تنزيله"
     db.add(tip)
     db.flush()
-    db.add(Notification(kind="tip.new", text=f"📨 بلاغ جديد {tip.code}: {(text or tip.media_kind or 'ملف')[:120]}\n/tips"))
+    from marsad import tipline
+
+    try:
+        ours = [m for m in tipline.compute(db, tip) if m.get("kind") == "ours"]  # «يطابق حكمًا سابقًا»: الرد بضغطة المحرّر
+    except Exception:  # noqa: BLE001 — المطابقة لا توقف استلام البلاغ
+        ours = []
+    hint = f" — يطابق حكمًا سابقًا (#{ours[0]['claim_id']})" if ours else ""
+    db.add(Notification(kind="tip.new", text=f"📨 بلاغ جديد {tip.code}: {(text or tip.media_kind or 'ملف')[:120]}{hint}\n/tips"))
     return tip
 
 
@@ -222,4 +229,5 @@ def purge(db: Session, now=None) -> int:
 def view(t: Tip) -> dict:
     return {"id": t.id, "code": t.code, "text": t.text, "urls": t.urls, "media_id": t.media_id, "media_kind": t.media_kind,
             "status": t.status, "claim_id": t.claim_id, "reply_on_verdict": t.reply_on_verdict, "replied_at": t.replied_at.isoformat() if t.replied_at else None,
-            "reply_text": t.reply_text, "note": t.note, "can_reply": t.chat_ref is not None, "received_at": t.received_at.isoformat()}
+            "reply_text": t.reply_text, "note": t.note, "can_reply": t.chat_ref is not None, "received_at": t.received_at.isoformat(),
+            "matches": len([m for m in (t.matches or []) if m.get("kind") == "ours"])}

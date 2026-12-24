@@ -48,8 +48,28 @@ def lock_data() -> dict:
     return json.loads(p.read_text(encoding="utf-8")).get("models", {}) if p.exists() else {}
 
 
+def embedding_catalog() -> list[dict]:
+    """نماذج «المعنى» (التضمين) الاختيارية: تُنزَّل وتُتحقق ببصمتها مثل نماذج الدردشة، ولا تظهر بينها."""
+    models = json.loads((HERE / "local_models.json").read_text(encoding="utf-8")).get("embedding_models", [])
+    lock = lock_data()
+    for m in models:
+        m["mirrored"] = m["id"] in lock
+        m["kind"] = "embedding"
+    return models
+
+
+def speech_catalog() -> list[dict]:
+    """نماذج تفريغ الكلام (whisper.cpp) الاختيارية للجلسة المباشرة."""
+    models = json.loads((HERE / "local_models.json").read_text(encoding="utf-8")).get("speech_models", [])
+    lock = lock_data()
+    for m in models:
+        m["mirrored"] = m["id"] in lock
+        m["kind"] = "speech"
+    return models
+
+
 def get(mid: str) -> dict:
-    m = next((x for x in catalog() if x["id"] == mid), None)
+    m = next((x for x in catalog() + embedding_catalog() + speech_catalog() if x["id"] == mid), None)
     if not m:
         raise LocalError("نموذج غير موجود في القائمة")
     return m

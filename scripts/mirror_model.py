@@ -34,7 +34,8 @@ def lfs_sha(api: HfApi, repo: str, file: str) -> str | None:
 
 
 def main(mid: str, work: str, out: str) -> None:
-    m = next(x for x in json.loads(CATALOG.read_text(encoding="utf-8"))["models"] if x["id"] == mid)
+    cat = json.loads(CATALOG.read_text(encoding="utf-8"))
+    m = next(x for x in cat["models"] + cat.get("embedding_models", []) + cat.get("speech_models", []) if x["id"] == mid)
     api = HfApi(token=os.environ["HF_TOKEN"])
     src_sha = lfs_sha(api, m["source"], m["file"])
     have = lfs_sha(api, m["mirror"], m["file"])

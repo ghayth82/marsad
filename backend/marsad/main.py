@@ -362,6 +362,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import observatory as observatory_api; app.include_router(observatory_api.router); app.include_router(observatory_api.public)  # noqa: E702
     from marsad.api import contacts as contacts_api, foi as foi_api, prepublish as prepublish_api, translate as translate_api  # noqa: E401
     for r_ in (contacts_api.router, foi_api.router, prepublish_api.router, translate_api.router): app.include_router(r_)  # noqa: E701
+    from marsad.api import capabilities as cap_api; app.include_router(cap_api.router); app.include_router(cap_api.public)  # noqa: E702 — قدرات 24 ديسمبر
 
     if static_dir is None:
         from marsad.core.paths import app_home

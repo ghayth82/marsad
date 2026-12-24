@@ -134,7 +134,28 @@ def similar_claims(db: Session, text: str, limit: int = 3, threshold: float = 0.
             v = current_verdict(c)
             out.append({"id": c.id, "text": c.text, "score": round(score, 2), "status": c.status,
                         "verdict": v.label if v else None, "link": f"/claims/{c.id}"})
+    _add_semantic(db, text, out, limit)
     return sorted(out, key=lambda x: -x["score"])[:limit]
+
+
+def _add_semantic(db: Session, text: str, out: list[dict], limit: int) -> None:
+    """المطابقة بالمعنى (اختيارية، marsad.semantic): الشائعة نفسها بلهجة أو كلمات أخرى. تُعلَّم «قريب بالمعنى»."""
+    from marsad import semantic
+
+    near = semantic.neighbors(db, text, "claim", limit=limit + 3)
+    if not near:
+        return
+    have = {x["id"]: x for x in out}
+    for cid, sim in near:
+        if cid in have:
+            have[cid]["semantic"] = sim
+            continue
+        c = db.get(Claim, cid)
+        if c is None or c.status == "archived":
+            continue
+        v = current_verdict(c)
+        out.append({"id": c.id, "text": c.text, "score": round(sim, 2), "status": c.status, "semantic": sim, "by": "meaning",
+                    "verdict": v.label if v else None, "link": f"/claims/{c.id}"})
 
 
 def add_appearance(db: Session, c: Claim, item: Item, score: float, kind: str = "appearance") -> ClaimItem | None:
@@ -191,8 +212,13 @@ def match_item(db: Session, item: Item) -> list[dict]:
     sig = signature(item.title, item.text)
     out = []
     now = utcnow()
+    from marsad import semantic
+
+    meaning = dict(semantic.neighbors(db, f"{item.title}. {item.text[:1500]}", "claim", limit=5))  # فارغ إن كانت مطفأة
     for c in db.scalars(select(Claim).where(Claim.status != "archived")):
         s = cosine(sig, claim_sig(c))
+        if c.id in meaning:  # قريب بالمعنى فوق الحد: يُعامل معاملة التطابق الحرفي القوي (والقرار للصحفي)
+            s = max(s, RETURN_ALERT)
         if s < RETURN_SUGGEST:
             continue
         v = current_verdict(c, approved_only=True)

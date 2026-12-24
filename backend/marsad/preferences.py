@@ -39,6 +39,7 @@ class Appearance(BaseModel):
     contrast: bool = False
     density: Literal["comfortable", "compact"] = "comfortable"
     hints: bool = True  # تلميحات الواجهة: تُخفى وتُظهر متى شاء المستخدم
+    easy: bool = False  # «العربية الميسّرة»: تلميحات أقصر، وتُخفى كل كتل «تفاصيل فنية» في البرنامج كله
 
 
 class Preferences(BaseModel):

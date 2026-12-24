@@ -169,8 +169,12 @@ def text_seen_before(db: Session, text: str, limit: int = 3) -> list[dict]:
         if label in DEBUNKED and first is not None and utcnow() - first >= timedelta(days=RETURN_DAYS):
             continue
         out.append({"claim_id": c.id, "text": c.text[:300], "status": c.status, "verdict": label, "verdict_status": vstatus,
-                    "score": s["score"], "exact": s["score"] >= 0.95, "distance": 0, "link": f"/claims/{c.id}",
-                    "banner": banner(True, c.id, label, vstatus, "text").replace("نفسه دليل في", "يشبه نص")})
+                    "score": s["score"], "exact": s["score"] >= 0.95 and s.get("by") != "meaning", "distance": 0, "link": f"/claims/{c.id}",
+                    "by": s.get("by", "words"),
+                    "banner": banner(True, c.id, label, vstatus, "text").replace("نفسه دليل في", "قريب بالمعنى من نص" if s.get("by") == "meaning" else "يشبه نص")})
         if len(out) >= limit:
             break
-    return out
+    # أحكام المراصد الشريكة (marsad.federation): تظهر منفصلة «حكم من مرصد شريك»، لا حكمًا لنا
+    from marsad.federation import partner_matches
+
+    return out + partner_matches(db, text, limit=2)

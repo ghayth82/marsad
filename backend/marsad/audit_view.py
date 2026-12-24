@@ -16,6 +16,14 @@ from marsad.models import AuditLog, User
 # مفتاح العملية ← اسمها بالعربية. مفتاح غير مذكور يُعرض بقاعدة البادئة (GROUPS) ثم كما هو.
 ACTIONS: dict[str, str] = {
     "alerts.bot": "إعداد بوت التنبيهات",
+    # قدرات 24 ديسمبر (H6)
+    "tip.reply_match": "رد على بلاغ بحكم سابق", "live.start": "بدء جلسة مباشرة", "live.end": "إنهاء جلسة مباشرة",
+    "live.claim": "تسجيل ادّعاء من جلسة مباشرة", "semantic.config": "إعداد المطابقة بالمعنى",
+    "federation.outgoing": "موجز الأحكام للمراصد الشريكة", "federation.feed_add": "إضافة مرصد شريك",
+    "federation.feed_remove": "حذف مرصد شريك", "federation.import": "استيراد أحكام مرصد شريك",
+    "pdpl.request": "تسجيل طلب صاحب بيانات", "pdpl.request_update": "تحديث طلب صاحب بيانات", "pdpl.export": "تصدير بيانات شخص",
+    "pdpl.retention_run": "تنفيذ مدة احتفاظ", "pdpl.breach": "تسجيل حادثة تسرّب", "pdpl.breach_step": "خطوة في خطة التسرّب",
+    "pdpl.config": "إعداد حماية البيانات الشخصية",
     "campaign.scan": "فحص الحملات المنسّقة الآن", "campaign.status": "قرار على حملة منسّقة محتملة", "campaign.claim": "فتح ادّعاء من حملة منسّقة",
     "share.token.create": "إنشاء رمز «أرسل إلى المرصد»", "share.token.revoke": "إلغاء رمز «أرسل إلى المرصد»",
     "share.receive": "مادة وصلت عبر «أرسل إلى المرصد»",
@@ -110,7 +118,8 @@ GROUPS = {"login": "الدخول", "user": "المستخدمون", "role": "ال
           "share": "أرسل إلى المرصد", "class": "التدريب", "assignment": "التدريب", "training": "التدريب",
           "bulletin": "المرصد العام", "season": "المرصد العام", "howwe": "المرصد العام", "campaign": "الحملات المنسّقة"}
 
-TARGET = {"claim": "ادّعاء", "user": "مستخدم", "role": "دور", "setting": "إعداد", "case": "تحقيق", "source": "مصدر",
+TARGET = {"live_session": "جلسة مباشرة", "dsr": "طلب صاحب بيانات", "breach": "حادثة تسرّب", "partner_feed": "مرصد شريك",
+          "retention": "مدة احتفاظ", "claim": "ادّعاء", "user": "مستخدم", "role": "دور", "setting": "إعداد", "case": "تحقيق", "source": "مصدر",
           "outlet": "جهة إعلامية", "engine": "محرك", "file": "ملف", "storage": "التخزين", "email": "بريد", "snapshot": "صفحة مؤرشفة",
           "story": "قصة", "entity": "شخص أو جهة", "backup": "نسخة احتياطية", "token": "رمز وصول", "webhook": "عنوان إشعارات",
           "figure": "رقم مرجعي", "promise": "وعد", "tip": "بلاغ", "draft": "مسودة", "sanctions": "قائمة عقوبات",

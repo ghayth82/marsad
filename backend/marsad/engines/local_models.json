@@ -85,5 +85,39 @@
       "strengths": "«خبراء متعددون»: معرفة واسعة بسرعة جيدة إن اتسعت الذاكرة.",
       "limits": "الأكبر في القائمة: 26 غيغابايت ذاكرة أو أكثر.", "tier": "كبير"
     }
+  ],
+  "_embedding_about": "نماذج «المعنى» الصغيرة (التضمين): تحوّل الجملة إلى متجه فتُطابَق الشائعة بصياغات ولهجات مختلفة. اختيارية ومجانية، تعمل على الجهاز بـ llama.cpp (llama-server --embedding)، ولا تُستعمل للدردشة.",
+  "embedding_models": [
+    {
+      "id": "embeddinggemma-300m", "name": "EmbeddingGemma 300M", "family": "Gemma (Google)", "params": "300 مليون",
+      "source": "ggml-org/embeddinggemma-300M-GGUF", "file": "embeddinggemma-300M-Q8_0.gguf", "mirror": "GhaythMahadin/embeddinggemma-300M-GGUF",
+      "size_gb": 0.33, "ram_gb": 1, "vram_gb": 0, "context": 2048, "dim": 768, "license": "Gemma",
+      "license_note": "شروط استخدام Gemma من Google.", "languages": "أكثر من 100 لغة، منها العربية", "arabic": "جيدة",
+      "strengths": "صغير وسريع على المعالج وحده؛ يكفي لمطابقة الشائعات المعادة بكلمات أخرى.", "limits": "للمطابقة فقط، لا يكتب ولا يحكم.", "tier": "صغير"
+    },
+    {
+      "id": "bge-m3", "name": "BGE-M3", "family": "BAAI", "params": "568 مليونًا",
+      "source": "gpustack/bge-m3-GGUF", "file": "bge-m3-Q8_0.gguf", "mirror": "GhaythMahadin/bge-m3-GGUF",
+      "size_gb": 0.63, "ram_gb": 2, "vram_gb": 0, "context": 8192, "dim": 1024, "license": "MIT", "license_note": "",
+      "languages": "متعدد اللغات (أكثر من 100 لغة)، منها العربية", "arabic": "جيدة جدًا",
+      "strengths": "أدق في النصوص الطويلة واللهجات؛ ما زال يعمل على المعالج.", "limits": "أبطأ قليلًا وأكبر من EmbeddingGemma.", "tier": "صغير"
+    }
+  ],
+  "_speech_about": "نماذج تفريغ الكلام (Whisper لـ whisper.cpp) للجلسة المباشرة ومختبر الصوت حين لا تتوفر محركات «صوتي». اختيارية ومجانية، تعمل على الجهاز.",
+  "speech_models": [
+    {
+      "id": "whisper-small", "name": "Whisper Small", "family": "Whisper (OpenAI)", "params": "244 مليونًا",
+      "source": "ggerganov/whisper.cpp", "file": "ggml-small.bin", "mirror": "GhaythMahadin/whisper.cpp-small",
+      "size_gb": 0.49, "ram_gb": 1, "vram_gb": 0, "context": 0, "license": "MIT", "license_note": "",
+      "languages": "متعدد اللغات، منها العربية", "arabic": "مقبولة",
+      "strengths": "سريع على المعالج؛ يكفي للمؤتمرات الصحفية الواضحة.", "limits": "يخطئ في اللهجات والضجيج.", "tier": "صغير"
+    },
+    {
+      "id": "whisper-large-v3-turbo", "name": "Whisper Large v3 Turbo", "family": "Whisper (OpenAI)", "params": "809 ملايين",
+      "source": "ggerganov/whisper.cpp", "file": "ggml-large-v3-turbo-q5_0.bin", "mirror": "GhaythMahadin/whisper.cpp-large-v3-turbo",
+      "size_gb": 0.57, "ram_gb": 2, "vram_gb": 0, "context": 0, "license": "MIT", "license_note": "",
+      "languages": "متعدد اللغات، منها العربية", "arabic": "جيدة",
+      "strengths": "أدق بكثير في العربية واللهجات، وما زال مقبول السرعة.", "limits": "أبطأ من Small دون بطاقة رسوم.", "tier": "متوسط"
+    }
   ]
 }

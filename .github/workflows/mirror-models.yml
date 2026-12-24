@@ -26,7 +26,7 @@ jobs:
       - id: l
         env:
           ONLY: ${{ inputs.only }}
-        run: echo "ids=$(python3 -c "import json,os;o=os.environ.get('ONLY','');print(json.dumps([m['id'] for m in json.load(open('backend/marsad/engines/local_models.json'))['models'] if not o or m['id']==o]))")" >> "$GITHUB_OUTPUT"
+        run: echo "ids=$(python3 -c "import json,os;o=os.environ.get('ONLY','');print(json.dumps([m['id'] for d in [json.load(open('backend/marsad/engines/local_models.json'))] for m in d['models']+d.get('embedding_models',[])+d.get('speech_models',[]) if not o or m['id']==o]))")" >> "$GITHUB_OUTPUT"
 
   mirror:
     needs: list
