@@ -91,7 +91,7 @@ function StoryPage() {
           {v.first && (
             <div className="msg ok">
               <b>أول ناشر: {v.first.outlet}</b> · {fmt(v.first.time)} ({v.first.basis})
-              <br /><span className="mu">رُصدت {fmt(v.first.captured_at)}{v.first.published_at ? ` · المعلن ${fmtPublished(v.first.published_at, v.first.published_date_only, v.first)}` : ""}{v.first.archive_sha256 && ` · بصمة النسخة المؤرشفة ${v.first.archive_sha256.slice(0, 12)}…`}</span>
+              <br /><span className="mu">رُصدت {fmt(v.first.captured_at)}{v.first.published_at ? ` · المعلن ${fmtPublished(v.first.published_at, v.first.published_date_only, v.first)}` : ""}{v.first.archive_sha256 && <> · <span title={`SHA-256 ${v.first.archive_sha256}`}>✓ النسخة المؤرشفة مختومة ببصمة</span></>}</span>
             </div>
           )}
           {msg && (

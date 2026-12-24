@@ -96,7 +96,7 @@ export function Rumors() {
           {claims.map((c) => (
             <div key={c.id} className={`row${open === String(c.id) ? " on" : ""}`} aria-current={open === String(c.id) ? "true" : undefined}>
               <span className="f"><Link to={openLink(c.id)}>{c.text}</Link><br />
-                <span className="mu">{countAr(c.appearances, { ...APPEAR, zero: "لم يظهر في الأخبار بعد" })}{c.returns ? ` · عاد ${countAr(c.returns, TIMES)}` : ""}{c.origin === "auto" ? " · رُصد تلقائيًا" : ""}{c.first_seen_at ? ` · أول ظهور ${fmtDateAr(c.first_seen_at)}` : ""}</span></span>
+                <span className="mu">{countAr(c.appearances, { ...APPEAR, zero: "لم تظهر في الأخبار بعد" })}{c.returns ? ` · عادت ${countAr(c.returns, TIMES)}` : ""}{c.origin === "auto" ? " · رُصدت تلقائيًا" : ""}{c.first_seen_at ? ` · أول ظهور ${fmtDateAr(c.first_seen_at)}` : ""}</span></span>
               {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{c.verdict.label}</span>}
               <span className={`pill ${STATUS[c.status]?.[0] ?? "p-n"}`}>{STATUS[c.status]?.[1] ?? c.status}</span>
             </div>

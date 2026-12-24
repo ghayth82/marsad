@@ -294,7 +294,7 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
         {o.documents.map((d) => (
           <div key={d.id} className="row" data-doc={d.number}>
             <span className="f"><Link to={`/cases/${o.id}/docs/${d.number}`}><b>وثيقة {d.number}: {d.filename}</b></Link><br />
-              <span className="mu" style={{ fontSize: 12 }}>{isTable(d) ? "" : `${KIND_AR[d.kind]} · `}{d.status === "processing" ? "يجري استخراج النص…" : d.status === "failed" ? d.error : isTable(d) ? (d.kind === "xlsx" ? `جدول Excel · ${countAr(d.pages, { one: "ورقة", two: "ورقتان", few: "أوراق", many: "ورقة", fem: true })}` : "جدول CSV") : `${METHOD_AR[d.method] ?? ""} · ${countAr(d.pages, PAGE)}`} · <span dir="ltr">{d.sha256.slice(0, 8)}…</span></span></span>
+              <span className="mu" style={{ fontSize: 12 }}>{isTable(d) ? "" : `${KIND_AR[d.kind]} · `}{d.status === "processing" ? "يجري استخراج النص…" : d.status === "failed" ? d.error : isTable(d) ? (d.kind === "xlsx" ? `جدول Excel · ${countAr(d.pages, { one: "ورقة", two: "ورقتان", few: "أوراق", many: "ورقة", fem: true })}` : "جدول CSV") : `${METHOD_AR[d.method] ?? ""} · ${countAr(d.pages, PAGE)}`} · <span title={`SHA-256 ${d.sha256}`}>✓ مختومة ببصمة</span></span></span>
             {d.status === "ready" && <span className="pill p-n">{countAr(d.entity_count, { ...ENT, zero: "لا أسماء" })}</span>}
             {d.status === "ready" && d.table_report && <TableReportView r={d.table_report} />}
           </div>

@@ -142,7 +142,7 @@ function SendCard() {
         <h2 id="send-h" style={{ flex: 1 }}>أرسل إلى المرصد من هاتفك أو متصفحك</h2>
         <button type="button" className="linkish" onClick={() => { localStorage.setItem("marsad.sendCard", "0"); setHidden(true); }}>إخفاء</button>
       </div>
-      <span>رأيت منشورًا أو صورة تحتاج تحققًا؟ من الهاتف: «مشاركة» ← «المرصد». ومن الحاسوب: انقر بالزر الأيمن ← «أرسل إلى المرصد». يصل ما ترسله إلى الإدخال الذكي أو شائعة جديدةًا باسمك.</span>
+      <span>رأيت منشورًا أو صورة تحتاج تحققًا؟ من الهاتف: «مشاركة» ← «المرصد». ومن الحاسوب: انقر بالزر الأيمن ← «أرسل إلى المرصد». يصل ما ترسله إلى الإدخال الذكي أو شائعة جديدة باسمك.</span>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <Link className="btn sm pri" to="/help?topic=send-to-marsad">كيف أفعّله؟</Link>
         <Link className="btn sm" to="/me">رمز الإرسال (تفضيلاتي)</Link>

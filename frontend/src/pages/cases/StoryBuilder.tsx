@@ -7,6 +7,7 @@ import { Presence } from "../../components/Presence";
 import { PrepublishPanel, gatedDownload } from "../../components/Prepublish";
 import { useCan } from "../../session";
 import "../../styles/evidence.css";
+import { Sealed } from "../../ui/Sealed";
 
 type Draft = { id: number; case_id: number; case_title: string; title: string; status: string; version: number; angle?: string; body?: string; questions?: string[];
   check: { sentences: { text: string; sourced: boolean; needs_source: boolean }[]; unsourced: string[]; broken_refs: string[]; all_sourced: boolean };
@@ -92,7 +93,7 @@ function Builder({ id }: { id: number }) {
           <h2>المصادر بجانب النص</h2>
           {!d.sources.length && <span className="mu">لا إحالات إلى وثائق بعد.</span>}
           {d.sources.map((s) => (
-            <div key={s.doc} className="row"><span className="f"><Link to={`/cases/${d.case_id}/docs/${s.doc}`}>وثيقة {s.doc} · {s.filename}</Link><br /><span className="mu" dir="ltr" style={{ fontSize: 11 }}>{s.sha256.slice(0, 16)}…</span></span><span className="pill p-ok">مؤكد</span></div>
+            <div key={s.doc} className="row"><span className="f"><Link to={`/cases/${d.case_id}/docs/${s.doc}`}>وثيقة {s.doc} · {s.filename}</Link><br /><Sealed hash={s.sha256} what="الوثيقة" /></span><span className="pill p-ok">مؤكد</span></div>
           ))}
         </section>
         <section className="card" aria-label="قبل النشر">

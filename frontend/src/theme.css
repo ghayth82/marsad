@@ -333,7 +333,7 @@ a{overflow-wrap:break-word}
 html[data-offline] .body{padding-bottom:80px}
 @media (max-width:720px){.offline-banner{bottom:calc(72px + env(safe-area-inset-bottom))}}
 /* سهم «بعدها المزيد» في طرف التبويبات الفرعية حين لا تتسع لها الشاشة */
-.subtabs-more{position:absolute;inset-inline-end:0;top:0;bottom:0;width:32px;border:0;background:transparent;color:var(--mu);font-size:22px;line-height:1;cursor:pointer;padding:0}
+.subtabs-more{position:absolute;inset-inline-end:0;top:0;bottom:0;width:30px;border:0;background:var(--sf);box-shadow:0 0 12px 6px var(--sf);color:var(--mu);font-size:22px;line-height:1;cursor:pointer;padding:0}
 .subtabs-more:hover{color:var(--tx)}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .top h1:focus{outline:none}

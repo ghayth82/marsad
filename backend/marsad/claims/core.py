@@ -88,7 +88,7 @@ def recent_duplicate(db: Session, user: User, text: str) -> Claim | None:
 
 
 def claim_for_item(db: Session, item_id: int) -> Claim | None:
-    """أول شائعة مرتبط بهذا الخبر (ظهر فيه أو سُجّل منه)، فلا يُسجَّل الخبر نفسه شائعة ثانيًا."""
+    """أول شائعة مرتبطة بهذا الخبر (ظهرت فيه أو سُجّلت منه)، فلا يُسجَّل الخبر نفسه شائعة ثانية."""
     return db.scalar(select(Claim).join(ClaimItem, ClaimItem.claim_id == Claim.id)
                      .where(ClaimItem.item_id == item_id, Claim.status != "archived").order_by(Claim.id).limit(1))
 

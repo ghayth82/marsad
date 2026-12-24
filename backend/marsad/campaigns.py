@@ -482,7 +482,7 @@ def rumor_returns(db: Session, text: str, exclude: int | None = None, now: datet
 
 
 def check_claim(db: Session, c: Claim, now: datetime | None = None, notify: bool = True) -> list[dict]:
-    """يفحص شائعة واحدةًا مرة واحدة: إن شابه شائعة محكومًا قديمًا يُحفظ ذلك فيه ويصل تنبيه لمن يعنيه."""
+    """يفحص شائعة واحدة مرة واحدة: إن شابهت شائعة محكومة قديمة يُحفظ ذلك فيها ويصل تنبيه لمن يعنيه."""
     now = now or utcnow()
     meta = c.meta or {}
     hits = rumor_returns(db, c.text, exclude=c.id, now=now, limit=3)
