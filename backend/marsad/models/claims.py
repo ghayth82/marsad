@@ -69,6 +69,11 @@ class Verdict(Base):
     approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     engine_batch_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # معايير النشر (0023): تصنيف فرعي يرجع لأحد الأحكام الخمسة، ورابط المقال المنشور للعامة (ClaimReview)،
+    # وبيانات إضافية (التصحيح: الحكم السابق وتاريخه، مسار «قبل النشر»)
+    sublabel: Mapped[str] = mapped_column(String(30), default="", server_default="")
+    published_url: Mapped[str] = mapped_column(String(1000), default="", server_default="")
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)
 
 
 class Evidence(Base):
