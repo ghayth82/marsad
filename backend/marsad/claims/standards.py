@@ -99,8 +99,11 @@ def correction_line(db: Session, c: Claim, tz=None) -> str:
     if k is None:
         return ""
     at = k["at"] if k["at"].tzinfo else k["at"].replace(tzinfo=timezone.utc)
-    if tz is not None:
-        at = at.astimezone(tz)
+    if tz is None:  # تاريخ التصحيح بتوقيت عمّان في كل مكان، فلا يختلف سطر البطاقة عن التقرير قرب منتصف الليل
+        from zoneinfo import ZoneInfo
+
+        tz = ZoneInfo("Asia/Amman")
+    at = at.astimezone(tz)
     return f"تصحيح بتاريخ {date_ar(at)}: كان الحكم «{k['before']}» وصار «{k['after']}»."
 
 

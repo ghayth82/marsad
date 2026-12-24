@@ -35,7 +35,11 @@ def test_audit_readable_and_filtered(admin, make_client):
     assert mine and all(r["actor_id"] == jid for r in mine)
     only = admin.get("/api/admin/audit", params={"action": "verdict"}).json()
     assert only and all(r["action"].startswith("verdict.") for r in only)
-    today = rows[0]["at"][:10]
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    # الفلتر بتاريخ عمّان، و«at» بالتوقيت العالمي: نحوّل كي لا يفشل الفحص قرب منتصف الليل
+    today = datetime.fromisoformat(rows[0]["at"]).astimezone(ZoneInfo("Asia/Amman")).date().isoformat()
     assert admin.get("/api/admin/audit", params={"start": today, "end": today}).json()  # «إلى» تشمل اليوم كله
     r = admin.get("/api/admin/audit", params={"start": "2026-12-09", "end": "2026-12-01"})
     assert r.status_code == 422 and "بدّل" in r.json()["detail"]

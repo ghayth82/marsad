@@ -296,13 +296,13 @@ def test_copy_to_training_anonymizes_and_needs_review(admin, make_client):
     r = ed.post(f"/api/claims/{cid}/to-training")
     assert r.status_code == 200, r.text
     eid = r.json()["id"]
-    assert r.json()["can_review"] is False and "رقم هاتف" in r.json()["anonymized"]
+    assert r.json()["can_review"] is False and r.json()["anonymized"]  # الهاتف يُحذف الآن عند لصق الرسالة نفسها، فيبقى هنا الاسم والبريد والحساب
     assert ed.post(f"/api/claims/{cid}/to-training").status_code == 422  # مرة واحدة
     e = t.get(f"/api/classroom/exercises/{eid}").json()
     blob = e["material"]["text"] + e["answer"]["explanation"] + e["title"]
     for secret in ("الخرابشة", "صالح", "0791234567", "ahmad@example.com", "@energy_news", "example.com"):
         assert secret not in blob, secret
-    assert "«الشخص (أ)»" in blob and "[رقم هاتف محذوف]" in blob
+    assert "«الشخص (أ)»" in blob and "0791234567" not in blob  # الهاتف حُذف قبل النسخ أصلًا
     assert e["answer"]["label"] == "مفبرك" and e["answer"]["grade"] == "قاطع"  # الحل النموذجي من الحكم المعتمد
     assert e["published"] is False and e["from_case"] and not e["reviewed"]
     # المدرّس يُنبَّه شخصيًا، والصحفي لا
