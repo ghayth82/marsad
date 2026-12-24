@@ -96,3 +96,4 @@ fieldset.pick .rubric-row{grid-template-columns:minmax(110px,1fr) 64px minmax(23
 details.edit-details>summary{cursor:pointer;display:flex;gap:8px;flex-wrap:wrap;align-items:baseline;min-height:32px}
 details.edit-details[open]>summary{margin-bottom:8px}
 details.edit-details>.card{border:none;box-shadow:none;padding:0}
+[data-setup-wizard] [data-step]>b{display:block;margin-bottom:2px}

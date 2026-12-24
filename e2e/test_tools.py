@@ -45,7 +45,7 @@ def main() -> int:
         page.get_by_label("المؤشر", exact=True).fill("نسبة الفقر")
         page.get_by_label("القيمة", exact=True).fill("24.1")
         page.get_by_label("الوحدة", exact=True).fill("٪")
-        page.get_by_label("التاريخ", exact=True).fill("2026")
+        page.get_by_label("التاريخ (يوم/شهر/سنة، أو شهر/سنة، أو السنة)", exact=True).fill("2026")
         page.get_by_label("كلمات تدل عليه في الأخبار (بفواصل)").fill("الفقر")
         page.get_by_role("button", name="إضافة").click()
         expect(page.get_by_role("cell", name="نسبة الفقر")).to_be_visible()

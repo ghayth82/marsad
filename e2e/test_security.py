@@ -64,7 +64,7 @@ def main() -> int:
             # صحة النظام
             page.goto(f"{BASE}/admin/health")
             expect(page.get_by_role("region", name="صحة النظام")).to_contain_text("قاعدة البيانات")
-            expect(page.get_by_role("region", name="أبطأ الطلبات")).to_contain_text("GET /api/")
+            expect(page.get_by_role("region", name="أبطأ الطلبات")).to_contain_text("/api/")  # أبطأ عشرة، أيًا كانت الطريقة
             page.screenshot(path=str(SHOTS / f"security-system-health-{w}.png"), full_page=True)
 
             # خزنة الدفتر: رمز الاسترداد يظهر مرة واحدة، وما يراه المدير مكتوب

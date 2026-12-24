@@ -214,8 +214,8 @@ def main() -> int:
         page.goto(f"{BASE}/me")
         sec = page.get_by_role("region", name="أرسل إلى المرصد")
         expect(sec.get_by_text("آخر استعمال")).to_be_visible()
-        page.once("dialog", lambda d: d.accept())
         sec.get_by_role("button", name="ألغِه").click()
+        page.get_by_role("alertdialog", name="إلغاء الرمز").get_by_role("button", name="ألغِ الرمز").click()
         expect(sec.get_by_text("ملغى")).to_be_visible()
         bad = ext.get(f"{BASE}/api/share/ping", headers=auth)
         assert bad.status == 401 and "ملغى" in bad.json()["detail"]
@@ -223,8 +223,8 @@ def main() -> int:
         sec.get_by_label("اسم يذكّرك بمكانه").fill("هاتف مؤقت")
         sec.get_by_role("button", name="أنشئ رمزًا").click()
         expect(sec.locator("[data-token]")).to_be_visible()
-        page.once("dialog", lambda d: d.accept())
         sec.get_by_role("listitem").filter(has_text="هاتف مؤقت").get_by_role("button", name="ألغِه").click()
+        page.get_by_role("alertdialog", name="إلغاء الرمز").get_by_role("button", name="ألغِ الرمز").click()
         expect(sec.locator("[data-token]")).to_have_count(0)
 
         # 4) الدليل: تنزيل الإضافة وخطوات التثبيت

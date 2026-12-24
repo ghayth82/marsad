@@ -28,13 +28,13 @@ export function AppBanners() {
   return (
     <>
       {need2fa && !loc.pathname.startsWith("/me") && (
-        <div className="msg warn app-banner" role="alert" data-banner="2fa">
+        <div className="msg warn app-banner" role="region" aria-label="التحقق بخطوتين إلزامي" data-banner="2fa">
           <span style={{ flex: 1 }}>المدير جعل التحقق بخطوتين إلزاميًا لدورك. فعّله الآن؛ يأخذ دقيقة واحدة بتطبيق على هاتفك.</span>
           <Link className="btn sm pri" to="/me#security">فعّله الآن</Link>
         </div>
       )}
       {setup?.wizard_open && !onHealth && (
-        <div className="msg app-banner" role="status" data-banner="setup">
+        <div className="msg app-banner" role="region" aria-label="إعداد البرنامج" data-banner="setup">
           <span style={{ flex: 1 }}>أكمل إعداد البرنامج لغرفة أخبارك: {setup.done} من {setup.total} جاهزة. خمس خطوات قصيرة، وكلها اختيارية.</span>
           <Link className="btn sm pri" to="/admin/health#setup">أكمل الإعداد</Link>
         </div>

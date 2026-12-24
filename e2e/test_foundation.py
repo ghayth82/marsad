@@ -95,7 +95,7 @@ def main() -> int:
         admin.keyboard.type("كلمةلاتوجد")
         admin.keyboard.press("Enter")
         expect(admin).to_have_url(re.compile(r"/search\?q="))
-        expect(admin.get_by_text('لا نتائج لـ"كلمةلاتوجد". جرّب كلمة أخرى.')).to_be_visible()
+        expect(admin.get_by_text(re.compile(r'لا نتائج لـ[«"]كلمةلاتوجد[»"]\. جرّب كلمة أخرى'))).to_be_visible()
         expect(admin.get_by_text("أضف مصدرًا")).to_have_count(0)
         expect(admin.get_by_role("button", name="التنبيهات")).to_be_visible()
         # التلميحات: سطر تعريف الصفحة وفقاعة عند الوقوف، وتُخفى وتُظهر بزر 💡
@@ -125,9 +125,11 @@ def main() -> int:
         expect(admin).to_have_url(re.compile(r"/help\?topic=sources"))
         expect(admin.get_by_role("heading", name="قاموس المصطلحات")).to_be_visible()
         admin.goto(BASE)
-        expect(admin.get_by_role("heading", name="ابدأ من هنا")).to_be_visible()
+        expect(admin.get_by_role("heading", name="ماذا تريد أن تفعل؟")).to_be_visible()
+        expect(admin.locator("[data-start]")).to_contain_text("ابدأ من هنا")
+        # البداية لم تكتمل: بطاقة الصورة تفتح «وضع المهمة» خطوة بخطوة
         admin.get_by_role("link", name="أتحقق من صورة أو فيديو").click()
-        expect(admin).to_have_url(f"{BASE}/media-lab")
+        expect(admin).to_have_url(f"{BASE}/mission?job=image")
         admin.goto(f"{BASE}/me")
         expect(admin.get_by_role("navigation", name="الأقسام الفرعية").get_by_role("link", name="الإدارة")).to_have_count(1)  # ينتظر اكتمال القائمة
         admin.screenshot(path=SHOTS / "01-admin-preferences-c.png", full_page=True)
@@ -189,7 +191,9 @@ def main() -> int:
         assert "الإدارة" not in sub_tabs(sara, "/me")
         # «اقرأ أول خبر» لم يُشطب لأن المدير فعل شيئًا: خطوات سارة لها وحدها
         sara.goto(BASE)
-        expect(sara.get_by_text("اقرأ أول خبر مرصود", exact=False)).to_be_visible()
+        live_tile = sara.locator("[data-goals] a.goal", has_text="أقرأ آخر الأخبار")
+        expect(live_tile).to_be_visible()
+        expect(live_tile).not_to_have_class(re.compile(r"\bdone\b"))  # لا ✓: سارة لم تقرأ خبرًا بعد
         # واجهة سارة مستقلة عن واجهة المدير (المدير غيّر لونه وكثافته، وسارة على الافتراضي)
         expect(sara.locator(".app")).to_have_attribute("data-accent", "teal")
 

@@ -104,10 +104,10 @@ ${items.map((r) => `<div class="s"><img src="${r.qr}" alt=""><div><b>${esc(r.nam
     <section className="card" aria-labelledby="bi-h" data-bulk-invite>
       <h2 id="bi-h">ادعُ قائمة طلاب</h2>
       <span className="mu" style={{ fontSize: 14 }}>الصق عناوين البريد (سطر لكل طالب، ويجوز معه الاسم بفاصلة)، أو ارفع ملف CSV من شؤون الطلاب. لا يُضاف أحد دون موافقته، والبرنامج لا يرسل بريدًا.</span>
-      <textarea className="inp" rows={5} dir="auto" value={text} onChange={(e) => setText(e.target.value)} aria-label="قائمة البريد" placeholder={"sara@example.com, سارة\nali@example.com"} />
+      <textarea className="inp" rows={5} dir="auto" value={text} onChange={(e) => setText(e.target.value)} aria-label="قائمة عناوين الطلاب" placeholder={"sara@example.com, سارة\nali@example.com"} />
       <label className="btn sm" tabIndex={0} role="button" style={{ alignSelf: "flex-start", cursor: "pointer" }}
         onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.querySelector("input")?.click(); } }}>اختر ملف CSV
-        <input type="file" className="sr" tabIndex={-1} accept=".csv,.txt,text/csv,text/plain" aria-label="ملف CSV بالبريد"
+        <input type="file" className="sr" tabIndex={-1} accept=".csv,.txt,text/csv,text/plain" aria-label="ملف CSV بعناوين الطلاب"
           onChange={async (e) => { const f = e.target.files?.[0]; const body = f && f.size < 2_000_000 ? await f.text() : ""; if (body) setText((t) => (t ? t + "\n" : "") + body); e.target.value = ""; }} />
       </label>
       {!!text.trim() && <span className="mu">{list.length ? `وُجد ${countAr(list.length, EMAILS)}.` : "لم يُوجد بريد صحيح بعد."}</span>}
