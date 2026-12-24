@@ -96,6 +96,7 @@ def test_link_lookalikes_and_shorteners():
     assert links.lookalikes("faceb00k.com", known)  # 0 بدل o
     assert links.lookalikes("petra.gov.jo", known) == []
     assert links.lookalikes("news.petra.gov.jo", known) == []
+    assert links.registrable("127.0.0.1") == "127.0.0.1"
     assert links.registrable("www.bbc.co.uk") == "bbc.co.uk" and links.registrable("a.b.petra.gov.jo") == "petra.gov.jo"
     r = links.inspect(None, "bit.ly/3xYzAbc", network=False)
     assert r["short"] and any("مختصر" in s["text"] for s in r["signals"])

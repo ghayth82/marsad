@@ -81,6 +81,8 @@ def host_of(url: str) -> str:
 
 def registrable(host: str) -> str:
     """النطاق المسجَّل تقريبًا: example.com، petra.gov.jo، bbc.co.uk."""
+    if re.fullmatch(r"[\d.]+", host) or ":" in host:
+        return host  # عنوان رقمي: لا نطاق مسجَّل
     parts = [p for p in host.split(".") if p]
     if len(parts) <= 2:
         return ".".join(parts)
