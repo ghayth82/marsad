@@ -717,4 +717,4 @@ def test_system_health_page(admin):
     admin.get("/api/claims")
     h = admin.get("/api/admin/system-health").json()
     assert h["db_bytes"] and h["disks"][0]["free"] and any(r["route"].startswith("GET /api/") for r in h["slowest"])
-    assert all("{" in r["route"] or r["route"].count("/") >= 2 for r in h["slowest"])
+    assert not any(ch.isdigit() for r in h["slowest"] for ch in r["route"].split(" ", 1)[1] if "{" not in r["route"])  # مسارات عامة لا أرقام
