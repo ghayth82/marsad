@@ -113,6 +113,7 @@ export type Me = {
   email: string;
   full_name: string;
   totp_enabled: boolean;
+  totp_required?: boolean; // سياسة المدير: التحقق بخطوتين إلزامي لدوره
   access: Access;
   preferences: Prefs;
   permission_labels: Record<string, string>;

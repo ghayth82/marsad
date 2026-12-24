@@ -5,7 +5,7 @@ import { Forbidden } from "../../ui/Forbidden";
 import { useCan } from "../../session";
 import { Roles } from "./Roles";
 import { BackupPage } from "./BackupPage";
-import { Settings } from "./System";
+import { Settings, SystemHealth } from "./System";
 import { Transparency } from "./Transparency";
 import { Users } from "./Users";
 
@@ -16,6 +16,7 @@ export function Admin() {
     { to: "roles", label: "الأدوار", ok: can("users.manage") },
     { to: "settings", label: "التخزين والإعدادات", ok: can("system.manage") || can("users.manage") },
     { to: "backup", label: "النسخ الاحتياطي", ok: can("system.manage") },
+    { to: "health", label: "صحة النظام", ok: can("system.manage") },
     { to: "audit", label: "سجل العمليات", ok: can("audit.view") },
     { to: "api", label: "الواجهة البرمجية", ok: can("api.manage") },
     { to: "transparency", label: "صفحة الشفافية", ok: can("users.manage") || can("system.manage") },
@@ -32,6 +33,7 @@ export function Admin() {
         <Route path="roles" element={can("users.manage") ? <Roles /> : <Forbidden />} />
         <Route path="settings" element={<Settings />} />
         <Route path="backup" element={can("system.manage") ? <BackupPage /> : <Forbidden />} />
+        <Route path="health" element={can("system.manage") ? <SystemHealth /> : <Forbidden />} />
         <Route path="audit" element={can("audit.view") ? <Audit /> : <Forbidden />} />
         <Route path="api" element={can("api.manage") ? <ApiAccess /> : <Forbidden />} />
         <Route path="transparency" element={can("users.manage") || can("system.manage") ? <Transparency /> : <Forbidden />} />

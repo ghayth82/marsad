@@ -50,6 +50,7 @@ export function BackupPage() {
   return (
     <div className="cols">
       <div className="grow">
+        <BackupHealth pkgs={pkgs} onEdit={(p) => setEdit({ ...EMPTY, ...p, passphrase: "", encrypt: true })} reload={load} />
         <section className="card" aria-label="باقات النسخ">
           <h2>باقات النسخ الاحتياطي</h2>
           <span className="mu">الباقة: ما تختاره من قاعدة البيانات والملفات، ومكان حفظه، وموعده. الملفات تُنسخ تراكميًا: كل نسخة تضيف الجديد فقط.</span>
@@ -252,6 +253,69 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
         </div>
       )}
       {msg && <div className={`msg ${msg.ok ? "" : "err"}`} role="status">{msg.text}</div>}
+    </section>
+  );
+}
+
+type HealthRow = { id: string; name: string; last_status?: string; last_run_at?: string; last_message?: string; last_test_at?: string;
+  last_test_ok?: boolean; last_test_message?: string; encrypt: boolean; scheduled: boolean };
+type BkHealth = { packages: HealthRow[]; warnings: { id: string; kind: "unencrypted" | "auto_passphrase"; text: string; action: string }[] };
+
+/** صحة النسخ: آخر نسخة لكل باقة مجدولة، هل هي مشفّرة، وآخر اختبار استرداد؛ وتنبيه النسخة غير المشفّرة. */
+function BackupHealth({ pkgs, onEdit, reload }: { pkgs: Pkg[]; onEdit: (p: Pkg) => void; reload: () => void }) {
+  const [h, setH] = useState<BkHealth | null>(null);
+  const [reveal, setReveal] = useState<{ id: string; password: string; shown?: string } | null>(null);
+  const [msg, setMsg] = useState("");
+  const [, guard] = useSubmit();
+  const load = () => api<BkHealth>("/api/admin/backup/health").then(setH).catch(() => {});
+  useEffect(() => { load(); }, [pkgs]);
+  if (!h) return null;
+  const test = (id: string) => guard(async () => {
+    setMsg("");
+    try { const r = await api<{ ok: boolean; message: string }>(`/api/admin/backup/packages/${id}/test`, { method: "POST" }); setMsg(r.ok ? `نجح اختبار الاسترداد: ${r.message}.` : `اختبار الاسترداد: ${r.message}`); }
+    catch (x) { setMsg((x as Error).message); }
+    load(); reload();
+  });
+  const show = () => guard(async () => {
+    if (!reveal) return;
+    try { const r = await api<{ passphrase: string }>(`/api/admin/backup/packages/${reveal.id}/passphrase`, { method: "POST", body: { password: reveal.password } }); setReveal({ ...reveal, password: "", shown: r.passphrase }); load(); }
+    catch (x) { setMsg((x as Error).message); }
+  });
+  const rows = h.packages.filter((p) => p.scheduled || p.last_run_at);
+  return (
+    <section className="card" aria-label="صحة النسخ">
+      <h2>صحة النسخ الاحتياطية</h2>
+      {h.warnings.map((w) => {
+        const p = pkgs.find((x) => x.id === w.id);
+        return (
+          <div key={w.id + w.kind} className={`msg ${w.kind === "unencrypted" ? "err" : "warn"}`} role="alert">
+            {w.text}{" "}
+            {w.kind === "unencrypted" && p && <button className="btn sm" onClick={() => onEdit(p)}>{w.action}</button>}
+            {w.kind === "auto_passphrase" && <button className="btn sm" onClick={() => setReveal({ id: w.id, password: "" })}>{w.action}</button>}
+          </div>
+        );
+      })}
+      {reveal && !reveal.shown && (
+        <form className="row" onSubmit={(e) => { e.preventDefault(); show(); }}>
+          <label className="fld f">كلمة مرورك (لعرض عبارة التشفير)<input className="inp" type="password" autoComplete="current-password" value={reveal.password} onChange={(e) => setReveal({ ...reveal, password: e.target.value })} /></label>
+          <button className="btn sm pri" disabled={!reveal.password}>اعرض عبارة المرور</button>
+          <button type="button" className="btn sm" onClick={() => setReveal(null)}>إلغاء</button>
+        </form>
+      )}
+      {reveal?.shown && (
+        <div className="msg ok" role="status">عبارة المرور: <b dir="ltr" style={{ userSelect: "all" }}>{reveal.shown}</b><br />
+          احفظها في مكان آمن خارج هذا الجهاز (ورقة في خزانة، أو مدير كلمات مرور). بدونها لا تُفتح النسخ على جهاز آخر.
+          {" "}<button className="btn sm" onClick={() => setReveal(null)}>حفظتها</button></div>
+      )}
+      {msg && <div className="msg" role="status">{msg}</div>}
+      {rows.map((p) => (
+        <div className="row" key={p.id} data-health={p.name}>
+          <span className="f"><b>{p.name}</b> {p.encrypt ? <span className="pill p-ok">مشفّرة</span> : <span className="pill p-bad">غير مشفّرة</span>}<br />
+            <span className="mu">آخر نسخة: {p.last_run_at ? `${fmt(p.last_run_at)} (${p.last_status === "ok" ? "نجحت" : p.last_status === "running" ? "تعمل" : "فشلت"})` : "لم تُؤخذ بعد"}</span><br />
+            <span className="mu">آخر اختبار استرداد: {p.last_test_at ? `${fmt(p.last_test_at)} · ${p.last_test_ok ? "نجح" : "لم ينجح"}${p.last_test_message ? ` (${p.last_test_message})` : ""}` : "لم يُختبر بعد"}</span></span>
+          <button className="btn sm" disabled={!p.last_run_at} onClick={() => test(p.id)}>اختبر الاسترداد</button>
+        </div>
+      ))}
     </section>
   );
 }

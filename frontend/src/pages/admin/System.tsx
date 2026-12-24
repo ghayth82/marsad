@@ -23,7 +23,7 @@ export function Settings() {
   return (
     <div className="cols">
       <div className="grow">{can("system.manage") && <><StorageCard /><FilesCard /></>}</div>
-      <div className="side">{can("users.manage") && <FourEyes />}{can("system.manage") && <><Transfer /><TelegramBot /><FactCheckKey /><ReportSchedule /><Sanctions /></>}</div>
+      <div className="side">{can("users.manage") && <><FourEyes /><SecurityPolicy /></>}{can("system.manage") && <><Privacy /><Transfer /><TelegramBot /><FactCheckKey /><ReportSchedule /><Sanctions /></>}</div>
       {can("system.manage") && <div className="grow"><SocialProviders /><C2paTrust /><LabToolsAdmin /></div>}
     </div>
   );
@@ -314,23 +314,25 @@ function ReportSchedule() {
 function Transfer() {
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
-  const [r, setR] = useState<{ name: string; path: string; size: number; records: number; files: number } | null>(null);
+  const [r, setR] = useState<{ name: string; path: string; size: number; records: number; files: number; note?: string } | null>(null);
+  const [got, setGot] = useState(false);
   const [err, setErr] = useState("");
   const go = async () => {
     setBusy(true); setErr(""); setR(null);
-    try { setR(await api<NonNullable<typeof r>>("/api/admin/transfer/export", { method: "POST", body: { passphrase: pass } })); setPass(""); }
+    try { setGot(false); setR(await api<NonNullable<typeof r>>("/api/admin/transfer/export", { method: "POST", body: { passphrase: pass } })); setPass(""); }
     catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
   return (
     <section className="card" aria-label="ملف النقل">
       <h2>ملف النقل</h2>
-      <span className="mu" style={{ fontSize: 12 }}>للانتقال إلى خادم أو جهاز آخر: كل الحسابات والمواد والأحكام والقضايا والتفضيلات والملفات في ملف واحد. احفظ عبارة المرور؛ دونها لا يُفتح الملف.</span>
+      <span className="mu" style={{ fontSize: 12 }}>للانتقال إلى خادم أو جهاز آخر: كل الحسابات والمواد والأحكام والقضايا والتفضيلات والملفات في ملف واحد مشفّر كله بعبارة المرور. احفظ العبارة؛ دونها لا يُفتح الملف. يُحذف الملف من الخادم بعد تنزيله (أو بعد 24 ساعة إن لم يُنزَّل).</span>
       <details><summary className="mu" style={{ fontSize: 12, cursor: "pointer" }}>للمختصين: فتح الملف على الخادم الجديد</summary>
         <span className="mu" style={{ fontSize: 12 }}>على الخادم الجديد، قبل إنشاء أول حساب: <b dir="ltr">marsad import الملف</b></span></details>
       <input className="inp" type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="عبارة مرور (8 أحرف على الأقل)" aria-label="عبارة مرور ملف النقل" />
       <button className="btn sm" disabled={busy || pass.length < 8} onClick={go}>{busy ? "يجري التصدير…" : "أنشئ ملف النقل"}</button>
       {err && <div className="msg err">{err}</div>}
-      {r && <div className="msg" role="status">{countAr(r.records, { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا" })} و{countAr(r.files, W.file)} ({sizeAr(r.size)}) · <a href={`/api/admin/transfer/${r.name}`}>تنزيل</a><br /><span dir="ltr" style={{ fontSize: 11 }}>{r.path}</span></div>}
+      {r && !got && <div className="msg" role="status">{countAr(r.records, { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا" })} و{countAr(r.files, W.file)} ({sizeAr(r.size)}) · <a href={`/api/admin/transfer/${r.name}`} onClick={() => setTimeout(() => setGot(true), 1500)}>تنزيل</a><br /><span className="mu" style={{ fontSize: 12 }}>{r.note}</span></div>}
+      {r && got && <div className="msg ok" role="status">حُذف ملف النقل من الخادم بعد تنزيله. احفظ نسختك في مكان آمن.</div>}
     </section>
   );
 }
@@ -367,5 +369,104 @@ export function Backups() {
       )}
       {msg && <div className="msg" role="status">{msg}</div>}
     </section>
+  );
+}
+
+/** سياسة اختيارية: أدوار يلزم أصحابها التحقق بخطوتين، ومن لم يفعّله منهم بعد. */
+function SecurityPolicy() {
+  const [st, setSt] = useState<{ require_2fa_roles: string[]; missing: { id: number; email: string; full_name: string }[] } | null>(null);
+  const [roles, setRoles] = useState<{ key: string; name_ar: string }[]>([]);
+  useEffect(() => {
+    api<typeof st>("/api/admin/settings/security").then(setSt).catch(() => {});
+    api<{ key: string; name_ar: string }[]>("/api/admin/roles").then(setRoles).catch(() => {});
+  }, []);
+  if (!st) return null;
+  const toggle = async (k: string) => {
+    const want = st.require_2fa_roles.includes(k) ? st.require_2fa_roles.filter((x) => x !== k) : [...st.require_2fa_roles, k];
+    setSt(await api<NonNullable<typeof st>>("/api/admin/settings/security", { method: "PUT", body: { roles: want } }));
+  };
+  return (
+    <section className="card" aria-label="التحقق بخطوتين الإلزامي">
+      <h2>التحقق بخطوتين الإلزامي</h2>
+      <span className="mu" style={{ fontSize: 12 }}>اختياري: أصحاب الأدوار المؤشّرة لا يستطيعون إيقافه، ويرون تنبيهًا حتى يفعّلوه. المدير والمحرّر خيار جيد.</span>
+      {roles.map((r) => (
+        <label className="chk" key={r.key}><input type="checkbox" checked={st.require_2fa_roles.includes(r.key)} onChange={() => toggle(r.key)} />{r.name_ar}</label>
+      ))}
+      {st.missing.length > 0 && <div className="msg warn" role="status">لم يفعّله بعد: {st.missing.map((u) => u.full_name || u.email).join("، ")}</div>}
+    </section>
+  );
+}
+
+/** قانون حماية البيانات الشخصية: بيانات التحقيقات لا تخرج إلى خدمات الذكاء الاصطناعي السحابية إلا بإذن وسبب. */
+function Privacy() {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => { api<{ block_cloud_case_data: boolean }>("/api/admin/settings/privacy").then((r) => setOn(r.block_cloud_case_data)).catch(() => {}); }, []);
+  if (on === null) return null;
+  return (
+    <section className="card" aria-label="بيانات التحقيقات والخدمات السحابية">
+      <h2>بيانات التحقيقات والخدمات السحابية</h2>
+      <label className="chk">
+        <input type="checkbox" checked={on} onChange={async (e) => { const r = await api<{ block_cloud_case_data: boolean }>("/api/admin/settings/privacy", { method: "PUT", body: { block_cloud_case_data: e.target.checked } }); setOn(r.block_cloud_case_data); }} />
+        لا تُرسل بيانات التحقيقات إلى خدمات سحابية
+      </label>
+      <span className="mu" style={{ fontSize: 12 }}>{on
+        ? "مفعّل (موصى به): ما يأتي من تحقيق يعالجه النموذج المحلي على هذا الجهاز وحده. إن لم يوجد نموذج محلي يُطلب تفعيله."
+        : "موقوف: يُسأل الصحفي قبل كل إرسال إلى خدمة سحابية، ويكتب السبب، ويُحفظ في سجل العمليات."}</span>
+    </section>
+  );
+}
+
+type Health = {
+  dialect: string; db_bytes: number | null; indexes: { name: string; table: string; bytes: number }[];
+  tables: { name: string; bytes: number }[]; queue: { waiting: number; oldest_wait_s: number } | null;
+  worker_heartbeat: string | null; worker_age_s?: number | null;
+  disks: { label: string; path: string; free: number | null; total: number | null }[];
+  slowest: { route: string; count: number; p95_ms: number; max_ms: number }[]; error?: string;
+};
+
+/** «صحة النظام» للمدير: هل القاعدة والطابور والعامل والأقراص بخير، وما أبطأ الصفحات. */
+export function SystemHealth() {
+  const [h, setH] = useState<Health | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => api<Health>("/api/admin/system-health").then(setH).catch((e) => setErr((e as Error).message));
+  useEffect(() => { load(); }, []);
+  if (!h) return <section className="card"><h2>صحة النظام</h2>{err ? <div className="msg err">{err}</div> : <p className="mu">يُحمَّل…</p>}</section>;
+  const worker = h.worker_age_s == null ? "لم يعمل بعد" : h.worker_age_s < 180 ? "يعمل" : `متوقف منذ ${Math.round(h.worker_age_s / 60)} دقيقة`;
+  return (
+    <div className="cols">
+      <div className="grow">
+        <section className="card" aria-label="صحة النظام">
+          <h2>صحة النظام</h2>
+          {h.error && <div className="msg warn">{h.error}</div>}
+          <div className="row"><span className="f">قاعدة البيانات</span><b>{h.db_bytes != null ? sizeAr(h.db_bytes) : "—"}</b></div>
+          <div className="row"><span className="f">المهام في الخلفية (العامل)</span><span className={`pill ${h.worker_age_s != null && h.worker_age_s < 180 ? "p-ok" : "p-warn"}`}>{worker}</span></div>
+          {h.queue && <div className="row"><span className="f">مهام تنتظر</span><b>{h.queue.waiting}{h.queue.waiting ? ` (أقدمها منذ ${Math.round(h.queue.oldest_wait_s / 60)} دقيقة)` : ""}</b></div>}
+          {h.disks.map((d) => (
+            <div className="row" key={d.label}><span className="f">{d.label}<br /><bdi className="mu" dir="ltr" style={{ fontSize: 12 }}>{d.path}</bdi></span>
+              <b>{d.free != null ? `${sizeAr(d.free)} حرة من ${sizeAr(d.total ?? 0)}` : "غير متاح"}</b></div>
+          ))}
+          <button className="btn sm" onClick={load}>تحديث</button>
+        </section>
+        <section className="card" aria-label="أبطأ الطلبات">
+          <h2>أبطأ الطلبات (آخر 24 ساعة)</h2>
+          <span className="mu" style={{ fontSize: 12 }}>منذ آخر تشغيل للبرنامج. «95٪» تعني أن 95 من كل 100 طلب أسرع من هذا الرقم.</span>
+          {!h.slowest.length && <p className="mu">لا طلبات بعد.</p>}
+          {h.slowest.map((r) => (
+            <div className="row" key={r.route}><span className="f"><code dir="ltr" style={{ fontSize: 12 }}>{r.route}</code><br /><span className="mu">{r.count} طلب</span></span>
+              <b>{r.p95_ms} مللي ثانية (الأبطأ {r.max_ms})</b></div>
+          ))}
+        </section>
+      </div>
+      {h.indexes.length > 0 && (
+        <div className="side">
+          <section className="card" aria-label="أكبر الجداول والفهارس">
+            <h2>أكبر الجداول والفهارس</h2>
+            {h.tables.map((t) => <div className="row" key={t.name}><code className="f" dir="ltr">{t.name}</code><span>{sizeAr(t.bytes)}</span></div>)}
+            <h3>الفهارس</h3>
+            {h.indexes.map((t) => <div className="row" key={t.name}><code className="f" dir="ltr" style={{ fontSize: 12 }}>{t.name}</code><span>{sizeAr(t.bytes)}</span></div>)}
+          </section>
+        </div>
+      )}
+    </div>
   );
 }

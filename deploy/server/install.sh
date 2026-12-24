@@ -6,13 +6,15 @@ set -euo pipefail
 
 MARSAD_DIR="${MARSAD_DIR:-/srv/marsad}"
 REPO_RAW="${MARSAD_REPO_RAW:-https://raw.githubusercontent.com/ghayth82/marsad/main/deploy/server}"
-IMAGE="${MARSAD_IMAGE:-ghcr.io/ghayth82/marsad:latest}"
+IMAGE="${MARSAD_IMAGE:-ghcr.io/ghayth82/marsad:latest}"  # يُثبَّت بعد التنزيل على إصداره (بصمة الإيداع)، لا «latest»
 APP_UID=10001
 
 say()  { printf '\n\033[1m%s\033[0m\n' "$*"; }
 die()  { printf 'خطأ: %s\n' "$*" >&2; exit 1; }
 ask()  { local q="$1" def="${2:-}" a; read -r -p "$q${def:+ [$def]}: " a; printf '%s' "${a:-$def}"; }
 secret() { tr -dc 'A-Za-z0-9' </dev/urandom | head -c 40 || true; }
+# رمز الإعداد لأول حساب مدير: 16 حرفًا بأربع مجموعات، بلا حروف ملتبسة
+setup_code() { tr -dc 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789' </dev/urandom | head -c 16 | sed 's/.\{4\}/&-/g; s/-$//' || true; }
 
 [[ $EUID -eq 0 ]] || die "شغّله بصلاحية المدير: sudo bash install.sh"
 command -v apt-get >/dev/null || die "هذا الأمر مكتوب لـ Ubuntu أو Debian."
@@ -81,6 +83,7 @@ GHCR_USER=$GHCR_USER
 POSTGRES_PASSWORD=$(secret)
 MEILI_MASTER_KEY=$(secret)
 MARSAD_SECRET_KEY=$(secret)
+MARSAD_SETUP_CODE=$(setup_code)
 ENV
 fi
 
@@ -88,7 +91,16 @@ fi
 say "تنزيل البرنامج وتشغيله..."
 echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin >/dev/null
 cd "$MARSAD_DIR"
-docker compose pull -q
+CUR_IMAGE="$(grep -E '^MARSAD_IMAGE=' .env | cut -d= -f2-)"
+docker pull -q "$CUR_IMAGE" >/dev/null
+if [[ "$CUR_IMAGE" == *:latest ]]; then  # التثبيت يبقى على هذا الإصدار حتى «marsad update» (ويمكن الرجوع: marsad rollback)
+  VER="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$CUR_IMAGE" | sed -n 's/^MARSAD_VERSION=//p')"
+  if [[ -n "$VER" && "$VER" != dev ]]; then
+    docker tag "$CUR_IMAGE" "${CUR_IMAGE%:*}:$VER"
+    sed -i "s#^MARSAD_IMAGE=.*#MARSAD_IMAGE=${CUR_IMAGE%:*}:$VER#" .env
+  fi
+fi
+docker compose pull -q --ignore-pull-failures 2>/dev/null || true
 docker compose up -d
 
 # ---------- أداة الإدارة والنسخ اليومي ----------
@@ -110,5 +122,12 @@ done
 
 say "مرصد التحقق يعمل على https://$DOMAIN"
 [[ "$TLS" == internal ]] && echo "شبكة داخلية: يظهر للمتصفح تحذير الشهادة الداخلية أول مرة؛ يمكن تثبيت شهادتها على أجهزة المكتب (marsad cert)."
-echo "افتح الرابط وأنشئ حساب المدير، أو استورد ملف النقل من جهازك."
-echo "أوامر مفيدة: marsad status | marsad update | marsad backup | marsad logs"
+CODE="$(grep -E '^MARSAD_SETUP_CODE=' .env | cut -d= -f2-)"
+if [[ -n "$CODE" ]]; then
+  echo "افتح الرابط وأنشئ حساب المدير، أو استورد ملف النقل من جهازك."
+  printf '\n\033[1mرمز الإعداد: %s\033[0m\n' "$CODE"
+  echo "تطلبه صفحة الإعداد أول مرة فقط، فلا يُنشئ حساب المدير غيرك. احتفظ به حتى تنشئ الحساب (تجده لاحقًا: marsad setup-code)."
+else
+  echo "افتح الرابط وأنشئ حساب المدير، أو استورد ملف النقل من جهازك."
+fi
+echo "أوامر مفيدة: marsad status | marsad update | marsad rollback | marsad backup | marsad logs"

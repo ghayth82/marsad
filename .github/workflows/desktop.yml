@@ -32,18 +32,40 @@ jobs:
 
       - name: الخادم الداخلي (PyInstaller)
         run: |
-          pip install ./backend pyinstaller
+          # الإصدارات والبصمات المقفلة نفسها التي تُفحص بها الاختبارات وصورة الخادم
+          pip install --require-hashes -r backend/requirements.lock
+          pip install --no-deps ./backend
+          pip install "pyinstaller==6.11.1"
           cd backend
           pyinstaller ../desktop/marsad-server.spec --noconfirm --log-level WARN --distpath ../$env:RES --workpath ../desktop/build/work
           & "../$env:RES/marsad-server/marsad-server.exe" --help
 
-      - name: PostgreSQL المضمَّن مع pgvector
+      - name: PostgreSQL المضمَّن مع pgvector (إصدار رئيسي مثبّت)
+        env: { GH_TOKEN: "${{ github.token }}" }
         run: |
-          $src = $env:PGROOT; if (-not $src) { $src = Split-Path -Parent $env:PGBIN }
+          # الإصدار الرئيسي مثبّت في desktop/deps.lock.json (pg_major). إن كانت ملفات PostgreSQL منسوخة في إصدار
+          # المكوّنات (mirror-deps.yml) تُجلب من هناك ببصمتها؛ وإلا من جهاز البناء بشرط أن يطابق إصداره الرئيسي المثبّت.
+          $lock = Get-Content desktop/deps.lock.json -Raw | ConvertFrom-Json
+          $major = "$($lock.pg_major)"; if (-not $major) { throw "deps.lock.json بلا pg_major" }
+          $zip = $lock.files | Where-Object { $_.name -eq 'postgresql-windows-x64-binaries.zip' }
+          if ($zip) {
+            $d = "$env:RUNNER_TEMP/pgzip"; New-Item -ItemType Directory -Force $d | Out-Null
+            gh release download $lock.release -R "${{ github.repository }}" -p $zip.name -O "$d/$($zip.name)"
+            $h = (Get-FileHash "$d/$($zip.name)" -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne $zip.sha256) { throw "بصمة PostgreSQL لا تطابق deps.lock.json ($h)" }
+            Expand-Archive "$d/$($zip.name)" "$env:RUNNER_TEMP/pg"
+            $src = "$env:RUNNER_TEMP/pg/pgsql"
+          } else {
+            $src = $env:PGROOT; if (-not $src) { $src = Split-Path -Parent $env:PGBIN }
+          }
           Write-Host "PostgreSQL من: $src"
+          $ver = (& "$src/bin/postgres.exe" --version) -replace '^.*\)\s*',''
+          if (($ver -split '\.')[0] -ne $major) { throw "PostgreSQL $ver لا يطابق الإصدار الرئيسي المثبّت $major (desktop/deps.lock.json)" }
           $dst = "$env:RES/pgsql"
           New-Item -ItemType Directory -Force $dst | Out-Null
           foreach ($d in 'bin','lib','share','include') { Copy-Item -Recurse "$src/$d" "$dst/$d" }
+          # يقرؤه البرنامج عند البدء ليقارن مجلد القاعدة بالإصدار المضمَّن (main.rs ← pgversion.rs)
+          Set-Content -NoNewline -Encoding ascii "$dst/PG_MAJOR" $major
           git clone --depth 1 --branch v0.8.0 https://github.com/pgvector/pgvector.git $env:RUNNER_TEMP/pgvector
           Push-Location $env:RUNNER_TEMP/pgvector
           $env:PGROOT = (Resolve-Path "$env:GITHUB_WORKSPACE/$dst").Path

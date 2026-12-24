@@ -5,7 +5,7 @@
 name: marsad
 
 x-app: &app
-  image: ${MARSAD_IMAGE:-ghcr.io/ghayth82/marsad:latest}
+  image: ${MARSAD_IMAGE:?}  # إصدار ثابت يضعه install.sh و«marsad update» في .env (لا latest)
   restart: unless-stopped
   env_file: .env
   environment:
@@ -22,7 +22,7 @@ x-app: &app
 
 services:
   caddy:
-    image: caddy:2
+    image: caddy:2.8
     restart: unless-stopped
     ports: ["80:80", "443:443"]
     environment:
@@ -58,7 +58,7 @@ services:
       retries: 30
 
   meilisearch:
-    image: getmeili/meilisearch:v1.12
+    image: getmeili/meilisearch:v1.12.8
     restart: unless-stopped
     environment:
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?}

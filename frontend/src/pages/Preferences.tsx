@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, DEFAULT_APPEARANCE, type Appearance, type Prefs } from "../api";
 import { DASHBOARD_CARDS } from "./Dashboard";
 import { useSession } from "../session";
-import { fmtDateAr } from "../lib/i18n";
+import { countAr, fmtDateAr, fmtDateTimeAr } from "../lib/i18n";
 import { ShareTokens } from "../components/ShareTokens";
 
 const ACCENTS: [Appearance["accent"], string, string][] = [
@@ -242,6 +242,7 @@ export function Preferences() {
         </section>
         <WhereFiles />
         <Security onChange={refresh} />
+        <Sessions />
         <ShareTokens />
         <button className="btn" onClick={logout}>تسجيل الخروج</button>
       </div>
@@ -294,36 +295,103 @@ function Security({ onChange }: { onChange: () => Promise<void> }) {
   const [qr, setQr] = useState<{ img: string; uri: string } | null>(null);
   const [code, setCode] = useState("");
   const [pw, setPw] = useState({ old: "", new: "" });
+  // إعادة الربط أو الإيقاف: كلمة المرور ورمز من التطبيق الحالي (الجلسة وحدها لا تكفي)
+  const [guard, setGuard] = useState<{ mode: "rebind" | "off"; password: string; code: string } | null>(null);
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const run = async (fn: () => Promise<void>, ok: string) => {
     setMsg(null);
-    try { await fn(); setMsg({ kind: "ok", text: ok }); } catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
+    try { await fn(); if (ok) setMsg({ kind: "ok", text: ok }); } catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
   };
+  const startBind = (body?: { password: string; code: string }) => run(async () => {
+    const { otpauth_uri } = await api<{ otpauth_uri: string }>("/api/me/totp/start", { method: "POST", body: body ?? {} });
+    setQr({ uri: otpauth_uri, img: await QRCode.toDataURL(otpauth_uri, { margin: 1, width: 360 }) });
+    setGuard(null);
+  }, "");
   return (
-    <section className="card">
-      <h2>الأمان</h2>
+    <section className="card" id="security" aria-labelledby="sec-h">
+      <h2 id="sec-h">الأمان</h2>
       {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
-      {me?.totp_enabled ? (
-        <span className="pill p-ok">التحقق بخطوتين مفعّل</span>
-      ) : qr ? (
+      {me?.totp_required && !me.totp_enabled && <div className="msg warn" role="alert">المدير جعل التحقق بخطوتين إلزاميًا لدورك. فعّله الآن من هنا.</div>}
+      {qr ? (
         <>
-          <span className="mu">امسح الرمز بتطبيق المصادقة في هاتفك، ثم أدخل الرقم الذي يظهر.</span>
+          <span className="mu">امسح الرمز بتطبيق المصادقة في هاتفك، ثم أدخل الرقم الذي يظهر.{me?.totp_enabled ? " التطبيق الحالي يبقى يعمل حتى تؤكد الجديد." : ""}</span>
           <img src={qr.img} alt="رمز QR للتحقق بخطوتين" width={180} height={180} style={{ background: "#fff", padding: 6, borderRadius: 8 }} />
           <label className="fld">الرمز<input className="inp" dir="ltr" inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} /></label>
-          <button className="btn pri" onClick={() => run(async () => { await api("/api/me/totp/confirm", { method: "POST", body: { code } }); setQr(null); await onChange(); }, "فُعّل التحقق بخطوتين.")}>تأكيد</button>
+          <button className="btn pri" onClick={() => run(async () => { await api("/api/me/totp/confirm", { method: "POST", body: { code } }); setQr(null); setCode(""); await onChange(); }, "فُعّل التحقق بخطوتين.")}>تأكيد</button>
+        </>
+      ) : me?.totp_enabled ? (
+        <>
+          <span className="pill p-ok">التحقق بخطوتين مفعّل</span>
+          {!guard && <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button className="btn sm" onClick={() => setGuard({ mode: "rebind", password: "", code: "" })}>ربطه بهاتف آخر</button>
+            {!me.totp_required && <button className="btn sm" onClick={() => setGuard({ mode: "off", password: "", code: "" })}>إيقافه</button>}
+          </div>}
+          {guard && (
+            <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => {
+              e.preventDefault();
+              if (guard.mode === "rebind") startBind({ password: guard.password, code: guard.code });
+              else run(async () => { await api("/api/me/totp/disable", { method: "POST", body: { password: guard.password, code: guard.code } }); setGuard(null); await onChange(); }, "أُوقف التحقق بخطوتين. يصلك تنبيه بذلك.");
+            }}>
+              <span className="mu">{guard.mode === "rebind" ? "لربط هاتف آخر" : "لإيقاف التحقق بخطوتين"}: اكتب كلمة مرورك والرقم الظاهر الآن في تطبيقك الحالي.</span>
+              <label className="fld">كلمة المرور<input className="inp" type="password" required value={guard.password} autoComplete="current-password" onChange={(e) => setGuard({ ...guard, password: e.target.value })} /></label>
+              <label className="fld">الرمز من التطبيق الحالي<input className="inp" dir="ltr" inputMode="numeric" required value={guard.code} autoComplete="one-time-code" onChange={(e) => setGuard({ ...guard, code: e.target.value })} /></label>
+              <div style={{ display: "flex", gap: 6 }}>
+                <button className="btn sm pri">{guard.mode === "rebind" ? "تابع" : "أوقف التحقق بخطوتين"}</button>
+                <button type="button" className="btn sm" onClick={() => setGuard(null)}>إلغاء</button>
+              </div>
+              <span className="mu" style={{ fontSize: 13 }}>ضاع هاتفك؟ اطلب من المدير إيقافه لك من «الإدارة ← المستخدمون».</span>
+            </form>
+          )}
         </>
       ) : (
-        <button className="btn" onClick={() => run(async () => {
-          const { otpauth_uri } = await api<{ otpauth_uri: string }>("/api/me/totp/start", { method: "POST" });
-          setQr({ uri: otpauth_uri, img: await QRCode.toDataURL(otpauth_uri, { margin: 1, width: 360 }) });
-        }, "")}>تفعيل التحقق بخطوتين</button>
+        <button className="btn" onClick={() => startBind()}>تفعيل التحقق بخطوتين</button>
       )}
-      <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => { e.preventDefault(); run(async () => { await api("/api/me/password", { method: "POST", body: pw }); setPw({ old: "", new: "" }); }, "تغيّرت كلمة المرور."); }}>
+      <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => { e.preventDefault(); run(async () => { await api("/api/me/password", { method: "POST", body: pw }); setPw({ old: "", new: "" }); }, "تغيّرت كلمة المرور، وأُنهيت جلساتك على الأجهزة الأخرى."); }}>
         <h3>تغيير كلمة المرور</h3>
         <label className="fld">الحالية<input className="inp" type="password" required value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} autoComplete="current-password" /></label>
         <label className="fld">الجديدة<input className="inp" type="password" required minLength={10} value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} autoComplete="new-password" /></label>
         <button className="btn">حفظ</button>
       </form>
+    </section>
+  );
+}
+
+type Sess = { id: number; device: string; ip: string; created_at: string; last_seen_at: string; current: boolean };
+type SecRow = { at: string; action: string; action_ar: string; ip: string; by_me: boolean };
+
+/** «الجلسات والأجهزة»: أين أنت مسجّل الدخول الآن، وإنهاء جلسة أو كل الجلسات الأخرى، وسجل الأمان الخاص بك. */
+function Sessions() {
+  const [rows, setRows] = useState<Sess[] | null>(null);
+  const [log, setLog] = useState<SecRow[] | null>(null);
+  const [msg, setMsg] = useState("");
+  const load = () => api<Sess[]>("/api/me/sessions").then(setRows).catch((e) => setMsg((e as Error).message));
+  useEffect(() => { load(); }, []);
+  useEffect(() => {
+    if (rows && window.location.hash === "#sessions") document.getElementById("sessions")?.scrollIntoView({ block: "start" });
+  }, [rows]);
+  const end = async (id: number) => { await api(`/api/me/sessions/${id}`, { method: "DELETE" }); setMsg("أُنهيت الجلسة؛ يحتاج ذلك الجهاز إلى الدخول من جديد."); load(); };
+  const others = async () => { const r = await api<{ ended: number }>("/api/me/sessions/end-others", { method: "POST" }); setMsg(r.ended ? `أُنهيت ${countAr(r.ended, { one: "جلسة", two: "جلستان", few: "جلسات", many: "جلسة", fem: true })}.` : "لا جلسات أخرى."); load(); };
+  return (
+    <section className="card" id="sessions" aria-labelledby="ses-h">
+      <h2 id="ses-h">الجلسات والأجهزة</h2>
+      <span className="mu">الأجهزة التي دخلت منها إلى حسابك الآن. يصلك تنبيه عند الدخول من جهاز جديد، وعند محاولات دخول خاطئة كثيرة.</span>
+      {msg && <div className="msg" role="status">{msg}</div>}
+      {rows?.map((s) => (
+        <div className="row" key={s.id} data-session={s.id}>
+          <span className="f"><b>{s.device}</b>{s.current && <span className="pill p-ok"> هذا الجهاز</span>}<br />
+            <span className="mu">آخر نشاط {fmtDateTimeAr(s.last_seen_at)}{s.ip ? <> · <bdi dir="ltr">{s.ip}</bdi></> : null}</span></span>
+          {!s.current && <button className="btn sm" onClick={() => end(s.id)}>أنهِ الجلسة</button>}
+        </div>
+      ))}
+      {rows && rows.length > 1 && <div><button className="btn sm" onClick={others}>أنهِ كل الجلسات الأخرى</button></div>}
+      <details onToggle={(e) => { if ((e.target as HTMLDetailsElement).open && !log) api<SecRow[]>("/api/me/security-log").then(setLog).catch(() => setLog([])); }}>
+        <summary className="mu" style={{ cursor: "pointer" }}>سجل الأمان الخاص بي</summary>
+        {log && !log.length && <p className="mu">لا شيء بعد.</p>}
+        {log?.map((r, i) => (
+          <div className="row" key={i}><span className="f">{r.action_ar}{!r.by_me && <span className="mu"> (بيد المدير أو البرنامج)</span>}<br />
+            <span className="mu">{fmtDateTimeAr(r.at)}{r.ip ? <> · <bdi dir="ltr">{r.ip}</bdi></> : null}</span></span></div>
+        ))}
+      </details>
     </section>
   );
 }

@@ -1,6 +1,7 @@
 {
   "release": "deps-20261125-1224",
   "created": "2026-11-25T12:24:44Z",
+  "pg_major": "17",
   "sources": {
     "tessdata": "tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd (Apache-2.0)",
     "ffmpeg": "BtbN/FFmpeg-Builds@autobuild-2026-11-24-12-41/ffmpeg-N-129267-g9ec5cf1aac-win64-gpl.zip (GPL)",

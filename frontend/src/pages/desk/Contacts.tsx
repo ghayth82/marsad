@@ -16,7 +16,7 @@ export type Method = { kind: string; value: string; label?: string };
 export type ContactRow = {
   id: number; name: string; title: string; org: string; field: string; methods: Method[]; reliability: number | null; reliability_ar: string;
   reliability_reason: string; notes: string; mine: boolean; owner: string; shared_with: { id: number; name: string }[];
-  last_contacted_at: string | null; unreadable?: boolean;
+  last_contacted_at: string | null; unreadable?: boolean; locked?: boolean;
 };
 type Link_ = { id: number; kind: string; target_id: number; title: string; path: string; note: string };
 type Log = { id: number; at: string; method: string; method_ar: string; note: string; by: string };
@@ -68,7 +68,8 @@ export function Contacts() {
         <ExportMenu href="/api/contacts/export" formats={["xlsx", "csv"]} title="تصدير جهات الاتصال" />
         <a className="btn sm" href="/api/contacts/export?fmt=vcf" download data-hint="بطاقات جهات الاتصال (vCard) تفتحها في الهاتف أو البريد.">بطاقات جهات الاتصال (vCard)</a>
       </div>
-      <div className="desk-private" role="note">جهات اتصالك خاصة بك: محفوظة مشفّرة، ولا يراها أحد غيرك (ولا المدير) إلا من تشاركها معه بالاسم. ولا تظهر في البحث العام.</div>
+      <div className="desk-private" role="note">جهات اتصالك خاصة بك: مشفّرة بمفتاح لا يفتحه إلا أنت ومن تشاركها معه بالاسم، فلا يقرؤها المدير ولا من يملك النسخ الاحتياطية. ولا تظهر في البحث العام.</div>
+      <Vault onChange={() => l.reload()} />
       <div className="desk-filters">
         <input className="inp" type="search" aria-label="ابحث في جهات الاتصال" placeholder="ابحث بالاسم أو الجهة أو المجال…" value={q} onChange={(e) => setQ(e.target.value)} />
         <select className="inp" aria-label="صفِّ حسب المجال" value={field} onChange={(e) => setField(e.target.value)}>
@@ -344,6 +345,73 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
           <button className="btn" onClick={onClose}>إغلاق</button>
         </div>
       </div>
+    </div>
+  );
+}
+
+type VaultState = { state: "new" | "ready" | "locked"; has_recovery_code: boolean; legacy: number;
+  visibility: { private: string; metadata: string; warning: string } };
+
+/** خزنة الدفتر: فتحه في هذه الجلسة، ورمز الاسترداد، والفتح به بعد إعادة تعيين كلمة المرور، وما يراه المدير. */
+function Vault({ onChange }: { onChange: () => void }) {
+  const [v, setV] = useState<VaultState | null>(null);
+  const [pw, setPw] = useState("");
+  const [code, setCode] = useState("");
+  const [shown, setShown] = useState("");
+  const [mode, setMode] = useState<"" | "recover" | "start">("");
+  const [confirm, setConfirm] = useState("");
+  const [msg, setMsg] = useState<{ kind: "ok" | "err" | "warn"; text: string } | null>(null);
+  const [busy, submit] = useSubmit();
+  const load = () => api<VaultState>("/api/me/vault").then(setV).catch(() => {});
+  useEffect(() => { load(); }, []);
+  if (!v) return null;
+  const go = (fn: () => Promise<void>) => submit(async () => {
+    setMsg(null);
+    try { await fn(); await load(); onChange(); } catch (x) {
+      const m = (x as Error).message;
+      if (m.includes("رمز الاسترداد") && !mode) setMode("recover");
+      setMsg({ kind: "err", text: m });
+    }
+  });
+  return (
+    <div className="vault" aria-label="خزنة الدفتر" data-vault={v.state}>
+      {v.state === "locked" && (
+        <form className="msg warn" role="alert" onSubmit={(e) => { e.preventDefault(); if (mode === "recover") go(async () => { await api("/api/me/vault/recover", { method: "POST", body: { code, password: pw } }); setPw(""); setCode(""); setMode(""); setMsg({ kind: "ok", text: "فُتح دفترك برمز الاسترداد." }); }); else if (mode === "start") go(async () => { const r = await api<{ locked_contacts: number }>("/api/me/vault/start-over", { method: "POST", body: { password: pw, confirm } }); setPw(""); setMode(""); setMsg({ kind: "warn", text: `بدأ دفتر جديد. ${countAr(r.locked_contacts, SOURCES)} سابقة بقيت مقفلة (لم تُحذف)؛ إن وجدت رمز الاسترداد القديم افتحها به.` }); }); else go(async () => { await api("/api/me/vault/unlock", { method: "POST", body: { password: pw } }); setPw(""); setMsg({ kind: "ok", text: "فُتح دفترك في هذه الجلسة." }); }); }}
+          style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <b>دفتر مصادرك مقفل في هذه الجلسة.</b>
+          <span>{mode === "recover" ? "تغيّرت كلمة مرورك (أعاد المدير تعيينها؟): اكتب رمز الاسترداد الذي حفظته، وكلمة مرورك الحالية." : mode === "start" ? "لمن فقد رمز الاسترداد: دفتر جديد فارغ. المصادر المشفّرة السابقة لا تُحذف، لكنها تبقى مقفلة ولا يفتحها أحد." : "اكتب كلمة مرورك لتفتحه."}</span>
+          {mode === "recover" && <label className="fld">رمز الاسترداد<input className="inp" dir="ltr" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" /></label>}
+          <label className="fld">كلمة المرور{mode ? " الحالية" : ""}<input className="inp" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+          {mode === "start" && <label className="fld">اكتب «دفتر جديد» للتأكيد<input className="inp" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>}
+          <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button className="btn sm pri" disabled={busy || !pw}>{mode === "recover" ? "افتح برمز الاسترداد" : mode === "start" ? "ابدأ دفترًا جديدًا" : "افتح الدفتر"}</button>
+            {mode !== "recover" && <button type="button" className="btn sm" onClick={() => setMode("recover")}>عندي رمز الاسترداد</button>}
+            {mode === "recover" && <button type="button" className="btn sm" onClick={() => setMode("start")}>فقدت الرمز</button>}
+            {mode && <button type="button" className="btn sm" onClick={() => setMode("")}>رجوع</button>}
+          </span>
+        </form>
+      )}
+      {v.state === "ready" && !v.has_recovery_code && !shown && (
+        <div className="msg warn" role="status">
+          لم تنشئ رمز الاسترداد بعد: {v.visibility.warning}{" "}
+          <button className="btn sm" disabled={busy} onClick={() => go(async () => { const r = await api<{ code: string }>("/api/me/vault/recovery-code", { method: "POST" }); setShown(r.code); })}>أنشئ رمز الاسترداد</button>
+        </div>
+      )}
+      {shown && (
+        <div className="msg ok" role="status">
+          رمز الاسترداد: <b dir="ltr" style={{ userSelect: "all", letterSpacing: 1 }}>{shown}</b><br />
+          اكتبه على ورقة واحفظه بعيدًا عن جهازك. لن يظهر مرة أخرى. هو وحده يفتح دفترك إن نسيت كلمة مرورك.
+          {" "}<button className="btn sm" onClick={() => setShown("")}>كتبته</button>
+        </div>
+      )}
+      {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
+      <details>
+        <summary className="mu" style={{ cursor: "pointer", fontSize: 13 }}>ماذا يرى المدير ومن يملك النسخ؟</summary>
+        <p style={{ margin: "6px 0", fontSize: 13 }}><b>لا يراه أحد غيرك:</b> {v.visibility.private}</p>
+        <p style={{ margin: "6px 0", fontSize: 13 }}><b>يظهر لمن يدير الخادم:</b> {v.visibility.metadata}</p>
+        <p style={{ margin: "6px 0", fontSize: 13 }}><b>تنبيه:</b> {v.visibility.warning}</p>
+        {v.state === "ready" && v.has_recovery_code && <button className="btn sm" onClick={() => go(async () => { const r = await api<{ code: string }>("/api/me/vault/recovery-code", { method: "POST" }); setShown(r.code); })}>رمز استرداد جديد (يُبطل السابق)</button>}
+      </details>
     </div>
   );
 }

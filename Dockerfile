@@ -1,12 +1,12 @@
 # نسخة الخادم من «مرصد التحقق»: الواجهة مبنية داخل الصورة، والخادم والعامل من الصورة نفسها.
-FROM node:22-alpine AS web
+FROM node:22.12-alpine AS web
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
-FROM python:3.12-slim
+FROM python:3.12.8-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app/backend \
     MARSAD_HOME=/app MARSAD_MODE=server \
@@ -15,9 +15,11 @@ WORKDIR /app
 # أدوات المختبرات: ffmpeg للفيديو والصوت، وTesseract بالعربية لقراءة النص في الصور
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-ara \
     && rm -rf /var/lib/apt/lists/*
-COPY backend/pyproject.toml backend/pyproject.toml
+COPY backend/pyproject.toml backend/requirements.lock backend/
+# المكتبات بالإصدارات والبصمات المقفلة (requirements.lock)، ثم البرنامج نفسه دون جلب أي شيء آخر
+RUN pip install --no-cache-dir --require-hashes -r backend/requirements.lock
 COPY backend/marsad backend/marsad
-RUN pip install --no-cache-dir ./backend && rm -rf backend/build backend/*.egg-info
+RUN pip install --no-cache-dir --no-deps ./backend && rm -rf backend/build backend/*.egg-info
 COPY --from=web /web/dist frontend/dist
 ARG MARSAD_VERSION=dev
 ENV MARSAD_VERSION=${MARSAD_VERSION}

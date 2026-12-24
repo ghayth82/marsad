@@ -1,7 +1,10 @@
 // عامل الخدمة لمرصد التحقق.
 // - واجهة البرنامج تُفتح دون شبكة (الصفحة والملفات الثابتة فقط). لا يُحفظ أي رد من /api/: البيانات من الخادم دائمًا.
 // - «مشاركة» من الهاتف: يستقبل ما يُرسل إلى /share-target، يضعه مؤقتًا على الجهاز، ويفتح /share لتقرأه الواجهة مرة واحدة ثم تمسحه.
-const SHELL = "marsad-shell-v1";
+// اسم الذاكرة يتغيّر مع كل بناء (يكتب vite.config.ts بصمة البناء مكان __BUILD__): ملفات البناء السابق تُحذف كلها عند
+// تفعيل العامل الجديد، فلا تتراكم نسخ قديمة من الواجهة على الجهاز.
+const BUILD = "__BUILD__";
+const SHELL = `marsad-shell-${BUILD}`;
 const SHARE = "marsad-share";
 const PRECACHE = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
@@ -10,9 +13,18 @@ self.addEventListener("install", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
+  // كل ذاكرة لا تخص هذا البناء تُحذف (marsad-shell-v1 القديمة ومعها ما تراكم فيها)، إلا ما وصل من «مشاركة»
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== SHELL && k !== SHARE).map((k) => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
+
+// حد أعلى للملفات المحفوظة: الأقدم يُحذف أولًا (البناء الواحد أقل من هذا بكثير)
+const MAX_ENTRIES = 300;
+async function trim() {
+  const c = await caches.open(SHELL);
+  const keys = await c.keys();
+  for (const k of keys.slice(0, Math.max(0, keys.length - MAX_ENTRIES))) await c.delete(k);
+}
 
 async function receiveShare(request) {
   const form = await request.formData();
@@ -50,7 +62,7 @@ self.addEventListener("fetch", (e) => {
   if (url.pathname.startsWith("/assets/") || url.pathname.startsWith("/icons/")) {
     // ملفات ثابتة بأسماء فيها بصمتها: من النسخة المحفوظة، وإلا من الشبكة ثم تُحفظ
     e.respondWith(caches.match(e.request).then((hit) => hit || fetch(e.request).then((r) => {
-      if (r.ok) { const copy = r.clone(); caches.open(SHELL).then((c) => c.put(e.request, copy)); }
+      if (r.ok) { const copy = r.clone(); caches.open(SHELL).then((c) => c.put(e.request, copy)).then(trim).catch(() => {}); }
       return r;
     })));
   }

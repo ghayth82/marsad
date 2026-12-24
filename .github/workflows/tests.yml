@@ -14,7 +14,18 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-ara
-      - run: pip install -e "backend[dev]" ruff pytest-cov
+      # المكتبات بالإصدارات والبصمات المقفلة نفسها التي تُبنى بها صورة الخادم ونسخة الجهاز (backend/requirements.lock)
+      - run: |
+          pip install --require-hashes -r backend/requirements.lock
+          pip install --no-deps -e backend && pip install "pytest>=8" ruff pytest-cov pip-audit
+      - name: الثغرات المعروفة في المكتبات (توقف البناء فقط لمكتبة مباشرة لها إصلاح)
+        run: python scripts/audit_deps.py python backend/requirements.lock backend/pyproject.toml
+      - name: القفل يطابق pyproject.toml
+        run: |
+          pip install uv
+          cd backend && uv pip compile pyproject.toml --universal --generate-hashes --python-version 3.12 -o /tmp/lock.txt -q
+          diff <(grep -E '^[a-z0-9_.-]+==' requirements.lock | sort) <(grep -E '^[a-z0-9_.-]+==' /tmp/lock.txt | sort) > /tmp/lockdiff.txt \
+            || { echo "::warning::requirements.lock أقدم من آخر الإصدارات المتاحة (لا يمنع البناء). أعد توليده: uv pip compile pyproject.toml --universal --generate-hashes --python-version 3.12 -o requirements.lock"; cat /tmp/lockdiff.txt; }
       - name: فحص الكود (ruff)
         # غير مانع مؤقتًا حتى تُنظَّف ملفات الفرق الأخرى (استيرادات غير مستعملة، except عام دون سبب)؛ يُزال السطر التالي بعدها
         continue-on-error: true
@@ -47,8 +58,10 @@ jobs:
         with: { python-version: "3.12" }
       - name: "الواجهة — فحص الأنواع والاختبارات والبناء"
         run: cd frontend && npm ci && npx vitest run && npm run build
+      - name: الثغرات المعروفة في مكتبات الواجهة (توقف البناء فقط لمكتبة مباشرة عالية الخطورة لها إصلاح)
+        run: cd frontend && python ../scripts/audit_deps.py npm .
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-ara
-      - run: pip install -e "backend[dev]" playwright && python -m playwright install --with-deps chromium
+      - run: pip install --require-hashes -r backend/requirements.lock && pip install --no-deps -e backend && pip install "pytest>=8" playwright && python -m playwright install --with-deps chromium
       - name: فحص من طرف إلى طرف في المتصفح
         run: |
           mkdir -p /tmp/e2e
@@ -101,6 +114,7 @@ jobs:
             echo POSTGRES_PASSWORD=$(openssl rand -hex 20)
             echo MEILI_MASTER_KEY=$(openssl rand -hex 20)
             echo MARSAD_SECRET_KEY=$(openssl rand -hex 20)
+            echo MARSAD_SETUP_CODE=CI00-SETU-PC0D-E001  # رمز الإعداد لأول حساب (يطلبه الخادم)
             echo MARSAD_ALLOW_PRIVATE_FETCH=1  # موقع الاختبار المحلي على عنوان الجهاز الداخلي
           } > $S/.env
           cd $S && docker compose up -d
@@ -111,7 +125,7 @@ jobs:
       - name: فحص المتصفح على الخادم عبر HTTPS
         run: |
           pip install playwright pillow python-docx openpyxl && python -m playwright install --with-deps chromium
-          MARSAD_E2E_URL=https://localhost MARSAD_E2E_INSECURE=1 MARSAD_E2E_SHOTS=e2e/screenshots-server python e2e/test_foundation.py
+          MARSAD_E2E_URL=https://localhost MARSAD_E2E_INSECURE=1 MARSAD_E2E_SETUP_CODE=CI00-SETU-PC0D-E001 MARSAD_E2E_SHOTS=e2e/screenshots-server python e2e/test_foundation.py
           MARSAD_E2E_URL=https://localhost MARSAD_E2E_INSECURE=1 MARSAD_E2E_SHOTS=e2e/screenshots-server python e2e/test_engines.py
           MARSAD_E2E_URL=https://localhost MARSAD_E2E_INSECURE=1 MARSAD_E2E_SHOTS=e2e/screenshots-server \
             MARSAD_E2E_SITE_HOST=$(hostname -I | awk '{print $1}') python e2e/test_monitoring.py
@@ -149,8 +163,10 @@ jobs:
         if: github.ref == 'refs/heads/main'
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-          docker tag $IMAGE:${{ github.sha }} $IMAGE:latest
-          docker push $IMAGE:${{ github.sha }} && docker push $IMAGE:latest
+          # إصدار ثابت بالتاريخ والإيداع (يثبّت عليه install.sh و«marsad update»)، و«latest» للتحديث فقط
+          V=v$(date -u +%Y.%m.%d)-$(echo ${{ github.sha }} | cut -c1-7)
+          docker tag $IMAGE:${{ github.sha }} $IMAGE:latest && docker tag $IMAGE:${{ github.sha }} $IMAGE:$V
+          docker push $IMAGE:${{ github.sha }} && docker push $IMAGE:$V && docker push $IMAGE:latest
   windows-storage:
     runs-on: windows-latest
     steps:

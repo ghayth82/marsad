@@ -58,9 +58,66 @@ export_bundle() {
   echo "ملف النقل: $MARSAD_DIR/data/exports/marsad-$stamp.marsad"
 }
 
+# ---------- الإصدارات: الصورة مثبّتة بإصدارها (لا «latest»)، والتحديث يحفظ السابق للرجوع إليه ----------
+set_env() {  # set_env مفتاح قيمة: يستبدل السطر في .env أو يضيفه
+  local k="$1" v="$2"
+  if grep -q "^$k=" .env; then sed -i "s#^$k=.*#$k=$v#" .env; else echo "$k=$v" >> .env; fi
+}
+get_env() { grep -E "^$1=" .env | tail -n1 | cut -d= -f2-; }
+
+pin_image() {
+  # يحوّل «latest» إلى الإصدار الثابت الذي تحمله الصورة (بصمة الإيداع)، ليبقى الخادم عليه حتى «marsad update»
+  local img="$1" ver repo
+  ver="$(docker image inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$img" | sed -n 's/^MARSAD_VERSION=//p')"
+  repo="${img%:*}"
+  if [[ -n "$ver" && "$ver" != dev ]]; then
+    docker tag "$img" "$repo:$ver" >/dev/null
+    echo "$repo:$ver"
+  else
+    echo "$img"
+  fi
+}
+
+update() {
+  local cur new latest
+  cur="$(get_env MARSAD_IMAGE)"
+  backup
+  set_env MARSAD_PREVIOUS_BACKUP "$(ls -1t backups/db/*.dump | head -n1)"
+  latest="${cur%:*}:latest"
+  docker pull -q "$latest" >/dev/null
+  new="$(pin_image "$latest")"
+  if [[ "$new" == "$cur" ]]; then echo "البرنامج على آخر إصدار ($new)."; return; fi
+  set_env MARSAD_PREVIOUS_IMAGE "$cur"
+  set_env MARSAD_IMAGE "$new"
+  dc up -d
+  echo "حُدّث البرنامج: $cur ← $new"
+  echo "أُخذت نسخة احتياطية قبل التحديث. للرجوع إلى الإصدار السابق: marsad rollback"
+}
+
+rollback() {
+  local prev cur bk
+  prev="$(get_env MARSAD_PREVIOUS_IMAGE)"; cur="$(get_env MARSAD_IMAGE)"; bk="$(get_env MARSAD_PREVIOUS_BACKUP)"
+  [[ -n "$prev" ]] || { echo "لا إصدار سابق مسجّل (لم يُحدَّث البرنامج بـ marsad update بعد)."; exit 1; }
+  echo "الرجوع من $cur إلى $prev."
+  echo "التحديث ربما غيّر شكل قاعدة البيانات؛ الإصدار السابق يحتاج النسخة التي أُخذت قبل التحديث:"
+  echo "  ${bk:-لا نسخة مسجّلة}"
+  echo "ما أُضيف بعد التحديث يُفقد إن استُعيدت النسخة (تُؤخذ نسخة من الحال الحالي أولًا، فلا يضيع نهائيًا)."
+  if [[ "${MARSAD_YES:-}" != "1" ]]; then
+    read -rp "اكتب «رجوع» للتأكيد: " ok
+    [[ "$ok" == "رجوع" ]] || { echo "أُلغي"; exit 1; }
+  fi
+  set_env MARSAD_IMAGE "$prev"
+  set_env MARSAD_PREVIOUS_IMAGE "$cur"
+  if [[ -n "$bk" && -f "$bk" ]]; then MARSAD_YES=1 restore "$bk"; fi
+  dc up -d
+  echo "رجع البرنامج إلى $prev."
+}
+
 case "${1:-status}" in
   status)  dc ps; dc exec -T api python -c "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8000/api/health').read().decode())" ;;
-  update)  backup; dc pull -q; dc up -d; echo "حُدّث البرنامج (أُخذت نسخة احتياطية قبل التحديث)." ;;
+  update)  update ;;
+  rollback) rollback ;;
+  setup-code) dc logs api 2>/dev/null | grep -a "رمز الإعداد" | tail -n1; grep -E '^MARSAD_SETUP_CODE=' .env | cut -d= -f2- ;;
   backup)  backup ;;
   restore-test) restore_test ;;
   logs)    dc logs --tail=200 -f "${2:-api}" ;;
@@ -71,5 +128,5 @@ case "${1:-status}" in
   restore) restore "${2:-}" ;;
   import)  import_bundle "${2:-}" ;;
   export)  export_bundle ;;
-  *) echo "الاستخدام: marsad {status|update|backup|restore-test|logs [خدمة]|restart|stop|start|cert|restore [نسخة]|import ملف|export}"; exit 2 ;;
+  *) echo "الاستخدام: marsad {status|update|rollback|backup|restore-test|logs [خدمة]|restart|stop|start|cert|restore [نسخة]|import ملف|export|setup-code}"; exit 2 ;;
 esac

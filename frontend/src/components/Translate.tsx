@@ -1,7 +1,7 @@
 // «ترجم»: ترجمة مادة أو دليل بلغة أجنبية بالمساعد الذكي. الأصل والترجمة جنبًا إلى جنب، وتُحفظ الترجمة مع المادة.
 // إن ترجمت عدة محركات بشكل مختلف تُعرض الترجمات كلها ويختار الصحفي.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { useSubmit } from "../ui/LoadState";
 import "../styles/desk.css";
 
@@ -20,6 +20,8 @@ export function TranslatePanel({ kind, id, compact = false }: { kind: "item" | "
   const [open, setOpen] = useState(!compact);
   const [msg, setMsg] = useState("");
   const [edit, setEdit] = useState<string | null>(null);
+  // نص من تحقيق ومحرك سحابي (إن سمح المدير): يُسأل الصحفي عن السبب قبل الإرسال، ويُسجَّل
+  const [reason, setReason] = useState<{ text: string; ask: string } | null>(null);
   const [busy, submit] = useSubmit();
   const polls = useRef(0);
   const load = useCallback(() => api<State>(`/api/translate/${kind}/${id}`).then((x) => { setS(x); return x; }).catch(() => null), [kind, id]);
@@ -33,11 +35,14 @@ export function TranslatePanel({ kind, id, compact = false }: { kind: "item" | "
   if (!s) return null;
   const t = s.translation;
   if (!t && !s.needs) return null;  // نص عربي بلا ترجمة: لا شيء يُعرض
-  const start = () => submit(async () => {
+  const start = (cloud_reason?: string) => submit(async () => {
     setMsg(""); setOpen(true);
     if (!s.assistant.ready) { setMsg(s.assistant.message); return; }
-    try { await api(`/api/translate/${kind}/${id}`, { method: "POST", body: {} }); await load(); }
-    catch (x) { setMsg((x as Error).message); }
+    try { await api(`/api/translate/${kind}/${id}`, { method: "POST", body: cloud_reason ? { cloud_reason } : {} }); setReason(null); await load(); }
+    catch (x) {
+      if (x instanceof ApiError && x.data?.needs_reason) setReason({ text: "", ask: x.message });
+      else setMsg((x as Error).message);
+    }
   });
   const choose = (body: { run_id?: number; text?: string }) => submit(async () => {
     setMsg("");
@@ -50,7 +55,7 @@ export function TranslatePanel({ kind, id, compact = false }: { kind: "item" | "
       <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
         {t?.status === "ready"
           ? <button type="button" className="btn sm" onClick={() => setOpen(true)}>اعرض الترجمة</button>
-          : s.assistant.can_run && <button type="button" className="btn sm" onClick={start} disabled={busy} data-translate={kind}>{label}</button>}
+          : s.assistant.can_run && <button type="button" className="btn sm" onClick={() => start()} disabled={busy} data-translate={kind}>{label}</button>}
         {msg && <span className="msg warn" role="status">{msg}</span>}
       </span>
     );
@@ -60,13 +65,23 @@ export function TranslatePanel({ kind, id, compact = false }: { kind: "item" | "
       <div className="desk-head">
         <h3 style={{ flex: 1, fontSize: 15 }}>الترجمة{t?.status === "ready" && <span className="mu" style={{ fontWeight: 400 }}> · من {t.source_lang_ar} إلى {t.target_lang_ar}</span>}</h3>
         {s.assistant.can_run && (!t || t.status !== "pending") && (
-          <button type="button" className="btn sm" onClick={start} disabled={busy} data-translate={kind}>{t ? "أعد الترجمة" : label}</button>)}
+          <button type="button" className="btn sm" onClick={() => start()} disabled={busy} data-translate={kind}>{t ? "أعد الترجمة" : label}</button>)}
         {t?.status === "ready" && edit === null && <button type="button" className="btn sm" onClick={() => setEdit(t.translated)}>عدّل الترجمة</button>}
         {compact && <button type="button" className="btn sm" onClick={() => setOpen(false)}>طيّ</button>}
       </div>
       {!t && !msg && <span className="mu">النص {s.source_lang_ar ? `بـ${s.source_lang_ar}` : "بلغة أجنبية"}. اضغط «ترجم» ليترجمه المساعد الذكي، فيظهر الأصل والترجمة جنبًا إلى جنب وتُحفظ الترجمة هنا.</span>}
       {!s.assistant.can_run && !t && <span className="mu">{s.assistant.message}</span>}
       {msg && <div className="msg warn" role="alert">{msg}</div>}
+      {reason && (
+        <form className="msg warn" role="alert" onSubmit={(e) => { e.preventDefault(); start(reason.text); }} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <span>{reason.ask}</span>
+          <label className="fld">سبب الإرسال<input className="inp" value={reason.text} maxLength={300} onChange={(e) => setReason({ ...reason, text: e.target.value })} placeholder="مثلًا: النموذج المحلي لا يعرف هذه اللغة" /></label>
+          <span style={{ display: "flex", gap: 6 }}>
+            <button className="btn sm pri" disabled={reason.text.trim().length < 5 || busy}>أرسل للترجمة</button>
+            <button type="button" className="btn sm" onClick={() => setReason(null)}>إلغاء</button>
+          </span>
+        </form>
+      )}
       {t?.status === "pending" && <div className="mu" role="status" aria-busy="true">يترجم المساعد الذكي… تبقى الصفحة تعمل، وتظهر الترجمة هنا حين تجهز.</div>}
       {t?.status === "failed" && <div className="msg err" role="alert">{t.error} اضغط «أعد الترجمة» للمحاولة مرة أخرى.</div>}
       {t && t.status !== "failed" && (t.failed_engines ?? []).map((f) => (

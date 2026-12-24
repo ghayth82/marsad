@@ -25,6 +25,8 @@ use tauri_plugin_autostart::ManagerExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+mod pgversion;
+
 const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
 
 // ---------- أماكن الملفات ----------
@@ -222,6 +224,15 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
     let pgbin = l.resources.join("pgsql").join("bin");
     let pg_ctl = pgbin.join(format!("pg_ctl{EXE}"));
     let pg_data = data_root.join("db");
+    // الإصدار الرئيسي المضمَّن مثبّت (PG_MAJOR)؛ مجلد قاعدة من إصدار آخر يُرقّى بنسخة أمان، أو يتوقف البرنامج دون أن يمسه
+    match pgversion::plan(&l.resources, &pg_data) {
+        pgversion::Plan::Ready => {}
+        pgversion::Plan::Blocked(msg) => return Err(msg),
+        pgversion::Plan::Upgrade { from, to, old_bin } => {
+            report(&format!("ترقية قاعدة البيانات من PostgreSQL {from} إلى {to}… تُحفظ نسخة كاملة قبلها، وقد يستغرق ذلك دقائق."));
+            upgrade_pg(&old_bin, &pgbin, &pg_data, &from, &s("pg_password"), &l.config, &logs)?;
+        }
+    }
     if !pg_data.join("PG_VERSION").exists() {
         report("إنشاء قاعدة البيانات أول مرة…");
         let pwfile = l.config.join(".pw-init");
@@ -329,6 +340,55 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
     Ok(running)
 }
 
+/// pg_upgrade من الإصدار القديم إلى المضمَّن. المجلد القديم يُعاد تسميته ويبقى (نسخة الأمان، ولا يُحذف)،
+/// وإن فشلت الترقية يعود باسمه الأصلي ويُترك ما أُنشئ جانبًا باسم «فشلت الترقية».
+fn upgrade_pg(old_bin: &Path, new_bin: &Path, pg_data: &Path, from: &str, password: &str, config: &Path, logs: &Path) -> Result<(), String> {
+    let old_ctl = old_bin.join(format!("pg_ctl{EXE}"));
+    if quiet_status(Command::new(&old_ctl).arg("status").arg("-D").arg(pg_data)) {
+        quiet_status(Command::new(&old_ctl).arg("stop").arg("-D").arg(pg_data).args(["-m", "fast", "-w"]));
+    }
+    let stamp = pgversion::stamp_now();
+    let kept = pgversion::backup_dir(pg_data, from, &stamp);
+    fs::rename(pg_data, &kept).map_err(|e| format!("تعذّر حفظ نسخة من قاعدة البيانات قبل الترقية ({e}). لم يُغيَّر شيء."))?;
+    let restore = |why: String| -> String {
+        if pg_data.exists() {
+            let failed = pg_data.with_file_name(format!("db - فشلت الترقية {stamp}"));
+            let _ = fs::rename(pg_data, failed);
+        }
+        match fs::rename(&kept, pg_data) {
+            Ok(_) => format!("تعذّرت ترقية قاعدة البيانات، فأُعيدت كما كانت دون تغيير.\n{why}\nالسجل في: {}", logs.display()),
+            Err(e) => format!("تعذّرت ترقية قاعدة البيانات ({why}). بياناتك محفوظة كاملة في:\n{}\n(أعد تسميته «db» ليعود: {e})", kept.display()),
+        }
+    };
+    let pwfile = config.join(".pw-init");
+    fs::write(&pwfile, password).map_err(|e| restore(e.to_string()))?;
+    let init = run_quiet(
+        Command::new(new_bin.join(format!("initdb{EXE}")))
+            .arg("-D").arg(pg_data)
+            .args(["-U", "marsad", "-A", "scram-sha-256", "-E", "UTF8", "--locale=C"])
+            .arg(format!("--pwfile={}", pwfile.display())),
+        "initdb",
+    );
+    let _ = fs::remove_file(&pwfile);
+    init.map_err(|e| restore(e))?;
+    let (p_old, p_new) = (free_port(50432), free_port(50433));
+    let out = hidden(
+        Command::new(new_bin.join(format!("pg_upgrade{EXE}")))
+            .arg("-b").arg(old_bin).arg("-B").arg(new_bin)
+            .arg("-d").arg(&kept).arg("-D").arg(pg_data)
+            .args(["-U", "marsad", "-p", &p_old.to_string(), "-P", &p_new.to_string()])
+            .env("PGPASSWORD", password)
+            .current_dir(logs),
+    )
+    .output()
+    .map_err(|e| restore(format!("تعذّر تشغيل pg_upgrade: {e}")))?;
+    let _ = fs::write(logs.join("pg_upgrade.log"), [&out.stdout[..], &out.stderr[..]].concat());
+    if !out.status.success() {
+        return Err(restore(String::from_utf8_lossy(&out.stdout).lines().rev().take(8).collect::<Vec<_>>().join("\n")));
+    }
+    Ok(())
+}
+
 fn stop(mut r: Running) {
     for c in r.children.iter_mut() {
         let _ = c.kill();
@@ -363,6 +423,10 @@ fn boot(app: AppHandle) {
     match start(&l, &report) {
         Ok(r) => {
             let url = r.url.clone();
+            if let Err(e) = grant_server(&app, &url) {
+                splash(&app, "marsadError", &format!("تعذّر منح صلاحيات الواجهة: {e}"));
+                return;
+            }
             *app.state::<AppState>().running.lock().unwrap() = Some(r);
             if let Some(w) = app.get_webview_window("main") {
                 if let Ok(u) = url.parse() {
@@ -372,6 +436,24 @@ fn boot(app: AppHandle) {
         }
         Err(e) => splash(&app, "marsadError", &e),
     }
+}
+
+/// صلاحيات البرنامج (اختيار مجلد، نافذة مستقلة، إعادة التشغيل) لصفحات الخادم الداخلي على منفذه هذا بالضبط،
+/// لا لأي برنامج آخر يعمل على 127.0.0.1 بمنفذ غيره.
+fn grant_server(app: &AppHandle, url: &str) -> Result<(), String> {
+    use tauri::ipc::CapabilityBuilder;
+
+    let origin = url.trim_end_matches('/');
+    let port = origin.rsplit(':').next().unwrap_or("0");
+    app.add_capability(
+        CapabilityBuilder::new(format!("server-{port}"))
+            .window("main")
+            .remote(format!("{origin}/*"))
+            .permission("core:default")
+            .permission("dialog:default")
+            .permission("core:webview:allow-create-webview-window"),
+    )
+    .map_err(|e| e.to_string())
 }
 
 fn shutdown(app: &AppHandle) {

@@ -1,16 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "الواجهة المحلية تستدعي أوامر البرنامج (اختيار مجلد، إعادة التشغيل، فتح مادة في نافذة مستقلة)",
+  "description": "صفحة البدء المحلية فقط. صفحات الخادم الداخلي تأخذ صلاحياتها عند التشغيل لمنفذه بالضبط (main.rs: grant_server)، لا لأي منفذ على الجهاز",
   "windows": [
     "main"
   ],
-  "remote": {
-    "urls": [
-      "http://127.0.0.1:*",
-      "http://localhost:*"
-    ]
-  },
   "permissions": [
     "core:default",
     "dialog:default",

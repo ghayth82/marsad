@@ -49,6 +49,10 @@ def main() -> int:
         admin.get_by_label("البريد").fill("ghayth@example.com")
         admin.get_by_label("كلمة المرور (10 أحرف على الأقل)").fill("correct-horse-1")
         admin.get_by_label("تأكيد كلمة المرور").fill("correct-horse-1")
+        if os.environ.get("MARSAD_E2E_SETUP_CODE"):  # الخادم: رمز الإعداد الذي طبعه التثبيت
+            admin.get_by_label("رمز الإعداد").fill(os.environ["MARSAD_E2E_SETUP_CODE"])
+        else:
+            expect(admin.get_by_label("رمز الإعداد")).to_have_count(0)  # الجهاز لا يطلبه
         admin.get_by_role("button", name="إنشاء حساب المدير").click()
         # الجولة التعريفية تُفتح وحدها بعد إنشاء الحساب، فوق الرئيسية (لا «تفضيلاتي»)، ثم لا تعود
         tour = admin.get_by_role("dialog")

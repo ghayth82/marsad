@@ -1,4 +1,4 @@
-# نسخ احتياطية من المكوّنات الخارجية التي يضمّها المُثبِّت (نماذج Tesseract العربية وبرنامجه، وFFmpeg، وllama.cpp)
+# نسخ احتياطية من المكوّنات الخارجية التي يضمّها المُثبِّت (نماذج Tesseract العربية وبرنامجه، وFFmpeg، وllama.cpp، وPostgreSQL)
 # في حساب غيث، بإصدارات مثبّتة وبصمات SHA-256، فلا يتأثر بناء البرنامج إن عدّلها أصحابها أو أوقفوها.
 #
 # - الملفات تُرفع إلى إصدار خاص في هذا المستودع (deps-<التاريخ>) مع ملف deps.lock.json.
@@ -63,6 +63,11 @@ jobs:
           Copy-Item "$ts/*.exe", "$ts/*.dll" $tmp
           Compress-Archive "$tmp/*" "$o/tesseract-win64.zip"
 
+          # PostgreSQL لويندوز (رخصة PostgreSQL) بإصدار مثبّت من EnterpriseDB؛ الإصدار الرئيسي يطابق خادم الحاويات (pg17).
+          # رفع الإصدار الرئيسي لاحقًا يحتاج ضم الإصدار السابق أيضًا (pgsql-<القديم>) ليُرقّي البرنامج قواعد الأجهزة (pgversion.rs).
+          $pgv = "17.2-1"
+          Invoke-WebRequest "https://get.enterprisedb.com/postgresql/postgresql-$pgv-windows-x64-binaries.zip" -OutFile "$o/postgresql-windows-x64-binaries.zip"
+
           $files = Get-ChildItem $o -File | ForEach-Object {
             [ordered]@{ name = $_.Name; sha256 = (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(); bytes = $_.Length }
           }
@@ -70,7 +75,9 @@ jobs:
           $lock = [ordered]@{
             release = $tag
             created = (Get-Date).ToUniversalTime().ToString("s") + "Z"
+            pg_major = ($pgv -split '\.')[0]
             sources = [ordered]@{
+              postgresql = "EnterpriseDB postgresql-$pgv-windows-x64-binaries.zip (PostgreSQL License)"
               tessdata = "tesseract-ocr/tessdata_fast@$tsha (Apache-2.0)"
               ffmpeg = "BtbN/FFmpeg-Builds@$($rel.tag_name)/$($asset.name) (GPL)"
               tesseract = "chocolatey tesseract $tver (Apache-2.0)"

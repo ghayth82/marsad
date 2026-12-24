@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Me } from "../api";
 import { DEFAULT_FRAME, Frame } from "../components/Frame";
@@ -67,9 +67,12 @@ function useSubmit(fn: () => Promise<void>, validate: () => Errs = () => ({})) {
 export function Setup() {
   const { setMe } = useSession();
   const nav = useNavigate();
-  const [f, setF] = useState({ full_name: "", email: "", password: "", confirm: "" });
+  const [f, setF] = useState({ full_name: "", email: "", password: "", confirm: "", setup_code: "" });
+  // على الخادم: رمز الإعداد الذي طبعه أمر التثبيت (فلا يُنشئ حساب المدير أول من يصل)
+  const [needCode, setNeedCode] = useState(false);
+  useEffect(() => { api<{ setup_code_required?: boolean }>("/api/setup").then((s) => setNeedCode(!!s.setup_code_required)).catch(() => {}); }, []);
   const { err, errs, busy, onSubmit } = useSubmit(async () => {
-    setMe(await api<Me>("/api/setup", { method: "POST", body: { full_name: f.full_name, email: f.email.trim(), password: f.password } }));
+    setMe(await api<Me>("/api/setup", { method: "POST", body: { full_name: f.full_name, email: f.email.trim(), password: f.password, setup_code: f.setup_code.trim() } }));
     nav("/?welcome=1");
   }, () => checks(f, { email: true, newPassword: true, confirm: true }));
   return (
@@ -79,6 +82,12 @@ export function Setup() {
         <label className="fld">البريد<input className="inp" name="email" type="email" required dir="ltr" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} autoComplete="email" {...inv("email", errs)} /><FieldErr id="email" errs={errs} /></label>
         <label className="fld">كلمة المرور (10 أحرف على الأقل)<input className="inp" name="password" type="password" required minLength={10} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>
         <label className="fld">تأكيد كلمة المرور<input className="inp" name="confirm" type="password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" {...inv("confirm", errs)} /><FieldErr id="confirm" errs={errs} /></label>
+        {needCode && (
+          <label className="fld">رمز الإعداد
+            <input className="inp" name="setup_code" required dir="ltr" autoComplete="off" spellCheck={false} placeholder="XXXX-XXXX-XXXX-XXXX"
+              value={f.setup_code} onChange={(e) => setF({ ...f, setup_code: e.target.value })} />
+            <span className="mu" style={{ fontSize: 13 }}>رمز لمرة واحدة طبعه أمر التثبيت على الخادم في آخر سطوره، فلا يُنشئ حساب المدير غيرك. نسيته؟ اكتب على الخادم: <b dir="ltr">marsad setup-code</b></span>
+          </label>)}
         {err && <div className="msg err" role="alert">{err}</div>}
         <button className="btn pri" disabled={busy}>إنشاء حساب المدير</button>
       </form>
