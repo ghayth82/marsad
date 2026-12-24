@@ -224,7 +224,7 @@ def test_prepublish_claim_hints_complete_override_and_stale(admin, make_client):
     assert v["disclaimer"] == "قائمة تذكير وليست رأيًا قانونيًا."
     assert v["mode"] == "confirm" and not v["ready"]
     by = {i["key"]: i for i in v["items"]}
-    assert len(v["items"]) == 9
+    assert len(v["items"]) == 11  # ومعها «لا تسمِّ ناشرًا فردًا» و«الحقيقة أولًا في العنوان»
     assert "45" in by["numbers"]["hints"][0]["text"] and "12" not in by["numbers"]["hints"][0]["values"]
     assert by["names"]["hints"][0]["values"] == ["خالد المومني"]
     assert by["minors"]["hints"]
@@ -256,7 +256,7 @@ def test_prepublish_claim_hints_complete_override_and_stale(admin, make_client):
     assert [i["key"] for i in s["items"]] == ["privacy", "item2"] and s["mode"] == "warn"
     cid2 = admin.post("/api/claims", json={"text": "ادّعاء آخر للفحص بلا أرقام"}).json()["id"]
     assert admin.get(f"/api/prepublish/claim/{cid2}").json()["ready"] is True  # وضع التنبيه فقط
-    assert len(admin.post("/api/prepublish/settings/reset").json()["items"]) == 9
+    assert len(admin.post("/api/prepublish/settings/reset").json()["items"]) == 11
 
 
 def test_prepublish_on_draft_respects_case_membership(admin, make_client):

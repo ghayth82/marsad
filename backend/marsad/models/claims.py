@@ -32,6 +32,8 @@ class Claim(Base):
     assigned_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     priority: Mapped[str] = mapped_column(String(10), default="normal")  # normal | high | urgent
     due_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
+    # البحث (0023): نص الأدلة والأحكام موحّدًا، فيصل البحث إلى «35 قرشًا» في دليل أو «مفبرك» في حكم
+    search_norm: Mapped[str] = mapped_column(Text, default="", server_default="")
 
     appearances: Mapped[list["ClaimItem"]] = relationship(lazy="selectin", cascade="all, delete-orphan")
     verdicts: Mapped[list["Verdict"]] = relationship(lazy="selectin", order_by="Verdict.id", cascade="all, delete-orphan")

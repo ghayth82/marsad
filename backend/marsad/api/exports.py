@@ -55,6 +55,7 @@ DATASETS: dict[str, dict] = {
     "stories": {"title": "القصص", "all": {"monitor.view", "data.export"}, "period": True, "key": "monitor"},
     "ratings": {"title": "تقييم المواقع", "all": {"ratings.view", "data.export"}, "statuses": OUTLET_KIND, "key": "reports"},
     "impact": {"title": "أثر التحقق", "all": {"stats.view", "data.export"}, "period": True, "key": "reports"},
+    "response": {"title": "أزمنة الاستجابة", "all": {"data.export"}, "any": CLAIM_VIEW, "period": True, "key": "reports"},
     "cases": {"title": "تحقيقاتي", "any": CASE_VIEW, "key": "cases"},
 }
 
@@ -150,6 +151,14 @@ def _claims(db: Session, request: Request, s, e, q: str, status: str | None) -> 
     first = {i.id: i.url for i in db.scalars(select(Item).where(Item.id.in_({c.first_item_id for c in claims if c.first_item_id})))}
     base = _base(request)
     rows = []
+    from marsad.models.observatory import ClaimPlace, VerificationNote
+
+    places = {p.claim_id: p for p in db.scalars(select(ClaimPlace).where(ClaimPlace.claim_id.in_([c.id for c in claims] or [-1])))}
+    approver_ids = {v.approved_by for c in claims for v in c.verdicts if v.status == "approved"}
+    names = _names(db, approver_ids)
+    vids = [v.id for c in claims for v in c.verdicts if v.status == "approved"]
+    hows = {n.verdict_id: n.text for n in db.scalars(select(VerificationNote).where(VerificationNote.verdict_id.in_(vids or [-1]),
+                                                                                       VerificationNote.status == "approved"))}
     for c in claims:
         v = core.current_verdict(c, approved_only=True)  # آخر حكم معتمد فقط: التصحيح يحل محل ما قبله
         rows.append({"id": c.id, "text": c.text, "speaker": c.speaker, "first_seen": c.first_seen_at or c.created_at,
@@ -158,11 +167,17 @@ def _claims(db: Session, request: Request, s, e, q: str, status: str | None) -> 
                      "grade": v.evidence_grade if v else "", "explanation": v.explanation if v else "",
                      "approved_at": v.approved_at if v else None, "evidence": len(c.evidence),
                      "corrected": "نعم" if v and sum(x.status == "approved" for x in c.verdicts) > 1 else "",
-                     "first_url": first.get(c.first_item_id, ""), "link": f"{base}/claims/{c.id}"})
+                     "first_url": first.get(c.first_item_id, ""), "link": f"{base}/claims/{c.id}",
+                     "sublabel": v.sublabel if v else "", "how": hows.get(v.id, "") if v else "",
+                     "governorate": places[c.id].governorate if c.id in places else "",
+                     "topic": places[c.id].topic if c.id in places else "",
+                     "approver": names.get(v.approved_by, "") if v else "", "published_url": v.published_url if v else ""})
     cols = [("id", "الرقم"), ("text", "الادّعاء"), ("speaker", "القائل"), ("first_seen", "أول ظهور"), ("appearances", "مرات الظهور"),
             ("returns", "مرات العودة"), ("status", "الحالة"), ("verdict", "الحكم المعتمد"), ("grade", "درجة الدليل"),
-            ("explanation", "الشرح"), ("approved_at", "تاريخ الاعتماد"), ("corrected", "صُحّح حكمه"), ("evidence", "عدد الأدلة"),
-            ("first_url", "رابط أول ظهور", "url"), ("link", "الرابط في البرنامج", "url")]
+            ("sublabel", "وصف الحكم"), ("explanation", "الشرح"), ("how", "كيف تحققنا"), ("approved_at", "تاريخ الاعتماد"),
+            ("approver", "اعتمده"), ("corrected", "صُحّح حكمه"), ("evidence", "عدد الأدلة"), ("governorate", "المحافظة"),
+            ("topic", "الموضوع"), ("first_url", "رابط أول ظهور", "url"), ("published_url", "رابط المقال المنشور", "url"),
+            ("link", "الرابط في البرنامج", "url")]
     return Table("الادعاءات والأحكام", cols, rows)
 
 
@@ -305,8 +320,42 @@ def _cases(db: Session, request: Request, s, e, q: str, status: str | None) -> T
                  {"notice": "عناوين التحقيقات فقط؛ محتواها لأعضائها داخل البرنامج."})
 
 
+def _response(db: Session, request: Request, s, e, q: str, status: str | None) -> Table:
+    """لكل ادّعاء: أول ظهور ← أول بيان أو نفي رسمي ← اعتماد الحكم، والمدد بينها (للتواصل الحكومي وتقارير الأداء)."""
+    from marsad.claims import standards as st
+    from marsad.models.claims import Claim
+
+    stmt = select(Claim).where(Claim.status != "archived").order_by(Claim.created_at.desc())
+    if s:
+        stmt = stmt.where(Claim.created_at >= s)
+    if e:
+        stmt = stmt.where(Claim.created_at < e)
+    for t in search_terms(q or ""):
+        stmt = stmt.where(Claim.norm.contains(t, autoescape=True))
+    rows, to_off, to_ver = [], [], []
+    for c in db.scalars(stmt.limit(20000)):
+        rt = st.response_times(db, c)
+        if rt["to_official_h"] is not None:
+            to_off.append(rt["to_official_h"])
+        if rt["to_verdict_h"] is not None:
+            to_ver.append(rt["to_verdict_h"])
+        rows.append({"id": c.id, "text": c.text, "first_seen": rt["first_seen"], "official": rt["official"], "verdict": rt["verdict"],
+                     "to_official": rt["to_official_h"], "to_verdict": rt["to_verdict_h"], "between": rt["official_to_verdict_h"]})
+
+    def median(xs):
+        xs = sorted(xs)
+        return None if not xs else (xs[len(xs) // 2] if len(xs) % 2 else (xs[len(xs) // 2 - 1] + xs[len(xs) // 2]) / 2)
+
+    note = (f"الوسيط من الظهور إلى البيان الرسمي: {st.hours_text(median(to_off))}؛ "
+            f"ومن الظهور إلى الحكم: {st.hours_text(median(to_ver))}.")
+    return Table("أزمنة الاستجابة", [("id", "الرقم"), ("text", "الادّعاء"), ("first_seen", "أول ظهور"), ("official", "أول بيان رسمي"),
+                                     ("verdict", "اعتماد الحكم"), ("to_official", "ساعات حتى البيان الرسمي"),
+                                     ("to_verdict", "ساعات حتى الحكم"), ("between", "ساعات من البيان إلى الحكم")], rows,
+                 {"note": note, "widths": {"id": 6, "text": 34}})
+
+
 BUILD = {"claims": _claims, "items": _items, "sources": _sources, "entities": _entities, "stories": _stories,
-         "ratings": _ratings, "impact": _impact, "cases": _cases}
+         "ratings": _ratings, "impact": _impact, "cases": _cases, "response": _response}
 
 
 # ---------- تقرير ادّعاء واحد ----------
@@ -323,7 +372,13 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
     pending = next((x for x in reversed(c.verdicts) if x.status == "proposed"), None)
     first = db.get(Item, c.first_item_id) if c.first_item_id else None
     base = _base(request)
-    blocks: list[tuple] = [("p", f"«{c.text}»")]
+    from marsad.claims import standards as st
+
+    tz = ex.context(db).tz
+    blocks: list[tuple] = []
+    if v and (corr := st.correction_line(db, c, tz)):
+        blocks.append(("notice", corr))  # كل ما يُصدَّر بعد التصحيح يحمل إشعاره في أعلاه
+    blocks.append(("p", f"«{c.text}»"))
     kv = [("الحالة", DATASETS["claims"]["statuses"].get(c.status, c.status)), ("أول ظهور", c.first_seen_at or c.created_at),
           ("مرات الظهور", len(c.appearances)), ("مرات العودة", sum(a.kind == "return" for a in c.appearances))]
     if c.speaker:
@@ -335,24 +390,28 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
     blocks.append(("kv", kv))
     blocks.append(("h", "نتيجة التحقق"))
     if v:
-        blocks.append(("kv", [("الحكم", v.label), ("درجة الدليل", v.evidence_grade), ("تاريخ الاعتماد", v.approved_at)]))
+        blocks.append(("kv", [("الحكم", st.label_text(v)), ("درجة الدليل", v.evidence_grade), ("تاريخ الاعتماد", v.approved_at)]
+                       + ([("رابط المقال المنشور", v.published_url)] if v.published_url else [])))
         if v.explanation:
             blocks.append(("p", v.explanation))
         from marsad.observatory.howwe import approved_text
 
         if how := approved_text(db, c, v):  # «كيف تحققنا» بعد أن يعتمده الصحفي
             blocks.extend([("h", "كيف تحققنا"), ("p", how)])
-        if sum(x.status == "approved" for x in c.verdicts) > 1:
+        if sum(x.status == "approved" for x in c.verdicts) > 1 and not st.correction_info(db, c):
             blocks.append(("notice", "صُحّح هذا الحكم بعد اعتماده أول مرة؛ المعروض هنا آخر حكم معتمد."))
     else:
         blocks.append(("notice", "لا حكم معتمد بعد." + (f" مقترح بانتظار الاعتماد: «{pending.label}»." if pending else "")))
+    blocks += _standards_blocks(db, c, v, tz)
     blocks.append(("h", f"الأدلة ({len(c.evidence)})"))
     kinds = {"note": "ملاحظة", "link": "رابط", "item": "خبر مؤرشف", "file": "ملف", "check": "نتيجة فحص", "official": "مصدر رسمي"}
+    # «قاطع» داخل عمود الدرجة (كان عمودًا مستقلًا يبقى فارغًا)، وأعمدة بعرض يتسع للكلمات فلا تتكسر حرفًا حرفًا
     blocks.append(("table", Table("الأدلة", [("n", "#"), ("kind", "النوع"), ("title", "الدليل"), ("grade", "الدرجة"),
-                                            ("conclusive", "قاطع"), ("note", "ملاحظة"), ("url", "الرابط", "url"), ("sha", "بصمة الملف")],
-                                  [{"n": n, "kind": kinds.get(x.kind, x.kind), "title": x.title, "grade": x.grade,
-                                    "conclusive": "نعم" if x.is_conclusive else "", "note": x.note, "url": x.url,
-                                    "sha": x.sha256[:16]} for n, x in enumerate(c.evidence, 1)])))
+                                            ("note", "ملاحظة"), ("url", "الرابط", "url"), ("sha", "بصمة الملف")],
+                                  [{"n": n, "kind": kinds.get(x.kind, x.kind), "title": x.title,
+                                    "grade": x.grade or ("قاطع" if x.is_conclusive else ""), "note": x.note, "url": x.url,
+                                    "sha": x.sha256[:12]} for n, x in enumerate(c.evidence, 1)],
+                                  {"widths": {"n": 4, "kind": 11, "title": 31, "grade": 11, "note": 21, "url": 13, "sha": 9}})))
     apps = sorted(c.appearances, key=lambda a: a.added_at)
     items = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_({a.item_id for a in apps})))}
     outlets = {o.id: o.name for o in db.scalars(select(Outlet).where(Outlet.id.in_({i.outlet_id for i in items.values()})))}
@@ -363,8 +422,67 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
                                     "kind": kind_ar.get(a.kind, a.kind),
                                     "outlet": outlets.get(items[a.item_id].outlet_id, "") if a.item_id in items else "",
                                     "title": items[a.item_id].title if a.item_id in items else "",
-                                    "url": items[a.item_id].url if a.item_id in items else ""} for a in apps])))
+                                    "url": items[a.item_id].url if a.item_id in items else ""} for a in apps],
+                                  {"widths": {"at": 16, "kind": 13, "outlet": 16, "title": 35, "url": 20}})))
+    blocks += _accountability_blocks(db, c, v, pending)
     return Doc("تقرير الادّعاء", blocks, {"name": c.text[:60]})
+
+
+def _names(db: Session, ids) -> dict[int, str]:
+    ids = {i for i in ids if i}
+    return {u.id: u.full_name or u.email.split("@")[0] for u in db.scalars(select(User).where(User.id.in_(ids or {-1})))}
+
+
+def _standards_blocks(db: Session, c, v, tz) -> list[tuple]:
+    """لماذا اخترنا الادّعاء، والتواصل مع صاحبه، وأزمنة الاستجابة."""
+    from marsad.claims import standards as st
+
+    out: list[tuple] = []
+    why = (c.meta or {}).get("why_chosen") or {}
+    contact = (c.meta or {}).get("claimant_contact") or {}
+    out.append(("h", "لماذا اخترنا هذا الادّعاء"))
+    out.append(("p", why.get("text") or st.why_prefill(db, c)))
+    out.append(("h", "التواصل مع صاحب الادّعاء"))
+    if contact.get("result") or contact.get("date"):
+        out.append(("kv", [("التاريخ", contact.get("date", "") and datetime.fromisoformat(contact["date"]).date()),
+                           ("الوسيلة", st.CONTACT_CHANNELS.get(contact.get("channel", ""), "")),
+                           ("النتيجة", st.CONTACT_RESULTS.get(contact.get("result", ""), ""))]
+                   + ([("ما قاله", contact["note"])] if contact.get("note") else [])))
+    elif contact.get("skip"):
+        out.append(("p", f"لم نتواصل معه: {contact['skip']}"))
+    else:
+        out.append(("p", "لم يُسجَّل تواصل مع صاحب الادّعاء."))
+    rt = st.response_times(db, c)
+    out.append(("h", "أزمنة الاستجابة"))
+    out.append(("kv", [("أول ظهور", rt["first_seen"] or ""), ("أول نفي أو بيان رسمي", rt["official"] or "لم يُسجَّل"),
+                       ("اعتماد الحكم", rt["verdict"] or "لم يُعتمد بعد"),
+                       ("من الظهور إلى البيان الرسمي", st.hours_text(rt["to_official_h"])),
+                       ("من الظهور إلى الحكم", st.hours_text(rt["to_verdict_h"]))]))
+    return out
+
+
+def _accountability_blocks(db: Session, c, v, pending) -> list[tuple]:
+    """المساءلة: من اقترح، ومن اعتمد، ومن أكمل قائمة «قبل النشر» أو تجاوزها وسببه، ومتى."""
+    from marsad.desk.prepublish import get as pp_get
+
+    p = pp_get(db, "claim", c.id)
+    target = v or pending
+    names = _names(db, {c.created_by, target.author_id if target else None, v.approved_by if v else None,
+                        p.decided_by if p else None})
+    kv: list[tuple] = [("سجّل الادّعاء", f"{names.get(c.created_by, 'آليًا من الرصد' if c.origin == 'auto' else '—')}"),
+                       ("وقت التسجيل", c.created_at)]
+    if target:
+        kv += [("اقترح الحكم", names.get(target.author_id, "—")), ("وقت الاقتراح", target.created_at)]
+    if v:
+        kv += [("اعتمد الحكم", names.get(v.approved_by, "—")), ("وقت الاعتماد", v.approved_at)]
+    if p and p.outcome:
+        kv += [("قائمة «قبل النشر»", ("أكملها " if p.outcome == "completed" else "تجاوزها ") + names.get(p.decided_by, "—")),
+               ("وقت القرار", p.decided_at)]
+        if p.outcome == "override" and p.reason:
+            kv.append(("سبب التجاوز", p.reason))
+    else:
+        kv.append(("قائمة «قبل النشر»", "لم تُستعمل"))
+    return [("h", "المساءلة"), ("kv", kv)]
 
 
 # ---------- ملف التحقيق ----------

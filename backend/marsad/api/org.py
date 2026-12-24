@@ -106,7 +106,12 @@ def assign(cid: int, body: AssignIn, user: User = Depends(claim_workers), db: Se
     if body.assignee_id and who is None:
         raise HTTPException(404, "المستخدم غير موجود")
     try:
-        due = datetime.fromisoformat(body.due_at) if body.due_at else None
+        try:
+            due = datetime.fromisoformat(body.due_at) if body.due_at else None
+        except ValueError:
+            raise HTTPException(422, "اكتب المهلة تاريخًا ووقتًا صحيحين (مثل 2026-12-24T18:00).") from None
+        if due is not None and not 2000 <= due.year <= 2100:
+            raise HTTPException(422, "المهلة تاريخ بين سنة 2000 وسنة 2100.")
         workflow.assign(db, user, c, who, body.priority, due)
     except (workflow.WorkflowError, ValueError) as e:
         raise HTTPException(422, str(e)) from None

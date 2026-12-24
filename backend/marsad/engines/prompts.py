@@ -70,6 +70,17 @@ PROMPTS: dict[str, dict] = {
         ),
         "max_tokens": 4000,
     },
+    "refine_statement": {
+        "name": "تحسين صياغة بيان توضيحي",
+        "version": "1.0",
+        "system": "أنت محرر في التواصل الحكومي يكتب بالعربية الفصحى الواضحة. " + GUARD,
+        "instruction": (
+            "حسّن صياغة مسودة البيان التوضيحي المرفقة (النص) دون أن تغيّر الحكم أو تضيف معلومة أو رقمًا ليس فيها. "
+            "ابدأ بالحقيقة، ولا تكرّر الادّعاء الكاذب في العنوان، ولا تسمِّ أفرادًا نشروه. "
+            'الشكل: {"statement": "نص البيان المحسَّن", "notes": "ما غيّرته باختصار"}'
+        ),
+        "max_tokens": 1500,
+    },
 }
 
 MERGE_PROMPT = {
@@ -156,4 +167,9 @@ def validate(task: str, out: dict) -> dict:
             raise ValueError("لا ترجمة في الرد")
         lang = str(out.get("source_lang", "")).strip().lower()[:10]
         return {"translation": tr, "source_lang": lang, "notes": str(out.get("notes", "") or "")}
+    if task == "refine_statement":
+        st = str(out.get("statement", "")).strip()
+        if not st:
+            raise ValueError("لا بيان في الرد")
+        return {"statement": st, "notes": str(out.get("notes", "") or "")}
     return out

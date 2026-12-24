@@ -41,7 +41,8 @@ def _404():
 
 def _v(v, notes: dict | None = None):
     n = (notes or {}).get(str(v.id)) or {} if v is not None else {}
-    return None if v is None else {"status_ar": core.VERDICT_STATUS_AR.get(v.status, v.status), "note": n.get("note", ""), "id": v.id, "label": v.label, "evidence_grade": v.evidence_grade, "explanation": v.explanation,
+    return None if v is None else {"status_ar": core.VERDICT_STATUS_AR.get(v.status, v.status), "note": n.get("note", ""), "id": v.id, "label": v.label,
+                                   "sublabel": v.sublabel or "", "published_url": v.published_url or "", "evidence_grade": v.evidence_grade, "explanation": v.explanation,
                                    "status": v.status, "author_id": v.author_id, "approved_by": v.approved_by,
                                    "approved_at": v.approved_at.isoformat() if v.approved_at else None,
                                    "created_at": v.created_at.isoformat(), "engine_batch_id": v.engine_batch_id}
@@ -75,8 +76,10 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = De
         if since is not None:
             stmt = stmt.where(Claim.created_at >= since)
         if q:
-            for t in search_terms(q):
-                stmt = stmt.where(Claim.norm.contains(t, autoescape=True))
+            from sqlalchemy import or_
+
+            for t in search_terms(q):  # النص والقائل والأدلة والأحكام (تصنيفها وشرحها)
+                stmt = stmt.where(or_(Claim.norm.contains(t, autoescape=True), Claim.search_norm.contains(t, autoescape=True)))
         return list(db.scalars(stmt.limit(limit)))
 
     if hit is not None:  # Meilisearch: سريع مع أي عدد من الادّعاءات
@@ -114,6 +117,10 @@ class ClaimIn(BaseModel):
 @router.post("/claims")
 def create_claim(body: ClaimIn, user: User = Depends(create), db: Session = Depends(get_db)):
     item = db.get(Item, body.item_id) if body.item_id else None
+    if item is not None and (old := core.claim_for_item(db, item.id)) is not None:
+        # «تحقق من هذا الخبر» على خبر مرتبط بادّعاء: يُفتح الادّعاء الموجود بدل تسجيل ثانٍ
+        return {**claim_row(old), "existing": True,
+                "message": "هذا الخبر مرتبط بادّعاء مسجّل من قبل؛ فتحنا بطاقته بدل تسجيل ادّعاء ثانٍ."}
     try:
         c = core.create_claim(db, user, body.text, item, body.speaker, "manual", body.tags)
     except core.ClaimError as e:
@@ -135,6 +142,11 @@ def similar_claims(text: str = "", _: User = Depends(viewer), db: Session = Depe
     info.pop("original")
     return {**info, "first_seen": fs.isoformat() if fs else None, "length": len(" ".join(info["clean"].split())),
             "similar": core.similar_claims(db, text[:20000])}
+
+
+from marsad.api.claims_standards import register as _register_standards  # noqa: E402
+
+_register_standards(router)  # المسارات الثابتة (/claims/glossary، /claims/approval-desk…) قبل /claims/{cid}
 
 
 @router.get("/claims/{cid}")
@@ -161,7 +173,21 @@ def claim(cid: int, request: Request, _: User = Depends(viewer), db: Session = D
             "factcheck": (c.meta or {}).get("factcheck"), "tip": (c.meta or {}).get("tip"),
             "transcript": (c.meta or {}).get("transcript"),
             "seen_before_media": (c.meta or {}).get("seen_before_media", []),  # «شوهدت من قبل» لملف أُرسل إلى المرصد
-            "claimreview": core.claimreview(db, c, str(request.base_url), _org(db))}
+            **_standards_view(db, c)}
+
+
+def _standards_view(db: Session, c: Claim) -> dict:
+    """معايير النشر على البطاقة: ClaimReview (برابط المقال المنشور فقط) وما ينقصه، والتصحيح، وحقول IFCN، والأزمنة."""
+    from marsad.claims import standards as st
+
+    corr = st.correction_info(db, c)
+    rt = st.response_times(db, c)
+    ifcn = st.ifcn(c)
+    return {"claimreview": st.claimreview(db, c), "claimreview_status": st.claimreview_status(db, c),
+            "correction": None if corr is None else {**corr, "at": corr["at"].isoformat(), "line": st.correction_line(db, c)},
+            "why_chosen": ifcn["why"], "why_prefill": st.why_prefill(db, c) if not ifcn["why"].get("text") else "",
+            "claimant_contact": ifcn["contact"], "statement": st.statement(c),
+            "response_times": {k: (x.isoformat() if hasattr(x, "isoformat") else x) for k, x in rt.items()}}
 
 
 @router.get("/claims/{cid}/evidence/{eid}/file")
@@ -285,6 +311,7 @@ def add_evidence(cid: int, body: EvidenceIn, user: User = Depends(create), db: S
     if c.status == "new":
         c.status = "investigating"
     db.flush()
+    core.refresh_search(db, c)
     record(db, user, "evidence.add", "claim", str(cid), None, {"evidence_id": e.id, "kind": e.kind, "grade": e.grade})
     db.commit()
     return {"id": e.id}
@@ -292,6 +319,7 @@ def add_evidence(cid: int, body: EvidenceIn, user: User = Depends(create), db: S
 
 class VerdictIn(BaseModel):
     label: str
+    sublabel: str = ""
     evidence_grade: str
     explanation: str
     engine_batch_id: int | None = None
@@ -303,7 +331,7 @@ def propose(cid: int, body: VerdictIn, user: User = Depends(create), db: Session
     c = db.get(Claim, cid) or _404()
     try:
         core.propose_verdict(db, user, c, body.label, body.evidence_grade, body.explanation, body.engine_batch_id,
-                            body.correction_reason)
+                            body.correction_reason, body.sublabel)
     except (core.ClaimError, PermissionError_) as e:
         raise HTTPException(422, str(e)) from None
     db.commit()
@@ -393,8 +421,19 @@ def stats(days: int = 30, _: User = Depends(viewer), db: Session = Depends(get_d
 # ---------- التصدير ----------
 
 @router.get("/claims/export/claimreview")
-def export_claimreview(request: Request, _: User = Depends(export), db: Session = Depends(get_db)):
-    out = [x for c in db.scalars(select(Claim)) if (x := core.claimreview(db, c, str(request.base_url), _org(db)))]
+def export_claimreview(_: User = Depends(export), db: Session = Depends(get_db)):
+    """الأحكام المعتمدة التي لها رابط مقال منشور للعامة فقط. ما ينقصه الرابط يُعدّ في الترويسة وتسرده
+    /api/claims/export/claimreview/missing لتعرضه الواجهة تنبيهًا."""
+    from marsad.claims import standards as st
+
+    auth = st.author(db)
+    out, missing = [], 0
+    for c in db.scalars(select(Claim).order_by(Claim.id)):
+        x = st.claimreview(db, c, auth)
+        if x:
+            out.append(x)
+        elif core.current_verdict(c, approved_only=True) is not None:
+            missing += 1
     import json
 
     from marsad.core import naming
@@ -403,7 +442,8 @@ def export_claimreview(request: Request, _: User = Depends(export), db: Session 
 
     body = json.dumps(out, ensure_ascii=False, indent=1)
     name = exports.file_name("تصدير", "ClaimReview", "json", exports.context(db), body.encode("utf-8"))
-    return Response(body, media_type="application/json", headers=naming.export("claims", name, body))
+    return Response(body, media_type="application/json",
+                    headers={**naming.export("claims", name, body), "X-Marsad-Missing": str(missing)})
 
 
 @router.get("/claims/export/csv")

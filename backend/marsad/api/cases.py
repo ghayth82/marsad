@@ -80,6 +80,13 @@ def list_cases(user: User = Depends(current_user), db: Session = Depends(get_db)
 
 @router.post("/cases")
 def create(body: CaseIn, user: User = Depends(creator), db: Session = Depends(get_db)):
+    from datetime import timedelta
+
+    # ضغطة مزدوجة أو طلبات متوازية بالعنوان نفسه من المستخدم نفسه خلال عشر ثوانٍ: تحقيق واحد
+    dup = db.scalar(select(Case).where(Case.owner_id == user.id, Case.title == (body.title or "").strip()[:300],
+                                       Case.created_at >= utcnow() - timedelta(seconds=10)).order_by(Case.id).limit(1))
+    if dup is not None:
+        return {"id": dup.id, "title": dup.title}
     try:
         c = core.create_case(db, user, body.title, body.summary)
     except core.CaseError as e:

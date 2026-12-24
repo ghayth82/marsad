@@ -243,6 +243,9 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="مرصد التحقق", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
     app.add_middleware(RetryWhenBusy)
     app.add_middleware(BodyLimit)
+    from marsad.core.idempotency import Idempotency
+
+    app.add_middleware(Idempotency)  # ضغطتان على زر واحد = طلب واحد (ترويسة Idempotency-Key من الواجهة)
     app.add_exception_handler(OverflowError, _big_int)
 
     from sqlalchemy.exc import DataError

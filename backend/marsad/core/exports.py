@@ -86,6 +86,7 @@ class Table:
     columns: list[tuple]
     rows: list[dict]
     meta: dict = field(default_factory=dict)  # period: (من، إلى)، notice، subtitle، note، count_label (بدل «عدد الصفوف» في الطباعة)
+    # widths: {المفتاح: نسبة مئوية من عرض الصفحة} لـWord والطباعة؛ ما لم يُذكر يتقاسم الباقي
 
     def cols(self) -> list[tuple[str, str, str]]:
         return [(c[0], c[1], c[2] if len(c) > 2 else "") for c in self.columns]
@@ -426,8 +427,10 @@ def to_json(obj: Table | Doc, ctx: Ctx) -> bytes:
 # ---------- Word ----------
 
 def rtl(p):
-    """فقرة Word من اليمين إلى اليسار، بكل مقاطعها."""
-    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    """فقرة Word من اليمين إلى اليسار، بكل مقاطعها.
+
+    لا محاذاة صريحة: في فقرة bidi تعني «right» عند Word وLibreOffice نهاية السطر (أي اليسار)، فكان النص يظهر
+    ملتصقًا باليسار. دون w:jc تبدأ الفقرة من بدايتها، وهي اليمين في الفقرة العربية، في البرنامجين."""
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
 
@@ -436,7 +439,9 @@ def rtl(p):
         b = OxmlElement("w:bidi")
         b.set(qn("w:val"), "1")
         pPr.append(b)
-    p.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    jc = pPr.find(qn("w:jc"))
+    if jc is not None:
+        pPr.remove(jc)
     for r in p.runs:
         rPr = r._r.get_or_add_rPr()
         if rPr.find(qn("w:rtl")) is None:
@@ -467,19 +472,40 @@ def new_docx():
     return d
 
 
+def col_widths(t: Table) -> list[float]:
+    """نسب الأعمدة (مجموعها 100): ما في meta["widths"]، والباقي بالتساوي على ما لم يُذكر."""
+    cols = t.cols()
+    given = {k: float(v) for k, v in (t.meta.get("widths") or {}).items() if any(c[0] == k for c in cols)}
+    rest = [c[0] for c in cols if c[0] not in given]
+    left = max(0.0, 100.0 - sum(given.values()))
+    each = left / len(rest) if rest else 0.0
+    w = [given.get(c[0], each) for c in cols]
+    total = sum(w) or 1.0
+    return [x * 100.0 / total for x in w]
+
+
 def _docx_table(d, t: Table, ctx: Ctx) -> None:
     from docx.oxml import OxmlElement
     from docx.oxml.ns import qn
-    from docx.shared import Pt
+    from docx.shared import Cm, Pt
 
     cols = t.cols()
     rows = t.rows[:DOCX_MAX_ROWS]
     tbl = d.add_table(rows=1, cols=len(cols))
     tbl.style = "Table Grid"
+    tbl.autofit = False
     tblPr = tbl._tbl.tblPr
     bv = OxmlElement("w:bidiVisual")
     bv.set(qn("w:val"), "1")
     tblPr.append(bv)
+    sec = d.sections[-1]
+    usable = (sec.page_width - sec.left_margin - sec.right_margin) if sec.page_width else Cm(17)
+    widths = [int(usable * p / 100) for p in col_widths(t)]
+    lay = OxmlElement("w:tblLayout")
+    lay.set(qn("w:type"), "fixed")  # الأعمدة بعرضها لا بأطول كلمة فيها
+    tblPr.append(lay)
+    for gc, w in zip(tbl._tbl.tblGrid.findall(qn("w:gridCol")), widths):
+        gc.set(qn("w:w"), str(int(w / 635)))  # EMU ← twips
     for j, (_k, label, _t) in enumerate(cols):
         p = tbl.rows[0].cells[j].paragraphs[0]
         run = p.add_run(label)
@@ -493,6 +519,9 @@ def _docx_table(d, t: Table, ctx: Ctx) -> None:
             run = p.add_run(_plain(row.get(k), ctx.tz))
             run.font.size = Pt(10)
             rtl(p)
+    for r in tbl.rows:
+        for cell, w in zip(r.cells, widths):
+            cell.width = w
     if len(t.rows) > len(rows):
         rtl(d.add_paragraph(f"عُرض أول {count_ar(len(rows), 'row')} من أصل {len(t.rows):,}. الجدول كاملًا في ملف Excel."))
 
@@ -592,7 +621,9 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:2px 14px;margin:6px 0}
 dt{font-weight:700;color:#3b4652}dd{margin:0}
 ul{margin:4px 0;padding-inline-start:20px}li{margin:2px 0;break-inside:avoid}
 table{border-collapse:collapse;width:100%;margin:6px 0;font-size:11.5px}
-th,td{border:1px solid #cfd6dd;padding:4px 6px;text-align:right;vertical-align:top;overflow-wrap:anywhere}
+table.fixed{table-layout:fixed}
+th,td{border:1px solid #cfd6dd;padding:4px 6px;text-align:right;vertical-align:top;overflow-wrap:break-word;word-break:normal;hyphens:none}
+td a,td bdi{word-break:break-all}
 th{background:#e6eef0;font-weight:700}
 thead{display:table-header-group}tr{break-inside:avoid}
 tbody tr:nth-child(even) td{background:#f8fafb}
@@ -620,6 +651,9 @@ def _table_html(t: Table, ctx: Ctx) -> str:
         body = f'<tr><td colspan="{len(cols)}">لا صفوف.</td></tr>'
     more = (f'<p class="more">عُرض أول {count_ar(len(rows), "row")} من أصل {len(t.rows):,}. الجدول كاملًا في ملف Excel.</p>'
             if len(t.rows) > len(rows) else "")
+    if t.meta.get("widths"):  # أعمدة بعرض محدد: لا تتكسر الكلمات حرفًا حرفًا في عمود ضيق
+        group = "".join(f'<col style="width:{w:.1f}%">' for w in col_widths(t))
+        return f'<table class="fixed"><colgroup>{group}</colgroup><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{more}'
     return f"<table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>{more}"
 
 

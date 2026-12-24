@@ -30,6 +30,8 @@ def schedule(db: Session) -> dict:
 def _rising(db: Session, since: datetime, limit: int = 8) -> list[dict]:
     rows = db.execute(select(Item.story_id, func.count(Item.id), func.count(func.distinct(Item.outlet_id)))
                       .where(Item.captured_at >= since, Item.story_id.is_not(None)).group_by(Item.story_id)
+                      # «صاعدة» = نشرت عنها عدة مصادر (كما يقول نص البطاقة الفارغة)، لا خبر من مصدر واحد
+                      .having(func.count(func.distinct(Item.outlet_id)) >= 2)
                       .order_by(func.count(func.distinct(Item.outlet_id)).desc(), func.count(Item.id).desc()).limit(limit)).all()
     out = []
     for sid, n, outlets in rows:

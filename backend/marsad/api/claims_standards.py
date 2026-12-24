@@ -1,0 +1,468 @@
+"""معايير النشر على الادّعاءات: المسرد، مكتب الاعتماد، رابط المقال المنشور وClaimReview، حقول IFCN،
+البيان التوضيحي، الحزمة الجاهزة للنشر، وصفحة الشفافية.
+
+لا شيء هنا يُنشر وحده: كل ملف يُنزَّل للصحفي أو المحرّر، وما يُرسل إلى المساعد الذكي اقتراح يقرّه الصحفي.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import zipfile
+from datetime import datetime
+
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from marsad.api.deps import current_user
+from marsad.audit import record
+from marsad.claims import core
+from marsad.claims import standards as st
+from marsad.db import get_db, utcnow
+from marsad.models import User
+from marsad.models.claims import Claim
+from marsad.rbac.service import effective_permissions, get_setting, set_setting
+from marsad.text import clean_input
+
+WORK = {"claims.create", "verdicts.propose", "verdicts.approve"}
+VIEW = {"monitor.view", "claims.create", "verdicts.approve"}
+ADMIN = {"users.manage", "system.manage"}
+
+
+def _need(user: User, perms: set[str], msg: str = "لا تملك صلاحية لهذه الصفحة. اطلبها من المدير.") -> None:
+    if not (perms & effective_permissions(user)):
+        raise HTTPException(403, msg)
+
+
+def _claim(db: Session, cid: int) -> Claim:
+    c = db.get(Claim, cid)
+    if c is None:
+        raise HTTPException(404, "الادّعاء غير موجود")
+    return c
+
+
+def _names(db: Session, ids) -> dict[int, str]:
+    ids = {i for i in ids if i}
+    return {u.id: u.full_name or u.email.split("@")[0] for u in db.scalars(select(User).where(User.id.in_(ids or {-1})))}
+
+
+class UrlIn(BaseModel):
+    url: str = Field("", max_length=1000)
+
+
+class StandardsIn(BaseModel):
+    why: str | None = Field(None, max_length=2000)
+    contact_date: str | None = None
+    contact_channel: str | None = None
+    contact_result: str | None = None
+    contact_note: str | None = Field(None, max_length=2000)
+    contact_skip: str | None = Field(None, max_length=500)  # لماذا لم نتواصل (صاحب الادّعاء مجهول مثلًا)
+
+
+class StatementIn(BaseModel):
+    text: str = Field("", max_length=20000)
+    approve: bool = False
+
+
+class DraftIn(BaseModel):
+    use_ai: bool = False
+
+
+class AuthorIn(BaseModel):
+    name: str = Field("", max_length=200)
+    url: str = Field("", max_length=500)
+
+
+TRANSPARENCY_KEY = "transparency.page"
+TRANSPARENCY_FIELDS = [
+    ("about", "من نحن"),
+    ("methodology", "منهجية التحقق"),
+    ("selection", "كيف نختار الادّعاءات"),
+    ("corrections", "سياسة التصحيح"),
+    ("complaints", "الشكاوى والاعتراضات"),
+    ("nonpartisan", "عدم الانحياز"),
+    ("funding", "التمويل"),
+    ("ownership", "الملكية والإدارة"),
+    ("contact", "التواصل معنا"),
+]
+TRANSPARENCY_DEFAULTS = {
+    "methodology": "نبدأ من الادّعاء كما انتشر، ونبحث عن أصله وأول ظهور له، ونراجع المصادر الأولية والوثائق والبيانات الرسمية، "
+                   "ونفحص الصور والمقاطع بأدوات التحقق، ونتواصل مع صاحب الادّعاء حين نستطيع. يكتب الصحفي الحكم ودرجة الدليل، "
+                   "ويعتمده محرّر ثانٍ قبل النشر.",
+    "selection": "نختار ما ينتشر ويمسّ الشأن العام: عدد مرات ظهوره، وعدد المصادر التي نقلته، والمنصات التي انتشر عليها، "
+                 "وأثره المحتمل على الناس.",
+    "corrections": "حين تظهر أدلة جديدة نصحّح الحكم علنًا، ونكتب في أعلى المادة: تاريخ التصحيح، وما كان الحكم، وما صار، ولماذا.",
+    "complaints": "يستطيع أي شخص الاعتراض على حكم أو طلب تصحيح عبر وسيلة التواصل أدناه، ونرد خلال مدة معلنة.",
+    "nonpartisan": "لا ننحاز لحزب أو جهة، ونطبّق المنهجية نفسها على كل الادّعاءات أيًّا كان قائلها. لا نسمّي أفرادًا نشروا الادّعاء.",
+    "funding": "",
+    "ownership": "",
+    "contact": "",
+    "about": "",
+}
+
+
+def register(router: APIRouter) -> None:
+    """يضيف المسارات إلى موجّه الادّعاءات قبل /claims/{cid}."""
+
+    @router.get("/claims/glossary")
+    def glossary(_: User = Depends(current_user)):
+        """تعريف كل حكم ومثال عليه، والتصنيفات الفرعية والأحكام التي تصح معها."""
+        return {"glossary": st.GLOSSARY, "sublabels": {k: list(v) for k, v in st.SUBLABELS.items()}}
+
+    @router.get("/claims/approval-desk")
+    def approval_desk(user: User = Depends(current_user), db: Session = Depends(get_db)):
+        """«مكتب الاعتماد»: كل حكم ينتظر، مع ملخص الأدلة وتنبيهات «قبل النشر» والشرح، الأقدم مهلةً أولًا."""
+        _need(user, {"verdicts.approve"}, "مكتب الاعتماد للمحرّرين الذين يعتمدون الأحكام.")
+        from marsad.desk import prepublish
+
+        rows = []
+        claims = db.scalars(select(Claim).where(Claim.status == "proposed")
+                            .order_by(Claim.due_at.is_(None), Claim.due_at, Claim.id)).all()
+        names = _names(db, {v.author_id for c in claims for v in c.verdicts} | {c.assignee_id for c in claims})
+        for c in claims:
+            props = core.pending_verdicts(c)
+            if not props:
+                continue
+            m = prepublish.material(db, "claim", c.id)
+            pv = prepublish.view(db, "claim", c.id, m) if m else None
+            grades: dict[str, int] = {}
+            for e in c.evidence:
+                g = e.grade or "دون درجة"
+                grades[g] = grades.get(g, 0) + 1
+            rows.append({
+                "id": c.id, "text": c.text, "speaker": c.speaker, "priority": c.priority,
+                "due_at": c.due_at.isoformat() if c.due_at else None, "assignee": names.get(c.assignee_id, ""),
+                "disagreement": core.disagreement(c),
+                "proposals": [{**core.verdict_view(v, core.verdict_notes(c)), "author": names.get(v.author_id, ""),
+                               "self": v.author_id == user.id} for v in props],
+                "evidence": {"count": len(c.evidence), "grades": grades,
+                             "top": [{"title": (e.title or "")[:200], "note": (e.note or "")[:200], "grade": e.grade, "kind": e.kind,
+                                      "url": e.url} for e in sorted(c.evidence, key=lambda e: {"قاطع": 0, "مؤشر قوي": 1}.get(e.grade, 2))[:5]]},
+                "prepublish": None if pv is None else {"ready": pv["ready"], "outcome": pv["outcome"], "hint_count": pv["hint_count"],
+                                                       "done": sum(i["done"] for i in pv["items"]), "total": len(pv["items"]),
+                                                       "hints": [h["text"] for i in pv["items"] for h in i["hints"]][:6]
+                                                       + [h["text"] for h in pv["other_hints"]][:2]},
+            })
+        return {"rows": rows, "count": len(rows)}
+
+    @router.get("/claims/export/claimreview/missing")
+    def claimreview_missing(user: User = Depends(current_user), db: Session = Depends(get_db)):
+        """الأحكام المعتمدة التي لا تدخل ملف ClaimReview لأن رابط مقالها المنشور ناقص."""
+        _need(user, VIEW)
+        out = []
+        for c in db.scalars(select(Claim).where(Claim.status == "verdict").order_by(Claim.id.desc()).limit(2000)):
+            s = st.claimreview_status(db, c)
+            if not s["ready"] and core.current_verdict(c, approved_only=True) is not None:
+                out.append({"id": c.id, "text": c.text[:200], "link": f"/claims/{c.id}"})
+        return {"missing": out, "count": len(out), "author": st.author(db)}
+
+    @router.get("/claims/claimreview-author")
+    def get_author(user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, VIEW | ADMIN)
+        return {**st.author(db), "can_edit": bool(ADMIN & effective_permissions(user))}
+
+    @router.put("/claims/claimreview-author")
+    def put_author(body: AuthorIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, ADMIN, "اسم الجهة ورابطها في ClaimReview يكتبهما المدير.")
+        from marsad.core.branding import is_blocked
+
+        name, url = clean_input(body.name), clean_input(body.url)
+        if is_blocked(name):
+            raise HTTPException(422, "هذا الاسم غير مسموح على مخرجات البرنامج. اكتب اسم جهتكم.")
+        if url and not st.public_url_ok(url):
+            raise HTTPException(422, "رابط موقع الجهة عنوان عام يبدأ بـ https، لا عنوان البرنامج على هذا الجهاز.")
+        set_setting(db, st.AUTHOR_KEY, {"name": name, "url": url}, user)
+        record(db, user, "claimreview.author", "setting", st.AUTHOR_KEY, None, {"name": name, "url": url})
+        db.commit()
+        return st.author(db)
+
+    # ---------- صفحة الشفافية ----------
+
+    def _transparency(db: Session) -> dict:
+        saved = get_setting(db, TRANSPARENCY_KEY, {}) or {}
+        return {k: (saved.get(k) if saved.get(k) is not None else TRANSPARENCY_DEFAULTS.get(k, "")) for k, _ in TRANSPARENCY_FIELDS}
+
+    @router.get("/transparency")
+    def get_transparency(user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, ADMIN | {"verdicts.approve"})
+        from marsad.core.branding import org_display_name
+
+        return {"fields": [{"key": k, "label": label, "value": v} for (k, label), v in zip(TRANSPARENCY_FIELDS, _transparency(db).values())],
+                "org": org_display_name(db), "glossary": st.GLOSSARY, "can_edit": bool(ADMIN & effective_permissions(user))}
+
+    @router.put("/transparency")
+    def put_transparency(body: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, ADMIN, "صفحة الشفافية يحرّرها المدير.")
+        from marsad.core.branding import is_blocked
+
+        clean = {}
+        for k, label in TRANSPARENCY_FIELDS:
+            v = clean_input(str((body or {}).get(k, "") or ""), multiline=True)[:6000]
+            if is_blocked(v):
+                raise HTTPException(422, f"في «{label}» اسم جهة غير مسموح على مخرجات البرنامج. احذفه.")
+            clean[k] = v
+        set_setting(db, TRANSPARENCY_KEY, clean, user)
+        record(db, user, "transparency.update", "setting", TRANSPARENCY_KEY, None, {"fields": [k for k, v in clean.items() if v]})
+        db.commit()
+        return get_transparency(user, db)
+
+    def transparency_doc(db: Session):
+        from marsad.core.branding import org_display_name
+        from marsad.core.exports import Doc
+
+        org = org_display_name(db)
+        vals = _transparency(db)
+        blocks: list[tuple] = []
+        for k, label in TRANSPARENCY_FIELDS:
+            if vals.get(k):
+                blocks += [("h", label), ("p", vals[k])]
+            if k == "methodology":
+                blocks.append(("h", "تعريف الأحكام"))
+                blocks.append(("kv", [(g["term"], f"{g['definition']} مثال: {g['example']}") for g in st.GLOSSARY if g["kind"] == "core"]))
+                blocks.append(("h", "أوصاف إضافية ترافق الحكم"))
+                blocks.append(("kv", [(g["term"], f"{g['definition']} (مع حكم {g['of']}) مثال: {g['example']}")
+                                      for g in st.GLOSSARY if g["kind"] == "sub"]))
+        return Doc(f"الشفافية — {org}", blocks, {"name": "صفحة الشفافية"})
+
+    @router.get("/transparency/export")
+    def export_transparency(fmt: str = "docx", user: User = Depends(current_user), db: Session = Depends(get_db)):
+        """Word أو HTML نظيف لموقع الجهة نفسه (دون شريط الطباعة)، أو عرض طباعة، أو نص."""
+        _need(user, ADMIN | {"verdicts.approve"})
+        from marsad.core import exports as ex
+        from marsad.core import naming
+
+        if fmt not in ("docx", "html", "print", "text"):
+            raise HTTPException(422, "الصيغة غير متاحة هنا. المتاح: docx، html، print، text")
+        d = transparency_doc(db)
+        ctx = ex.context(db)
+        if fmt == "html":
+            raw = site_html(d, ctx).encode("utf-8")
+            name = ex.file_name("صفحة الشفافية", d.title, "print", ctx, raw).rsplit(".", 1)[0] + ".html"
+            return Response(raw, media_type="text/html; charset=utf-8", headers=naming.export("reports", name, raw))
+        return ex.respond(d, fmt, ctx, key="reports", label="صفحة الشفافية", title=d.title)
+
+    # ---------- على ادّعاء واحد ----------
+
+    @router.put("/claims/{cid}/published-url")
+    def put_published_url(cid: int, body: UrlIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        """رابط المقال المنشور على موقع الجهة: شرط ClaimReview. يُحفظ على الحكم المعتمد الحالي."""
+        _need(user, WORK)
+        c = _claim(db, cid)
+        v = core.current_verdict(c, approved_only=True)
+        if v is None:
+            raise HTTPException(422, "رابط المقال المنشور يُضاف بعد اعتماد الحكم.")
+        url = clean_input(body.url)
+        if url and not st.public_url_ok(url):
+            raise HTTPException(422, "اكتب رابط المقال كما يراه القراء (يبدأ بـ https، على موقعكم العام)، لا عنوان البرنامج.")
+        before = v.published_url
+        v.published_url = url
+        record(db, user, "verdict.published_url", "claim", str(cid), {"url": before}, {"url": url, "verdict_id": v.id})
+        db.commit()
+        return st.claimreview_status(db, c) | {"claimreview": st.claimreview(db, c)}
+
+    @router.put("/claims/{cid}/standards")
+    def put_standards(cid: int, body: StandardsIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        """«لماذا اخترنا هذا الادّعاء» و«التواصل مع صاحب الادّعاء» (تاريخه، وسيلته، ردّ أو لم يردّ)."""
+        _need(user, WORK)
+        c = _claim(db, cid)
+        meta = dict(c.meta or {})
+        now = utcnow().isoformat()
+        if body.why is not None:
+            meta["why_chosen"] = {"text": clean_input(body.why, multiline=True), "by": user.id, "at": now}
+        if any(x is not None for x in (body.contact_date, body.contact_channel, body.contact_result, body.contact_note, body.contact_skip)):
+            old = dict(meta.get("claimant_contact") or {})
+            if body.contact_channel is not None and body.contact_channel and body.contact_channel not in st.CONTACT_CHANNELS:
+                raise HTTPException(422, "وسيلة التواصل غير معروفة")
+            if body.contact_result is not None and body.contact_result and body.contact_result not in st.CONTACT_RESULTS:
+                raise HTTPException(422, "نتيجة التواصل غير معروفة")
+            if body.contact_date:
+                try:
+                    d = datetime.fromisoformat(body.contact_date[:10]).date()
+                except ValueError:
+                    raise HTTPException(422, "اكتب تاريخ التواصل بصيغة 2026-12-24") from None
+                if not 2000 <= d.year <= 2100:
+                    raise HTTPException(422, "تاريخ التواصل بين سنة 2000 وسنة 2100")
+                old["date"] = d.isoformat()
+            for k, val in (("channel", body.contact_channel), ("result", body.contact_result)):
+                if val is not None:
+                    old[k] = val
+            if body.contact_note is not None:
+                old["note"] = clean_input(body.contact_note, multiline=True)
+            if body.contact_skip is not None:
+                old["skip"] = clean_input(body.contact_skip)
+            old.update(by=user.id, at=now)
+            meta["claimant_contact"] = old
+        c.meta = meta
+        record(db, user, "claim.standards", "claim", str(cid), None,
+               {"why": bool(body.why), "contact": (meta.get("claimant_contact") or {}).get("result", "")})
+        db.commit()
+        return st.ifcn(c)
+
+    @router.post("/claims/{cid}/statement/draft")
+    def statement_draft(cid: int, body: DraftIn, bg: BackgroundTasks, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        """مسودة «بيان توضيحي» من الحكم المعتمد. مع المساعد الذكي: تُرسل المسودة لتحسين صياغتها، وتُعرض اقتراحات
+        كل محرك بجانب المسودة؛ الصحفي يختار ويعدّل ويعتمد، ولا يُنشر شيء."""
+        _need(user, WORK)
+        c = _claim(db, cid)
+        v = core.current_verdict(c, approved_only=True)
+        if v is None:
+            raise HTTPException(422, "البيان التوضيحي يُكتب من حكم معتمد.")
+        from marsad.core.branding import org_display_name
+
+        text = st.statement_template(db, c, v, org_display_name(db))
+        stt = {"text": text, "draft_of": v.id, "by": user.id, "at": utcnow().isoformat(), "approved": False, "batch_id": None}
+        msg = ""
+        if body.use_ai:
+            from marsad.engines import service as engines
+
+            try:
+                b = engines.create_batch(db, user, "refine_statement", {"text": text, "claim": c.text})
+                stt["batch_id"] = b.id
+                bg.add_task(engines.execute_batch, b.id)  # بعد حفظ الطلب
+            except engines.EngineError as e:
+                msg = f"لم يُرسل إلى المساعد الذكي: {e} المسودة جاهزة دونه."
+        c.meta = {**(c.meta or {}), "statement": stt}
+        record(db, user, "statement.draft", "claim", str(cid), None, {"ai": bool(stt["batch_id"])})
+        db.commit()
+        return {**stt, "message": msg}
+
+    @router.put("/claims/{cid}/statement")
+    def statement_save(cid: int, body: StatementIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, WORK)
+        c = _claim(db, cid)
+        old = st.statement(c)
+        if not old:
+            raise HTTPException(422, "أنشئ المسودة أولًا.")
+        text = clean_input(body.text, multiline=True).strip()
+        if len(text) < 20:
+            raise HTTPException(422, "البيان قصير جدًا؛ اكتب نصه كاملًا.")
+        new = {**old, "text": text, "edited_by": user.id, "edited_at": utcnow().isoformat(), "approved": bool(body.approve)}
+        if body.approve:
+            new.update(approved_by=user.id, approved_at=utcnow().isoformat())
+        c.meta = {**(c.meta or {}), "statement": new}
+        record(db, user, "statement.approve" if body.approve else "statement.edit", "claim", str(cid), None, {"length": len(text)})
+        db.commit()
+        return new
+
+    @router.get("/claims/{cid}/statement/export")
+    def statement_export(cid: int, fmt: str = "docx", user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, WORK)
+        c = _claim(db, cid)
+        s = st.statement(c)
+        if not s.get("text"):
+            raise HTTPException(422, "لا مسودة بيان بعد.")
+        if fmt not in ("docx", "text", "print"):
+            raise HTTPException(422, "الصيغة غير متاحة هنا. المتاح: docx، text، print")
+        from marsad.core import exports as ex
+        from marsad.core.exports import Doc
+
+        lines = [x for x in s["text"].split("\n")]
+        title = lines[0].strip() or "بيان توضيحي"
+        blocks = [("p", x) for x in lines[1:] if x.strip()]
+        if not s.get("approved"):
+            blocks.insert(0, ("notice", "مسودة لم تُعتمد بعد."))
+        return ex.respond(Doc(title, blocks, {"name": f"بيان توضيحي {c.text[:40]}"}), fmt, ex.context(db), key="claims",
+                          label="بيان توضيحي", title=c.text[:60])
+
+    @router.get("/claims/{cid}/share-text")
+    def share_text(cid: int, link: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, WORK)
+        c = _claim(db, cid)
+        return PlainTextResponse(st.share_text(card_data(db, c), clean_input(link)[:200]))
+
+    @router.post("/claims/{cid}/bundle")
+    async def bundle(cid: int, request: Request, square: UploadFile | None = File(None), story: UploadFile | None = File(None),
+                     link: str = Form(""), user: User = Depends(current_user), db: Session = Depends(get_db)):
+        """«حزمة جاهزة للنشر»: ملف ZIP فيه البطاقتان المربعة والعمودية ونص المشاركة وتقرير Word وClaimReview (إن وُجد رابط المقال)."""
+        _need(user, WORK)
+        c = _claim(db, cid)
+        v = core.current_verdict(c, approved_only=True)
+        if v is None:
+            raise HTTPException(422, "الحزمة لأحكام الادّعاءات المعتمدة فقط.")
+        from marsad.api.exports import claim_doc
+        from marsad.core import exports as ex
+        from marsad.core import naming
+
+        ctx = ex.context(db)
+        d = card_data(db, c)
+        files: list[tuple[str, bytes]] = []
+        for up, nm in ((square, d["files"]["square"]), (story, d["files"]["story"])):
+            if up is None:
+                continue
+            raw = await up.read(8 * 1024 * 1024 + 1)
+            if len(raw) > 8 * 1024 * 1024 or not raw.startswith(b"\x89PNG"):
+                raise HTTPException(422, "صورة البطاقة غير صالحة (PNG حتى 8 م.ب).")
+            files.append((nm, raw))
+        text = st.share_text(d, clean_input(link)[:200]).encode("utf-8")
+        files.append((naming.file_name("نص المشاركة", c.text, hashlib.sha256(text).hexdigest(), v.approved_at, ".txt"), text))
+        doc = ex.render(claim_doc(db, request, cid), "docx", ctx)
+        files.append((ex.file_name("تقرير ادعاء", c.text[:60], "docx", ctx, doc), doc))
+        cr = st.claimreview(db, c)
+        note = ""
+        if cr:
+            raw = json.dumps(cr, ensure_ascii=False, indent=1).encode("utf-8")
+            files.append((ex.file_name("ClaimReview", c.text[:60], "json", ctx, raw), raw))
+        else:
+            note = "دون ClaimReview: أضف رابط المقال المنشور أولًا."
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for nm, raw in files:
+                z.writestr(nm, raw)
+        raw = buf.getvalue()
+        name = naming.file_name("حزمة جاهزة للنشر", c.text, hashlib.sha256(raw).hexdigest(), ctx.generated, ".zip")
+        record(db, user, "claim.bundle", "claim", str(cid), None, {"files": len(files), "claimreview": bool(cr)})
+        db.commit()
+        headers = naming.export("claims", name, raw)
+        if note:
+            from urllib.parse import quote
+
+            headers["X-Marsad-Note"] = quote(note)
+        return Response(raw, media_type="application/zip", headers=headers)
+
+
+def card_data(db: Session, c: Claim) -> dict:
+    """بيانات بطاقة النتيجة (كما في /claims/{cid}/card) ومعها التصنيف الفرعي وإشعار التصحيح."""
+    from marsad.core.arabic import date_ar
+    from marsad.core.branding import org_display_name
+    from marsad.core.exports import context
+    from marsad.core import naming
+    from marsad.observatory.howwe import approved_text
+
+    v = next((v for v in reversed(c.verdicts) if v.status == "approved"), None)
+    if v is None:
+        raise HTTPException(422, "البطاقة لأحكام الادّعاءات المعتمدة فقط")
+    tz = context(db).tz
+    when = date_ar(v.approved_at.astimezone(tz)) if v.approved_at else ""
+    sha = hashlib.sha256(f"{c.id}|{v.id}|{v.label}|{v.explanation or ''}".encode()).hexdigest()
+    names = {k: naming.file_name(f"بطاقة نتيجة {k_ar}", c.text, sha, v.approved_at, ".png")
+             for k, k_ar in (("square", "مربعة"), ("story", "عمودية"))}
+    return {"claim": c.text, "label": v.label, "sublabel": v.sublabel or "", "label_full": st.label_text(v),
+            "grade": v.evidence_grade, "explanation": (v.explanation or "")[:280], "date": when, "org": org_display_name(db),
+            "files": names, "how": approved_text(db, c, v), "correction": st.correction_line(db, c, tz)}
+
+
+def site_html(d, ctx) -> str:
+    """صفحة HTML بسيطة لموقع الجهة: دون شريط الطباعة ودون خطوط البرنامج الداخلية."""
+    from html import escape
+
+    from marsad.core.exports import _plain
+
+    parts = []
+    for b in d.blocks:
+        kind, val = b[0], b[1]
+        if kind == "h":
+            parts.append(f"<h2>{escape(val)}</h2>")
+        elif kind == "p":
+            parts.append("".join(f"<p>{escape(x)}</p>" for x in str(val).split("\n") if x.strip()))
+        elif kind == "kv":
+            parts.append("<dl>" + "".join(f"<dt>{escape(k)}</dt><dd>{escape(_plain(v, ctx.tz))}</dd>" for k, v in val) + "</dl>")
+    return f"""<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{escape(d.title)}</title>
+<style>body{{font-family:system-ui,'Noto Sans Arabic',Tahoma,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;line-height:1.8;color:#18202a}}
+h1{{font-size:24px}}h2{{font-size:18px;margin-top:28px;border-bottom:2px solid #0f766e;padding-bottom:4px}}dt{{font-weight:700;margin-top:8px}}dd{{margin:0}}</style>
+</head><body><h1>{escape(d.title)}</h1>{''.join(parts)}</body></html>"""

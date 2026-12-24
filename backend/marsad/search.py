@@ -21,7 +21,7 @@ from marsad.text import normalize_ar, search_terms, stem_ar
 INDEX = "items"
 RECENT_WINDOW = 5000  # نافذة الأخبار الأحدث التي يُبحث فيها أولًا عن الكلمات الشائعة
 COUNT_CAP = 1000  # فوقه يُعرض «أكثر من 1000» (حد Meilisearch الافتراضي أيضًا)
-SEARCH_REV = 5  # يرتفع حين تتغيّر إعدادات الفهارس أو شكل الوثائق، فيُعاد بناؤها مرة واحدة في الخلفية
+SEARCH_REV = 6  # يرتفع حين تتغيّر إعدادات الفهارس أو شكل الوثائق، فيُعاد بناؤها مرة واحدة في الخلفية
 _ready: set[str] = set()
 log = logging.getLogger(__name__)
 
@@ -51,8 +51,9 @@ def _doc_item(i: Item) -> dict:
 
 
 def _doc_claim(c) -> dict:
+    # الأدلة والأحكام (الحكم وتصنيفه الفرعي وشرحه) في حقل ثانٍ: يجد البحث «35 قرشًا» في دليل و«مفبرك» في حكم
     return {"id": c.id, "norm": stem_ar(c.norm or c.text), "speaker": stem_ar(c.speaker or ""),
-            "status": c.status, "created_ts": _ts(c.created_at)}
+            "extra": stem_ar((getattr(c, "search_norm", "") or "")[:20000]), "status": c.status, "created_ts": _ts(c.created_at)}
 
 
 def _doc_entity(e) -> dict:
@@ -73,7 +74,7 @@ INDEXES: dict[str, dict] = {
         "sortableAttributes": ["published_ts", "captured_ts", "when_ts"],
         "proximityPrecision": "byAttribute", "facetSearch": False}},
     "claims": {"doc": _doc_claim, "settings": {
-        "searchableAttributes": ["norm", "speaker"], "filterableAttributes": ["status", "created_ts"],
+        "searchableAttributes": ["norm", "speaker", "extra"], "filterableAttributes": ["status", "created_ts"],
         "sortableAttributes": ["created_ts"]}},
     "entities": {"doc": _doc_entity, "settings": {
         "searchableAttributes": ["norm", "aliases"], "filterableAttributes": ["kind"]}},

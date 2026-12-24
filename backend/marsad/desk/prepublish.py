@@ -40,6 +40,10 @@ DEFAULT_ITEMS = [
     {"key": "names", "label": "الأسماء والألقاب", "hint": "الأسماء مكتوبة صحيحة، والمناصب والألقاب حالية لا سابقة."},
     {"key": "images", "label": "الصور: حقوقها وتعديلها", "hint": "حق النشر مضمون، والمصدر مذكور، ولا قصّ أو تعديل يغيّر المعنى."},
     {"key": "reply", "label": "حق الرد", "hint": "من يُتهم أو يُنتقد أُتيح له الرد، وذُكر رده أو امتناعه."},
+    {"key": "no_private_names", "label": "لا تسمِّ ناشرًا فردًا",
+     "hint": "لا نذكر اسم فرد عادي نشر الادّعاء أو شاركه (قانون الجرائم الإلكترونية 2023)؛ نصف المنشور لا صاحبه."},
+    {"key": "truth_first", "label": "الحقيقة أولًا في العنوان",
+     "hint": "لا تكرّر الادّعاء الكاذب في العنوان؛ ابدأ بالحقيقة، ثم ما يُتداول، ثم الحقيقة مرة أخرى (truth sandwich)."},
 ]
 OTHER = "تنبيهات أخرى"
 
@@ -114,7 +118,8 @@ def _claim_material(db: Session, cid: int) -> dict | None:
         if mid and (e.data or {}).get("media_kind", "image") in ("image", "video", "keyframe"):
             mf = db.get(MediaFile, mid)
             if mf is not None and not (mf.url or mf.source_item_id or e.url):
-                images.append(e.title or mf.filename or f"دليل #{e.id}")
+                # اسم الملف لا ملخص فحصه (عنوان الدليل من المختبر ملخص بيانات الصورة كله)
+                images.append((e.data or {}).get("filename") or mf.filename or f"دليل #{e.id}")
     return {"text": text, "hash_text": c.text, "corpus": "\n".join(x for x in corpus if x), "images": images,
             "speaker": c.speaker or "", "linked_contacts": _contact_entities(db, "claim", cid)}
 
@@ -221,6 +226,13 @@ TITLES = ["الناطق", "الناطقة", "المتحدث", "المتحدثة"
           "الفنانة", "المحافظ", "العين", "الأمين العام", "النقيب", "القاضي", "الباحث", "الباحثة", "الخبير", "الخبيرة"]
 SAYS = ["قال", "قالت", "صرح", "صرحت", "أكد", "أكدت", "أوضح", "أوضحت", "أفاد", "أفادت", "ذكر", "ذكرت", "كشف", "كشفت",
         "أعلن", "أعلنت", "أضاف", "أضافت", "نفى", "نفت"]
+# بعد «نفى» و«أكد» يأتي غالبًا مصدر لا اسم («نفى رفع السعر»، «أكد صدور القرار»)، وبعد «لم» فعل لا اسم:
+# كلمات وأوزان شائعة ليست أسماء أشخاص، تُستبعد من الكلمة الأولى والثانية بعد حذف الواو والفاء والباء واللام
+NOT_NAME_EXTRA = ["رفع", "خفض", "زيادة", "زياده", "صدور", "صدر", "يصدر", "تصدر", "وجود", "صحة", "صحه", "إلغاء", "الغاء", "إغلاق",
+                  "اغلاق", "تعطيل", "تأجيل", "تاجيل", "منع", "فرض", "إصدار", "اصدار", "قرار", "نية", "نيه", "أي", "اي", "أية", "ايه",
+                  "تلقي", "وقوع", "حدوث", "حصول", "تسجيل", "توقيف", "اعتقال", "وفاة", "وفاه", "إصابة", "اصابه", "سعر", "أسعار",
+                  "اسعار", "يتم", "تم", "يكون", "تكون", "هناك", "هنالك", "يوجد", "توجد", "يجري", "جرى", "سيتم", "عدم", "انه", "انها",
+                  "نهائيا", "قطعيا", "تماما", "مطلقا", "جملة", "جمله", "تفصيلا", "صحتها", "صحته"]
 # كلمات تأتي بعد «قال» أو اللقب وليست أسماء
 NOT_NAME = {normalize_ar(w) for w in [
     "إن", "أن", "ان", "إنه", "أنه", "انه", "إنها", "أنها", "انها", "في", "على", "عن", "من", "إلى", "الى", "مع", "لـ", "له", "لها",
@@ -229,7 +241,25 @@ NOT_NAME = {normalize_ar(w) for w in [
     "أحد", "احد", "بيان", "تقرير", "مصدرا", "مسؤولا", "اليوم", "أمس", "امس", "غدا", "صباح", "مساء", "خلال", "حول", "باسم", "لدى",
     "كل", "بعض", "جميع", "عدد", "نحو", "أكثر", "اكثر", "أقل", "اقل", "الذي", "التي", "ما", "لا", "لم", "لن", "قد", "كان", "كانت",
     "يوم", "عام", "سنة", "شهر", "رسمي", "رسميا", "مطلع", "مطلعة", "إنما", "حيث", "كما", "أيضا", "ايضا"]}
+NOT_NAME |= {normalize_ar(w) for w in NOT_NAME_EXTRA}
 _AR_WORD = re.compile(r"^[\u0621-\u064A]{2,}$")
+# أوزان المصادر والأفعال المضارعة الشائعة: «تعطيل»، «ارتفاع»، «انقطاع»، «استيراد»، «يتداول»
+_MASDAR = re.compile(r"^(?:ت[^ي]{2}ي[^ا]|ا[^ا]ت[^ا]{1}ا[^ا]|ان[^ا]{2}ا[^ا]|است[^ا]{2}ا[^ا]|يت[^ا]{3,}|تت[^ا]{3,})$")
+
+
+def _bare(n: str) -> str:
+    """الكلمة الموحّدة دون الواو أو الفاء أو الباء أو اللام الملتصقة («ولم» ← «لم»، «بالناطق» ← «الناطق»)."""
+    for p in ("وال", "فال", "بال", "لل", "كال"):
+        if n.startswith(p) and len(n) - len(p) >= 2:
+            return "ال" + n[len(p):] if p != "لل" else "ال" + n[2:]
+    if n[:1] in ("و", "ف", "ب", "ل") and len(n) >= 3 and (n[1:] in NOT_NAME or len(n) >= 5):
+        return n[1:]
+    return n
+
+
+def _not_name(n: str) -> bool:
+    b = _bare(n)
+    return n in NOT_NAME or b in NOT_NAME or bool(_MASDAR.match(n)) or b.startswith("ال")
 
 
 def name_candidates(text: str) -> list[str]:
@@ -237,6 +267,7 @@ def name_candidates(text: str) -> list[str]:
     («قال أحمد خالد»). تخمين للتذكير فقط: الاسم الأول لا يبدأ بـ«ال» وليس من كلمات الربط والصفات الشائعة."""
     raw = _URL.sub(" ", text or "").split()
     toks = [re.sub(r"[^\u0621-\u064A.]", "", t) for t in raw]
+    stop = [bool(re.search(r"[،,؛;:.!؟?»«\"()]$", t)) for t in raw]  # الاسم لا يتجاوز فاصلة أو نقطة
     norm = [normalize_ar(t) for t in toks]
     titles = {normalize_ar(t) for t in TITLES}
     says = {normalize_ar(t) for t in SAYS}
@@ -246,9 +277,10 @@ def name_candidates(text: str) -> list[str]:
         if i + 1 >= len(toks):
             return
         a, b = toks[i], toks[i + 1]
-        if not (_AR_WORD.match(a) and _AR_WORD.match(b)):
+        if not (_AR_WORD.match(a) and _AR_WORD.match(b)) or stop[i]:
             return
-        if norm[i].startswith("ال") or norm[i] in NOT_NAME or norm[i + 1] in NOT_NAME or norm[i] in titles or norm[i + 1] in says:
+        if norm[i].startswith("ال") or _not_name(norm[i]) or (norm[i + 1] in NOT_NAME or _bare(norm[i + 1]) in NOT_NAME) \
+                or norm[i] in titles or norm[i + 1] in says or _MASDAR.match(norm[i + 1]):
             return
         name = f"{a} {b}"
         if name not in out:
@@ -259,11 +291,15 @@ def name_candidates(text: str) -> list[str]:
         if w2 in titles:
             j = i + 1
             skipped = 0
-            # «الناطق الرسمي باسم الوزارة أحمد خالد»: يُتخطى ما بين اللقب والاسم (حتى ثلاث كلمات)
-            while j < len(norm) and skipped < 3 and (norm[j].startswith("ال") or norm[j] == "باسم"):
+            # «الناطق الرسمي باسم الوزارة أحمد خالد»: يُتخطى ما بين اللقب والاسم (حتى ثلاث كلمات)،
+            # إلا فاصلة أو نقطة بعد اللقب أو ما يليه: «الناطق باسم الحكومة، رفع السعر» لا اسم فيه
+            broken = stop[i]
+            while j < len(norm) and skipped < 3 and not broken and (norm[j].startswith("ال") or norm[j] == "باسم"):
+                broken = stop[j]
                 j += 1
                 skipped += 1
-            take(j)
+            if not broken:
+                take(j)
         elif w2 in says:
             take(i + 1)
     return out
@@ -271,11 +307,14 @@ def name_candidates(text: str) -> list[str]:
 
 def hints(db: Session, kind: str, m: dict) -> list[dict]:
     from marsad.models.analysis import Entity
+    from marsad.text import strip_prefix
 
     out: list[dict] = []
     text, corpus = m["text"], m["corpus"]
     corpus_nums = {v for _, v in numbers(corpus)}
-    corpus_norm = f" {normalize_ar(corpus)} "
+    cn = normalize_ar(corpus)
+    # الأدلة بسوابقها ودونها: «بالناطق أحمد خالد» في الدليل تطابق «الناطق أحمد خالد» في النص
+    corpus_norm = f" {cn} {' '.join(_bare(t) for t in cn.split())} {' '.join(strip_prefix(t) for t in cn.split())} "
     where = "الأدلة" if kind == "claim" else "وثائق التحقيق"
     missing = [s for s, v in numbers(text) if v not in corpus_nums]
     if missing:

@@ -114,7 +114,12 @@ def test_case34_claimreview_and_csv_export(admin, make_client):
     ed, _ = invite_user(admin, make_client, "ed@example.com", ["editor"])
     cid = debunk(admin, "الحكومة تقرر رفع سعر ربطة الخبز إلى دينار")
     ed.post(f"/api/claims/{cid}/approve", json={})
+    # دون رابط المقال المنشور لا يدخل الحكم ملف ClaimReview (ولا يُكتب فيه عنوان البرنامج الداخلي)
+    r0 = admin.get("/api/claims/export/claimreview")
+    assert r0.json() == [] and r0.headers["X-Marsad-Missing"] == "1"
+    assert admin.put(f"/api/claims/{cid}/published-url", json={"url": "https://example.org/fact/1"}).status_code == 200
     cr = admin.get("/api/claims/export/claimreview").json()
+    assert cr[0]["url"] == "https://example.org/fact/1" and "127.0.0.1" not in str(cr) and "testserver" not in str(cr)
     assert len(cr) == 1 and cr[0]["@type"] == "ClaimReview" and cr[0]["@context"] == "https://schema.org"
     assert cr[0]["reviewRating"]["alternateName"] == "مفبرك" and cr[0]["reviewRating"]["ratingValue"] == 1
     assert cr[0]["claimReviewed"].startswith("الحكومة تقرر")

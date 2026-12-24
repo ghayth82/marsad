@@ -48,9 +48,20 @@ def _claims(db: Session, q: str, nq: str, limit: int) -> list[dict]:
     if hit is not None:
         rows = _by_ids(db, Claim, hit[0])
     else:
-        rows = db.scalars(select(Claim).where(*_contains(Claim.norm, nq)).order_by(Claim.created_at.desc()).limit(limit)).all()
-    return [{"id": c.id, "title": c.text[:200], "sub": c.speaker or "", "at": c.created_at.isoformat() if c.created_at else None,
-             "link": f"/claims/{c.id}"} for c in rows]
+        from sqlalchemy import or_
+
+        # النص أو الأدلة أو الأحكام (نص البحث الموحّد للادّعاء)
+        conds = [or_(Claim.norm.contains(t, autoescape=True), Claim.search_norm.contains(t, autoescape=True)) for t in search_terms(nq)]
+        rows = db.scalars(select(Claim).where(*conds).order_by(Claim.created_at.desc()).limit(limit)).all()
+    from marsad.claims.core import current_verdict
+
+    out = []
+    for c in rows:
+        v = current_verdict(c)
+        out.append({"id": c.id, "title": c.text[:200], "sub": c.speaker or "", "at": c.created_at.isoformat() if c.created_at else None,
+                    "link": f"/claims/{c.id}", "verdict": None if v is None else
+                    {"label": v.label, "sublabel": v.sublabel or "", "proposed": v.status == "proposed"}})
+    return out
 
 
 def _entities(db: Session, q: str, nq: str, limit: int) -> list[dict]:

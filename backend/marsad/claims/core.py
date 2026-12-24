@@ -58,6 +58,8 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
     text = " ".join(info["clean"].split()) if info and info["clean"] else raw
     if len(text) < 10:
         raise ClaimError("نص الادّعاء قصير جدًا: اكتب جملة كاملة (10 أحرف على الأقل)")
+    if user is not None and (dup := recent_duplicate(db, user, text)) is not None:
+        return dup  # ضغطتان متتاليتان أو طلبان متوازيان بالنص نفسه: ادّعاء واحد
     seen = (item.published_at or item.captured_at) if item else (info and info["first_seen"]) or utcnow()
     meta = {}
     if info and (text != raw or info["links"] or info["phones"] or info["dates"] or info["whatsapp"]):
@@ -73,6 +75,43 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
     record(db, user, "claim.create", "claim", str(c.id), None, {"text": text, "origin": origin})
     db.flush()
     return c
+
+
+DUPLICATE_WINDOW = timedelta(seconds=10)
+
+
+def recent_duplicate(db: Session, user: User, text: str) -> Claim | None:
+    """ادّعاء سجّله المستخدم نفسه بالنص نفسه خلال آخر عشر ثوانٍ (إرسال مكرر لا ادّعاء جديد)."""
+    n = normalize_ar(" ".join((text or "").split()))
+    return db.scalar(select(Claim).where(Claim.created_by == user.id, Claim.norm == n,
+                                         Claim.created_at >= utcnow() - DUPLICATE_WINDOW).order_by(Claim.id).limit(1))
+
+
+def claim_for_item(db: Session, item_id: int) -> Claim | None:
+    """أول ادّعاء مرتبط بهذا الخبر (ظهر فيه أو سُجّل منه)، فلا يُسجَّل الخبر نفسه ادّعاءً ثانيًا."""
+    return db.scalar(select(Claim).join(ClaimItem, ClaimItem.claim_id == Claim.id)
+                     .where(ClaimItem.item_id == item_id, Claim.status != "archived").order_by(Claim.id).limit(1))
+
+
+def search_blob(c: Claim) -> str:
+    """نص البحث الموحّد: عناوين الأدلة وملاحظاتها ونصوصها البشرية، والأحكام بتصنيفها الفرعي وشرحها."""
+    from marsad.desk.prepublish import HUMAN_DATA
+
+    parts: list[str] = []
+    for e in c.evidence:
+        parts += [e.title or "", e.note or ""] + [str(v) for k, v in (e.data or {}).items() if k in HUMAN_DATA and isinstance(v, str)]
+    for v in c.verdicts:
+        parts += [v.label or "", getattr(v, "sublabel", "") or "", v.explanation or ""]
+    return normalize_ar(" ".join(x for x in parts if x))[:60000]
+
+
+def refresh_search(db: Session, c: Claim) -> None:
+    """يُستدعى بعد إضافة دليل أو حكم: يحدّث نص البحث فيُعاد فهرسة الادّعاء (Meilisearch) ويصل إليه البحث في القاعدة."""
+    db.flush()
+    db.expire(c, ["evidence", "verdicts"])
+    blob = search_blob(c)
+    if blob != (c.search_norm or ""):
+        c.search_norm = blob
 
 
 def similar_claims(db: Session, text: str, limit: int = 3, threshold: float = 0.55, scan: int = 3000) -> list[dict]:
@@ -189,6 +228,8 @@ def auto_extract(db: Session, item: Item) -> list[Claim]:
     text = f"{item.title}. {item.text}"
     if src_kind not in ("telegram", "social") and not RUMOR_MARKERS.search(normalize_ar(text[:600])):
         return []
+    if is_denial(item):  # نفي رسمي أو تصحيح («الحكومة تنفي…»، جهة رسمية): يُعرض بيانًا رسميًا لا ادّعاءً جديدًا
+        return []
     first = re.split(r"(?<=[.!؟?])\s+|\n", (item.title or item.text).strip())[0][:400]
     if len(first) < 15 or not (re.search(r"\d", first) or re.search(r"(صوره|فيديو|قرار|اعلن|تعلن|وفاه|مقتل|اغلاق|تعطيل|رفع|خفض)", normalize_ar(first))):
         return []
@@ -236,7 +277,7 @@ def _short(c: Claim) -> str:
 
 
 def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, explanation: str,
-                    engine_batch_id: int | None = None, correction_reason: str = "") -> Verdict:
+                    engine_batch_id: int | None = None, correction_reason: str = "", sublabel: str = "") -> Verdict:
     if not has_permission(user, "verdicts.propose"):
         raise PermissionError_("لا تملك صلاحية اقتراح حكم")
     if label not in VERDICT_LABELS or grade not in EVIDENCE_GRADES:
@@ -245,11 +286,17 @@ def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, e
         raise ClaimError('درجة "قاطع" تحتاج دليلًا قاطعًا مرفقًا. أرفق الدليل أو اختر "مؤشر قوي"')
     if len(explanation.strip()) < 10:
         raise ClaimError("اكتب شرحًا للحكم")
+    from marsad.claims import standards
+
+    try:
+        sublabel = standards.check_sublabel(label, sublabel)
+    except standards.StandardsError as e:
+        raise ClaimError(str(e)) from None
     before = current_verdict(c)
     if current_verdict(c, approved_only=True) is not None and len(correction_reason.strip()) < 5:
         raise ClaimError("لهذا الادّعاء حكم معتمد؛ تعديله تصحيح يُسجَّل علنًا، فاكتب سبب التصحيح")
     v = Verdict(claim_id=c.id, label=label, evidence_grade=grade, explanation=explanation.strip(),
-                author_id=user.id, engine_batch_id=engine_batch_id)
+                author_id=user.id, engine_batch_id=engine_batch_id, sublabel=sublabel, meta={})
     if correction_reason.strip():
         c.meta = {**(c.meta or {}), "pending_correction": {"verdict_id": None, "reason": correction_reason.strip()}}
     db.add(v)
@@ -259,7 +306,8 @@ def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, e
         c.meta = {**(c.meta or {}), "pending_correction": {"verdict_id": v.id, "reason": correction_reason.strip()}}
     record(db, user, "verdict.propose", "claim", str(c.id),
            None if before is None else {"label": before.label, "grade": before.evidence_grade, "status": before.status},
-           {"label": label, "grade": grade, "verdict_id": v.id})
+           {"label": label, "grade": grade, "verdict_id": v.id, **({"sublabel": sublabel} if sublabel else {})})
+    refresh_search(db, c)
     # من يعتمد الأحكام يعرف أن حكمًا ينتظره (عدا كاتبه)
     db.expire(c, ["verdicts"])
     extra = " — يختلف عن اقتراح آخر ينتظر، والقرار لك" if disagreement(c) else ""
@@ -383,7 +431,8 @@ def reopen_after_edit(db: Session, user: User, c: Claim, old_text: str) -> bool:
     v.status = "reopened"
     _note(c, v, note="أُعيد فتحه لأن نص الادّعاء تغيّر بعد الاعتماد", by=user.id, old_text=old_text[:2000])
     again = Verdict(claim_id=c.id, label=v.label, evidence_grade=v.evidence_grade, explanation=v.explanation,
-                    author_id=v.author_id, engine_batch_id=v.engine_batch_id)
+                    author_id=v.author_id, engine_batch_id=v.engine_batch_id, sublabel=v.sublabel or "",
+                    published_url=v.published_url or "", meta={})
     db.add(again)
     c.status = "proposed"
     db.flush()
@@ -398,7 +447,7 @@ def reopen_after_edit(db: Session, user: User, c: Claim, old_text: str) -> bool:
 
 def verdict_view(v: Verdict, notes: dict | None = None) -> dict:
     n = (notes or {}).get(str(v.id)) or {}
-    return {"id": v.id, "label": v.label, "evidence_grade": v.evidence_grade, "explanation": v.explanation,
+    return {"id": v.id, "label": v.label, "sublabel": v.sublabel or "", "evidence_grade": v.evidence_grade, "explanation": v.explanation,
             "status": v.status, "status_ar": VERDICT_STATUS_AR.get(v.status, v.status), "author_id": v.author_id,
             "created_at": v.created_at.isoformat() if v.created_at else None, "note": n.get("note", "")}
 
@@ -518,26 +567,11 @@ def _radar(db: Session, hours: int, baseline_days: int, top: int, now: datetime)
 RATING = {"صحيح": 5, "صحيح جزئيًا": 3, "مضلل": 2, "مفبرك": 1}
 
 
-def claimreview(db: Session, c: Claim, base_url: str, org_name: str) -> dict | None:
-    v = current_verdict(c, approved_only=True)
-    if v is None:
-        return None
-    apps = db.execute(select(Item).join(ClaimItem, ClaimItem.item_id == Item.id).where(ClaimItem.claim_id == c.id)).scalars().all()
-    rating = {"@type": "Rating", "alternateName": v.label, "bestRating": 5, "worstRating": 1}
-    if v.label in RATING:
-        rating["ratingValue"] = RATING[v.label]
-    return {
-        "@context": "https://schema.org", "@type": "ClaimReview",
-        "url": f"{base_url.rstrip('/')}/claims/{c.id}", "datePublished": v.approved_at.date().isoformat(),
-        "claimReviewed": c.text,
-        "author": {"@type": "Organization", "name": org_name},
-        "reviewRating": rating,
-        "itemReviewed": {"@type": "Claim", "datePublished": c.first_seen_at.date().isoformat() if c.first_seen_at else None,
-                         **({"author": {"@type": "Person", "name": c.speaker}} if c.speaker else {}),
-                         "appearance": [{"@type": "CreativeWork", "url": i.url} for i in apps]},
-        "description": v.explanation,
-        "inLanguage": "ar",
-    }
+def claimreview(db: Session, c: Claim, *_old) -> dict | None:
+    """ClaimReview للحكم المعتمد برابط مقاله المنشور للعامة فقط (claims/standards.py)؛ لا عنوان داخلي فيه."""
+    from marsad.claims import standards
+
+    return standards.claimreview(db, c)
 
 
 def official_suggestions(db: Session, c: Claim, limit: int = 5) -> list[dict]:
