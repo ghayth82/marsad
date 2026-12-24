@@ -151,7 +151,18 @@ def test_case54_public_tipline(admin, make_client, fake):
     assert d["counts"]["new"] == 2
     photo = next(t for t in d["tips"] if t["media_kind"])
     assert photo["media_kind"] == "image" and photo["urls"] == ["https://social.example/p/1"] and photo["can_reply"]
-    assert "900" not in json.dumps(d)  # معرّف المحادثة لا يظهر
+    def _vals(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                yield k
+                yield from _vals(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from _vals(v)
+        else:
+            yield x
+    # معرّف المحادثة لا يظهر (لا مفتاح chat_id ولا القيمة 900؛ رقم 900 داخل بصمة أو وقت لا يعني تسريبًا)
+    assert not any(v in (900, "900", "chat_id") for v in _vals(d))
     # الصحفي يحوّل البلاغ إلى ادّعاء
     j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
     cid = j.post(f"/api/tips/{photo['id']}/claim", json={"text": "صورة لطوابير الوقود اليوم", "reply": True}).json()["claim_id"]
