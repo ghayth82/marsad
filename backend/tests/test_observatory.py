@@ -89,11 +89,11 @@ def test_map_counts_by_governorate_topic_and_period(admin):
     admin.post("/api/claims", json={"text": "ارتفاع أسعار البنزين في الزرقاء"})
     admin.post("/api/claims", json={"text": "منخفض وثلوج على عجلون"})
     admin.post("/api/claims", json={"text": "قرار لا مكان له في النص"})
-    m = admin.get("/api/observatory/map").json()
+    m = admin.get("/api/observatory/map", params={"verdicts": "all"}).json()
     gov = {g["name"]: g["n"] for g in m["governorates"]}
     assert gov["الزرقاء"] == 2 and gov["عجلون"] == 1 and m["unknown"]["n"] == 1 and m["total"] == 4
     assert a in next(g for g in m["governorates"] if g["name"] == "الزرقاء")["ids"]
-    only = admin.get("/api/observatory/map", params={"topic": "الخدمات"}).json()
+    only = admin.get("/api/observatory/map", params={"topic": "الخدمات", "verdicts": "all"}).json()
     assert {g["name"]: g["n"] for g in only["governorates"]}["الزرقاء"] == 1
     assert admin.get("/api/observatory/map", params={"topic": "رياضة"}).status_code == 422
     future = (date.today() + timedelta(days=30)).isoformat()

@@ -34,7 +34,7 @@ GAZETTEER: dict[str, list[str]] = {
     "الزرقاء": ["الزرقاء", "الرصيفة", "الضليل", "الظليل", "بيرين", "عوجان", "منطقة الأزرق", "في الأزرق", "مدينة الأزرق", "واحة الأزرق",
                 "مخيم الأزرق", "الهاشمية الزرقاء", "مخيم حطين", "جريبا"],
     "البلقاء": ["البلقاء", "السلط", "الشونة الجنوبية", "دير علا", "عين الباشا", "الفحيص", "ماحص", "مخيم البقعة", "في البقعة", "وادي شعيب",
-                "العارضة", "الكرامة الشونة"],
+                "العارضة", "الكرامة الشونة", "البحر الميت", "سويمة", "منطقة البحر الميت"],
     "المفرق": ["المفرق", "الرويشد", "الصفاوي", "أم الجمال", "الخالدية", "سما السرحان", "بلعما", "الزعتري", "مخيم الزعتري",
                "حوشا", "صبحا", "البادية الشمالية", "رحاب المفرق"],
     "جرش": ["جرش", "برما", "المصطبة", "ساكب", "الكتة", "كفر خل", "مخيم غزة جرش", "مخيم سوف"],
@@ -54,9 +54,11 @@ TOPIC_WORDS: dict[str, list[str]] = {
     "الرواتب": ["رواتب", "راتب", "أجور", "الأجر", "المتقاعدين", "متقاعد", "التقاعد", "الضمان الاجتماعي", "علاوة", "علاوات",
                 "صرف الرواتب", "موظفي القطاع العام", "زيادة الرواتب", "الحد الأدنى للأجور", "منحة", "إضراب", "اعتصام"],
     "الصحة": ["صحة", "الصحي", "الصحية", "وزارة الصحة", "مستشفى", "مستشفيات", "وباء", "فيروس", "لقاح", "مطعوم", "كورونا", "إصابات", "دواء",
-              "أدوية", "أطباء", "طبيب", "مرض", "أمراض", "الغذاء والدواء", "تسمم", "عدوى"],
+              "أدوية", "أطباء", "طبيب", "مرض", "أمراض", "الغذاء والدواء", "تسمم", "عدوى", "مرض معد", "معدي", "جرثومة", "إنفلونزا",
+              "انفلونزا", "حصبة", "كوليرا", "جدري"],
     "الطقس": ["طقس", "منخفض", "ثلوج", "ثلج", "أمطار", "مطر", "الأرصاد", "عاصفة", "موجة حر", "موجة حارة", "صقيع", "سيول",
-              "فيضان", "غبار", "درجات الحرارة", "كتلة هوائية", "تساقط"],
+              "فيضان", "غبار", "درجات الحرارة", "كتلة هوائية", "تساقط", "موجة الحر", "موجة الحرارة", "الحر الشديد", "الحرارة",
+              "حرارة", "حر شديد", "ارتفاع درجات الحرارة", "ضربة شمس", "ضربات الشمس"],
     "الأمن": ["الأمن العام", "شرطة", "جريمة", "جرائم", "قتل", "سرقة", "اعتقال", "القبض", "مخدرات", "حادث", "حوادث",
               "إطلاق نار", "الدرك", "المخابرات", "انفجار", "مداهمة", "اختطاف", "خطف", "الدفاع المدني", "حريق", "حرائق"],
     "الاقتصاد": ["أسعار", "سعر", "محروقات", "بنزين", "ديزل", "سولار", "ضرائب", "ضريبة", "الدينار", "البنك المركزي", "تضخم",
@@ -128,6 +130,22 @@ def _place_ok(t: str, start: int, end: int, name: str) -> bool:
     return True
 
 
+# عند تساوي عدد الكلمات: الموضوع الأخطر أو الأخص أولًا («مرض معدٍ في مدارس الكرك» صحة قبل تعليم)
+TOPIC_PRIORITY = ["الصحة", "الأمن", "الطقس", "الرواتب", "الاقتصاد", "الخدمات", "التعليم", "أخرى"]
+
+# تصنيف شهري مقارن بأبعاد تستعملها المراصد الأردنية: الموضوع العام، نوع المصدر، المنشأ (اقتراح آلي يغيّره الصحفي)
+DIM_TOPICS = ["شؤون عامة", "سياسية", "اجتماعية", "اقتصادية", "صحية", "أمنية"]
+DIM_SOURCES = ["منصات التواصل", "وسائل الإعلام"]
+DIM_ORIGINS = ["داخلي", "خارجي"]
+TOPIC_TO_DIM = {"التعليم": "اجتماعية", "الرواتب": "اقتصادية", "الصحة": "صحية", "الطقس": "شؤون عامة", "الأمن": "أمنية",
+                "الاقتصاد": "اقتصادية", "الخدمات": "شؤون عامة", "أخرى": "شؤون عامة"}
+_POLITICS = [normalize_ar(w) for w in ("مجلس النواب", "النواب", "البرلمان", "الانتخابات", "انتخابات", "حزب", "الأحزاب", "رئيس الوزراء",
+                                       "الحكومة", "تعديل وزاري", "السفارة", "السفير", "العلاقات", "وزير الخارجية", "الاحتلال", "مجلس الأعيان")]
+_FOREIGN = [normalize_ar(w) for w in ("سوريا", "السورية", "العراق", "لبنان", "مصر", "المصرية", "السعودية", "فلسطين", "غزة", "الضفة",
+                                      "إسرائيل", "الإسرائيلي", "تركيا", "إيران", "أمريكا", "الأمريكية", "الولايات المتحدة", "أوروبا",
+                                      "روسيا", "أوكرانيا", "الصين", "اليمن", "الإمارات", "قطر", "الكويت", "ليبيا", "السودان")]
+_JORDAN = [normalize_ar(w) for w in ("الأردن", "الاردن", "الأردنية", "الأردني", "المملكة", "عمان")]
+
 GOV_NORM = {normalize_ar(g): g for g in GOVERNORATES}
 TOPIC_NORM = {normalize_ar(t): t for t in TOPICS}
 
@@ -171,14 +189,46 @@ def suggest(text: str) -> dict:
             if _topic_ok(t, m.start(), m.end(), stem):
                 top.setdefault(tp, []).append((m.start(), word))
 
-    def best(d: dict[str, list]) -> str:
+    def best(d: dict[str, list], priority: list[str] | None = None) -> str:
         if not d:
             return ""
-        return min(d, key=lambda k: (-len(d[k]), min(p for p, _ in d[k])))
+        rank = (lambda k: priority.index(k) if k in priority else 99) if priority else (lambda k: 0)
+        return min(d, key=lambda k: (-len(d[k]), rank(k), min(p for p, _ in d[k])))
 
-    g, tp = best(gov), best(top)
-    return {"governorate": g, "topic": tp or ("أخرى" if t else ""),
-            "matched": {"governorate": sorted({n for _, n in gov.get(g, [])}), "topic": sorted({w for _, w in top.get(tp, [])})}}
+    g, tp = best(gov), best(top, TOPIC_PRIORITY)
+    govs = sorted(gov, key=lambda k: min(p for p, _ in gov[k]))  # كل المحافظات المذكورة، بترتيب ظهورها
+    if g in govs:
+        govs.remove(g)
+        govs.insert(0, g)
+    return {"governorate": g, "governorates": govs, "topic": tp or ("أخرى" if t else ""),
+            "matched": {"governorate": sorted({n for _, n in gov.get(g, [])}), "topic": sorted({w for _, w in top.get(tp, [])}),
+                        "governorates": {k: sorted({n for _, n in v}) for k, v in gov.items()}}}
+
+
+def suggest_dims(text: str, topic: str, governorates: list[str], source_kind: str = "") -> dict:
+    """الموضوع العام ونوع المصدر والمنشأ، اقتراحًا من النص والموضوع ونوع المصدر الأول."""
+    t = f" {normalize_ar(text or '')} "
+    dim = TOPIC_TO_DIM.get(topic or "أخرى", "شؤون عامة")
+    if dim == "شؤون عامة" and any(f" {w} " in t or f" ال{w} " in t for w in _POLITICS):
+        dim = "سياسية"
+    src = "منصات التواصل" if source_kind in ("social", "telegram", "whatsapp", "facebook", "x", "tiktok", "youtube", "") else "وسائل الإعلام"
+    if source_kind in ("rss", "news", "site", "web", "html", "sitemap"):
+        src = "وسائل الإعلام"
+    foreign = any(f" {w} " in t or f" ال{w} " in t for w in _FOREIGN)
+    home = bool(governorates) or any(f" {w} " in t for w in _JORDAN)
+    origin = "خارجي" if foreign and not home else "داخلي"
+    return {"topic": dim, "source": src, "origin": origin}
+
+
+def _source_kind(db: Session, c: Claim) -> str:
+    from marsad.models.monitoring import Item, Source
+
+    iid = c.first_item_id
+    if not iid:
+        return ""
+    it = db.get(Item, iid)
+    src = db.get(Source, it.source_id) if it is not None and it.source_id else None
+    return (src.kind or "") if src is not None else ""
 
 
 def ensure(db: Session, c: Claim) -> ClaimPlace:
@@ -187,15 +237,34 @@ def ensure(db: Session, c: Claim) -> ClaimPlace:
     s = suggest(c.text)
     if p is None:
         p = ClaimPlace(claim_id=c.id, governorate=s["governorate"], topic=s["topic"], auto_governorate=s["governorate"],
-                       auto_topic=s["topic"], matched=s["matched"], manual=False, updated_at=utcnow())
+                       auto_topic=s["topic"], matched=s["matched"], manual=False, updated_at=utcnow(), governorates=s["governorates"])
         db.add(p)
         db.flush()
-    elif (p.auto_governorate, p.auto_topic) != (s["governorate"], s["topic"]):
+    elif (p.auto_governorate, p.auto_topic) != (s["governorate"], s["topic"]) or (not p.manual and p.governorates != s["governorates"]):
         p.auto_governorate, p.auto_topic, p.matched = s["governorate"], s["topic"], s["matched"]
         if not p.manual:
-            p.governorate, p.topic = s["governorate"], s["topic"]
+            p.governorate, p.topic, p.governorates = s["governorate"], s["topic"], s["governorates"]
         p.updated_at = utcnow()
+    d = dict(p.dims or {})
+    auto = suggest_dims(c.text, p.topic, all_governorates(p), _source_kind(db, c))
+    if d.get("auto") != auto:
+        d["auto"] = auto
+        for k, v in auto.items():
+            if not (d.get("manual") or {}).get(k):
+                d[k] = v
+        p.dims = d
     return p
+
+
+def all_governorates(p: ClaimPlace) -> list[str]:
+    """المحافظات التي يُحسب فيها الادّعاء: كل ما ذكره (أو ما حدده الصحفي)، وأولها المحافظة الرئيسية."""
+    out = [g for g in (p.governorates or []) if g in GOVERNORATES]
+    if p.governorate and p.governorate not in out:
+        out.insert(0, p.governorate)
+    if p.governorate and out and out[0] != p.governorate:
+        out.remove(p.governorate)
+        out.insert(0, p.governorate)
+    return out
 
 
 def backfill(db: Session, limit: int = 5000) -> int:
@@ -235,13 +304,46 @@ def backfill_task(chunk: int = 200, limit: int = 20000) -> None:
 
 
 def view(p: ClaimPlace) -> dict:
-    return {"claim_id": p.claim_id, "governorate": p.governorate, "topic": p.topic, "auto_governorate": p.auto_governorate,
+    d = p.dims or {}
+    return {"claim_id": p.claim_id, "governorate": p.governorate, "places": all_governorates(p), "topic": p.topic,
+            "dims": {k: d.get(k, "") for k in ("topic", "source", "origin")}, "auto_dims": d.get("auto") or {},
+            "auto_governorate": p.auto_governorate,
             "auto_topic": p.auto_topic, "matched": p.matched or {}, "manual": p.manual,
             "updated_at": p.updated_at.isoformat() if p.updated_at else None}
 
 
-def aggregate(db: Session, start=None, end=None, topic: str = "") -> dict:
-    """عدد الادّعاءات في كل محافظة (بتاريخ أول ظهور، أو تاريخ التسجيل) وفي كل موضوع، مع أرقامها للنقر."""
+FALSE_VERDICTS = ("مفبرك", "مضلل")
+VERDICT_FILTERS = {"false": "الكاذبة والمضللة", "judged": "كل ما صدر حكمه", "all": "كل الادّعاءات"}
+
+
+def _latest_labels(db: Session, ids: list[int]) -> dict[int, str]:
+    """الحكم المعتمد الأحدث لكل ادّعاء، باستعلام واحد."""
+    from sqlalchemy import select
+
+    from marsad.models.claims import Verdict
+
+    out: dict[int, str] = {}
+    for k in range(0, len(ids), 900):
+        for cid, label in db.execute(select(Verdict.claim_id, Verdict.label).where(
+                Verdict.claim_id.in_(ids[k:k + 900]), Verdict.status == "approved").order_by(Verdict.id)).all():
+            out[cid] = label
+    return out
+
+
+def largest_remainder(counts: list[int]) -> list[int]:
+    """نسب مئوية صحيحة مجموعها 100 بالضبط (طريقة أكبر الباقي)، فلا تصير 104٪."""
+    total = sum(counts)
+    if not total:
+        return [0 for _ in counts]
+    raw = [100 * n / total for n in counts]
+    base = [int(x) for x in raw]
+    rest = 100 - sum(base)
+    for i in sorted(range(len(raw)), key=lambda i: -(raw[i] - base[i]))[:rest]:
+        base[i] += 1
+    return base
+
+
+def _rows(db: Session, start, end):
     from sqlalchemy import func, select
 
     when = func.coalesce(Claim.first_seen_at, Claim.created_at)
@@ -250,26 +352,94 @@ def aggregate(db: Session, start=None, end=None, topic: str = "") -> dict:
         q = q.where(when >= start)
     if end is not None:
         q = q.where(when < end)
-    rows = db.scalars(q.order_by(Claim.id.desc()).limit(20000)).all()
-    have = {p.claim_id: p for p in db.scalars(select(ClaimPlace).where(ClaimPlace.claim_id.in_([c.id for c in rows])))} if rows else {}
+    return db.scalars(q.order_by(Claim.id.desc()).limit(20000)).all()
+
+
+def _count(db: Session, rows, topic: str, verdicts: str):
+    from sqlalchemy import select
+
+    ids = [c.id for c in rows]
+    have = {p.claim_id: p for p in db.scalars(select(ClaimPlace).where(ClaimPlace.claim_id.in_(ids)))} if rows else {}
+    labels = _latest_labels(db, ids) if verdicts != "all" and ids else {}
     by_gov: dict[str, list[int]] = {g: [] for g in GOVERNORATES}
-    text = {c.id: c.text[:160] for c in rows}
     by_topic: dict[str, int] = {t: 0 for t in TOPICS}
     unknown: list[int] = []
     missing = 0
+    shown = 0
     for c in rows:
+        if verdicts == "false" and labels.get(c.id) not in FALSE_VERDICTS:
+            continue
+        if verdicts == "judged" and c.id not in labels:
+            continue
         p = have.get(c.id)
         if p is not None:
-            gov, t = p.governorate, p.topic or "أخرى"
+            govs, t = all_governorates(p), p.topic or "أخرى"
         else:  # لم يُحفظ له مكان بعد: الاقتراح يُحسب هنا في الذاكرة، ويُحفظ لاحقًا في الخلفية
             missing += 1
             sg = suggest(c.text)
-            gov, t = sg["governorate"], sg["topic"] or "أخرى"
+            govs, t = sg["governorates"], sg["topic"] or "أخرى"
         by_topic[t] = by_topic.get(t, 0) + 1
         if topic and t != topic:
             continue
-        (by_gov[gov] if gov in by_gov else unknown).append(c.id)
-    return {"governorates": [{"name": g, "n": len(ids), "ids": ids[:500], "claims": [{"id": i, "text": text[i]} for i in ids[:30]]}
-                             for g, ids in by_gov.items()],
-            "unknown": {"n": len(unknown), "ids": unknown[:500]}, "topics": [{"name": t, "n": n} for t, n in by_topic.items()],
-            "total": sum(len(v) for v in by_gov.values()) + len(unknown), "missing": missing}
+        shown += 1
+        hit = [g for g in govs if g in by_gov]
+        for g in hit:  # «معان والعقبة»: يُحسب في المحافظتين
+            by_gov[g].append(c.id)
+        if not hit:
+            unknown.append(c.id)
+    return by_gov, by_topic, unknown, missing, shown, labels
+
+
+def aggregate(db: Session, start=None, end=None, topic: str = "", verdicts: str = "false") -> dict:
+    """عدد الادّعاءات في كل محافظة (بتاريخ أول ظهور، أو تاريخ التسجيل) وفي كل موضوع، مع أرقامها للنقر.
+    verdicts: false (الافتراضي: ما حُكم بأنه مفبرك أو مضلل) | judged (كل ما صدر حكمه) | all (كل الادّعاءات).
+    الادّعاء الذي يذكر أكثر من محافظة يُحسب في كل واحدة منها. ومع فترة محددة: عدد الفترة السابقة بالطول نفسه للمقارنة."""
+    if verdicts not in VERDICT_FILTERS:
+        verdicts = "false"
+    rows = _rows(db, start, end)
+    text = {c.id: c.text[:160] for c in rows}
+    by_gov, by_topic, unknown, missing, shown, labels = _count(db, rows, topic, verdicts)
+    prev = None
+    if start is not None and end is not None:
+        pr = _rows(db, start - (end - start), start)
+        prev = {g: len(v) for g, v in _count(db, pr, topic, verdicts)[0].items()}
+    order = list(by_gov.items())
+    pcts = largest_remainder([len(v) for _g, v in order] + [len(unknown)])
+    govs = []
+    for (g, ids), pct in zip(order, pcts):
+        row = {"name": g, "n": len(ids), "percent": pct, "ids": ids[:500],
+               "claims": [{"id": i, "text": text[i], "label": labels.get(i, "")} for i in ids[:30]]}
+        if prev is not None:
+            row["prev"] = prev.get(g, 0)
+            row["change"] = len(ids) - prev.get(g, 0)
+        govs.append(row)
+    return {"governorates": govs, "unknown": {"n": len(unknown), "ids": unknown[:500], "percent": pcts[-1]},
+            "topics": [{"name": t, "n": n} for t, n in by_topic.items()], "total": shown, "missing": missing,
+            "verdicts": verdicts, "verdict_filters": VERDICT_FILTERS, "has_prev": prev is not None}
+
+
+def monthly(db: Session, start, end) -> dict:
+    """التصنيف الشهري المقارن: عدد الادّعاءات في الفترة حسب الموضوع العام ونوع المصدر والمنشأ، والتقاطع بينها."""
+    from collections import Counter
+
+    from sqlalchemy import select
+
+    rows = _rows(db, start, end)
+    have = {p.claim_id: p for p in db.scalars(select(ClaimPlace).where(ClaimPlace.claim_id.in_([c.id for c in rows])))} if rows else {}
+    labels = _latest_labels(db, [c.id for c in rows]) if rows else {}
+    t, s_, o, cross, lab = Counter(), Counter(), Counter(), Counter(), Counter()
+    for c in rows:
+        p = have.get(c.id)
+        d = (p.dims if p is not None else None) or {}
+        if not d.get("topic"):
+            sg = suggest(c.text)
+            d = suggest_dims(c.text, sg["topic"], sg["governorates"])
+        t[d["topic"]] += 1
+        s_[d["source"]] += 1
+        o[d["origin"]] += 1
+        cross[(d["topic"], d["source"], d["origin"])] += 1
+        lab[labels.get(c.id, "لم يصدر حكم")] += 1
+    return {"total": len(rows), "topics": [{"name": k, "n": t.get(k, 0)} for k in DIM_TOPICS],
+            "sources": [{"name": k, "n": s_.get(k, 0)} for k in DIM_SOURCES], "origins": [{"name": k, "n": o.get(k, 0)} for k in DIM_ORIGINS],
+            "verdicts": [{"name": k, "n": n} for k, n in lab.most_common()],
+            "rows": [{"topic": a, "source": b, "origin": c, "n": n} for (a, b, c), n in sorted(cross.items(), key=lambda x: -x[1])]}

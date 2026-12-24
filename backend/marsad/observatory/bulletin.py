@@ -27,6 +27,9 @@ from marsad.text import clean_input
 
 SCHEDULE_KEY = "bulletin.schedule"
 PUBLIC_KEY = "bulletins.public"
+TIP_KEY = "bulletin.tip_channel"  # قناة البلاغات المعلنة («أرسله إلينا»): واتساب أو بريد أو رابط يحدده المدير
+# ترتيب مجموعات الأحكام في النشرة: الأخطر أولًا
+VERDICT_ORDER = ["مفبرك", "مضلل", "صحيح جزئيًا", "غير مؤكد", "صحيح"]
 DEFAULT_SCHEDULE = {"enabled": True, "weekday": 6, "time": "09:00"}  # الأحد التاسعة صباحًا بالتوقيت المحلي
 DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 SECTION_KEYS = ["intro", "verdicts", "spread", "returns", "topics", "closing"]
@@ -67,11 +70,38 @@ def _aware(dt: datetime) -> datetime:
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
-def _q(text: str, n: int = 160) -> str:
+def tip_channel(db: Session) -> str:
+    return clean_input(str(get_setting(db, TIP_KEY, "") or ""))[:200]
+
+
+def set_tip_channel(db: Session, user: User, text: str) -> str:
+    t = clean_input(text or "")[:200]
+    set_setting(db, TIP_KEY, t, user)
+    return t
+
+
+def _q(text: str, n: int = 160, claim: Claim | None = None) -> str:
+    """نص ادّعاء للجمهور: دون روابط ورموز تعبيرية ومحارف اتجاه، ودون هواتف وأرقام هوية وحسابات أبدًا،
+    ودون أسماء الأشخاص العاديين إن عُلّم الادّعاء «يذكر أشخاصًا عاديين»."""
+    from marsad.observatory import privacy
     from marsad.text import public_text
 
-    t = public_text(text)  # دون روابط ورموز تعبيرية ومحارف اتجاه: النشرة للجمهور
+    t = public_text(text)
+    t = privacy.public_claim_text(claim, t) if claim is not None else privacy.scrub(t)
     return f"«{t if len(t) <= n else t[: n - 1] + '…'}»"
+
+
+def truth_of(db: Session, c: Claim, v: Verdict) -> str:
+    """«الحقيقة» أولًا (شطيرة الحقيقة): من «كيف تحققنا» المعتمد، دون سطر الرصد وسطر النتيجة. فارغ إن لم يُعتمد شرح."""
+    from marsad.observatory import privacy
+
+    how = howwe.approved_text(db, c, v)
+    if not how:
+        return ""
+    keep = [x.strip() for x in how.split("\n") if x.strip() and not x.strip().startswith(("رصدنا", "النتيجة"))]
+    t = " ".join(" ".join(keep).split())
+    t = privacy.public_claim_text(c, t)
+    return t if len(t) <= 420 else t[:419].rsplit(" ", 1)[0] + "…"
 
 
 def _label(c: Claim) -> str:
@@ -135,29 +165,44 @@ def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict
     ordered = sorted(verdicts, key=lambda x: (-spread_n.get(x[0].id, 0), -(_aware(x[1].approved_at).timestamp() if x[1].approved_at else 0)))
     shown = sorted(ordered[:TOP_PUBLIC], key=lambda x: _aware(x[1].approved_at) if x[1].approved_at else _aware(start))
     lines = []
+    groups: dict[str, list] = {}
     for c, v, corrected in shown:
-        lines.append(f"- {_q(c.text)} — **{v.label}** (درجة الدليل: {v.evidence_grade})" + (" · صُحّح بعد اعتماده" if corrected else ""))
-        how = howwe.approved_text(db, c, v)
-        if how:
-            lines.append("  كيف تحققنا: " + " ".join(how.split()))
+        groups.setdefault(v.label, []).append((c, v, corrected))
+    for label in sorted(groups, key=lambda x: VERDICT_ORDER.index(x) if x in VERDICT_ORDER else 99):
+        if lines:
+            lines.append("")
+        lines.append(f"**{label}**")
+        for c, v, corrected in groups[label]:
+            truth = truth_of(db, c, v)
+            fix = " · صُحّح بعد اعتماده" if corrected else ""
+            if truth:  # الحقيقة أولًا، ثم ما يتداوله الناس، ثم الحكم
+                lines.append(f"- الحقيقة: {truth}")
+                lines.append(f"  المتداول: {_q(c.text, claim=c)}")
+                lines.append(f"  الحكم: **{v.label}**{fix}")
+            else:
+                lines.append(f"- {_q(c.text, claim=c)} — الحكم: **{v.label}**{fix}")
     if len(verdicts) > TOP_PUBLIC:
+        lines.append("")
         lines.append(_more(len(verdicts) - TOP_PUBLIC))
     secs.append({"key": "verdicts", "title": "أحكام الأسبوع", "body": "\n".join(lines) or "لم تُعتمد أحكام هذا الأسبوع."})
-    sp = [f"- {_q(c.text)} — ظهر {count_ar(n, 'time')} في ما رصدناه من أخبار ومنشورات · {_label(c)}" for c, n in spread[:TOP]]
+    sp = [f"- {_q(c.text, claim=c)} — ظهر {count_ar(n, 'time')} في ما رصدناه من أخبار ومنشورات · {_label(c)}" for c, n in spread[:TOP]]
     secs.append({"key": "spread", "title": "الأكثر انتشارًا",
                  "body": "\n".join(sp) or "لم يتكرر ظهور ادّعاء محكوم عليه هذا الأسبوع."})
-    rt = [f"- {_q(c.text)} — عادت {count_ar(n, 'time')} بعد التحقق منها · {_label(c)}" for c, n in returned[:TOP]]
+    rt = [f"- {_q(c.text, claim=c)} — عادت {count_ar(n, 'time')} بعد التحقق منها · {_label(c)}" for c, n in returned[:TOP]]
     if len(returned) > TOP:
         rt.append(_more(len(returned) - TOP))
     secs.append({"key": "returns", "title": "شائعات عادت", "body": "\n".join(rt) or "لم تعد شائعة سبق التحقق منها هذا الأسبوع."})
     secs.append({"key": "topics", "title": "الموضوعات",
                  "body": "\n".join(f"- {t}: {count_ar(n, 'claim')}" for t, n in topics.most_common()) or "لا ادّعاءات هذا الأسبوع."})
-    secs.append({"key": "closing", "title": "قبل أن تشارك",
-                 "body": "إن وصلتك صورة أو رسالة أو مقطع لست متأكدًا منه، لا تشاركه قبل أن تتحقق، وأرسله إلينا لنفحصه."})
+    tip = tip_channel(db)
+    closing = ("إن وصلتك صورة أو رسالة أو مقطع لست متأكدًا منه، لا تشاركه قبل أن تتحقق، وأرسله إلينا لنفحصه: " + tip + "." if tip
+               else "إن وصلتك صورة أو رسالة أو مقطع لست متأكدًا منه، لا تشاركه قبل أن تتحقق منه.")
+    secs.append({"key": "closing", "title": "قبل أن تشارك", "body": closing})
     data = {"verdicts": [c.id for c, _, _ in verdicts], "spread": [[c.id, n] for c, n in spread[:TOP]],
             "returns": [[c.id, n] for c, n in returned[:TOP]], "topics": dict(topics), "new_claims": new_count,
             # للمحرر فقط: انتشرت ولم يصدر حكمها، فلا تدخل النشرة
-            "unverified_spread": [{"id": c.id, "text": c.text[:200], "n": n} for c, n in unverified]}
+            "unverified_spread": [{"id": c.id, "text": c.text[:200], "n": n} for c, n in unverified],
+            "private_claims": [c.id for c, _, _ in verdicts if (c.meta or {}).get("private_people")]}
     return secs, data
 
 
@@ -262,21 +307,96 @@ def update(db: Session, user: User, b: Bulletin, title: str | None, sections) ->
     return b
 
 
-def approve(db: Session, user: User, b: Bulletin, ok: bool = True) -> str | None:
+def privacy_flags(db: Session, b: Bulletin) -> list[dict]:
+    """أسماء في نص النشرة قد تكون لأشخاص عاديين: [{section, title, text, why, suggestion}]. تُراجع قبل الاعتماد."""
+    from marsad.observatory import privacy
+
+    out, seen = [], set()
+    tip = tip_channel(db)
+    for sec in b.sections or []:
+        for f in privacy.scan(plain(sec.get("body", "")).replace(tip, "") if tip else plain(sec.get("body", ""))):
+            k = (sec.get("key"), f["text"])
+            if k in seen:
+                continue
+            seen.add(k)
+            out.append({"section": sec.get("key"), "section_title": sec.get("title", ""), "text": f["text"], "why": f["why"],
+                        "suggestion": f["suggestion"]})
+    return out
+
+
+def replace_name(db: Session, user: User, b: Bulletin, name: str, by: str) -> int:
+    """«استبدل» بضغطة: الاسم في كل أقسام النشرة يصير «مواطن» أو «مواطنة» أو «شخص». تعديل يعيدها مسودة."""
+    from marsad.observatory import privacy
+
+    if by not in privacy.REPLACEMENTS:
+        raise BulletinError("اختر البديل: مواطن أو مواطنة أو شخص")
+    name = clean_input(name)[:120]
+    if len(name) < 2:
+        raise BulletinError("الاسم غير صحيح")
+    n = 0
+    secs = []
+    for sec in b.sections or []:
+        body = privacy.replace(sec.get("body", ""), name, by)
+        n += body != sec.get("body", "")
+        secs.append({**sec, "body": body})
+    if n:
+        update(db, user, b, None, secs)
+        record(db, user, "bulletin.privacy_replace", "bulletin", str(b.id), None, {"by": by, "sections": n})
+    return n
+
+
+def approve(db: Session, user: User, b: Bulletin, ok: bool = True, privacy_checked: bool = False) -> str | None:
     """الاعتماد بقاعدة المراجعة الثنائية كالأحكام: من كتب النشرة أو عدّلها آخرًا لا يعتمدها، إلا إن كان الوحيد الذي يملك
-    صلاحية الاعتماد (فيُسمح مع تحذير صريح). يعيد التحذير إن وُجد. PermissionError_ إن رُفض."""
+    صلاحية الاعتماد (فيُسمح مع تحذير صريح). يعيد التحذير إن وُجد. PermissionError_ إن رُفض.
+    وإن أُبرز في النص اسم قد يكون لشخص عادي، لا يُعتمد قبل علامة «راجعتُ الخصوصية» (BulletinError)."""
+    from marsad.observatory import privacy
     from marsad.rbac.service import check_can_approve
 
     was = b.status
     warning = None
     if ok:
+        flags = privacy_flags(db, b)
+        if flags and not privacy_checked:
+            raise BulletinError(privacy.CHECK_MSG)
         warning = check_can_approve(db, user, b.updated_by or b.created_by, "verdicts.approve")
+        b.data = {**(b.data or {}), "privacy_reviewed": {"by": user.id, "flags": len(flags)} if flags else None}
         b.status, b.approved_by, b.approved_at = "approved", user.id, utcnow()
     else:
         b.status, b.approved_by, b.approved_at = "draft", None, None
     record(db, user, "bulletin.approve" if ok else "bulletin.unapprove", "bulletin", str(b.id), {"status": was},
            {"status": b.status, **({"self_approved": True} if warning else {})})
     return warning
+
+
+def pin(db: Session, user: User, b: Bulletin, claim_id: int | None) -> Bulletin:
+    """«أهم شائعة»: ادّعاء واحد من أحكام النشرة يظهر أولًا في قسم خاص بشطيرة الحقيقة. None يزيل التثبيت."""
+    secs = [x for x in (b.sections or []) if x.get("key") != "pinned"]
+    data = dict(b.data or {})
+    if claim_id is None:
+        data.pop("pinned", None)
+    else:
+        if claim_id not in (data.get("verdicts") or []):
+            raise BulletinError("ثبّت ادّعاءً من أحكام هذه النشرة")
+        c = db.get(Claim, claim_id)
+        v = howwe.current(c) if c else None
+        if c is None or v is None:
+            raise BulletinError("لهذا الادّعاء حكم غير معتمد")
+        truth = truth_of(db, c, v)
+        body = (f"الحقيقة: {truth}\n\nالمتداول: {_q(c.text, claim=c)}\n\nالحكم: **{v.label}**" if truth
+                else f"المتداول: {_q(c.text, claim=c)}\n\nالحكم: **{v.label}**")
+        secs.insert(0, {"key": "pinned", "title": "أهم شائعة هذا الأسبوع", "body": body})
+        data["pinned"] = claim_id
+    update(db, user, b, None, secs)
+    b.data = data
+    return b
+
+
+def count(db: Session, b: Bulletin, what: str) -> None:
+    """عدّاد بسيط للصفحة العامة (مشاهدة أو مشاركة): رقم في النشرة فقط، دون ملفات تعريف ولا عنوان ولا أي بيانات عن الزائر."""
+    from sqlalchemy import update as sa_update
+
+    col = Bulletin.views if what == "views" else Bulletin.shares
+    db.execute(sa_update(Bulletin).where(Bulletin.id == b.id).values({col: func.coalesce(col, 0) + 1}))
 
 
 def view(db: Session, b: Bulletin, full: bool = True) -> dict:
@@ -287,7 +407,8 @@ def view(db: Session, b: Bulletin, full: bool = True) -> dict:
     if full:
         users = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_([x for x in (b.approved_by, b.updated_by) if x])))}
         out.update({"sections": b.sections or [], "data": b.data or {}, "approved_by": users.get(b.approved_by, ""),
-                    "updated_by": users.get(b.updated_by, "")})
+                    "updated_by": users.get(b.updated_by, ""), "privacy": privacy_flags(db, b), "tip_channel": tip_channel(db),
+                    "views": b.views or 0, "shares": b.shares or 0, "pinned": (b.data or {}).get("pinned")})
     return out
 
 
@@ -333,21 +454,39 @@ def doc(db: Session, b: Bulletin):
         bl.append(("notice", "مسودة لم يعتمدها المحرّر بعد. لا تنشرها قبل اعتمادها."))
     for s in b.sections or []:
         bl.append(("h", s.get("title", "")))
-        bl.extend(blocks(s.get("body", "")))
+        bl.extend(blocks(_safe(db, s.get("body", ""))))
     return Doc(b.title, bl, {"name": b.title})
 
 
-def share_text(b: Bulletin) -> str:
+def _safe(db: Session | None, body: str) -> str:
+    """ما يخرج للجمهور يمر دائمًا بحذف أرقام الاتصال والهوية والحسابات (ما عدا قناة البلاغات المعلنة)."""
+    from marsad.observatory import privacy
+
+    return privacy.scrub(body or "", [tip_channel(db)] if db is not None else [])
+
+
+def share_text(b: Bulletin, db: Session | None = None) -> str:
     parts = [f"*{b.title}*"]
     for s in b.sections or []:
         parts.append(f"\n*{s.get('title', '')}*")
-        for kind, val in blocks(s.get("body", "")):
+        for kind, val in blocks(_safe(db, s.get("body", ""))):
             parts.extend(f"• {x}" for x in val) if kind == "list" else parts.append(val)
     return "\n".join(parts).strip()
 
 
 def is_public(db: Session) -> bool:
     return bool(get_setting(db, PUBLIC_KEY, False))
+
+
+SHARE_NETS = {"whatsapp": "https://wa.me/?text={t}%20{u}", "facebook": "https://www.facebook.com/sharer/sharer.php?u={u}",
+              "x": "https://twitter.com/intent/tweet?text={t}&url={u}", "telegram": "https://t.me/share/url?url={u}&text={t}"}
+SHARE_AR = {"whatsapp": "واتساب", "facebook": "فيسبوك", "x": "إكس", "telegram": "تيليغرام"}
+
+
+def share_url(net: str, page_url: str, title: str) -> str:
+    from urllib.parse import quote
+
+    return SHARE_NETS[net].format(u=quote(page_url, safe=""), t=quote(title, safe=""))
 
 
 def public_html(db: Session, items: list[Bulletin], one: bool = False) -> str:
@@ -361,16 +500,20 @@ def public_html(db: Session, items: list[Bulletin], one: bool = False) -> str:
         body = []
         for s in b.sections or []:
             body.append(f"<h3>{escape(s.get('title', ''))}</h3>")
-            for kind, val in blocks(s.get("body", "")):
+            for kind, val in blocks(_safe(db, s.get("body", ""))):
                 if kind == "list":
                     body.append("<ul>" + "".join(f"<li>{escape(x)}</li>" for x in val) + "</ul>")
                 else:
                     body.append(f"<p>{escape(val)}</p>")
         head = f"<h2>{escape(b.title)}</h2>" if one else f'<h2><a href="/public/bulletins/{b.id}">{escape(b.title)}</a></h2>'
-        arts.append(f"<article>{head}{''.join(body) if one or len(items) == 1 else ''}</article>")
+        share = ""
+        if one:  # روابط مشاركة عادية (لا أزرار من مواقع أخرى ولا ملفات تعريف): تمر بالعدّاد ثم تفتح الموقع
+            share = '<p class="sh">شارك النشرة: ' + " · ".join(
+                f'<a href="/public/bulletins/{b.id}/share/{k}" rel="nofollow noopener">{v}</a>' for k, v in SHARE_AR.items()) + "</p>"
+        arts.append(f"<article>{head}{''.join(body) if one or len(items) == 1 else ''}{share}</article>")
     content = "".join(arts) or "<p>لا نشرات منشورة بعد.</p>"
     return f"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>نشرة الشائعات — {escape(org)}</title>
 <style>body{{font-family:system-ui,'Noto Sans Arabic',sans-serif;max-width:760px;margin:24px auto;padding:0 16px;line-height:1.8;color:#18202a}}
-article{{border-bottom:1px solid #dde1e5;padding:14px 0}}h2{{font-size:19px;margin:4px 0}}h3{{font-size:16px;margin:14px 0 4px}}.m{{color:#5b6673;font-size:14px}}a{{color:#1d4ed8}}</style>
+article{{border-bottom:1px solid #dde1e5;padding:14px 0}}h2{{font-size:19px;margin:4px 0}}h3{{font-size:16px;margin:14px 0 4px}}.m{{color:#5b6673;font-size:14px}}a{{color:#1d4ed8}}.sh{{font-size:14px;color:#5b6673;margin-top:12px}}</style>
 <h1>نشرة الشائعات الأسبوعية</h1><p class="m">{escape(org)}: ما تحققنا منه كل أسبوع، بعد مراجعة المحرر واعتماده.</p>{content}</html>"""

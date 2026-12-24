@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from datetime import datetime, time, timedelta
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from sqlalchemy import select
@@ -163,6 +163,7 @@ def edit_bulletin(bid: int, body: BulletinEdit, user: User = Depends(writer), db
 class Approve(BaseModel):
     approve: bool = True
     base_updated_at: str | None = None  # النسخة التي رآها المعتمِد؛ إن عُدّلت في الأثناء يُرفض الاعتماد
+    privacy_checked: bool = False  # «راجعتُ الخصوصية»: مطلوب إن أُبرز في النص اسم قد يكون لشخص عادي
 
 
 def _stale(seen_obj, base: str | None) -> bool:
@@ -178,11 +179,83 @@ def approve_bulletin(bid: int, body: Approve, user: User = Depends(editor), db: 
     if body.approve and _stale(b, body.base_updated_at):
         raise HTTPException(409, "عُدّلت النشرة بعد أن فتحتها. راجع النسخة الحالية ثم اعتمدها.")
     try:
-        warning = bl.approve(db, user, b, body.approve)
+        warning = bl.approve(db, user, b, body.approve, body.privacy_checked)
     except PermissionError_ as e:
         raise HTTPException(403, str(e)) from None
+    except bl.BulletinError as e:
+        raise HTTPException(422, str(e)) from None
     db.commit()
     return {**bl.view(db, b), **({"warning": warning} if warning else {})}
+
+
+class ReplaceIn(BaseModel):
+    name: str
+    by: str  # مواطن | مواطنة | شخص
+
+
+@router.post("/observatory/bulletins/{bid}/privacy/replace")
+def privacy_replace(bid: int, body: ReplaceIn, user: User = Depends(writer), db: Session = Depends(get_db)):
+    """استبدال اسم قد يكون لشخص عادي بضغطة، في كل أقسام النشرة."""
+    b = _bulletin(db, bid)
+    try:
+        n = bl.replace_name(db, user, b, body.name, body.by)
+    except bl.BulletinError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
+    return {**bl.view(db, b), "replaced": n}
+
+
+class PinIn(BaseModel):
+    claim_id: int | None = None
+
+
+@router.put("/observatory/bulletins/{bid}/pin")
+def pin_bulletin(bid: int, body: PinIn, user: User = Depends(writer), db: Session = Depends(get_db)):
+    """«أهم شائعة»: يظهر أولًا في النشرة. التثبيت تعديل يعيد النشرة مسودة."""
+    b = _bulletin(db, bid)
+    try:
+        bl.pin(db, user, b, body.claim_id)
+    except bl.BulletinError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
+    return bl.view(db, b)
+
+
+class TipIn(BaseModel):
+    text: str = ""
+
+
+@router.put("/observatory/bulletins-tip")
+def put_tip(body: TipIn, user: User = Depends(editor), db: Session = Depends(get_db)):
+    """قناة البلاغات المعلنة في خاتمة النشرة («أرسله إلينا»): رقم واتساب أو بريد أو رابط عام للمؤسسة."""
+    t = bl.set_tip_channel(db, user, body.text)
+    db.commit()
+    return {"tip_channel": t}
+
+
+class PrivacyFlagIn(BaseModel):
+    private_people: bool
+
+
+@router.get("/claims/{cid}/privacy")
+def get_claim_privacy(cid: int, _: User = Depends(viewer), db: Session = Depends(get_db)):
+    from marsad.observatory import privacy
+
+    c = _claim(db, cid)
+    return {"private_people": privacy.is_private(c), "suspects": privacy.scan(c.text)}
+
+
+@router.put("/claims/{cid}/privacy")
+def put_claim_privacy(cid: int, body: PrivacyFlagIn, user: User = Depends(writer), db: Session = Depends(get_db)):
+    """«يذكر أشخاصًا عاديين»: تُحذف أسماؤهم تلقائيًا من كل ما يُنشر عن الادّعاء (النشرة والصفحة العامة)."""
+    from marsad.observatory import privacy
+
+    c = _claim(db, cid)
+    before = privacy.is_private(c)
+    c.meta = {**(c.meta or {}), privacy.PRIVATE_FLAG: body.private_people}
+    record(db, user, "claim.privacy", "claim", str(c.id), {"private_people": before}, {"private_people": body.private_people})
+    db.commit()
+    return {"private_people": body.private_people, "suspects": privacy.scan(c.text)}
 
 
 @router.delete("/observatory/bulletins/{bid}")
@@ -208,7 +281,7 @@ def export_bulletin(bid: int, fmt: str = "docx", auto: bool = False, user: User 
     if fmt == "text":
         from fastapi.responses import PlainTextResponse
 
-        return PlainTextResponse(bl.share_text(b))
+        return PlainTextResponse(bl.share_text(b, db))
     d = bl.doc(db, b)
     record(db, user, "bulletin.export", "bulletin", str(b.id), None, {"fmt": fmt})
     db.commit()
@@ -259,18 +332,88 @@ def public_one(bid: int, db: Session = Depends(get_db)):
     b = db.get(Bulletin, bid)
     if not bl.is_public(db) or b is None or b.status != "approved":
         raise HTTPException(404, "غير موجود")
-    return HTMLResponse(bl.public_html(db, [b], one=True), headers=_PUBLIC_CSP)
+    html = bl.public_html(db, [b], one=True)
+    try:  # عدّاد المشاهدات: رقم فقط، دون ملف تعريف ولا عنوان الزائر
+        bl.count(db, b, "views")
+        db.commit()
+    except Exception:  # noqa: BLE001 — العدّاد لا يمنع عرض الصفحة
+        db.rollback()
+    return HTMLResponse(html, headers=_PUBLIC_CSP)
+
+
+@public.get("/public/bulletins/{bid}/share/{net}", include_in_schema=False)
+def public_share(bid: int, net: str, request: Request, db: Session = Depends(get_db)):
+    from fastapi.responses import RedirectResponse
+
+    b = db.get(Bulletin, bid)
+    if not bl.is_public(db) or b is None or b.status != "approved" or net not in bl.SHARE_NETS:
+        raise HTTPException(404, "غير موجود")
+    try:
+        bl.count(db, b, "shares")
+        db.commit()
+    except Exception:  # noqa: BLE001
+        db.rollback()
+    page = str(request.base_url).rstrip("/") + f"/public/bulletins/{b.id}"
+    return RedirectResponse(bl.share_url(net, page, b.title), status_code=303)
 
 
 # ---------- الخريطة والمكان ----------
 
+_DIM_OPTIONS = {"topic": places.DIM_TOPICS, "source": places.DIM_SOURCES, "origin": places.DIM_ORIGINS}
+
+
+def _month(db: Session, month: str | None):
+    """«2026-12» ← بداية الشهر ونهايته بالتوقيت المحلي. الافتراضي: الشهر الماضي."""
+    from datetime import date, timezone
+
+    tz = ex.context(db).tz
+    from marsad.db import utcnow
+
+    today = utcnow().astimezone(tz).date()
+    if month:
+        try:
+            y, m = (int(x) for x in month.split("-")[:2])
+            first = date(y, m, 1)
+        except (TypeError, ValueError):
+            raise HTTPException(422, "الشهر بصيغة سنة-شهر مثل 2026-12") from None
+    else:
+        first = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
+    nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
+    s = datetime.combine(first, time(0), tz).astimezone(timezone.utc)
+    e = datetime.combine(nxt, time(0), tz).astimezone(timezone.utc)
+    return first, s, e
+
+
+@router.get("/observatory/monthly")
+def monthly(month: str | None = None, _: User = Depends(viewer), db: Session = Depends(get_db)):
+    """التصنيف الشهري المقارن (الموضوع العام، نوع المصدر، المنشأ) لشهر واحد."""
+    first, s, e = _month(db, month)
+    return {"month": first.strftime("%Y-%m"), **places.monthly(db, s, e), "options": _DIM_OPTIONS}
+
+
+@router.get("/observatory/monthly/export")
+def monthly_export(fmt: str = "xlsx", month: str | None = None, auto: bool = False, user: User = Depends(viewer), db: Session = Depends(get_db)):
+    if fmt not in ex.FORMATS:
+        raise HTTPException(422, "الصيغة غير متاحة")
+    if fmt not in ("print", "text") and "data.export" not in effective_permissions(user):
+        raise HTTPException(403, "تنزيل الملفات يحتاج صلاحية «تصدير البيانات». يمكنك الطباعة أو نسخ النص.")
+    first, s, e = _month(db, month)
+    out = places.monthly(db, s, e)
+    t = ex.Table(f"التصنيف الشهري للادّعاءات {first.month}/{first.year}",
+                 [("topic", "الموضوع العام"), ("source", "نوع المصدر"), ("origin", "المنشأ"), ("n", "عدد الادّعاءات")], out["rows"],
+                 {"period": (s, e - timedelta(seconds=1)), "subtitle": f"المجموع: {out['total']}",
+                  "note": "اقتراح آلي من النص ونوع المصدر، يغيّره الصحفي في بطاقة الادّعاء. الموضوعات: " + "، ".join(places.DIM_TOPICS)})
+    return ex.respond(t, fmt, ex.context(db), key="reports", label="التصنيف الشهري", title=first.strftime("%Y-%m"), autoprint=auto)
+
 @router.get("/observatory/map")
 def rumor_map(bg: BackgroundTasks, start: str | None = Query(None, alias="from"), end: str | None = Query(None, alias="to"),
-              topic: str = "", _: User = Depends(viewer), db: Session = Depends(get_db)):
+              topic: str = "", verdicts: str = "false", _: User = Depends(viewer), db: Session = Depends(get_db)):
     if topic and topic not in places.TOPICS:
         raise HTTPException(422, "موضوع غير معروف")
+    if verdicts not in places.VERDICT_FILTERS:
+        raise HTTPException(422, "اختر ما يُعرض: false أو judged أو all")
     s, e = _period(db, start, end)
-    out = places.aggregate(db, s, e, topic)  # قراءة فقط: الاقتراحات الناقصة محسوبة في الذاكرة
+    out = places.aggregate(db, s, e, topic, verdicts)  # قراءة فقط: الاقتراحات الناقصة محسوبة في الذاكرة
     if out.pop("missing", 0):
         bg.add_task(places.backfill_task)  # وتُحفظ بعد الرد على دفعات صغيرة
     return {**out, "topic": topic, "all_topics": places.TOPICS, "all_governorates": places.GOVERNORATES}
@@ -278,19 +421,26 @@ def rumor_map(bg: BackgroundTasks, start: str | None = Query(None, alias="from")
 
 @router.get("/observatory/map/export")
 def export_map(fmt: str = "xlsx", start: str | None = Query(None, alias="from"), end: str | None = Query(None, alias="to"),
-               topic: str = "", auto: bool = False, user: User = Depends(viewer), db: Session = Depends(get_db)):
+               topic: str = "", verdicts: str = "false", auto: bool = False, user: User = Depends(viewer), db: Session = Depends(get_db)):
     if fmt not in ex.FORMATS:
         raise HTTPException(422, "الصيغة غير متاحة")
     if fmt not in ("print", "text") and "data.export" not in effective_permissions(user):
         raise HTTPException(403, "تنزيل الملفات يحتاج صلاحية «تصدير البيانات». يمكنك الطباعة أو نسخ النص.")
     if topic and topic not in places.TOPICS:
         raise HTTPException(422, "موضوع غير معروف")
+    if verdicts not in places.VERDICT_FILTERS:
+        raise HTTPException(422, "اختر ما يُعرض: false أو judged أو all")
     s, e = _period(db, start, end)
-    out = places.aggregate(db, s, e, topic)
-    rows = [{"name": g["name"], "n": g["n"]} for g in out["governorates"]] + [{"name": "غير محددة", "n": out["unknown"]["n"]}]
-    t = ex.Table("خريطة الشائعات حسب المحافظة", [("name", "المحافظة"), ("n", "عدد الادّعاءات")], rows,
+    out = places.aggregate(db, s, e, topic, verdicts)
+    rows = [{"name": g["name"], "n": g["n"], "percent": g["percent"], **({"prev": g["prev"], "change": g["change"]} if out["has_prev"] else {})}
+            for g in out["governorates"]] + [{"name": "غير محددة", "n": out["unknown"]["n"], "percent": out["unknown"]["percent"]}]
+    cols = [("name", "المحافظة"), ("n", "عدد الادّعاءات"), ("percent", "النسبة ٪")]
+    if out["has_prev"]:
+        cols += [("prev", "الفترة السابقة"), ("change", "التغيّر")]
+    t = ex.Table("خريطة الشائعات حسب المحافظة", cols, rows,
                  {"period": (s, e - timedelta(seconds=1) if e else None) if (s or e) else None,
-                  "subtitle": f"الموضوع: {topic}" if topic else "كل الموضوعات"})
+                  "subtitle": " · ".join([f"الموضوع: {topic}" if topic else "كل الموضوعات", places.VERDICT_FILTERS[verdicts]]),
+                  "note": "الادّعاء الذي يذكر أكثر من محافظة يُحسب في كل واحدة منها."})
     return ex.respond(t, fmt, ex.context(db), key="reports", label="خريطة الشائعات", title=topic or "كل الموضوعات", autoprint=auto)
 
 
@@ -298,12 +448,14 @@ def export_map(fmt: str = "xlsx", start: str | None = Query(None, alias="from"),
 def get_place(cid: int, _: User = Depends(viewer), db: Session = Depends(get_db)):
     c = _claim(db, cid)
     p = _persist(db, lambda: places.ensure(db, c))
-    return {**places.view(p), "governorates": places.GOVERNORATES, "topics": places.TOPICS}
+    return {**places.view(p), "governorates": places.GOVERNORATES, "topics": places.TOPICS, "dim_options": _DIM_OPTIONS}
 
 
 class PlaceIn(BaseModel):
     governorate: str | None = None
     topic: str | None = None
+    places: list[str] | None = None  # كل المحافظات التي يذكرها الادّعاء (أولها الرئيسية)
+    dims: dict | None = None  # {"topic", "source", "origin"} للتصنيف الشهري المقارن
     reset: bool = False  # العودة إلى الاقتراح الآلي
 
 
@@ -318,25 +470,53 @@ def put_place(cid: int, body: PlaceIn, user: User = Depends(writer), db: Session
     t = places.canonical_topic(body.topic)
     if body.topic is not None and t is None:
         raise HTTPException(422, "اختر موضوعًا من القائمة")
+    govs = None
+    if body.places is not None:
+        govs = [places.canonical_governorate(x) for x in body.places[:12]]
+        if any(not x for x in govs):
+            raise HTTPException(422, "اختر المحافظات من القائمة")
+        govs = list(dict.fromkeys(govs))
+    dims = None
+    if body.dims is not None:
+        allowed = {"topic": places.DIM_TOPICS, "source": places.DIM_SOURCES, "origin": places.DIM_ORIGINS}
+        dims = {k: v for k, v in body.dims.items() if k in allowed}
+        if any(v not in allowed[k] for k, v in dims.items()):
+            raise HTTPException(422, "اختر التصنيف من القائمة")
 
     def write():
         p = places.ensure(db, c)
-        before = {"governorate": p.governorate, "topic": p.topic}
+        before = {"governorate": p.governorate, "topic": p.topic, "places": places.all_governorates(p), "dims": dict(p.dims or {})}
         if body.reset:
             p.governorate, p.topic, p.manual = p.auto_governorate, p.auto_topic, False
+            p.governorates = places.suggest(c.text)["governorates"]
+            d = dict(p.dims or {})
+            d.pop("manual", None)
+            d.update(d.get("auto") or {})
+            p.dims = d
         else:
+            if govs is not None:
+                p.governorates = govs
+                p.governorate = govs[0] if govs else ""
             if g is not None:
                 p.governorate = g
+                if govs is None:
+                    p.governorates = [g] + [x for x in (p.governorates or []) if x != g] if g else []
             if t is not None:
                 p.topic = t
+            if dims:
+                d = dict(p.dims or {})
+                d.update(dims)
+                d["manual"] = {**(d.get("manual") or {}), **{k: True for k in dims}}
+                p.dims = d
             p.manual = True
         p.set_by, p.updated_at = user.id, utcnow()
-        record(db, user, "claim.place", "claim", str(c.id), before, {"governorate": p.governorate, "topic": p.topic, "manual": p.manual})
+        record(db, user, "claim.place", "claim", str(c.id), before, {"governorate": p.governorate, "topic": p.topic, "manual": p.manual,
+                                                                     "places": places.all_governorates(p), "dims": dict(p.dims or {})})
         return p
 
     # فتح البطاقة يكتب اقتراح المكان و«كيف تحققنا» في الوقت نفسه: على SQLite تُعاد المحاولة بدل «القاعدة مشغولة»
     p = _persist(db, write)
-    return {**places.view(p), "governorates": places.GOVERNORATES, "topics": places.TOPICS}
+    return {**places.view(p), "governorates": places.GOVERNORATES, "topics": places.TOPICS, "dim_options": _DIM_OPTIONS}
 
 
 # ---------- المواسم ----------
@@ -468,9 +648,11 @@ def approve_howwe(cid: int, body: Approve, user: User = Depends(writer), db: Ses
     if body.approve and _stale(n, body.base_updated_at):
         raise HTTPException(409, "عُدّل الشرح بعد أن فتحته. راجع النص الحالي ثم اعتمده.")
     try:
-        warning = howwe.approve(db, user, n, body.approve)
+        warning = howwe.approve(db, user, n, body.approve, body.privacy_checked)
     except howwe.NoteForbidden as e:
         raise HTTPException(403, str(e)) from None
+    except howwe.NoteError as e:
+        raise HTTPException(422, str(e)) from None
     db.commit()
     return {**_how_out(db, c, n, user), **({"warning": warning} if warning else {})}
 

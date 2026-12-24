@@ -45,6 +45,15 @@ SEEDS: list[dict] = [
      "keywords": ["امتحانات الجامعة", "الامتحانات النهائية", "تأجيل الامتحانات", "الامتحانات الجامعية", "التعلم عن بعد"]},
     {"seeded": "fuel", "name": "أسعار المحروقات", "window": {"type": "month_edges", "before": 3, "after": 1}, "topics": ["الاقتصاد"],
      "keywords": ["أسعار المحروقات", "البنزين", "الديزل", "السولار", "تسعيرة المشتقات النفطية", "أسعار الوقود"]},
+    # أُضيفت في 24 ديسمبر: تُضاف مرة واحدة للأنظمة القائمة أيضًا (ما حذفه المحرر لا يعود)
+    {"seeded": "tawjihi_results", "name": "نتائج التوجيهي", "window": {"type": "months", "months": [8, 2]}, "topics": ["التعليم"],
+     "keywords": ["نتائج التوجيهي", "نتائج الثانوية العامة", "أوائل التوجيهي", "موعد النتائج", "تسريب النتائج", "معدلات القبول"]},
+    {"seeded": "back_to_school", "name": "العودة إلى المدارس", "window": {"type": "months", "months": [8, 9]}, "topics": ["التعليم"],
+     "keywords": ["دوام المدارس", "بدء العام الدراسي", "العودة إلى المدارس", "الكتب المدرسية", "الزي المدرسي", "تأجيل الدوام"]},
+    {"seeded": "summer_heat", "name": "موجات الحر والحرائق", "window": {"type": "months", "months": [6, 7, 8]}, "topics": ["الطقس", "الأمن"],
+     "keywords": ["موجة حر", "موجة الحر", "درجات الحرارة", "حرائق", "حريق غابات", "انقطاع الكهرباء", "ضربة شمس"]},
+    {"seeded": "new_year", "name": "رأس السنة", "window": {"type": "months", "months": [12, 1]}, "topics": ["الاقتصاد", "الأمن"],
+     "keywords": ["رأس السنة", "ليلة رأس السنة", "عطلة رأس السنة", "الألعاب النارية", "أسعار السنة الجديدة", "الضرائب الجديدة"]},
 ]
 
 
@@ -120,7 +129,7 @@ def describe(w: dict, today: date | None = None) -> str:
     t = w.get("type")
     parts = []
     if t == "months":
-        parts.append("، ".join(MONTHS_AR[m - 1] for m in sorted(w.get("months") or []) if 1 <= m <= 12))
+        parts.append("، ".join(MONTHS_AR[m - 1] for m in season_order(w.get("months") or [])))
     elif t == "month_edges":
         b, a = int(w.get("before", 3)), int(w.get("after", 3))
         parts.append("، و".join(x for x in (f"آخر {_days(b)} من الشهر" if b else "", f"أول {_days(a)} من الشهر التالي" if a else "") if x))
@@ -152,16 +161,34 @@ def hits_this_week(rule: SeasonRule, start: date) -> list[date]:
 
 # ---------- القواعد ----------
 
+_FIRST_SEEDS = ["tawjihi", "salaries", "winter", "ramadan_eids", "uni_exams", "fuel"]
+
+
 def ensure_seeded(db: Session) -> None:
-    """القواعد الجاهزة تُضاف مرة واحدة؛ ما يحذفه المحرر لا يعود."""
-    if get_setting(db, SEEDED_KEY, False):
+    """القواعد الجاهزة تُضاف مرة واحدة لكل قاعدة؛ ما يحذفه المحرر لا يعود. الإعداد يحفظ مفاتيح ما أُضيف من قبل
+    (والقيمة القديمة True تعني القواعد الست الأولى)، فتصل القواعد الجديدة إلى الأنظمة القائمة."""
+    done = get_setting(db, SEEDED_KEY, False)
+    done = set(_FIRST_SEEDS) if done is True else set(done or [])
+    todo = [s for s in SEEDS if s["seeded"] not in done]
+    if not todo:
         return
     have = set(db.scalars(select(SeasonRule.seeded)))
-    for s in SEEDS:
+    for s in todo:
         if s["seeded"] not in have:
             db.add(SeasonRule(**s))
-    set_setting(db, SEEDED_KEY, True)
+    set_setting(db, SEEDED_KEY, sorted(done | {s["seeded"] for s in todo}))
     db.flush()
+
+
+def season_order(months: list[int]) -> list[int]:
+    """الأشهر بترتيب الموسم لا بترتيب السنة: [12، 1، 2] لا [1، 2، 12]؛ [6، 7، 8] كما هي."""
+    ms = sorted(set(m for m in months if 1 <= m <= 12))
+    if len(ms) < 2:
+        return ms
+    gaps = [((ms[(i + 1) % len(ms)] - ms[i]) % 12, i) for i in range(len(ms))]
+    _g, i = max(gaps)  # أكبر فجوة بين شهرين متتاليين: الموسم يبدأ بعدها
+    start = (i + 1) % len(ms)
+    return ms[start:] + ms[:start]
 
 
 def _clean_list(v, limit: int, size: int = 60) -> list[str]:
@@ -339,10 +366,15 @@ def past_rumors(db: Session, rule: SeasonRule, today: date, limit: int = 5, scan
         v = next((x for x in reversed(c.verdicts) if x.status == "approved"), None)
         if v is None:
             continue
-        out.append({"id": c.id, "text": c.text[:200], "label": v.label, "date": when.isoformat(), "link": f"/claims/{c.id}"})
-        if len(out) >= limit:
+        out.append({"id": c.id, "text": c.text[:200], "label": v.label, "date": when.isoformat(), "link": f"/claims/{c.id}",
+                    "year": when.year, "last_year": (today - when).days >= 180})
+        if len(out) >= limit * 6:
             break
-    return out
+    # شائعات الموسم نفسه في السنوات الماضية أولًا (ما عاد بعد سنة أهم ما يُتوقع)، ثم ما سبق هذا الأسبوع من الموسم الحالي
+    older = [x for x in out if x["last_year"]]
+    recent = [x for x in out if not x["last_year"]]
+    k = min(len(older), max(limit - len(recent), (limit + 1) // 2))
+    return (older[:k] + recent)[:limit]
 
 
 def expected(db: Session, now: datetime | None = None) -> dict:

@@ -86,45 +86,87 @@ def _plain(t: str) -> str:
     """دون أسماء ملفات داخلية وروابط ومسافات زائدة."""
     from marsad.text import public_text
 
-    t = _FILE.sub("", public_text(t))
+    from marsad.observatory.privacy import scrub
+
+    t = _FILE.sub("", scrub(public_text(t)))  # لا هواتف ولا أرقام هوية ولا حسابات في شرح عام
     return " ".join(t.replace("«»", "").split()).strip(" :،.-–—")
 
 
+# ملاحظات هي تعليمات للصحفي لا وقائع: لا تدخل الشرح العام
+_NOTE_SKIP = re.compile(r"^(?:احفظ|أُرسل إلى المرصد|ارسل الى المرصد|أرسله المُبلِّغ|أرسله المبلغ)")
+# بداية عنوان دليل كتبه البرنامج: «نسخة مؤرشفة: …»، «فحص صورة.jpg: …»
+_TITLE_PREFIX = re.compile(r"^(?:نسخة مؤرشفة|فحص [^:]{0,80}|المكان والوقت \(الشمس والظل\)|وُجدت منشورة من قبل(?: \([^)]*\))?|"
+                           r"الصفحة التي أُرسل منها|الرابط المُرسل|رابط من البلاغ [^:]*|مرفق البلاغ [^:]*)\s*:\s*")
+
+
+def _sentence(t: str) -> str:
+    t = t.strip().rstrip(".،؛:")
+    return f"{t}." if t else ""
+
+
 def _evidence_line(e) -> str:
-    """جملة بسيطة بالعربية لكل دليل بحسب نوعه، دون أسماء ملفات ولا نص أجنبي ولا درجات الدليل."""
+    """جملة بسيطة بالعربية لكل دليل بحسب نوعه، بعنوانه وملاحظته معًا، وبما وجده المختبر فعلًا (لا جملة عامة)،
+    دون أسماء ملفات ولا نص أجنبي ولا درجات الدليل، ودون نقطتين متتاليتين («اطّلعنا على: نسخة مؤرشفة: …»)."""
     d = e.data or {}
-    title = _plain(e.title or "")
+    title_raw = _plain(e.title or "")
+    m = _TITLE_PREFIX.match(title_raw)
+    title = _plain(title_raw[m.end():]) if m else title_raw
     note = _plain(e.note or "")
-    raw = title or note
+    if note and (_NOTE_SKIP.match(note) or note == title or _foreign(note)):
+        note = ""
     kind = e.kind
+    what = _MEDIA_AR.get(d.get("media_kind") or "", "الصورة" if d.get("image_sha") else "الملف")
+    extra = f" {_sentence(_we(note))}" if note else ""
     if d.get("place_time"):
-        return "حسبنا موقع الشمس واتجاه الظل في الصورة لنعرف إن كان المكان والوقت المذكوران يتفقان معها."
+        r = d["place_time"] or {}
+        comps = "؛ ".join(x.get("text", "") for x in (r.get("comparisons") or []) if x.get("text"))
+        found = comps or r.get("summary") or ""
+        base = "حسبنا موقع الشمس في السماء واتجاه الظل في الصورة"
+        return (f"{base}، فوجدنا أن {found.rstrip('.')}." if found else f"{base} لنعرف إن كان المكان والوقت المذكوران يتفقان معها.")
+    if d.get("found_date") or d.get("found_url"):
+        fd = str(d.get("found_date") or "")
+        try:
+            from datetime import date as _d
+
+            y, mo, dd = (int(x) for x in fd[:10].split("-"))
+            fd = f"{dd}/{mo}/{y}"
+            _d(y, mo, dd)
+        except (ValueError, TypeError):
+            fd = ""
+        when = f" في {fd}" if fd else ""
+        older = "، أي قبل ظهور الادّعاء" if d.get("older") else ""
+        return f"بحثنا عن {what} في محركات البحث عن الصور، فوجدناها منشورة من قبل{when}{older}."
     if d.get("keyframe_id") or d.get("keyframe_t") is not None:
-        return "استخرجنا لقطات من المقطع وبحثنا عن أصلها في محركات البحث عن الصور."
+        return "استخرجنا لقطات من المقطع وبحثنا عن أصلها في محركات البحث عن الصور." + extra
+    if d.get("date_check") and (d["date_check"] or {}).get("text"):
+        return f"فحصنا بيانات {what}: {_plain(d['date_check']['text']).rstrip('.')}." + ("" if note == _plain(d['date_check']['text']) else extra)
+    if kind == "check" and (d.get("checks") or d.get("media_kind")):
+        found = title if title and not _foreign(title) and "لا نتيجة حاسمة" not in title else ""
+        return (f"فحصنا {what} بأدوات التحقق، فتبيّن أن {found.rstrip('.')}." if found
+                else f"فحصنا {what} بأدوات التحقق، ولم تعطِ نتيجة حاسمة.") + extra
     if kind == "file":
-        what = _MEDIA_AR.get(d.get("media_kind") or "", "الملف")
-        return f"فحصنا {what} الذي وصلنا كما هو، دون تعديل."
+        return f"فحصنا {what} الذي وصلنا كما هو، دون تعديل." + extra
+    raw = title or note
     if raw and _foreign(raw):
         return {"official": "رجعنا إلى مصدر رسمي بلغة أجنبية.", "item": "عدنا إلى نسخة محفوظة من المادة الأصلية.",
                 "check": "فحصنا المادة بأدوات التحقق."}.get(kind, "اطّلعنا على مصدر بلغة أجنبية يتعلق بالادّعاء.")
     if not raw:
         return ""
+    extra = f" {_sentence(_we(note))}" if note and title else ""
     first = raw.split(" ", 1)[0]
-    if first in _FIRST_PERSON or first in _PLURAL_START:  # الصحفي كتب ما فعله: يُحوَّل إلى صيغة الجمع كما هو
-        return _we(raw) + "."
-    if kind == "note":
-        return _we(raw) + "."
+    if first in _FIRST_PERSON or first in _PLURAL_START or kind == "note":  # الصحفي كتب ما فعله: يُحوَّل إلى صيغة الجمع كما هو
+        return _sentence(_we(raw)) + extra
     if kind == "official":
-        return f"رجعنا إلى مصدر رسمي: {raw}."
+        return f"رجعنا إلى المصدر الرسمي «{title or note}»." + extra
     if kind == "check":
-        if d.get("media_kind"):
-            return f"فحصنا {_MEDIA_AR.get(d['media_kind'], 'الملف')} بأدوات التحقق."
-        return f"فحصنا المادة بأدوات التحقق: {raw}."
-    if kind == "item":
-        return f"عدنا إلى نسخة محفوظة من المادة: {raw}."
+        return f"فحصنا المادة بأدوات التحقق، فتبيّن أن {raw.rstrip('.')}." + extra
+    if m and title_raw.startswith("نسخة مؤرشفة") or kind == "item":
+        return f"راجعنا نسخة محفوظة من الخبر المنشور بعنوان «{title}»." + extra
     if kind == "link":
-        return "اطّلعنا على الرابط الذي نُشر فيه الادّعاء." if "أُرسل" in raw or "الصفحة التي" in raw else f"اطّلعنا على: {raw}."
-    return f"اطّلعنا على: {raw}."
+        if "أُرسل" in title_raw or "الصفحة التي" in title_raw or "الرابط المُرسل" in title_raw:
+            return "اطّلعنا على الرابط الذي نُشر فيه الادّعاء." + extra
+        return f"راجعنا الخبر المنشور بعنوان «{title}»." + extra if title else _sentence(_we(note))
+    return f"راجعنا «{title}»." + extra if title else _sentence(_we(note))
 
 
 def template(db: Session, c: Claim, v: Verdict) -> str:
@@ -211,10 +253,15 @@ def four_eyes(db: Session, user: User, author_id: int | None) -> str | None:
     raise NoteForbidden("قاعدة المراجعة الثنائية مفعّلة: لا تعتمد شرحًا كتبته أو عدّلته بنفسك؛ يعتمده زميل آخر.")
 
 
-def approve(db: Session, user: User, n: VerificationNote, ok: bool = True) -> str | None:
-    """يعيد تحذيرًا إن اعتُمد استثناءً (المستخدم الوحيد). NoteForbidden إن منعته القاعدة."""
+def approve(db: Session, user: User, n: VerificationNote, ok: bool = True, privacy_checked: bool = False) -> str | None:
+    """يعيد تحذيرًا إن اعتُمد استثناءً (المستخدم الوحيد). NoteForbidden إن منعته القاعدة.
+    الشرح يُنشر للجمهور: إن أُبرز فيه اسم قد يكون لشخص عادي لا يُعتمد قبل «راجعتُ الخصوصية» (NoteError)."""
+    from marsad.observatory import privacy
+
     warning = None
     if ok:
+        if privacy.scan(n.text) and not privacy_checked:
+            raise NoteError(privacy.CHECK_MSG)
         warning = four_eyes(db, user, n.updated_by)
         n.status, n.approved_by, n.approved_at = "approved", user.id, utcnow()
     else:
@@ -271,4 +318,10 @@ def view(db: Session, c: Claim, n: VerificationNote | None) -> dict:
     return {"available": True, "id": n.id, "verdict_id": n.verdict_id, "text": n.text, "template_text": n.template_text,
             "source": n.source, "status": n.status, "approved_by": users.get(n.approved_by, "") if n.approved_by else "",
             "approved_at": n.approved_at.isoformat() if n.approved_at else None,
-            "updated_at": n.updated_at.isoformat() if n.updated_at else None, "ai": ai_view(db, n)}
+            "updated_at": n.updated_at.isoformat() if n.updated_at else None, "ai": ai_view(db, n), "privacy": _privacy(n.text)}
+
+
+def _privacy(text: str) -> list[dict]:
+    from marsad.observatory import privacy
+
+    return [{"text": f["text"], "why": f["why"], "suggestion": f["suggestion"]} for f in privacy.scan(text)]

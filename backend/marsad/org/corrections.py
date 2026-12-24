@@ -32,6 +32,15 @@ def view(db: Session, k: Correction, internal: bool = True) -> dict:
            "public": k.public}
     if internal:
         out["by"] = k.by
+    else:  # للجمهور (corrections.json): ما يمر بالصفحة العامة نفسه
+        from marsad.observatory import privacy
+
+        def pub(t):
+            return (privacy.public_claim_text(c, t) if c is not None else privacy.scrub(t)) if t else t
+
+        out["claim"], out["reason"] = pub(out["claim"]), pub(out["reason"])
+        for side in ("before", "after"):
+            out[side]["explanation"] = pub(out[side].get("explanation"))
     return out
 
 
@@ -52,12 +61,18 @@ def public_html(db: Session) -> str:
     org = org_display_name(db)
     tz = ZoneInfo("Asia/Amman")
     rows = []
+    from marsad.observatory import privacy
+
     for k in listing(db, public_only=True):
         c = db.get(Claim, k.claim_id)
-        rows.append(f"""<article><time datetime="{k.at.astimezone(tz).date().isoformat()}">{date_ar(k.at.astimezone(tz))}</time><h2>«{escape(c.text if c else '')}»</h2>
+        # صفحة عامة: دون هواتف وأرقام هوية وحسابات أبدًا، ودون أسماء الأشخاص العاديين إن عُلّم الادّعاء بذلك
+        def pub(t: str) -> str:
+            return privacy.public_claim_text(c, t) if c is not None else privacy.scrub(t)
+
+        rows.append(f"""<article><time datetime="{k.at.astimezone(tz).date().isoformat()}">{date_ar(k.at.astimezone(tz))}</time><h2>«{escape(pub(c.text) if c else '')}»</h2>
 <p><b>كان الحكم:</b> {escape(k.before.get('label', ''))} · <b>صار:</b> {escape(k.after.get('label', ''))}</p>
-<p><b>سبب التصحيح:</b> {escape(k.reason or '—')}</p>
-<p class="m">{escape(k.after.get('explanation') or '')}</p></article>""")
+<p><b>سبب التصحيح:</b> {escape(pub(k.reason or '') or '—')}</p>
+<p class="m">{escape(pub(k.after.get('explanation') or ''))}</p></article>""")
     body = "".join(rows) or "<p>لا تصحيحات حتى الآن.</p>"
     return f"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>سجل التصحيحات — {escape(org)}</title>

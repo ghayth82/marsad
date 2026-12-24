@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from sqlalchemy import false as sa_false
-from sqlalchemy import JSON, Boolean, Float, ForeignKey, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from marsad.db import Base, UTCDateTime, utcnow
@@ -26,6 +26,8 @@ class TrainingClass(Base):
     teacher_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # يوافق المدرّس على ذكر اسمه واسم الصف في شهادات طلابه
+    cert_show_teacher: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
 
 
 class ClassMember(Base):
@@ -37,6 +39,8 @@ class ClassMember(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     show_name: Mapped[bool] = mapped_column(Boolean, default=False)  # الظهور باسمه في لوحة التحدي (باختياره)
     joined_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # student = متدرّب يُصحَّح ويدخل الدرجات؛ observer = زميل أو موظف يتابع الصف ولا يدخل الدرجات ولا لوحة التحدي
+    role: Mapped[str] = mapped_column(String(10), default="student", server_default="student")
 
 
 class Assignment(Base):
@@ -54,6 +58,9 @@ class Assignment(Base):
     published: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    # الأدلة التي كشفها المدرّس لكل تمرين خطوةً بعد خطوة: {"<رقم التمرين>": عددها}
+    released: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    peer_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())  # تقييم الزملاء للتعليل
 
 
 class AssignmentAnswer(Base):
@@ -89,6 +96,12 @@ class LessonProgress(Base):
     answers: Mapped[dict] = mapped_column(JSON, default=dict)  # رقم السؤال ← {"first": صح/خطأ في أول محاولة، "solved": bool}
     started_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # إعادة الدرس بأسئلة بديلة بعد 24 ساعة: رقم الجولة، ومتى بدأت، وأفضل نتيجة، ومتى نجح (2 من 3 من أول محاولة)
+    round: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    round_started_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    best_first: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    passed_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    history: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")  # [{"round", "first_try", "completed_at"}]
 
 
 class WeeklyChallenge(Base):
@@ -115,3 +128,68 @@ class ChallengeEntry(Base):
     response: Mapped[dict] = mapped_column(JSON, default=dict)
     score: Mapped[float] = mapped_column(Float, default=0.0)
     submitted_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class Certificate(Base):
+    """شهادة صادرة برقم تسلسلي يُتحقق منه في صفحة عامة: الاسم والتاريخ ونوع الشهادة فقط، دون أي بيانات شخصية أخرى."""
+
+    __tablename__ = "certificates"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    code: Mapped[str] = mapped_column(String(20), unique=True, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(20))  # completion | participation
+    lessons: Mapped[list] = mapped_column(JSON, default=list)  # [{"key", "title", "first_try", "total"}]
+    class_name: Mapped[str] = mapped_column(String(200), default="")
+    teacher_name: Mapped[str] = mapped_column(String(200), default="")
+    issued_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+
+
+class ClassInvite(Base):
+    """دعوة إلى صف ببريد: لصاحب الحساب طلب انضمام يقبله أو يرفضه؛ وللبريد الجديد حساب لا يُنشأ إلا لنطاق يسمح به المدير
+    أو بعد موافقته. الرد على المدرّس واحد في كل الحالات، فلا يكشف من له حساب ولا اسمه."""
+
+    __tablename__ = "class_invites"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    class_id: Mapped[int] = mapped_column(ForeignKey("training_classes.id", ondelete="CASCADE"), index=True)
+    email: Mapped[str] = mapped_column(String(200), index=True)
+    full_name: Mapped[str] = mapped_column(String(200), default="")
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending | admin | accepted | declined | created
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class PeerReview(Base):
+    """تقييم زميل لتعليل إجابة في واجب، بمعايير الواجب اليدوية. مجهول الطرفين لبعضهما؛ المدرّس يراه ويقرر."""
+
+    __tablename__ = "peer_reviews"
+    __table_args__ = (UniqueConstraint("answer_id", "reviewer_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    assignment_id: Mapped[int] = mapped_column(ForeignKey("assignments.id", ondelete="CASCADE"), index=True)
+    answer_id: Mapped[int] = mapped_column(ForeignKey("assignment_answers.id", ondelete="CASCADE"), index=True)
+    reviewer_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    scores: Mapped[dict] = mapped_column(JSON, default=dict)
+    comment: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    submitted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+
+
+class HintUse(Base):
+    """دليل كشفه الطالب بنفسه قبل أن يجيب (تلميح يكلّف نقاطًا). context: practice | assignment | challenge."""
+
+    __tablename__ = "hint_uses"
+    __table_args__ = (UniqueConstraint("user_id", "exercise_id", "context", "ref_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id", ondelete="CASCADE"))
+    context: Mapped[str] = mapped_column(String(12))
+    ref_id: Mapped[int] = mapped_column(Integer, default=0)  # رقم الواجب أو التحدي، 0 للتمرين الحر
+    n: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

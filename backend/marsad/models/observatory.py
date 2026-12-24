@@ -31,6 +31,9 @@ class Bulletin(Base):
     updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # عدّاد بسيط للصفحة العامة: رقمان فقط، دون ملفات تعريف ولا أي بيانات عن الزائر
+    views: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    shares: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
 
 
 class ClaimPlace(Base):
@@ -45,6 +48,10 @@ class ClaimPlace(Base):
     auto_topic: Mapped[str] = mapped_column(String(20), default="")
     matched: Mapped[dict] = mapped_column(JSON, default=dict)  # الكلمات التي بُني عليها الاقتراح
     manual: Mapped[bool] = mapped_column(Boolean, default=False)
+    # كل المحافظات التي يذكرها الادّعاء («معان والعقبة»): يُحسب في كل واحدة منها؛ governorate أولها
+    governorates: Mapped[list] = mapped_column(JSON, default=list, server_default="[]")
+    # تصنيف شهري مقارن: الموضوع العام، نوع المصدر، المنشأ. اقتراح آلي يغيّره الصحفي (manual_dims)
+    dims: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     set_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
