@@ -211,7 +211,7 @@ def refresh_from_archive(db, outlet_id: int | None = None, recheck_text: bool = 
 
     from sqlalchemy import select
 
-    from marsad.core.paths import data_file, ensure_storage
+    from marsad.core.paths import data_file
     from marsad.models.monitoring import Item
     from marsad.monitor.service import published_date_only
 

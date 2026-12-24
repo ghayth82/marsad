@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import logging
 import threading
-import csv
 import gzip
-import io
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -20,7 +18,7 @@ from sqlalchemy.orm import Session
 from marsad import search as search_mod
 from marsad.api.deps import require
 from marsad.audit import record
-from marsad.core.paths import data_file, ensure_storage
+from marsad.core.paths import data_file
 from marsad.db import get_db, utcnow
 from marsad.models import User
 from marsad.models.monitoring import Item, ItemVersion, Outlet, Source
