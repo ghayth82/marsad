@@ -72,6 +72,10 @@ def main() -> int:
         expect(page.get_by_text("أُضيف المصدر")).to_be_visible()
         page.reload()
         expect(page.get_by_text("صحيفة المتصفح")).to_be_visible()
+        # التفاصيل تُرسم حين تُفتح الجهة فقط (آلاف الجهات تبقى خفيفة)
+        expect(page.get_by_label("بلد صحيفة المتصفح")).to_have_count(0)
+        page.locator("summary", has_text="صحيفة المتصفح").click()
+        expect(page.get_by_label("بلد صحيفة المتصفح")).to_be_visible()
         page.screenshot(path=SHOTS / "20-sources.png", full_page=True)
 
         for _ in range(15):  # الفحص الأول يجري في الخلفية بعد الإضافة

@@ -6,6 +6,9 @@ on:
       phases:
         description: "مراحل عدد الأخبار مفصولة بفواصل"
         default: "100000,500000,1000000"
+      budget:
+        description: "ملف حدود الأداء (يفشل القياس إن تجاوز طلب حدّه)"
+        default: "scripts/loadtest-budget.json"
 jobs:
   loadtest:
     runs-on: ubuntu-latest
@@ -39,11 +42,13 @@ jobs:
       - run: pip install ./backend numpy
       - name: القياس
         run: |
+          rc=0
           python scripts/loadtest.py --db "postgresql+psycopg://postgres:test@127.0.0.1:5432/marsad_load" \
             --meili http://127.0.0.1:7700 --meili-key loadtest-master-key-0123456789 \
-            --phases "${{ inputs.phases }}" --out loadtest-report.md
+            --phases "${{ inputs.phases }}" --budget "${{ inputs.budget }}" --out loadtest-report.md || rc=$?
           cat loadtest-report.md >> "$GITHUB_STEP_SUMMARY"
           df -h /mnt
+          exit $rc
       - uses: actions/upload-artifact@v4
         if: always()
         with:

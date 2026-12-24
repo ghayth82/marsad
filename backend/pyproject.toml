@@ -37,3 +37,12 @@ markers = [
   "prepublish_gate: يشغّل فرض قائمة «قبل النشر» في الخادم",
   "perf: قياس أداء بميزانية سخية (يُستثنى بـ -m \"not perf\" إن ازدحم الجهاز)",
 ]
+
+[tool.ruff]
+line-length = 160
+target-version = "py311"
+extend-exclude = ["marsad/migrations/versions"]
+
+[tool.ruff.lint]
+# أخطاء حقيقية فقط (لا أسلوب): استيراد غير مستعمل، متغير ميت، مفاتيح مكررة، except عام دون سبب مكتوب
+select = ["F", "BLE", "E722"]

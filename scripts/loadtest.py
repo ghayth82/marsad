@@ -8,6 +8,12 @@
 
     python scripts/loadtest.py --db postgresql+psycopg://... --meili http://127.0.0.1:7700 \
         --phases 100000,500000,1000000 --out loadtest-report.md
+
+ويقيس أيضًا ما يثقل مع البيانات: لوحات «الإحصاءات» (باردة ومن الذاكرة)، والرادار، وفحص الحملات، وقائمة الجهات
+(5000 جهة افتراضيًا). مع --budget ملف حدود (scripts/loadtest-budget.json) يُفشل القياس إن تجاوز طلبٌ حدّه،
+فيلتقط CI أي تراجع في الأداء:
+
+    python scripts/loadtest.py --db ... --phases 25000 --budget scripts/loadtest-budget.json
 """
 
 from __future__ import annotations
@@ -195,11 +201,11 @@ def meili_index(conn, base: str, h: dict, http, kind: str, sql: str, lo: int, hi
 
 # ---------- القياس ----------
 
-def timed(client, url: str, params: dict | None = None, reps: int = 5) -> dict:
+def timed(client, url: str, params: dict | None = None, reps: int = 5, method: str = "GET") -> dict:
     ms, n = [], None
     for _ in range(reps):
         t = time.perf_counter()
-        r = client.get(url, params=params)
+        r = client.request(method, url, params=params)
         ms.append((time.perf_counter() - t) * 1000)
         assert r.status_code == 200, (url, r.status_code, r.text[:300])
         j = r.json()
@@ -245,6 +251,8 @@ def main() -> int:
     ap.add_argument("--meili-key", default="")
     ap.add_argument("--phases", default="100000,500000,1000000")
     ap.add_argument("--out", default="loadtest-report.md")
+    ap.add_argument("--outlets", type=int, default=5000, help="عدد الجهات (قائمة المصادر وصفحتها)")
+    ap.add_argument("--budget", default="", help="ملف JSON: اسم الطلب ← أعلى وسيط مسموح بالمللي ثانية")
     a = ap.parse_args()
     phases = [int(x) for x in a.phases.split(",")]
 
@@ -266,7 +274,7 @@ def main() -> int:
     dsn = a.db.replace("postgresql+psycopg://", "postgresql://")
     conn = psycopg.connect(dsn)
     now = datetime.now(timezone.utc)
-    n_outlets = 100
+    n_outlets = max(1, a.outlets)
     with conn.transaction():
         copy_rows(conn, "outlets", ["id", "name", "kind", "country", "website", "logo_url", "tags", "transparency", "created_at"],
                   [(o, f"موقع إخباري {o}", "news", "الأردن", f"https://site{o}.example", "", "[]", "{}", now) for o in range(1, n_outlets + 1)])
@@ -354,6 +362,14 @@ def main() -> int:
         m["قائمة الكيانات الأكثر ذكرًا"] = timed(client, "/api/entities", {"limit": 50}, reps=3)
         m["قائمة القصص"] = timed(client, "/api/stories", {"limit": 40})
         m["قائمة الادّعاءات"] = timed(client, "/api/claims", {"limit": 50})
+        # ما يثقل مع البيانات: الإحصاءات (باردة بإعادة الحساب، ومن الذاكرة)، الرادار، الحملات، قائمة الجهات
+        for name in ("verification", "spread", "geography", "sources", "impact", "team"):
+            m[f"الإحصاءات: لوحة {name} (حساب جديد)"] = timed(client, f"/api/stats/panel/{name}", {"days": 30, "fresh": 1}, reps=3)
+            m[f"الإحصاءات: لوحة {name} (من الذاكرة)"] = timed(client, f"/api/stats/panel/{name}", {"days": 30})
+        m["الرادار"] = timed(client, "/api/rumors/radar", reps=3)
+        m["فحص الحملات المنسّقة"] = timed(client, "/api/campaigns/scan", method="POST", reps=2)
+        m[f"قائمة الجهات: أول دفعة ({n_outlets:,} جهة)"] = timed(client, "/api/outlets", {"envelope": 1, "limit": 300}, reps=3)
+        m[f"قائمة الجهات كاملة ({n_outlets:,} جهة)"] = timed(client, "/api/outlets", reps=2)
         plans = {
             "بحث الادّعاءات في القاعدة": explain(conn, "SELECT id FROM claims WHERE norm LIKE '%%' || %s || '%%' ORDER BY created_at DESC LIMIT 50", mid_q),
             "بحث الأخبار في القاعدة": explain(conn, "SELECT id FROM items WHERE norm LIKE '%%' || %s || '%%' ORDER BY captured_at DESC, id DESC LIMIT 50", rare_q),
@@ -364,11 +380,24 @@ def main() -> int:
         log(json.dumps(results[-1], ensure_ascii=False, indent=1))
 
     client.__exit__(None, None, None)
-    report = render(results, bool(base))
+    over = check_budget(results, a.budget) if a.budget else []
+    report = render(results, bool(base), over if a.budget else None)
     Path(a.out).write_text(report, encoding="utf-8")
     Path(a.out).with_suffix(".json").write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
     print(report)
-    return 0
+    return 1 if over else 0
+
+
+def check_budget(results: list[dict], path: str) -> list[str]:
+    """كل طلب له حد في الملف: يُقارن وسيطه في كل مرحلة. الأسماء تطابق بالبداية («الإحصاءات: لوحة» تشمل اللوحات كلها)."""
+    budget = json.loads(Path(path).read_text(encoding="utf-8"))
+    over = []
+    for r in results:
+        for label, t in r["timings"].items():
+            lim = next((v for k, v in budget.items() if not k.startswith("_") and label.startswith(k)), None)
+            if lim is not None and t["median_ms"] > lim:
+                over.append(f"{r['items']:,} خبر · {label}: {t['median_ms']} مللي ثانية والحد {lim}")
+    return over
 
 
 def machine() -> str:
@@ -381,7 +410,7 @@ def machine() -> str:
     return f"الجهاز: {os.cpu_count()} أنوية{ram}، PostgreSQL وMeilisearch على الجهاز نفسه."
 
 
-def render(results: list[dict], meili: bool) -> str:
+def render(results: list[dict], meili: bool, over: list[str] | None = None) -> str:
     lines = ["# قياس الأداء مع حجم بيانات كبير", "", machine(), "",
              "بيانات مصطنعة: كل خبر نحو 330 كلمة (نحو ألفي حرف)، ومعه نسخته الأولى، وقصة لكل خمسة أخبار، "
              "وادّعاء لكل عشرين، وكيان لكل عشرة، وثلاث إشارات إلى كيانات في كل خبر. الصفحات المؤرشفة والصور لا تدخل في القياس.", ""]
@@ -405,6 +434,9 @@ def render(results: list[dict], meili: bool) -> str:
     lines += ["", "## أكبر الجداول عند آخر مرحلة", "", "| الجدول | الكل | البيانات | الفهارس |", "|---|---|---|---|"]
     for t in results[-1]["sizes"]["tables"]:
         lines.append(f"| {t['table']} | {gb(t['total'])} | {gb(t['data'])} | {gb(t['indexes'])} |")
+    if over is not None:
+        lines += ["", "## الحدود", ""]
+        lines += [f"- تجاوز: {x}" for x in over] if over else ["كل الطلبات ضمن حدودها."]
     return "\n".join(lines) + "\n"
 
 

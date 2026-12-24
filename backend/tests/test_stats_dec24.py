@@ -65,6 +65,7 @@ def test_new_data_invalidates_cache_at_once(admin, data):  # noqa: F811
     c = admin.get("/api/stats/panel/verification", params={"days": 30}).json()
     assert c["cached"] is False and c["verification"]["claims"]["n"] == a["verification"]["claims"]["n"] + 1
     assert admin.get("/api/stats/panel/verification", params={"days": 30, "fresh": 1}).json()["cached"] is False
+    db.close()
 
 
 def test_team_panel_needs_permission_and_hides_cost(admin, make_client, data):  # noqa: F811
@@ -104,6 +105,7 @@ def test_facets_precompute_and_stay_correct(admin, data):  # noqa: F811
     assert core.refresh_facets(db) == 1
     db.commit()
     assert db.get(ItemFacet, it.id).govs == "الكرك"
+    db.close()  # لا معاملة مفتوحة تمنع تنظيف قاعدة PostgreSQL للاختبار التالي
 
 
 def test_radar_cached_until_new_item(admin):
@@ -133,6 +135,7 @@ def test_radar_cached_until_new_item(admin):
         assert core.radar(db) == rows and not calls  # من الذاكرة
     finally:
         core._radar = orig
+        db.close()
     cache.clear()
 
 
@@ -230,6 +233,7 @@ def test_outlets_envelope_paging_and_ids(admin):
     db = next(get_db())
     db.add_all([Outlet(name=f"جهة {i:03d}") for i in range(25)])
     db.commit()
+    db.close()
     p1 = admin.get("/api/outlets", params={"envelope": 1, "limit": 10, "offset": 0}).json()
     p3 = admin.get("/api/outlets", params={"envelope": 1, "limit": 10, "offset": 20}).json()
     assert p1["total"] == 25 and len(p1["outlets"]) == 10 and len(p3["outlets"]) == 5

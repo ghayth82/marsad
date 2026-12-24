@@ -29,6 +29,10 @@ def main() -> int:
         cid = ctx.request.post(f"{BASE}/api/claims", data={"text": text}, headers=H).json()["id"]
         api = ctx.request.get(f"{BASE}/api/stats?days=7").json()
         assert cid in api["verification"]["claims"]["drill"]["ids"]
+        # كل تبويب يطلب لوحته وحدها، والثانية من الذاكرة ما لم تتغير البيانات
+        pj = ctx.request.get(f"{BASE}/api/stats/panel/verification?days=7").json()
+        assert pj["verification"]["claims"]["n"] == api["verification"]["claims"]["n"] and pj["computed_at"]
+        assert ctx.request.get(f"{BASE}/api/stats/panel/verification?days=7").json()["cached"] is True
         page = ctx.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
@@ -39,6 +43,12 @@ def main() -> int:
         expect(dialog.get_by_role("link", name=text)).to_be_visible()
         page.screenshot(path=SHOTS / "100-stats-drill.png", full_page=True)
         dialog.get_by_role("button", name="إغلاق").click()
+        expect(page.get_by_text("حُسبت الساعة")).to_be_visible()
+        page.get_by_role("button", name="أعد الحساب الآن").click()
+        expect(page.get_by_role("heading", name="توزيع الأحكام")).to_be_visible()
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.screenshot(path=SHOTS / "100-stats-mobile.png", full_page=True)
+        page.set_viewport_size({"width": 1440, "height": 900})
         # الموضوع: «اقتصاد» يُبقي الادّعاء، و«صحة» يخفيه
         page.get_by_label("الموضوع").select_option("اقتصاد")
         expect(page.get_by_role("button", name="ادّعاءات ظهرت في الفترة")).to_contain_text(str(
