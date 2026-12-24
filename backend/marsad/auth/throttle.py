@@ -45,7 +45,7 @@ _LAST_PRUNE = [0.0]
 
 def _prune(now: float) -> None:
     """يُستدعى تحت القفل: يحذف المنتهي، ويقص الزائد عن الحد بدءًا بالأقدم."""
-    if now - _LAST_PRUNE[0] < 30 and max(len(_IP), len(_KEY), len(_ACCT), len(_MISSES)) < MAX_ENTRIES:
+    if 0 <= now - _LAST_PRUNE[0] < 30 and max(len(_IP), len(_KEY), len(_ACCT), len(_MISSES)) < MAX_ENTRIES:
         return
     _LAST_PRUNE[0] = now
     for ip in [k for k, b in _IP.items() if b.get("until", 0) <= now and all(now - t >= IP_WINDOW for t in b["fails"])]:
@@ -100,6 +100,7 @@ def reset() -> None:
         _ACCT.clear()
         _GOOD.clear()
         _NOTIFIED.clear()
+        _LAST_PRUNE[0] = 0.0
 
 
 def check(email: str, ip: str, max_fails: int, lock_minutes: int, now: float | None = None) -> None:
