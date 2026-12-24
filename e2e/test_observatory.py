@@ -142,8 +142,8 @@ def main() -> int:
         expect(page.get_by_role("combobox", name="ما يُعدّ")).to_have_value("false")
         page.get_by_role("combobox", name="ما يُعدّ").select_option("all")
         z = page.locator('path[data-gov="الزرقاء"]')
-        expect(z).to_have_attribute("aria-label", re.compile("الزرقاء: ادّعاءان"))
-        expect(page.locator('path[data-gov="إربد"]')).to_have_attribute("aria-label", re.compile("ادّعاء واحد"))
+        expect(z).to_have_attribute("aria-label", re.compile("الزرقاء: شائعتان"))
+        expect(page.locator('path[data-gov="إربد"]')).to_have_attribute("aria-label", re.compile("شائعة واحدة"))
         expect(page.get_by_label("مفتاح الألوان")).to_be_visible()
         z.hover()
         expect(page.locator(".ob-tip")).to_contain_text("الزرقاء")
@@ -153,7 +153,7 @@ def main() -> int:
         table = page.get_by_role("region", name="الأرقام في جدول")
         expect(table.get_by_role("row", name=re.compile("الزرقاء 2"))).to_be_visible()
         page.get_by_role("combobox", name="الموضوع", exact=True).select_option("الاقتصاد")
-        expect(z).to_have_attribute("aria-label", re.compile("الزرقاء: ادّعاء واحد"))
+        expect(z).to_have_attribute("aria-label", re.compile("الزرقاء: شائعة واحدة"))
         page.screenshot(path=SHOTS / "G5-03-map.png", full_page=True)
 
         # 4) المواسم

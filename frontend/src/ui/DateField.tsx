@@ -41,8 +41,8 @@ export function DateField({ label, value, onChange, min, max, required, hint }: 
         <input id={id} className="inp" type="text" inputMode="numeric" dir="ltr" placeholder="يوم/شهر/سنة" value={text} required={required}
           autoComplete="off" aria-invalid={bad || undefined} aria-describedby={`${id}-h`}
           onChange={(e) => type(e.target.value)} onBlur={() => { const iso = parseDateAr(text); if (iso) setText(toDmy(iso)); }} />
-        <button type="button" className="btn sm date-pick" onClick={open} aria-label={`افتح التقويم: ${label}`} title="افتح التقويم">📅</button>
-        <input ref={picker} type="date" className="date-native" tabIndex={-1} aria-hidden="true" aria-label={`${label} (التقويم)`} title={label} value={value} min={min} max={max}
+        <button type="button" className="btn sm date-pick" onClick={open} aria-label="افتح التقويم" title="افتح التقويم">📅</button>
+        <input ref={picker} type="date" className="date-native" tabIndex={-1} aria-hidden="true" aria-label="منتقي التاريخ" value={value} min={min} max={max}
           onChange={(e) => { onChange(e.target.value); setText(toDmy(e.target.value)); setBad(false); }} />
       </span>
       <span id={`${id}-h`} className={bad ? "date-ar err" : "date-ar"}>{bad ? "تاريخ غير صحيح. اكتبه يوم/شهر/سنة مثل 15/12/2026" : hint ?? "يوم/شهر/سنة"}</span>

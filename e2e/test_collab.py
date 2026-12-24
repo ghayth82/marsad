@@ -41,10 +41,10 @@ def main() -> int:
         # كلاهما يفتح التعديل؛ غيث يحفظ أولًا؛ حفظ المحرّر يُرفض ويُعرض له الحالي
         pa.get_by_role("button", name="تعديل").click()
         pb.get_by_role("button", name="تعديل").click()
-        pa.get_by_label("نص الادّعاء").fill("صياغة غيث")
+        pa.get_by_label("الادّعاء المراد التحقق منه").fill("صياغة غيث")
         pa.get_by_role("button", name="حفظ", exact=True).click()
         expect(pa.get_by_role("heading", name="«صياغة غيث»")).to_be_visible()
-        pb.get_by_label("نص الادّعاء").fill("صياغة المحرّر")
+        pb.get_by_label("الادّعاء المراد التحقق منه").fill("صياغة المحرّر")
         pb.get_by_role("button", name="حفظ", exact=True).click()
         expect(pb.get_by_text("عدّل زميل هذا الحقل")).to_be_visible()
         pb.screenshot(path=SHOTS / "90-collab-conflict.png", full_page=True)

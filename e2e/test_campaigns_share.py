@@ -119,11 +119,11 @@ def main() -> int:
         expect(detail.get_by_text("صفحة الخبر الأول").first).to_be_visible()
         page.screenshot(path=SHOTS / "G2-01-campaigns.png", full_page=True)
         detail.get_by_label("ملاحظة (اختيارية)").fill("ثلاثة مواقع نشرت النص نفسه خلال دقائق")
-        detail.get_by_role("button", name="افتح ادّعاءً منها").click()
+        detail.get_by_role("button", name="افتح شائعة منها").click()
         expect(page).to_have_url(re.compile(r"/claims/\d+$"))
         expect(page.get_by_text("قطع المياه").first).to_be_visible()
         page.go_back()
-        expect(page.locator("[data-campaign]").get_by_role("link", name="افتح بطاقة الادّعاء")).to_be_visible()
+        expect(page.locator("[data-campaign]").get_by_role("link", name="افتح بطاقة الشائعة")).to_be_visible()
         expect(page.get_by_role("list", name="المجموعات").get_by_text("فُحصت")).to_be_visible()
 
         # 2) «عودة إشاعة»: ادّعاء حُكم عليه قبل 40 يومًا، ونص يشبهه في الإدخال الذكي
@@ -146,7 +146,7 @@ def main() -> int:
             box.get_by_label("الإدخال الذكي").fill("عاجل: التربية تقرر تعطيل المدارس الحكومية لمدة أسبوعين بسبب انتشار الانفلونزا")
             banner = box.locator("[data-rumor-return]")
             expect(banner).to_be_visible(timeout=15000)
-            expect(banner.get_by_text(re.compile("حُكم عليه قبل 40 يومًا"))).to_be_visible()
+            expect(banner.get_by_text(re.compile("حُكم عليها قبل 40 يومًا"))).to_be_visible()
             expect(banner.get_by_role("link", name="افتح التحقق السابق")).to_have_attribute("href", f"/claims/{cid}")
             page.screenshot(path=SHOTS / "G2-02-rumor-return.png", full_page=True)
         else:
@@ -185,7 +185,7 @@ def main() -> int:
                 break
             page.wait_for_timeout(3000)
         again = ra.json()
-        assert again["similar"] and again["similar"][0]["id"] == sent["id"] and "ادّعاء مشابه موجود" in again["message"]
+        assert again["similar"] and again["similar"][0]["id"] == sent["id"] and "شائعة مشابهة موجودة" in again["message"]
         # صورة وملف PDF من صفحة مقال: الصورة تظهر مصغّرة في البطاقة، ورابط المقال لا يُرسل إلى البحث العكسي، والملف يُنزَّل
         import io as _io
 

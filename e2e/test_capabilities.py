@@ -78,14 +78,14 @@ def main() -> int:
         page.get_by_label("نص يُضاف إلى الجلسة").fill("نرحب بكم جميعًا في هذا المؤتمر. ارتفعت نسبة البطالة إلى 22% هذا العام حسب وزارة العمل.")
         page.get_by_role("button", name="أضف", exact=True).click()
         expect(page.get_by_text("يستحق التحقق:")).to_be_visible()
-        page.locator("[data-segment]").filter(has_text="البطالة").get_by_role("button", name="سجّله ادّعاءً").click()
-        expect(page.get_by_text("سُجّلت ادّعاءً")).to_be_visible()
+        page.locator("[data-segment]").filter(has_text="البطالة").get_by_role("button", name="سجّلها شائعة").click()
+        expect(page.get_by_text("سُجّلت شائعة")).to_be_visible()
         page.screenshot(path=SHOTS / "303-live-session.png", full_page=True)
 
         # ---- وضع المهمة: رسالة واتساب حتى الرد الجاهز
         page.goto(f"{BASE}/mission?job=whatsapp")
         page.get_by_label("النص المتداول").fill("عاجل: قرار بإغلاق جميع المدارس في المملكة غدًا بسبب العاصفة، انشروها")
-        page.get_by_role("button", name="سجّله ادّعاءً").click()
+        page.get_by_role("button", name="سجّلها شائعة").click()
         link = page.locator("[data-step='1'] a").first
         expect(link).to_be_visible()
         cid = int(link.inner_text().split("#")[1])
@@ -114,7 +114,7 @@ def main() -> int:
         # ---- ماذا فعلتُ اليوم
         page.goto(f"{BASE}/my-day")
         expect(page.get_by_role("heading", name="ماذا فعلتُ اليوم")).to_be_visible()
-        expect(page.get_by_role("heading", name="ادّعاءات عملتَ عليها", exact=False).first).to_be_visible()
+        expect(page.get_by_role("heading", name="شائعات عملتَ عليها", exact=False).first).to_be_visible()
         page.screenshot(path=SHOTS / "306-my-day.png", full_page=True)
 
         # ---- العربية الميسّرة

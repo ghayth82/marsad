@@ -81,9 +81,9 @@ def main() -> int:
 
         # 4) رسالة واتساب في الشائعات: تُنظَّف قبل الحفظ، ثم تحذير الادّعاء المشابه
         page.goto(f"{BASE}/rumors")
-        page.get_by_label("نص الادّعاء").fill("قصير")
+        page.get_by_label("نص الشائعة").fill("قصير")
         expect(page.get_by_text("اكتب جملة كاملة: 10 أحرف على الأقل")).to_be_visible()
-        page.get_by_label("نص الادّعاء").fill(WA)
+        page.get_by_label("نص الشائعة").fill(WA)
         expect(page.get_by_text("سيُحفظ هكذا")).to_be_visible()
         expect(page.locator(".smart-clean")).not_to_contain_text("تمت إعادة التوجيه")
         expect(page.locator(".smart-clean")).to_contain_text("😱")  # الرموز داخل الجملة تبقى (7f98f9c)؛ بادئة «🚨🚨 عاجل!» تُحذف (ف6)
@@ -93,8 +93,8 @@ def main() -> int:
         first = page.url
         expect(page.get_by_text("وزارة التربية تعلن تعطيل المدارس").first).to_be_visible()
         page.goto(f"{BASE}/rumors")
-        page.get_by_label("نص الادّعاء").fill("وزاره التربيه تعلن تعطيل المدارس في كل المحافظات يوم 15/11 بسبب المنخفض")
-        warn = page.get_by_role("alert").filter(has_text="ادّعاء مشابه موجود")
+        page.get_by_label("نص الشائعة").fill("وزاره التربيه تعلن تعطيل المدارس في كل المحافظات يوم 15/11 بسبب المنخفض")
+        warn = page.get_by_role("alert").filter(has_text="شائعة مشابهة موجودة")
         expect(warn).to_be_visible()
         expect(warn.get_by_role("button", name="سجّلها رغم ذلك")).to_be_visible()
         page.screenshot(path=SHOTS / "B1-04-similar.png", full_page=True)
@@ -108,7 +108,7 @@ def main() -> int:
         expect(box.get_by_text("رسالة منسوخة من واتساب")).to_be_visible()
         expect(box.get_by_text("المرسل: أبو أحمد")).to_be_visible()
         box.get_by_role("button", name=re.compile("سجّله شائعة للتحقق")).click()
-        expect(box.get_by_text("ادّعاء مشابه موجود")).to_be_visible()
+        expect(box.get_by_text("شائعة مشابهة موجودة")).to_be_visible()
 
         # 6) صورة في الخانة ← «صورة (JPEG) من واتساب» ← مختبر الصور
         box.get_by_role("button", name="مسح").click()

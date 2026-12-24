@@ -103,9 +103,9 @@ def main() -> int:
         view.get_by_role("button", name="سجّل التواصل").click()
         expect(page.get_by_text("سُجّل التواصل.")).to_be_visible()
         expect(view.get_by_text("أكد توقف المحطات")).to_be_visible()
-        view.get_by_role("combobox", name="اختر الادّعاء").fill(TAG)
+        view.get_by_role("combobox", name="اختر الشائعة").fill(TAG)
         page.get_by_role("option").filter(has_text=cl_text).first.click()
-        view.get_by_role("button", name="اربط بالادّعاء").click()
+        view.get_by_role("button", name="اربط بالشائعة").click()
         expect(view.get_by_role("link", name=cl_text)).to_be_visible()
         page.screenshot(path=SHOTS / "140-contacts.png", full_page=True)
         # استيراد CSV بعناوين عربية: معاينة ثم إضافة

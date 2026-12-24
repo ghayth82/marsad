@@ -214,7 +214,7 @@ export function Shell() {
           <UserMenu />
         </header>
         {dest && dest.sections.length > 1 && <SubTabs sections={dest.sections} tab={tab} label={label} en={en} />}
-        <div className="sr-only" aria-live="polite" role="status">{announced}</div>
+        <div className="sr-only" aria-live="polite" aria-atomic="true">{announced}</div>
         <main className="body" id="main" tabIndex={-1}>
           {ap.hints && intro && <p className="page-intro">{intro[1]}</p>}
           <Outlet />

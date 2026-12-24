@@ -38,7 +38,7 @@ def main() -> int:
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(f"{BASE}/stats?days=7")
         expect(page.get_by_role("heading", name="توزيع الأحكام")).to_be_visible()
-        page.get_by_role("button", name="ادّعاءات ظهرت في الفترة").click()
+        page.get_by_role("button", name="شائعات ظهرت في الفترة").click()
         dialog = page.get_by_role("dialog")
         expect(dialog.get_by_role("link", name=text)).to_be_visible()
         page.screenshot(path=SHOTS / "100-stats-drill.png", full_page=True)
@@ -51,7 +51,7 @@ def main() -> int:
         page.set_viewport_size({"width": 1440, "height": 900})
         # الموضوع: «اقتصاد» يُبقي الادّعاء، و«صحة» يخفيه
         page.get_by_label("الموضوع").select_option("اقتصاد")
-        expect(page.get_by_role("button", name="ادّعاءات ظهرت في الفترة")).to_contain_text(str(
+        expect(page.get_by_role("button", name="شائعات ظهرت في الفترة")).to_contain_text(str(
             ctx.request.get(f"{BASE}/api/stats?days=7&topic=اقتصاد").json()["verification"]["claims"]["n"]))
         page.get_by_label("الموضوع").select_option("")
         for tab, heading in (("الانتشار", "ساعات الذروة في النشر"), ("المصادر", "المصادر"), ("الفريق", "حجم العمل"), ("الأثر", "الطريقة")):
@@ -80,7 +80,7 @@ def main() -> int:
         assert wb.sheetnames[0] == "ملخص" and "توزيع الأحكام" in wb.sheetnames and "المصادر" in wb.sheetnames, wb.sheetnames
         assert all(w.sheet_view.rightToLeft for w in wb.worksheets)
         summary = " ".join(str(c.value) for row in wb["ملخص"].iter_rows() for c in row if c.value)
-        assert "ادّعاءات ظهرت في الفترة" in summary and "وسيط زمن التحقق" in summary
+        assert "شائعات ظهرت في الفترة" in summary and "وسيط زمن التحقق" in summary
         page.keyboard.press("Escape")
         assert not errors, errors
         browser.close()

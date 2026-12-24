@@ -64,7 +64,7 @@ def main() -> int:
         else:
             assert ctx.request.post(f"{BASE}/api/auth/login", data=ADMIN, headers=H).ok
         page.goto(f"{BASE}/rumors")
-        page.get_by_label("نص الادّعاء").fill("صورة تُظهر طوابير طويلة أمام محطات الوقود صباح اليوم")
+        page.get_by_label("نص الشائعة").fill("صورة تُظهر طوابير طويلة أمام محطات الوقود صباح اليوم")
         page.get_by_role("button", name="تسجيل وفتح البطاقة").click()
         expect(page.get_by_text("«صورة تُظهر طوابير طويلة أمام محطات الوقود صباح اليوم»")).to_be_visible()
         cid = int(page.url.rstrip("/").rsplit("/", 1)[-1])
@@ -84,7 +84,7 @@ def main() -> int:
         page.screenshot(path=SHOTS / "33-claim-attach-image.png", full_page=True)
         # الملف نفسه مرة ثانية: لا يُرفق مرتين
         page.get_by_label("ملف الدليل").set_input_files(str(tmp / "طوابير.jpg"))
-        expect(res).to_contain_text("مرفق بهذا الادّعاء من قبل", timeout=60000)
+        expect(res).to_contain_text("مرفق بهذه الشائعة من قبل", timeout=60000)
         expect(ev.locator("[data-evidence]")).to_have_count(1)
 
         # 2) اقتراح الحكم داخل البطاقة: بلا محرك ← رسالة واضحة؛ بمحركين مختلفين ← الخلاف ظاهر والقرار للصحفي
@@ -198,8 +198,8 @@ def main() -> int:
         page.get_by_role("button", name="انسخ النص للمشاركة").click()
         expect(page.get_by_text("نُسخ النص.", exact=False).or_(page.get_by_label("نص المشاركة"))).to_be_visible()
         # تقرير الادّعاء: Word ثم صفحة الطباعة
-        page.get_by_role("button", name="تقرير الادّعاء").click()
-        dlg = page.get_by_role("dialog", name="تصدير: تقرير الادّعاء")
+        page.get_by_role("button", name="تقرير الشائعة").click()
+        dlg = page.get_by_role("dialog", name="تصدير: تقرير الشائعة")
         expect(dlg).to_be_visible()
         page.screenshot(path=SHOTS / "31-claim-export-dialog.png")
         with page.expect_download() as dl:
@@ -217,7 +217,7 @@ def main() -> int:
             dlg.get_by_role("link", name="افتح للطباعة أو PDF").click()
         pv = pop.value
         pv.wait_for_load_state()
-        expect(pv.get_by_role("heading", name="تقرير الادّعاء")).to_be_visible()
+        expect(pv.get_by_role("heading", name="تقرير الشائعة")).to_be_visible()
         expect(pv.get_by_role("button", name="اطبع أو احفظ PDF")).to_be_visible()
         pv.screenshot(path=SHOTS / "32-claim-print.png", full_page=True)
         pv.close()
@@ -228,7 +228,7 @@ def main() -> int:
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(f"{BASE}/claims/99999999")
-        expect(page.get_by_role("heading", name="الادّعاء غير موجود")).to_be_visible()
+        expect(page.get_by_role("heading", name="الشائعة غير موجودة")).to_be_visible()
         expect(page.get_by_role("link", name="إلى الشائعات")).to_have_attribute("href", "/rumors")
         page.goto(f"{BASE}/item/abc")
         expect(page.get_by_role("heading", name="الخبر غير موجود")).to_be_visible()
