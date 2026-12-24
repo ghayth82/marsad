@@ -27,19 +27,42 @@ export function netStatus(ok: boolean) {
 /** هل يدل الرد على أن الخادم لا يُوصَل إليه؟ (0 = الشبكة، 502/504 = البوابة أمام الخادم) */
 export const unreachable = (status: number) => status === 0 || status === 502 || status === 504;
 
+/** ضغطتان على زر واحد = طلب واحد: طلب الكتابة المطابق (المسار والجسم) أثناء الأول أو بعده بلحظة يحمل المفتاح نفسه،
+ * فيأخذ من الخادم الرد نفسه بدل تنفيذ ثانٍ (ادّعاءان من ضغطة مزدوجة). */
+const IDEM_WINDOW = 700;
+const idem = new Map<string, { key: string; until: number }>();
+export function idempotencyKey(method: string, path: string, body: string | undefined, now = Date.now()): string {
+  const sig = `${method} ${path} ${body ?? ""}`;
+  for (const [k, v] of idem) if (v.until < now) idem.delete(k);
+  const cur = idem.get(sig);
+  if (cur) { cur.until = Math.max(cur.until, now + IDEM_WINDOW); return cur.key; }
+  const key = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  idem.set(sig, { key, until: now + 60_000 });  // يبقى ما دام الطلب الأول جاريًا (يُقصَّر عند انتهائه)
+  return key;
+}
+function idemDone(method: string, path: string, body: string | undefined) {
+  const cur = idem.get(`${method} ${path} ${body ?? ""}`);
+  if (cur) cur.until = Date.now() + IDEM_WINDOW;
+}
+
 export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
   let res: Response;
+  const method = opts.method ?? "GET";
+  const body = opts.body === undefined ? undefined : JSON.stringify(opts.body);
+  const write = method !== "GET" && method !== "HEAD";
   try {
     res = await fetch(path, {
-      method: opts.method ?? "GET",
+      method,
       credentials: "same-origin",
-      headers: { "Content-Type": "application/json", "X-Marsad": "1" },
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      headers: { "Content-Type": "application/json", "X-Marsad": "1", ...(write ? { "Idempotency-Key": idempotencyKey(method, path, body) } : {}) },
+      body,
     });
   } catch {
+    if (write) idemDone(method, path, body);
     netStatus(false);
     throw new ApiError(0, "تعذّر الاتصال بالخادم");
   }
+  if (write) idemDone(method, path, body);
   netStatus(!unreachable(res.status));
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (res.status === 401) sessionExpired(path);

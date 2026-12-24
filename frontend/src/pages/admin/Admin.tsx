@@ -6,6 +6,7 @@ import { useCan } from "../../session";
 import { Roles } from "./Roles";
 import { BackupPage } from "./BackupPage";
 import { Settings } from "./System";
+import { Transparency } from "./Transparency";
 import { Users } from "./Users";
 
 export function Admin() {
@@ -17,6 +18,7 @@ export function Admin() {
     { to: "backup", label: "النسخ الاحتياطي", ok: can("system.manage") },
     { to: "audit", label: "سجل العمليات", ok: can("audit.view") },
     { to: "api", label: "الواجهة البرمجية", ok: can("api.manage") },
+    { to: "transparency", label: "صفحة الشفافية", ok: can("users.manage") || can("system.manage") },
   ].filter((t) => t.ok);
   if (!tabs.length) return <Forbidden />;
   return (
@@ -32,6 +34,7 @@ export function Admin() {
         <Route path="backup" element={can("system.manage") ? <BackupPage /> : <Forbidden />} />
         <Route path="audit" element={can("audit.view") ? <Audit /> : <Forbidden />} />
         <Route path="api" element={can("api.manage") ? <ApiAccess /> : <Forbidden />} />
+        <Route path="transparency" element={can("users.manage") || can("system.manage") ? <Transparency /> : <Forbidden />} />
         <Route path="*" element={<Navigate to={`/admin/${tabs[0].to}`} replace />} />
       </Routes>
     </>

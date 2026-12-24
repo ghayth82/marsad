@@ -1,0 +1,28 @@
+/* معايير النشر على بطاقة الادّعاء، ومكتب الاعتماد (H2a) */
+.claim-steps{list-style:none;display:flex;flex-wrap:wrap;gap:4px 6px;margin:6px 0 2px;padding:0;font-size:14px}
+.claim-steps li{display:flex;align-items:center;gap:6px;color:var(--mu)}
+.claim-steps .n{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;border:1px solid var(--bd);background:var(--sf2);font-weight:700;font-size:13px}
+.claim-steps .st-done{color:var(--ok)}
+.claim-steps .st-done .n{background:var(--oks);border-color:var(--ok);color:var(--ok)}
+.claim-steps .st-now{color:var(--tx);font-weight:700}
+.claim-steps .st-now .n{background:var(--ac);border-color:var(--ac);color:var(--onac)}
+.claim-steps .arr{color:var(--mu);margin-inline-start:2px}
+.claim-mobile-bar{display:none}
+@media (max-width:640px){
+  .claim-mobile-bar{display:flex;gap:8px;position:fixed;inset-inline:0;bottom:calc(58px + env(safe-area-inset-bottom));z-index:45;padding:8px 12px;
+    background:var(--sf);border-top:1px solid var(--bd);box-shadow:0 -2px 10px rgba(0,0,0,.08)}
+  .claim-mobile-bar .btn{flex:1 1 0;min-height:44px}
+  .cols:has(.claim-mobile-bar){padding-bottom:70px}
+}
+.prepub-rest summary{cursor:pointer;color:var(--mu);font-size:14px;padding:6px 0}
+.desk-page{display:flex;flex-direction:column;gap:12px}
+.desk-row{gap:10px;outline:none}
+.desk-row.sel{border-color:var(--ac);box-shadow:0 0 0 2px var(--acs)}
+.desk-claim{display:flex;flex-direction:column;gap:2px}
+.desk-title{font-weight:700;font-size:17px;overflow-wrap:anywhere}
+.desk-cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.desk-col{display:flex;flex-direction:column;gap:6px;min-width:0}
+.desk-col .prepub-hint{margin-inline-start:0}
+.desk-prop{display:flex;flex-direction:column;gap:4px;padding-bottom:8px;border-bottom:1px solid var(--bd)}
+.desk-prop:last-child{border-bottom:none}
+@media (max-width:900px){.desk-cols{grid-template-columns:1fr}}

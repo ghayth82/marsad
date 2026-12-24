@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -368,10 +368,16 @@ class SnapIn(BaseModel):
     wayback: bool = False
     claim_id: int | None = None
     case_id: int | None = None
+    grade: str = ""  # درجة الرابط دليلًا على الادّعاء (قاطع، مؤشر قوي، لا يكفي)
+    note: str = Field("", max_length=2000)  # «ما الذي تثبته هذه الصفحة؟»
 
 
 @router.post("/snapshots")
 def make_snapshot(body: SnapIn, user: User = Depends(ARCHIVE_WRITE), db: Session = Depends(get_db)):
+    from marsad.engines.prompts import EVIDENCE_GRADES
+
+    if body.grade and body.grade not in EVIDENCE_GRADES:
+        raise HTTPException(422, "درجة الدليل غير معروفة")
     if body.case_id:
         from marsad.api.cases import _case
 
@@ -383,8 +389,15 @@ def make_snapshot(body: SnapIn, user: User = Depends(ARCHIVE_WRITE), db: Session
     if body.claim_id and s.status == "ok":
         from marsad.models.claims import Evidence
 
+        from marsad.claims.core import refresh_search
+        from marsad.models.claims import Claim
+        from marsad.text import clean_input
+
         db.add(Evidence(claim_id=body.claim_id, kind="link", title=f"نسخة مؤرشفة: {s.title or s.url}"[:400], url=s.url,
-                        sha256=s.sha256, added_by=user.id, data={"snapshot_id": s.id}))
+                        sha256=s.sha256, added_by=user.id, data={"snapshot_id": s.id}, grade=body.grade,
+                        note=clean_input(body.note, multiline=True)))
+        if (cl := db.get(Claim, body.claim_id)) is not None:
+            refresh_search(db, cl)
     record(db, user, "snapshot.create", "snapshot", str(s.id), None, {"url": s.url, "sha256": s.sha256, "wayback": s.wayback_status})
     db.commit()
     return snapshots.view(s)

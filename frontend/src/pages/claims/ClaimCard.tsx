@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, Route, Routes, useParams } from "react-router-dom";
+import { Link, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { api, apiForm, ApiError } from "../../api";
 import { DropZone, MEDIA_LIMITS } from "../../components/DropZone";
 import { Presence } from "../../components/Presence";
@@ -13,14 +13,17 @@ import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/c
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { RumorReturn } from "../../components/RumorReturn";
 import { CopyToTraining } from "../training/Sandbox";
-import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, type FactCheck } from "./ClaimTools";
+import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, cardImages, type FactCheck } from "./ClaimTools";
+import { BundleButton, ClaimReviewPanel, CorrectionNotice, IfcnPanel, ProgressStrip, StatementPanel, labelFull, loadGlossary, steps, sublabelsFor,
+  type Glossary } from "./Standards";
+import { ApprovalDesk } from "./ApprovalDesk";
 import { ClaimPlace, HowWeVerified } from "./ObservatoryPanels";
-import { PrepublishPanel, PrepublishRecord, prepublishGate, prepublishRefused } from "../../components/Prepublish";
+import { PREPUBLISH_STATE, openPrepublish, PrepublishPanel, PrepublishRecord, prepublishGate, prepublishRefused } from "../../components/Prepublish";
 import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
 
-type V = { id: number; label: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
-type Proposal = { id: number; label: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string };
+type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
+type Proposal = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string };
 type Node = { item_id: number; parent_item_id: number | null; title: string; outlet: string; url: string; time: string; kind: string; source_kind: string };
 type Ev = { id: number; kind: string; title: string; url: string; sha256: string; grade: string; note: string; is_conclusive: boolean; added_at: string;
   has_file?: boolean; data?: { media_id?: number; media_kind?: string; date_check?: { older: boolean; text: string } | null; gps?: { lat: number; lon: number } | null } };
@@ -28,7 +31,10 @@ type Full = ClaimRow & { speaker: string; first_item: { id: number; title: strin
   official_item: { id: number; title: string; url: string } | null; official_suggestions: { item_id: number; title: string; outlet: string; denial: boolean; url: string }[];
   spread: { nodes: Node[]; coordination: { start: string; outlets: string[]; note: string }[] }; evidence: Ev[]; history: V[]; claimreview: object | null;
   proposals: Proposal[]; disagreement: boolean;
-  factcheck: FactCheck; tip: string | null; assignee_id: number | null; priority: string; due_at: string | null; has_approved: boolean; transcript: { media_id: number; start: number } | null };
+  factcheck: FactCheck; tip: string | null; assignee_id: number | null; priority: string; due_at: string | null; has_approved: boolean; transcript: { media_id: number; start: number } | null;
+  claimreview_status: { ready: boolean; missing: string; published_url: string }; correction: { line: string } | null;
+  why_chosen: { text?: string; at?: string }; why_prefill: string; claimant_contact: Record<string, string>;
+  statement: { text?: string; approved?: boolean; batch_id?: number | null; approved_at?: string } };
 
 const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
 const GRADES = ["قاطع", "مؤشر قوي", "لا يكفي"];
@@ -55,6 +61,7 @@ export function Claims() {
   return (
     <Routes>
       <Route index element={<Rumors />} />
+      <Route path="desk" element={<ApprovalDesk />} />
       <Route path=":id" element={<Card />} />
     </Routes>
   );
@@ -68,9 +75,24 @@ function Card() {
   const [msg, setMsg] = useState<Msg | null>(null);
   const [reopened, setReopened] = useState("");
   const [ev, setEv] = useState({ kind: "note", title: "", url: "", grade: "", note: "", is_conclusive: false });
-  const [vf, setVf] = useState({ label: "", evidence_grade: "", explanation: "", correction_reason: "" });
+  const [vf, setVf] = useState({ label: "", sublabel: "", evidence_grade: "", explanation: "", correction_reason: "" });
   const [edit, setEdit] = useState<{ text: string; speaker: string } | null>(null);
   const [correcting, setCorrecting] = useState(false);
+  const notice = (useLocation().state as { notice?: string } | null)?.notice ?? "";
+  const [gl, setGl] = useState<Glossary | null>(null);
+  useEffect(() => { loadGlossary().then(setGl).catch(() => setGl(null)); }, []);
+  // حالة «قبل النشر» كما تنشرها اللوحة: خطوات العمل، وتنبيه «قبل الاعتماد…» يزول حين تكتمل القائمة
+  const [ppReady, setPpReady] = useState<boolean | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent).detail as { kind: string; id: number; ready: boolean };
+      if (d.kind !== "claim" || String(d.id) !== id) return;
+      setPpReady(d.ready);
+      if (d.ready) setMsg((m) => (m && m.kind === "err" && m.at === "approve" && m.text.includes("قبل النشر") ? null : m));
+    };
+    addEventListener(PREPUBLISH_STATE, on);
+    return () => removeEventListener(PREPUBLISH_STATE, on);
+  }, [id]);
   const load = l.reload;
   const [saving, submit] = useSubmit();
   const run = async (fn: () => Promise<unknown>, ok: string, at: Where) => {
@@ -115,9 +137,12 @@ function Card() {
               {can("claims.create") && <button className="btn sm" onClick={() => setEdit({ text: c.text, speaker: c.speaker ?? "" })}>تعديل</button>}
             </div>
           )}
+          {notice && <div className="msg" role="status" data-existing>{notice}</div>}
+          <CorrectionNotice line={c.correction?.line} />
+          <ProgressStrip list={steps(c, ppReady)} />
           <div className="tabs">
             <span className={`pill ${STATUS[c.status]?.[0]}`}>{STATUS[c.status]?.[1]}</span>
-            {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{c.verdict.label} · {c.verdict.evidence_grade}{c.verdict.status === "proposed" ? " (مقترح)" : ""}</span>}
+            {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{labelFull(c.verdict as V)} · {c.verdict.evidence_grade}{c.verdict.status === "proposed" ? " (مقترح)" : ""}</span>}
             <span className="pill p-n">{countAr(c.appearances, { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا", zero: "لا ظهور مرصود" })}</span>{c.returns > 0 && <span className="pill p-bad">عاد {countAr(c.returns, TIMES)}</span>}
           </div>
           {c.first_item && <span className="mu">أول ظهور: <a href={c.first_item.url} target="_blank" rel="noreferrer noopener">{c.first_item.outlet}</a>{c.first_seen_at && ` · ${fmt(c.first_seen_at)}`}</span>}
@@ -177,17 +202,24 @@ function Card() {
           <h2>قرار الصحفي</h2>
           {approvedV && !correcting ? (
             <div className="verdict-done" data-verdict-done>
-              <span>الحكم المعتمد: <span className={`pill ${labelPill(approvedV.label)}`}>{approvedV.label} · {approvedV.evidence_grade}</span></span>
+              <span>الحكم المعتمد: <span className={`pill ${labelPill(approvedV.label)}`}>{labelFull(approvedV)} · {approvedV.evidence_grade}</span></span>
               {approvedV.approved_at && <span className="mu" style={{ fontSize: 13 }}>اعتُمد {fmt(approvedV.approved_at)}</span>}
               {approvedV.explanation && <p className="mu verdict-expl" dir="auto">{approvedV.explanation}</p>}
               {can("verdicts.propose") && !(c.proposals?.length) && <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setCorrecting(true)}>صحّح الحكم</button>}
             </div>
           ) : <>
             <span className="mu">الاقتراحات للاستئناس. الحكم لك، ويعتمده محرّر.</span>
-            {can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, evidence_grade: o.evidence, explanation: o.reasoning })} />}
+            {can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, sublabel: "", evidence_grade: o.evidence, explanation: o.reasoning })} />}
             {can("verdicts.propose") && (
               <form style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="اقتراح الحكم" onSubmit={(x) => { x.preventDefault(); submit(async () => { if (await run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), c.has_approved ? "اقتُرح التصحيح، وينتظر اعتماد محرّر." : "اقتُرح الحكم، وينتظر اعتماد محرّر.", "verdict")) setCorrecting(false); }); }}>
-                <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" aria-label="الحكم" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
+                <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" aria-label="الحكم" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value, sublabel: sublabelsFor(gl, x.target.value).includes(vf.sublabel) ? vf.sublabel : "" })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
+                {sublabelsFor(gl, vf.label).length > 0 && (
+                  <label className="fld" htmlFor="vf-sub">وصف إضافي (اختياري)
+                    <select id="vf-sub" aria-label="وصف إضافي للحكم" className="inp" value={vf.sublabel} onChange={(x) => setVf({ ...vf, sublabel: x.target.value })}>
+                      <option value="">بلا وصف إضافي</option>{sublabelsFor(gl, vf.label).map((k) => <option key={k}>{k}</option>)}
+                    </select>
+                    {vf.sublabel && <span className="mu" style={{ fontSize: 12 }}>{gl?.glossary.find((g) => g.term === vf.sublabel)?.definition} الحكم يبقى «{vf.label}» في الإحصاءات.</span>}
+                  </label>)}
                 <label className="fld" htmlFor="vf-grade">درجة الدليل<select id="vf-grade" aria-label="درجة الدليل" className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}</select></label>
                 <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" aria-label="الشرح" className="inp" rows={4} dir="auto" style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
                 {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر في سجل التصحيحات)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
@@ -206,6 +238,14 @@ function Card() {
           )}
           <ActionMsg msg={msg} at="approve" />
         </section>
+        {can("verdicts.approve") && (c.proposals?.length ?? 0) > 0 && (
+          // على الهاتف: الاعتماد في متناول الإبهام مهما نزل المحرّر في البطاقة
+          <div className="claim-mobile-bar" role="toolbar" aria-label="قرار المحرّر">
+            <button type="button" className="btn pri" onClick={() => dispatchEvent(new CustomEvent(APPROVALS_EVT, { detail: "approve" }))}>اعتماد</button>
+            <button type="button" className="btn" onClick={() => dispatchEvent(new CustomEvent(APPROVALS_EVT, { detail: "reject" }))}>رفض</button>
+            <button type="button" className="btn" onClick={() => openPrepublish("claim", c.id)}>قبل النشر</button>
+          </div>
+        )}
         {worker && !approved && <WorkflowPanel c={c} onDone={load} />}
         <MoreTabs tabs={[
           { key: "work", label: "العمل", body: <>
@@ -219,24 +259,17 @@ function Card() {
               <ActionMsg msg={msg} at="official" />
             </section>
             {worker && approved && <WorkflowPanel c={c} onDone={load} />}
+            {worker && <IfcnPanel key={`ifcn-${c.id}`} cid={c.id} why={c.why_chosen ?? {}} prefill={c.why_prefill ?? ""} contact={c.claimant_contact ?? {}} can={can("claims.create") || can("verdicts.propose")} onDone={load} />}
             <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
             <FiguresPanel cid={c.id} />
             <ClaimPlace cid={c.id} />
             {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
           </> },
           { key: "publish", label: "النشر", body: <>
-            {approved && worker ? <ResultCard cid={c.id} /> : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
-            {c.claimreview && (
-              <section className="card">
-                <h2>لمواقع التحقق</h2>
-                <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => {
-                  const a = document.createElement("a");
-                  a.href = URL.createObjectURL(new Blob([JSON.stringify(c.claimreview, null, 1)], { type: "application/json" }));
-                  a.download = `تصدير لمواقع التحقق - ادعاء ${c.id}.json`; a.click(); URL.revokeObjectURL(a.href);
-                }}>تصدير لمواقع التحقق (ClaimReview)</button>
-                <Tech><code className="blk">{JSON.stringify(c.claimreview, null, 1)}</code></Tech>
-              </section>
-            )}
+            {approved && worker ? <ResultCard cid={c.id} extra={(d, link) => <BundleButton cid={c.id} render={async () => ({ ...(await cardImages(d, link)), link })} />} />
+              : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
+            {approved && <ClaimReviewPanel cid={c.id} status={c.claimreview_status} cr={c.claimreview} can={worker} onDone={load} />}
+            {approved && worker && <StatementPanel cid={c.id} st={c.statement ?? {}} aiReady={can("engines.use")} onDone={load} />}
           </> },
           { key: "log", label: "السجل", body: (
             <section className="card">
@@ -275,6 +308,8 @@ function MoreTabs({ tabs }: { tabs: MoreTab[] }) {
   );
 }
 
+const APPROVALS_EVT = "marsad:approvals";
+
 /** الاقتراحات المنتظرة كلها أمام المعتمِد. إن اختلفت يُقال ذلك صراحة، ويختار هو واحدًا (تُستبدل البقية وتبقى في السجل). */
 function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unknown>; setMsg: (m: { kind: "ok" | "err"; text: string } | null) => void }) {
   const [list, setList] = useState<Proposal[] | null>(null);  // قائمة أحدث من الخادم حين يرد 409
@@ -286,8 +321,20 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
   const props = list ?? c.proposals;
   const disagree = differ || c.disagreement;
   const many = props.length > 1;
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // شريط الهاتف: اقتراح واحد يُعتمد أو يُرفض مباشرة؛ أكثر من اقتراح يُمرَّر إليها ليختار المحرّر
+    const on = (e: Event) => {
+      const what = (e as CustomEvent).detail as string;
+      if (many) { boxRef.current?.scrollIntoView?.({ block: "center", behavior: "smooth" }); return; }
+      if (what === "approve") approve(props[0]); else setRejecting(props[0]);
+    };
+    addEventListener(APPROVALS_EVT, on);
+    return () => removeEventListener(APPROVALS_EVT, on);
+  });
   const approve = (p: Proposal) => submit(async () => {
     setMsg(null); setWarning("");
+    // القائمة لم تكتمل: تنفتح ويقف المؤشر على أول بند لم يُعلَّم، والتنبيه يزول وحده حين تكتمل
     const gate = await prepublishGate("claim", c.id); if (!gate.ok) { setMsg({ kind: "err", text: gate.message }); return; }
     try {
       const r = await api<{ warning?: string }>(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: true, verdict_id: p.id, resolve_others: true } });
@@ -303,7 +350,7 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
     }
   });
   return (
-    <div className="msg warn approvals" style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="الأحكام بانتظار الاعتماد" data-disagreement={disagree ? "1" : "0"}>
+    <div ref={boxRef} className="msg warn approvals" style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="الأحكام بانتظار الاعتماد" data-disagreement={disagree ? "1" : "0"}>
       {disagree ? <>
         <b role="status">المقترحات مختلفة — القرار لك</b>
         <span>{countAr(props.length, { one: "اقتراح", two: "اقتراحان", few: "اقتراحات", many: "اقتراحًا" })} بانتظار الاعتماد بأحكام مختلفة. اختر الحكم الذي تعتمده؛ تصير البقية «مستبدَلة» ويبقى أثرها في السجل، ويُبلَّغ أصحابها.</span>
@@ -311,17 +358,21 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
       {props.map((p) => (
         <div key={p.id} className="row" data-proposal={p.id} style={{ alignItems: "flex-start", flexWrap: "wrap" }}>
           <span className="f" style={{ minWidth: 160 }}>
-            <b>{p.label}</b> ({p.evidence_grade}){p.explanation && <> — {p.explanation}</>}
+            <b>{labelFull(p)}</b> ({p.evidence_grade}){p.explanation && <> — {p.explanation}</>}
             {(p.created_at || p.note) && <><br /><span className="mu" style={{ fontSize: 12 }}>{p.created_at ? fmt(p.created_at) : ""}{p.note ? ` · ${p.note}` : ""}</span></>}
-            {me && p.author_id === me.id && <><br /><span className="self-approve" role="note">أنت كاتب هذا الاقتراح: اعتمادك له اعتماد ذاتي يُسجَّل مع تنبيه، ويرفضه البرنامج إن كانت «المراجعة الثنائية» مفعّلة ويوجد محرّر آخر.</span></>}
+            {me && p.author_id === me.id && <><br /><span className="self-approve" role="note">اقتراحك أنت: اعتماده اعتماد ذاتي (انظر «المراجعة الثنائية» أدناه).</span></>}
           </span>
           <span style={{ display: "flex", gap: 6 }}>
             <button type="button" className="btn sm pri" disabled={busy} onClick={() => approve(p)} aria-label={many ? `اعتماد «${p.label}»` : "اعتماد"}>{many ? "اعتماد هذا" : "اعتماد"}</button>
-            <button type="button" className="btn sm" disabled={busy} onClick={() => setRejecting(p)} aria-label={many ? `رفض «${p.label}»` : "رفض"}>رفض</button>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => setRejecting(p)} aria-label={many ? `ارفض الاقتراح «${p.label}» وأعده للكاتب` : "ارفض الاقتراح وأعده للكاتب"}>ارفض الاقتراح وأعده للكاتب</button>
           </span>
         </div>
       ))}
       {warning && <div className="msg warn" role="status" data-warning>{warning}</div>}
+      <details className="mu" style={{ fontSize: 13 }} data-four-eyes-help><summary>ما «المراجعة الثنائية»؟</summary>
+        حين يفعّلها المدير لا يعتمد كاتب الحكم حكمه بنفسه؛ يعتمده محرّر آخر. وإن كان في البرنامج معتمِد واحد فقط يُسمح له
+        باعتماد عمله مع تنبيه يُسجَّل. «ارفض الاقتراح وأعده للكاتب» يعيد الحكم المقترح إلى كاتبه بسببك؛ أما إغلاق الادّعاء
+        لأنه لا يستحق التحقق فمن «سير العمل».</details>
       {rejecting && <RejectDialog p={rejecting} onCancel={() => setRejecting(null)} onConfirm={(note) => submit(async () => {
         setMsg(null);
         try {
@@ -343,7 +394,7 @@ function RejectDialog({ p, onCancel, onConfirm, busy }: { p: Proposal; onCancel:
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", display: "grid", placeItems: "center", zIndex: 90, padding: 16 }} onClick={(e) => { if (e.target === e.currentTarget) onCancel(); }}>
       <form ref={box} className="card" style={{ maxWidth: 460, width: "100%", display: "flex", flexDirection: "column", gap: 10 }}
         onSubmit={(e) => { e.preventDefault(); if (ok) onConfirm(note.trim()); }}>
-        <h2>رفض الحكم المقترح «{p.label}»؟</h2>
+        <h2>ارفض الاقتراح «{p.label}» وأعده للكاتب؟</h2>
         <label className="fld" htmlFor="reject-reason">سبب الرفض (يصل إلى من اقترحه)
           <textarea id="reject-reason" className="inp" rows={3} style={{ height: "auto", padding: 10 }} required value={note} onChange={(e) => setNote(e.target.value)}
             placeholder="مثال: الدليل لا يكفي للحكم بالفبركة؛ نحتاج تأكيدًا من الجهة الرسمية." /></label>
@@ -393,6 +444,8 @@ function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boo
   const [res, setRes] = useState<{ m: Media; a: Attached } | null>(null);
   const [url, setUrl] = useState("");
   const [wb, setWb] = useState(false);
+  const [linkGrade, setLinkGrade] = useState("");
+  const [linkNote, setLinkNote] = useState("");
   const [linkMsg, setLinkMsg] = useState("");
   const upload = async (files: File[]) => {
     setBusy(true); setErr(""); setRes(null);
@@ -403,8 +456,8 @@ function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boo
   const archive = async (e: React.FormEvent) => {
     e.preventDefault(); setBusy(true); setErr(""); setLinkMsg("");
     try {
-      const s = await api<{ status: string; error: string; sha256: string }>("/api/snapshots", { method: "POST", body: { url: url.trim(), wayback: wb, claim_id: cid } });
-      if (s.status === "ok") { setLinkMsg("أُرشفت الصفحة كما هي الآن وأُرفقت دليلًا."); setUrl(""); await onDone(); }
+      const s = await api<{ status: string; error: string; sha256: string }>("/api/snapshots", { method: "POST", body: { url: url.trim(), wayback: wb, claim_id: cid, grade: linkGrade, note: linkNote.trim() } });
+      if (s.status === "ok") { setLinkMsg("أُرشفت الصفحة كما هي الآن وأُرفقت دليلًا."); setUrl(""); setLinkNote(""); setLinkGrade(""); await onDone(); }
       else setErr(s.error || "تعذّرت أرشفة الصفحة");
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
@@ -425,6 +478,13 @@ function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boo
       {mode === "link" && (
         <form onSubmit={archive} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <input className="inp" dir="ltr" placeholder="https://" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="رابط الصفحة" />
+          <label className="fld" htmlFor="ln-note">ما الذي تثبته هذه الصفحة؟
+            <input id="ln-note" className="inp" dir="auto" value={linkNote} onChange={(e) => setLinkNote(e.target.value)}
+              placeholder="مثال: بيان الوزارة الرسمي ينفي صدور القرار بتاريخه" /></label>
+          <label className="fld" htmlFor="ln-grade" style={{ maxWidth: 220 }}>درجة هذا الدليل
+            <select id="ln-grade" className="inp" value={linkGrade} onChange={(e) => setLinkGrade(e.target.value)}>
+              <option value="">اختر…</option>{GRADES.map((g) => <option key={g}>{g}</option>)}
+            </select></label>
           <label className="chk"><input type="checkbox" checked={wb} onChange={(e) => setWb(e.target.checked)} />احفظها في «أرشيف الإنترنت» العام أيضًا (يُرسل الرابط إلى جهة خارجية)</label>
           <button className="btn" disabled={busy || !/^https?:\/\/\S+/.test(url.trim())}>{busy ? "يؤرشف…" : "أرشف الصفحة وأرفقها"}</button>
           <span className="mu" style={{ fontSize: 12 }}>تُحفظ نسخة من الصفحة كما هي الآن مع بصمتها، فتبقى دليلًا ولو حُذفت.</span>

@@ -3,8 +3,10 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import { countAr, fmtDateAr, W } from "../lib/i18n";
+import { labelPill } from "./claims/Rumors";
 
-type Hit = { id: number; title: string; sub: string; at: string | null; link: string; count?: number };
+type Hit = { id: number; title: string; sub: string; at: string | null; link: string; count?: number;
+  verdict?: { label: string; sublabel: string; proposed: boolean } | null };
 type Group = { key: string; label: string; items: Hit[]; total: number; more: string | null };
 type Res = { q: string; groups: Group[]; total: number };
 
@@ -60,6 +62,7 @@ export function Search() {
                   <Link to={h.link} className="clamp2">{h.title}</Link>
                   {(h.sub || h.at) && <span className="mu">{[h.sub, h.at ? fmtDateAr(h.at) : ""].filter(Boolean).join(" · ")}</span>}
                 </span>
+                {h.verdict && <span className={`pill ${labelPill(h.verdict.label)}`} data-verdict>{h.verdict.sublabel ? `${h.verdict.label} (${h.verdict.sublabel})` : h.verdict.label}{h.verdict.proposed ? " (مقترح)" : ""}</span>}
               </div>
             ))}
           </section>

@@ -128,25 +128,70 @@ def main() -> int:
         page.get_by_role("checkbox", name="دليل قاطع (نتيجة فحص)").check()
         page.get_by_role("button", name="إضافة دليل").click()
         expect(page.get_by_text("أُضيف الدليل.")).to_be_visible()
+        expect(page.get_by_label("خطوات التحقق")).to_contain_text("الأدلة")  # ١ الأدلة ← ٢ الحكم ← ٣ قبل النشر ← ٤ الاعتماد
         field(page, "الحكم").locator("select").select_option("مضلل")
+        page.get_by_label("وصف إضافي للحكم").select_option("مجتزأ / خارج السياق")  # يرجع إلى «مضلل» في الإحصاءات
         field(page, "درجة الدليل").locator("select").select_option("قاطع")
         field(page, "الشرح").locator("textarea").fill("الصورة من مارس 2024، وأُعيد نشرها على أنها من اليوم.")
         page.get_by_role("button", name="اقتراح الحكم").click()
         expect(page.get_by_text("بانتظار الاعتماد")).to_be_visible()
+        expect(page.get_by_role("button", name="ارفض الاقتراح وأعده للكاتب")).to_be_visible()  # لا «رفض» ملتبس
+        # الاعتماد قبل إكمال القائمة: تنفتح القائمة ويقف المؤشر على أول بند، والتنبيه يزول حين تُتجاوز
+        page.get_by_role("button", name="اعتماد", exact=True).click()
+        expect(page.locator("[data-msg=approve]")).to_contain_text("قبل الاعتماد")
+        expect(page.locator("[data-prepublish=claim] input[type=checkbox]:focus")).to_have_count(1)
+        expect(page.get_by_role("button", name="علّم الكل")).to_have_count(0)
+        page.screenshot(path=SHOTS / "30a-claim-prepublish-focus.png", full_page=True)
+        # مكتب الاعتماد: الحكم ينتظر هنا مع أدلته وتنبيهاته
+        page.goto(f"{BASE}/claims/desk")
+        row = page.locator(f"[data-desk-row='{cid}']")
+        expect(row).to_contain_text("مضلل (مجتزأ / خارج السياق)")
+        expect(row).to_contain_text("الأدلة")
+        page.screenshot(path=SHOTS / "30b-approval-desk.png", full_page=True)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.screenshot(path=SHOTS / "30b-approval-desk-390.png", full_page=True)
+        page.goto(f"{BASE}/claims/{cid}")
+        expect(page.get_by_role("toolbar", name="قرار المحرّر")).to_be_visible()  # شريط الاعتماد على الهاتف
+        page.screenshot(path=SHOTS / "30c-claim-mobile-bar-390.png")
+        page.set_viewport_size({"width": 1440, "height": 900})
         assert req.post(f"{BASE}/api/prepublish/claim/{cid}/override", data={"reason": "الدليل قاطع (فحص آلي)"}, headers=H).ok  # قائمة «قبل النشر»
+        page.reload()
         page.get_by_role("button", name="اعتماد", exact=True).click()
         expect(page.get_by_text("حكم معتمد")).to_be_visible()
         expect(page.locator("[data-verdict-done]")).to_contain_text("مضلل")  # بعد الاعتماد: الحكم ملخّصًا ونموذج التصحيح مطوي
         expect(page.get_by_role("button", name="اقتراح تصحيح")).to_have_count(0)
         expect(page.locator("[data-prepublish-record]")).to_contain_text("تجاوزها")  # سجل «قبل النشر» يبقى للقراءة
         page.get_by_role("tab", name="النشر").click()
-        expect(page.get_by_role("button", name="تصدير لمواقع التحقق (ClaimReview)")).to_be_visible()
+        # ClaimReview برابط المقال المنشور فقط: دونه تنبيه، ومعه زر التنزيل (ولا عنوان داخلي في الملف)
+        cr = page.get_by_label("لمواقع التحقق")
+        expect(cr.get_by_role("note")).to_contain_text("رابط المقال المنشور")
+        cr.get_by_label("رابط المقال المنشور").fill("https://fact.example.org/2026/12/fuel-queues")
+        cr.get_by_role("button", name="احفظ الرابط").click()
+        expect(cr.get_by_role("button", name="نزّل ClaimReview")).to_be_visible()
+        body = req.get(f"{BASE}/api/claims/{cid}").json()["claimreview"]
+        assert body["url"].startswith("https://fact.example.org") and "localhost" not in str(body) and "127.0.0.1" not in str(body), body
+        assert body["reviewRating"]["alternateName"] == "مجتزأ / خارج السياق"
+        # حزمة جاهزة للنشر: ملف واحد فيه البطاقتان ونص المشاركة وتقرير Word وClaimReview
+        with page.expect_download() as dl:
+            page.get_by_role("button", name="حزمة جاهزة للنشر").click()
+        import zipfile
+
+        z = zipfile.ZipFile(dl.value.path())
+        names = z.namelist()
+        assert dl.value.suggested_filename.startswith("حزمة جاهزة للنشر - ") and len(names) == 5, names
+        assert sum(n.endswith(".png") for n in names) == 2 and any(n.endswith(".docx") for n in names) and any(n.endswith(".json") for n in names)
+        # بيان توضيحي من الحكم المعتمد: مسودة يعدّلها الصحفي ويعتمدها، ولا يُنشر شيء
+        sp = page.get_by_label("بيان توضيحي")
+        sp.get_by_role("button", name="اكتب المسودة").click()
+        expect(sp.get_by_label("نص البيان")).to_have_value(re.compile(r"^بيان توضيحي"))
+        sp.get_by_role("button", name="اعتمد المسودة").click()
+        expect(sp.get_by_role("status")).to_contain_text("لم يُنشر شيء")
         page.screenshot(path=SHOTS / "30-claim-card.png", full_page=True)
         # بطاقة النتيجة بلون الحكم: «مضلل» أحمر لا أخضر
         canvas = page.get_by_role("img", name="بطاقة: مضلل")
         expect(canvas).to_be_visible()
         page.wait_for_timeout(500)
-        r, g, b = page.evaluate("""() => { const c = document.querySelector('canvas[aria-label="بطاقة: مضلل"]');
+        r, g, b = page.evaluate("""() => { const c = document.querySelector('canvas[aria-label^="بطاقة: مضلل"]');
             return Array.from(c.getContext('2d').getImageData(540, 6, 1, 1).data).slice(0, 3); }""")
         assert r > 150 and g < 120 and b < 80, (r, g, b)
         ctx.grant_permissions(["clipboard-read", "clipboard-write"])

@@ -84,8 +84,9 @@ function ItemActions({ it }: { it: Full }) {
   const verify = async () => {
     setBusy(true); setMsg(null);
     try {
-      const c = await api<{ id: number }>("/api/claims", { method: "POST", body: { text: claimTextFrom(it.title, it.text), item_id: it.id } });
-      nav(`/claims/${c.id}`);
+      const c = await api<{ id: number; existing?: boolean; message?: string }>("/api/claims", { method: "POST", body: { text: claimTextFrom(it.title, it.text), item_id: it.id } });
+      // خبر مرتبط بادّعاء من قبل: يُفتح الادّعاء الموجود، وتقول البطاقة ذلك
+      nav(`/claims/${c.id}`, c.existing ? { state: { notice: c.message } } : undefined);
     } catch (e) {
       setMsg({ ok: false, text: `لم يُسجَّل الادّعاء: ${(e as Error).message}. جرّب مرة أخرى، أو سجّله من «الشائعات».` });
     } finally { setBusy(false); }

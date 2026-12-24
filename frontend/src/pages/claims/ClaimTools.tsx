@@ -88,7 +88,8 @@ export function ArchivePanel({ cid, onDone }: { cid: number; onDone: () => void 
   );
 }
 
-type CardData = { claim: string; label: string; grade: string; explanation: string; date: string; org: string; files?: { square: string; story: string }; how?: string };
+export type CardData = { claim: string; label: string; grade: string; explanation: string; date: string; org: string; files?: { square: string; story: string }; how?: string;
+  sublabel?: string; label_full?: string; correction?: string };
 
 /** لون الحكم بمعناه، ثابت في كل الأنماط: الكاذب أحمر، الصحيح أخضر، وما بينهما كهرماني. */
 export function verdictColor(label: string): { bg: string; fg: string; tone: "bad" | "ok" | "mid" } {
@@ -102,10 +103,13 @@ export function verdictColor(label: string): { bg: string; fg: string; tone: "ba
 /** نص قصير جاهز لواتساب: الحكم أولًا، ثم الادّعاء والشرح والتاريخ. */
 export function shareText(d: CardData, link: string): string {
   const mark = { bad: "🔴", ok: "🟢", mid: "🟠" }[verdictColor(d.label).tone];
-  const lines = [`${mark} *نتيجة التحقق: ${d.label}*`, `«${d.claim.length > 240 ? `${d.claim.slice(0, 237)}…` : d.claim}»`];
+  const lines = [`${mark} *نتيجة التحقق: ${d.label_full || d.label}*`, `«${d.claim.length > 240 ? `${d.claim.slice(0, 237)}…` : d.claim}»`];
+  if (d.correction) lines.push(d.correction);
   if (d.explanation) lines.push(d.explanation);
   if (d.how) lines.push(`كيف تحققنا: ${d.how}`);
-  lines.push(`درجة الدليل: ${d.grade}`, `${d.org} · ${d.date}`);
+  // «بدليل قاطع» في «كيف تحققنا» يكفي: لا «درجة الدليل» مكررة بعده
+  if (!(d.how && d.how.includes(d.grade))) lines.push(`درجة الدليل: ${d.grade}`);
+  lines.push(`${d.org} · ${d.date}`);
   if (link) lines.push(link);
   return lines.join("\n");
 }
@@ -121,7 +125,7 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number): string[
   return out;
 }
 
-function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean) {
+export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean) {
   const W = 1080, H = tall ? 1920 : 1080;
   cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d")!;
@@ -146,16 +150,51 @@ function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean) {
   ctx.fillStyle = vc.bg;
   ctx.beginPath(); ctx.roundRect(R - lw, y - 82, lw, 116, 58); ctx.fill();
   ctx.fillStyle = vc.fg; ctx.fillText(d.label, R - 45, y + 4);
+  if (d.sublabel) {
+    ctx.textAlign = "right"; ctx.fillStyle = tx; ctx.font = font(600, 40);
+    ctx.fillText(d.sublabel, R - lw - 24, y - 4);
+  }
   if (d.explanation) {
     y += 120; ctx.fillStyle = mu; ctx.font = font(400, 38);
-    for (const l of wrap(ctx, d.explanation, W - 160).slice(0, tall ? 6 : 3)) { y += 56; ctx.fillText(l, R, y); }
+    for (const l of wrap(ctx, d.explanation, W - 160).slice(0, tall ? 5 : 3)) { y += 56; ctx.fillText(l, R, y); }
   }
+  // «كيف تحققنا» المعتمد: فقرة في البطاقة العمودية (تملأ نصفها السفلي)، وسطر قصير في المربعة إن بقي مكان
+  const bottom = H - 190;
+  if (d.how) {
+    if (tall) {
+      y += 100;
+      ctx.fillStyle = vc.bg; ctx.fillRect(R - 8, y - 34, 8, 44);
+      ctx.fillStyle = tx; ctx.font = font(700, 42); ctx.fillText("كيف تحققنا", R - 24, y);
+      ctx.fillStyle = tx; ctx.font = font(400, 38);
+      const room = Math.max(0, Math.floor((bottom - y) / 58));
+      const hl = wrap(ctx, d.how, W - 180);
+      const shown = hl.slice(0, room);
+      if (hl.length > room && shown.length) shown[shown.length - 1] = `${shown[shown.length - 1].replace(/\s+\S*$/, "")}…`;
+      for (const l of shown) { y += 58; ctx.fillText(l, R - 24, y); }
+    } else if (y + 70 < bottom) {
+      y += 70; ctx.fillStyle = tx; ctx.font = font(600, 32);
+      const one = wrap(ctx, `كيف تحققنا: ${d.how}`, W - 160);
+      ctx.fillText(one.length > 1 ? `${one[0].replace(/\s+\S*$/, "").replace(/[.،,؛:]+$/, "")}…` : one[0], R, y);
+    }
+  }
+  if (d.correction) {
+    ctx.textAlign = "right"; ctx.direction = "rtl"; ctx.fillStyle = "#B45309"; ctx.font = font(600, 30);
+    ctx.fillText(wrap(ctx, d.correction, W - 160)[0], R, H - 160);
+  }
+  ctx.textAlign = "right"; ctx.direction = "rtl";
   ctx.fillStyle = mu; ctx.font = font(600, 34);
   ctx.fillText(`${d.org} · ${d.date}`, R, H - 110);
   if (link) { ctx.textAlign = "left"; ctx.direction = "ltr"; ctx.fillText(link, 80, H - 110); }
 }
 
-export function ResultCard({ cid }: { cid: number }) {
+/** البطاقتان المربعة والعمودية صورتين (للحزمة الجاهزة للنشر). */
+export async function cardImages(d: CardData, link: string): Promise<{ square: Blob | null; story: Blob | null }> {
+  await document.fonts.ready;
+  const one = (tall: boolean) => new Promise<Blob | null>((res) => { const cv = document.createElement("canvas"); draw(cv, d, link, tall); cv.toBlob(res, "image/png"); });
+  return { square: await one(false), story: await one(true) };
+}
+
+export function ResultCard({ cid, extra }: { cid: number; extra?: (d: CardData, link: string) => React.ReactNode }) {
   const [d, setD] = useState<CardData | null>(null);
   const [tall, setTall] = useState(false);
   const [link, setLink] = useState("");
@@ -178,13 +217,14 @@ export function ResultCard({ cid }: { cid: number }) {
         <button className={tall ? "on" : ""} onClick={() => setTall(true)}>عمودية</button>
       </div>
       <input className="inp" dir="ltr" placeholder="رابط مختصر لما نشرته (اختياري)" value={link} onChange={(e) => setLink(e.target.value.slice(0, 40))} aria-label="الرابط على البطاقة" />
-      <canvas ref={ref} role="img" aria-label={`بطاقة: ${d.label}`} style={{ width: "100%", maxWidth: tall ? 240 : 360, border: "1px solid var(--bd)", borderRadius: 8, alignSelf: "center" }} />
+      <canvas ref={ref} role="img" aria-label={`بطاقة: ${d.label_full || d.label}`} style={{ width: "100%", maxWidth: tall ? 240 : 360, border: "1px solid var(--bd)", borderRadius: 8, alignSelf: "center" }} />
       <button className="btn sm pri" onClick={() => { const a = document.createElement("a"); a.download = (tall ? d.files?.story : d.files?.square) ?? `بطاقة نتيجة ${tall ? "عمودية" : "مربعة"} - ادعاء ${cid}.png`; a.href = ref.current!.toDataURL("image/png"); a.click(); }}>تنزيل الصورة</button>
       <button className="btn sm" onClick={async () => {
         try { await navigator.clipboard.writeText(shareText(d, link)); setCopied("ok"); } catch { setCopied("manual"); }
       }}>انسخ النص للمشاركة</button>
       {copied === "ok" && <div className="msg ok" role="status">نُسخ النص. الصقه في واتساب أو أي محادثة.</div>}
       {copied === "manual" && <div className="share-text" aria-label="نص المشاركة">{shareText(d, link)}</div>}
+      {extra?.(d, link)}
       <span className="mu">لون الحكم بمعناه: الأحمر للمفبرك والمضلل، الأخضر للصحيح، والكهرماني لما بينهما. لأحكام الادّعاءات المعتمدة فقط.</span>
     </section>
   );
@@ -238,12 +278,12 @@ export function WorkflowPanel({ c, onDone }: { c: { id: number; status: string; 
             {Object.entries(PRI).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
       </div>
       {c.due_at && <span className={overdue ? "msg err" : "mu"}>المهلة: {fmtDateTimeAr(c.due_at)}{overdue ? " — تجاوزها" : ""}</span>}
-      {rule && <span className="mu">{reviewRule(rule, !!c.assignee_id)}</span>}
+      {rule && <details className="mu"><summary>من يعتمد الحكم؟</summary>{reviewRule(rule, !!c.assignee_id)}</details>}
       {["new", "assigned"].includes(c.status) && <button className="btn sm" onClick={() => act(() => api(`/api/claims/${c.id}/workflow/start`, { method: "POST" }), "بدأ التحقق.")}>ابدأ التحقق</button>}
       {editor && open && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <input className="inp" style={{ flex: "1 1 140px" }} placeholder="سبب الرفض" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="سبب رفض الادّعاء" />
-          <button className="btn sm danger" style={{ whiteSpace: "nowrap" }} disabled={reason.trim().length < 3} onClick={() => act(() => api(`/api/claims/${c.id}/workflow/dismiss`, { method: "POST", body: { reason } }), "رُفض الادّعاء.")}>رفض الادّعاء</button>
+          <input className="inp" style={{ flex: "1 1 140px" }} placeholder="لماذا لا يستحق التحقق؟" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="لماذا لا يستحق الادّعاء التحقق" />
+          <button className="btn sm danger" style={{ whiteSpace: "nowrap" }} disabled={reason.trim().length < 3} onClick={() => act(() => api(`/api/claims/${c.id}/workflow/dismiss`, { method: "POST", body: { reason } }), "أُغلق الادّعاء: لا يستحق التحقق.")}>أغلق الادّعاء: لا يستحق التحقق</button>
         </div>
       )}
       {msg && <div className={`msg ${msg.k}`}>{msg.t}</div>}

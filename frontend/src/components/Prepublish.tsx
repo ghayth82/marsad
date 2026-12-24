@@ -17,6 +17,15 @@ export type Check = {
 };
 type Kind = "claim" | "draft";
 const EVT = "marsad:prepublish";
+/** حالة القائمة بعد كل تحميل أو تعديل: {kind, id, ready} (خطوات البطاقة، وزوال تنبيه «قبل الاعتماد…»). */
+export const PREPUBLISH_STATE = "marsad:prepublish-state";
+/** يفتح القائمة ويمرّر إليها ويضع المؤشر على أول بند لم يُعلَّم (شريط الهاتف، «اعتماد» قبل إكمالها). */
+export function openPrepublish(kind: Kind, id: number) { window.dispatchEvent(new CustomEvent(EVT, { detail: { kind, id } })); }
+
+/** البنود ذات التنبيهات الآلية أولًا، ثم البقية بترتيبها. */
+export function orderItems<T extends { hints: unknown[] }>(items: T[]): T[] {
+  return [...items.filter((i) => i.hints.length), ...items.filter((i) => !i.hints.length)];
+}
 const WHAT: Record<Kind, string> = { claim: "الاعتماد", draft: "التصدير" };
 
 /** هل يُكمَل الإجراء (اعتماد أو تصدير)؟ إن لم تكتمل القائمة في وضع «اطلب» تُبرز اللوحة ويُعاد السبب. خطأ الشبكة لا يمنع. */
@@ -96,14 +105,26 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر", collaps
   const [editing, setEditing] = useState(false);
   const [busy, submit] = useSubmit();
   const box = useRef<HTMLElement>(null);
-  const load = useCallback(() => api<Check>(`/api/prepublish/${kind}/${id}`).then((x) => { setC(x); setErr(""); }).catch((x) => setErr((x as Error).message)), [kind, id]);
+  const [narrow, setNarrow] = useState(() => typeof matchMedia === "function" && matchMedia("(max-width: 640px)").matches);
+  useEffect(() => {
+    if (typeof matchMedia !== "function") return;
+    const mq = matchMedia("(max-width: 640px)");
+    const on = () => setNarrow(mq.matches);
+    mq.addEventListener?.("change", on);
+    return () => mq.removeEventListener?.("change", on);
+  }, []);
+  const publish = (x: Check) => window.dispatchEvent(new CustomEvent(PREPUBLISH_STATE, { detail: { kind, id, ready: x.ready } }));
+  const load = useCallback(() => api<Check>(`/api/prepublish/${kind}/${id}`).then((x) => { setC(x); setErr(""); publish(x); return x; })
+    .catch((x) => { setErr((x as Error).message); return null; }), [kind, id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { load(); }, [load]);
   useEffect(() => {
     const on = (e: Event) => {
       const d = (e as CustomEvent).detail as { kind: string; id: number };
       if (d.kind !== kind || d.id !== id) return;
-      load(); setOpen(true); setAttn(true);
+      setOpen(true); setAttn(true);
       box.current?.scrollIntoView?.({ block: "center", behavior: "smooth" });
+      // المؤشر على أول بند لم يُعلَّم، فيكمل الصحفي من حيث توقف
+      load().then(() => setTimeout(() => box.current?.querySelector<HTMLInputElement>("input[type=checkbox]:not(:checked)")?.focus({ preventScroll: true }), 60));
       setTimeout(() => setAttn(false), 4000);
     };
     addEventListener(EVT, on);
@@ -111,7 +132,7 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر", collaps
   }, [kind, id, load]);
   const post = (path: string, body?: unknown) => submit(async () => {
     setErr("");
-    try { setC(await api<Check>(`/api/prepublish/${kind}/${id}/${path}`, { method: "POST", body })); return true; }
+    try { const x = await api<Check>(`/api/prepublish/${kind}/${id}/${path}`, { method: "POST", body }); setC(x); publish(x); return true; }
     catch (x) { setErr((x as Error).message); return false; }
   });
   if (!c) return err ? <div className="msg warn">تعذّر تحميل قائمة «قبل النشر»: {err}</div> : null;
@@ -122,14 +143,18 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر", collaps
   // مطوية على البطاقة ما لم تكن فيها تنبيهات آلية؛ وتنفتح وحدها حين يُطلب إكمالها قبل الاعتماد
   const isOpen = open ?? (collapsed ? c.hint_count > 0 && !c.ready : !c.ready);
   const doneN = c.items.filter((i) => i.done).length;
-  const tickAll = () => submit(async () => {
-    setErr("");
-    try {
-      let last: Check | null = null;
-      for (const i of c.items.filter((x) => !x.done)) last = await api<Check>(`/api/prepublish/${kind}/${id}/tick`, { method: "POST", body: { key: i.key, done: true } });
-      if (last) setC(last);
-    } catch (x) { setErr((x as Error).message); }
-  });
+  // البنود ذات التنبيهات أولًا وتُعلَّم واحدًا واحدًا (لا «علّم الكل»)؛ على الهاتف تُطوى البنود بلا تنبيهات
+  const ordered = orderItems(c.items);
+  const flagged = ordered.filter((i) => i.hints.length);
+  const plain = ordered.filter((i) => !i.hints.length);
+  const row = (i: Item) => (
+    <div key={i.key} className="prepub-item" data-item={i.key} data-flagged={i.hints.length ? "1" : "0"}>
+      <label><input type="checkbox" checked={i.done} disabled={busy} onChange={(e) => post("tick", { key: i.key, done: e.target.checked })} />
+        <span>{i.label}{i.hint && <span className="mu" style={{ display: "block", fontWeight: 400, fontSize: 14 }}>{i.hint}</span>}</span></label>
+      {i.done && i.by && <span className="mu" style={{ fontSize: 12, marginInlineStart: 28 }}>علّمه {i.by} · {fmtDateTimeAr(i.at)}</span>}
+      {i.hints.map((h, k) => <div key={k} className="prepub-hint" role="note">⚠ {h.text}</div>)}
+    </div>
+  );
   return (
     <section ref={box} className={`prepub${c.ready && c.outcome ? " ready" : ""}${attn ? " attn" : ""}`} aria-labelledby={`pp-${kind}-${id}`} data-prepublish={kind}>
       <div className="desk-head">
@@ -141,21 +166,17 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر", collaps
       {c.stale && <div className="msg warn" role="status">تغيّر النص بعد إكمال القائمة؛ راجعها من جديد.</div>}
       {c.outcome && <span className="mu" style={{ fontSize: 13 }}>{c.outcome === "completed" ? "أكملها" : "تجاوزها"} {c.decided_by} · {fmtDateTimeAr(c.decided_at)}{c.reason && ` — السبب: ${c.reason}`}</span>}
       {isOpen && !editing && <>
-        {c.items.map((i) => (
-          <div key={i.key} className="prepub-item" data-item={i.key}>
-            <label><input type="checkbox" checked={i.done} disabled={busy} onChange={(e) => post("tick", { key: i.key, done: e.target.checked })} />
-              <span>{i.label}{i.hint && <span className="mu" style={{ display: "block", fontWeight: 400, fontSize: 14 }}>{i.hint}</span>}</span></label>
-            {i.done && i.by && <span className="mu" style={{ fontSize: 12, marginInlineStart: 28 }}>علّمه {i.by} · {fmtDateTimeAr(i.at)}</span>}
-            {i.hints.map((h, k) => <div key={k} className="prepub-hint" role="note">⚠ {h.text}</div>)}
-          </div>
-        ))}
+        {flagged.map(row)}
+        {narrow && flagged.length > 0 && plain.length > 0
+          ? <details className="prepub-rest" open={plain.some((i) => !i.done) && !flagged.some((i) => !i.done)}>
+              <summary>{`بنود بلا تنبيهات (${plain.filter((i) => i.done).length} من ${plain.length})`}</summary>{plain.map(row)}</details>
+          : plain.map(row)}
         {c.other_hints.map((h, k) => <div key={k} className="prepub-hint" role="note">⚠ {h.text}</div>)}
         {err && <div className="msg err" role="alert">{err}</div>}
         {!allDone && !overriding && <span className="mu" style={{ fontSize: 13 }} data-remaining>{remainingText(doneN, c.items.length)}، ثم اضغط «أكملتُ القائمة».</span>}
         {!overriding ? (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" className="btn sm pri" disabled={busy || !allDone || c.outcome === "completed"} onClick={() => post("complete")}>أكملتُ القائمة</button>
-            {!allDone && <button type="button" className="btn sm" disabled={busy} onClick={tickAll}>علّم الكل</button>}
             {(c.can_override ?? true) && <button type="button" className="btn sm" disabled={busy} onClick={() => setOverriding(true)}>تجاوز مع سبب</button>}
             {(c.can_edit_items ?? can("users.manage")) && <button type="button" className="btn sm" onClick={() => setEditing(true)}>تعديل البنود</button>}
           </div>

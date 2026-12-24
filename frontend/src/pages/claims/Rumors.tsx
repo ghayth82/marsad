@@ -76,6 +76,7 @@ export function Rumors() {
         <section className="card">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <h2 style={{ flex: 1 }}>سجل الادّعاءات</h2>
+            {can("verdicts.approve") && <Link className="btn sm" to="/claims/desk">مكتب الاعتماد</Link>}
             <ExportMenu dataset="claims" params={{ q }} status={status} />
             <input className="inp" style={{ width: 220, height: 36 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="بحث" aria-label="بحث في الادّعاءات" />
             <select className="inp" style={{ width: 150, height: 36 }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="الحالة">
