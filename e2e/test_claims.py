@@ -235,7 +235,22 @@ def main() -> int:
         page.goto(f"{BASE}/no-such-page")
         expect(page.get_by_role("heading", name="الصفحة غير موجودة")).to_be_visible()
         expect(page.get_by_role("link", name="إلى الرئيسية")).to_be_visible()
+        page.goto(f"{BASE}/media-lab/999999")  # ملف لا وجود له في المختبر: «غير موجود» لا صفحة رفع فارغة
+        expect(page.get_by_role("heading", name="الملف غير موجود")).to_be_visible()
+        expect(page).to_have_title("الصور والفيديو · مرصد التحقق")
         assert not errors, errors
+
+        # «القائمة | البطاقة» على الشاشة العريضة: الشائعة تُفتح بجانب القائمة، و«إغلاق» يعيد القائمة وحدها
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.goto(f"{BASE}/rumors")
+        page.locator(".row a").first.click()
+        pane = page.get_by_role("region", name="بطاقة الشائعة")
+        expect(pane).to_be_visible()
+        expect(page.locator("[data-split=rumors] [role=separator]")).to_have_attribute("aria-valuemin", re.compile(r"^\d+$"))
+        expect(pane.get_by_role("link", name="افتح في صفحة كاملة")).to_have_attribute("href", re.compile(r"^/claims/\d+$"))
+        page.screenshot(path=SHOTS / "33-rumors-split.png", full_page=False)
+        pane.get_by_role("button", name="إغلاق البطاقة").click()
+        expect(pane).to_be_hidden()
         browser.close()
     print("E2E الادّعاء: كل الخطوات نجحت")
     return 0
