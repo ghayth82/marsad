@@ -32,6 +32,7 @@ class MediaFile(Base):
     seen_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)  # أول مرة رأيناه
     uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     data: Mapped[dict] = mapped_column(JSON, default=dict)  # بصمة الصوت، اللحظة في الفيديو...
+    case_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # رُفعت لتحقيق سري: لفريقه وحده (0028)
 
     checks: Mapped[list["MediaCheck"]] = relationship(lazy="selectin", order_by="MediaCheck.id", cascade="all, delete-orphan")
 

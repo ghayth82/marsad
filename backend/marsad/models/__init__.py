@@ -33,6 +33,7 @@ from marsad.models.analytics import ItemFacet  # noqa: F401
 from marsad.models.capabilities import (  # noqa: F401
     BreachIncident, DataSubjectRequest, LiveSegment, LiveSession, PartnerFeed, PartnerVerdict, TextVector,
 )
+from marsad.models.privacy import ClaimSender, SenderViewGrant  # noqa: F401 — الخصوصية (J1)
 from marsad.models.deskx import (  # noqa: F401 — أدوات المكتب (J5)
     CrisisEntry, CrisisEvent, CrisisLink, LegalRisk, SpeakerLink, SpeakerProfile, VerdictPage,
 )
