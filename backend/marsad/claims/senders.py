@@ -167,7 +167,7 @@ def for_claim(db: Session, c, user: User) -> list[dict]:
 def reveal(db: Session, user: User, c, position: int | None = None) -> list[dict]:
     """يُظهر الرقم لمن يُسمح له، ويُكتب كل إظهار في سجل العمليات (من، متى، أي شائعة)."""
     if not can_view(db, user):
-        raise SenderError("لا تملك «رؤية أرقام المرسلين». يمنحها المدير من «الإدارة ← الخصوصية».")
+        raise SenderError("لا تملك «رؤية أرقام المرسلين». يمنحها المدير من «الإدارة ← حماية البيانات الشخصية».")
     q = select(ClaimSender).where(ClaimSender.claim_id == c.id, ClaimSender.sender_enc.is_not(None)).order_by(ClaimSender.position)
     if position is not None:
         q = q.where(ClaimSender.position == position)
