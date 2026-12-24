@@ -8,7 +8,10 @@ import os
 import sys
 import threading
 import uuid
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+AMMAN_TODAY = datetime.now(ZoneInfo("Asia/Amman")).date()
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -126,7 +129,7 @@ def main() -> int:
         page.get_by_role("button", name="طلب جديد").click()
         page.get_by_label("الجهة", exact=True).fill("أمانة عمّان")
         page.get_by_label("الموضوع", exact=True).fill(f"رخص الأبنية في 2025 {TAG}")
-        page.get_by_label("تاريخ التقديم").fill((date.today() - timedelta(days=12)).isoformat())
+        page.get_by_label("تاريخ التقديم").fill((AMMAN_TODAY - timedelta(days=12)).isoformat())  # الأيام تُعدّ بتقويم عمّان
         page.get_by_label("المهلة القانونية (أيام)").fill("10")
         page.get_by_role("button", name="سجّل الطلب").click()
         row = page.locator("[data-foi]", has_text=TAG)
