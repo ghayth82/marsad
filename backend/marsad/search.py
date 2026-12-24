@@ -84,16 +84,23 @@ INDEXES: dict[str, dict] = {
 }
 
 
+def _fail_on(r) -> None:
+    """رد Meilisearch بخطأ (4xx/5xx) يرفع استثناءً بدل أن يُتجاهل بصمت."""
+    if getattr(r, "status_code", 200) >= 400:
+        r.raise_for_status()
+
+
 def _setup(base: str, h: dict, kind: str = INDEX) -> None:
     if kind in _ready:
         return
     r1 = httpx.post(f"{base}/indexes", headers=h, json={"uid": kind, "primaryKey": "id"}, timeout=10)
     r2 = httpx.patch(f"{base}/indexes/{kind}/settings", headers=h, timeout=10, json=INDEXES[kind]["settings"])
-    if r1.status_code < 400 or r1.status_code == 409:  # «الفهرس موجود» ليس خطأ
-        r2.raise_for_status()
+    c1 = getattr(r1, "status_code", 200)
+    if c1 < 400 or c1 == 409:  # «الفهرس موجود» ليس خطأ
+        _fail_on(r2)
         _ready.add(kind)  # لا يُحفظ «أُعدّ» إن فشل الإعداد: يُعاد في المرة التالية
     else:
-        r1.raise_for_status()
+        _fail_on(r1)
 
 
 def index_docs(kind: str, objs: list) -> None:
@@ -104,7 +111,7 @@ def index_docs(kind: str, objs: list) -> None:
     base, h = m
     _setup(base, h, kind)
     r = httpx.post(f"{base}/indexes/{kind}/documents", headers=h, json=[INDEXES[kind]["doc"](o) for o in objs], timeout=30)
-    r.raise_for_status()  # المتصل يسجّل الفشل؛ ما فات يلتقطه التوفيق الليلي (search_health.reconcile)
+    _fail_on(r)  # المتصل يسجّل الفشل؛ ما فات يلتقطه التوفيق الليلي (search_health.reconcile)
 
 
 def delete_docs(kind: str, ids: list[int]) -> None:
