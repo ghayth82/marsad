@@ -1,12 +1,13 @@
 {
-  "release": "deps-20261125-1224",
-  "created": "2026-11-25T12:24:44Z",
+  "release": "deps-20261224-1150",
+  "created": "2026-12-24T11:50:03Z",
   "pg_major": "17",
   "sources": {
+    "postgresql": "EnterpriseDB postgresql-17.2-1-windows-x64-binaries.zip (PostgreSQL License)",
     "tessdata": "tesseract-ocr/tessdata_fast@87416418657359cb625c412a48b6e1d6d41c29bd (Apache-2.0)",
-    "ffmpeg": "BtbN/FFmpeg-Builds@autobuild-2026-11-24-12-41/ffmpeg-N-129267-g9ec5cf1aac-win64-gpl.zip (GPL)",
+    "ffmpeg": "BtbN/FFmpeg-Builds@autobuild-2026-12-23-12-40/ffmpeg-N-130592-g2f9b44c128-win64-gpl.zip (GPL)",
     "tesseract": "chocolatey tesseract 5.5.3.20260724 (Apache-2.0)",
-    "llama": "ggml-org/llama.cpp@b12722/llama-b12722-bin-win-vulkan-x64.zip (MIT)"
+    "llama": "ggml-org/llama.cpp@b13683/llama-b13683-bin-win-vulkan-x64.zip (MIT)"
   },
   "files": [
     {
@@ -21,18 +22,23 @@
     },
     {
       "name": "ffmpeg-win64-gpl.zip",
-      "sha256": "32cbd8dbacb8ab625f33799a12ca500ba3ef6161a8f9989d158fde9c4d0a71d7",
-      "bytes": 205516415
+      "sha256": "c45ec71589370e7a531e5159f77fc46a260ce4538cdd6e89d3133304a1fef8d1",
+      "bytes": 206369270
     },
     {
       "name": "llama-win-vulkan-x64.zip",
-      "sha256": "1241fdbe50964b74bad10b873688fb95aad3504fd7b159f80a59f59fbddb31f8",
-      "bytes": 39096976
+      "sha256": "1ead5466700663b7229ec90b5634e68352a88eb206726462352778610ce95f3a",
+      "bytes": 31161518
     },
     {
       "name": "osd.traineddata",
       "sha256": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
       "bytes": 10562727
+    },
+    {
+      "name": "postgresql-windows-x64-binaries.zip",
+      "sha256": "115eb69fa92430f162bdda2eced073b60fed538715fb3a19ce0bb8c2d8738d01",
+      "bytes": 311277532
     },
     {
       "name": "tessdata-LICENSE.txt",
@@ -41,7 +47,7 @@
     },
     {
       "name": "tesseract-win64.zip",
-      "sha256": "ff03b15c8e3fe58a432cad65a0c5e21334e8ea6ae1edb1718b9197ff77d189f7",
+      "sha256": "e0a5aa8f53f2ea60426b86965df1d5aafdb3761b5d63d33b5de8087d55dede44",
       "bytes": 40095811
     }
   ]

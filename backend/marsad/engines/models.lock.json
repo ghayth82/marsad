@@ -1,5 +1,5 @@
 {
- "created": "2026-11-25T13:33:19Z",
+ "created": "2026-12-24T11:57:05Z",
  "_about": "بصمات نسخ غيث على Hugging Face (من سجلات mirror-models 45612035335، ومطابقة لصفحات النسخ). الحجم يُقرأ من الخادم عند التنزيل.",
  "models": {
   "allam-7b": {
@@ -64,6 +64,38 @@
    "mirror": "GhaythMahadin/Qwen3.6-35B-A3B-GGUF",
    "source": "unsloth/Qwen3.6-35B-A3B-GGUF",
    "sha256": "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61"
+  },
+  "embeddinggemma-300m": {
+   "id": "embeddinggemma-300m",
+   "file": "embeddinggemma-300M-Q8_0.gguf",
+   "mirror": "GhaythMahadin/embeddinggemma-300M-GGUF",
+   "sha256": "b5ce9d77a3fc4b3b39ccb5643c36777911cc4eb46a66962eadfa3f5f60490d63",
+   "bytes": 333590944,
+   "source": "ggml-org/embeddinggemma-300M-GGUF"
+  },
+  "bge-m3": {
+   "id": "bge-m3",
+   "file": "bge-m3-Q8_0.gguf",
+   "mirror": "GhaythMahadin/bge-m3-GGUF",
+   "sha256": "950f4a8e5e19477a6d3c26d2f162233c20002c601f75e4b002e3239997821167",
+   "bytes": 634553760,
+   "source": "gpustack/bge-m3-GGUF"
+  },
+  "whisper-small": {
+   "id": "whisper-small",
+   "file": "ggml-small.bin",
+   "mirror": "GhaythMahadin/whisper.cpp-small",
+   "sha256": "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+   "bytes": 487601967,
+   "source": "ggerganov/whisper.cpp"
+  },
+  "whisper-large-v3-turbo": {
+   "id": "whisper-large-v3-turbo",
+   "file": "ggml-large-v3-turbo-q5_0.bin",
+   "mirror": "GhaythMahadin/whisper.cpp-large-v3-turbo",
+   "sha256": "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
+   "bytes": 574041195,
+   "source": "ggerganov/whisper.cpp"
   }
  }
 }

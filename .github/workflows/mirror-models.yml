@@ -79,4 +79,4 @@ jobs:
         with:
           name: models-lock
           path: models.lock.json
-      - run: gh release create "models-$(date +%Y%m%d-%H%M)" models.lock.json --title "بصمات النماذج المحلية" --notes "انسخ models.lock.json إلى backend/marsad/engines/" --prerelease
+      - run: gh release create "models-$(date +%Y%m%d-%H%M)-${{ github.run_id }}" models.lock.json --title "بصمات النماذج المحلية" --notes "انسخ models.lock.json إلى backend/marsad/engines/" --prerelease
