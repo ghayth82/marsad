@@ -18,6 +18,12 @@ self.addEventListener("activate", (e) => {
     .then(() => self.clients.claim()));
 });
 
+// صفحات يكتبها الخادم نفسه (ليست الواجهة): لا تُحفظ نسخةً للواجهة
+const SERVER_PAGES = ["/public/", "/certificate/", "/share-target", "/api/", "/__share/"];
+function isAppRoute(path) { return !SERVER_PAGES.some((p) => path.startsWith(p)); }
+// نسخة الواجهة نفسها (index.html من البناء) فيها عنصر الجذر؛ أي صفحة أخرى لا تُحفظ مكانها
+function isShell(html) { return html.includes('id="root"') && html.includes("/assets/"); }
+
 // حد أعلى للملفات المحفوظة: الأقدم يُحذف أولًا (البناء الواحد أقل من هذا بكثير)
 const MAX_ENTRIES = 300;
 async function trim() {
@@ -49,11 +55,12 @@ self.addEventListener("fetch", (e) => {
   }
   if (e.request.method !== "GET" || url.pathname.startsWith("/api/") || url.pathname.startsWith("/__share/")) return;
   if (e.request.mode === "navigate") {
-    // الشبكة أولًا، ونسخة الواجهة عند انقطاعها
+    // الشبكة أولًا، ونسخة الواجهة عند انقطاعها. الصفحات التي يكتبها الخادم (التحقق من شهادة، النشرة العامة،
+    // التصحيحات) لا تُحفظ مكان الواجهة أبدًا: وإلا فتح المتدرّب دون شبكة فوجد صفحة الشهادة بدل البرنامج.
     e.respondWith(fetch(e.request).then((r) => {
-      if (r.ok && (r.headers.get("content-type") || "").includes("text/html")) {
+      if (r.ok && isAppRoute(url.pathname) && (r.headers.get("content-type") || "").includes("text/html")) {
         const copy = r.clone();
-        caches.open(SHELL).then((c) => c.put("/", copy));
+        copy.text().then((html) => { if (isShell(html)) return caches.open(SHELL).then((c) => c.put("/", new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }))); }).catch(() => {});
       }
       return r;
     }).catch(() => caches.match("/")));

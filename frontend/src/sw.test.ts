@@ -13,4 +13,13 @@ describe("sw.js", () => {
     expect(src).toMatch(/filter\(\(k\) => k !== SHELL && k !== SHARE\)/);
     expect(src).toContain("MAX_ENTRIES");
   });
+  it("never replaces the app shell with a server-rendered page (certificate, public bulletin)", () => {
+    expect(src).toContain('const SERVER_PAGES = ["/public/", "/certificate/"');
+    expect(src).toMatch(/isAppRoute\(url\.pathname\)/);
+    expect(src).toMatch(/isShell\(html\)/);
+    const isAppRoute = new Function("path", src.match(/const SERVER_PAGES = [^;]+;/)![0] + " return !SERVER_PAGES.some((p) => path.startsWith(p));");
+    expect(isAppRoute("/certificate/verify/ABC")).toBe(false);
+    expect(isAppRoute("/public/bulletins/3")).toBe(false);
+    expect(isAppRoute("/claims")).toBe(true);
+  });
 });

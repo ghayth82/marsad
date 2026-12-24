@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Me } from "../api";
 import { DEFAULT_FRAME, Frame } from "../components/Frame";
 import { useSession } from "../session";
+import { SetupImport } from "../components/SetupImport";
 
 function AuthCard({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
   return (
@@ -92,6 +93,7 @@ export function Setup() {
         {err && <div className="msg err" role="alert">{err}</div>}
         <button className="btn pri" disabled={busy}>إنشاء حساب المدير</button>
       </form>
+      <SetupImport needCode={needCode} code={f.setup_code} />
     </AuthCard>
   );
 }

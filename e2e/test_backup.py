@@ -96,13 +96,45 @@ def main() -> int:
         expect(restore.get_by_label("قاعدة البيانات: المصادر والأخبار")).not_to_be_checked()  # أُضيف تلقائيًا للنسخة، لا يُسترد إلا باختيارك
         restore.get_by_text("استبدل", exact=True).click()
         page.screenshot(path=SHOTS / "71-backup-restore.png", full_page=True)
-        page.once("dialog", lambda d: d.accept())
         restore.get_by_role("button", name="استرد المختار").click()
+        page.get_by_role("alertdialog", name="استبدال من النسخة").get_by_role("button", name="استبدل").click()
         expect(restore.get_by_role("status")).to_contain_text("تمّ الاسترداد", timeout=30000)
         expect(restore.get_by_role("status")).to_contain_text("قبل الاسترداد")
         texts = {c["text"] for c in ctx.request.get(f"{BASE}/api/claims?limit=300").json()}
         assert text in texts and later not in texts, texts
         assert any(c["id"] == cid for c in ctx.request.get(f"{BASE}/api/claims?limit=300").json())
+
+        # «جرّب الاسترداد في نسخة مؤقتة»: يسترد آخر نسخة في قاعدة مؤقتة ويقول «آخر استرداد تجريبي ناجح»
+        health = page.get_by_role("region", name="صحة النسخ")
+        hrow = health.locator(f"[data-health='{name}']")
+        hrow.get_by_role("button", name="جرّب الاسترداد في نسخة مؤقتة").click()
+        expect(health.get_by_role("status")).to_contain_text("نجحت تجربة الاسترداد", timeout=90000)
+        expect(hrow).to_contain_text("آخر استرداد تجريبي ناجح")
+        hrow.scroll_into_view_if_needed()
+        page.screenshot(path=SHOTS / "72-backup-drill.png", full_page=False)
+
+        # «صحة النظام»: ما يحتاج إصلاحًا وما العمل، وفهرس البحث، وملف التشخيص
+        for w, h in ((1440, 900), (390, 844)):
+            page.set_viewport_size({"width": w, "height": h})
+            page.goto(f"{BASE}/admin/health")
+            sysh = page.get_by_role("region", name="صحة النظام")
+            expect(sysh).to_contain_text("ما العمل", timeout=15000)  # العامل لا يعمل مع uvicorn وحده
+            expect(page.get_by_role("region", name="فهرس البحث")).to_be_visible()
+            expect(page.get_by_role("link", name="نزّل ملف التشخيص")).to_be_visible()
+            expect(page.get_by_role("region", name="أبطأ الطلبات")).not_to_contain_text("{path:path}")
+            page.screenshot(path=SHOTS / f"73-system-health-{w}.png", full_page=True)
+        page.set_viewport_size({"width": 1440, "height": 900})
+        with page.expect_download() as dl:
+            page.get_by_role("link", name="نزّل ملف التشخيص").click()
+        assert dl.value.suggested_filename.startswith("marsad-diagnostics-"), dl.value.suggested_filename
+
+        # «التخزين والإعدادات»: إنهاء الجلسة بعد عدم النشاط، وفتح ملف نقل، والمسار المطلق
+        page.goto(f"{BASE}/admin/settings")
+        idle = page.get_by_role("region", name="إنهاء الجلسة بعد عدم النشاط")
+        expect(idle.get_by_label("مدة عدم النشاط للجميع")).to_have_value("60")
+        expect(page.get_by_text("فتح ملف نقل هنا")).to_be_visible()
+        expect(page.locator("code", has_text="./data")).to_have_count(0)
+        page.screenshot(path=SHOTS / "74-settings-idle-import.png", full_page=True)
 
         # «نزّل الصفحة الأصلية» في الخبر (إن كان في القاعدة خبر مؤرشف)
         items = ctx.request.get(f"{BASE}/api/items?limit=50").json()["items"]

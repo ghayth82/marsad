@@ -69,7 +69,7 @@ export function Contacts() {
         <ExportMenu href="/api/contacts/export" formats={["xlsx", "csv"]} title="تصدير جهات الاتصال" />
         <a className="btn sm" href="/api/contacts/export?fmt=vcf" download data-hint="بطاقات جهات الاتصال (vCard) تفتحها في الهاتف أو البريد.">بطاقات جهات الاتصال (vCard)</a>
       </div>
-      <div className="desk-private" role="note">جهات اتصالك خاصة بك: مشفّرة بمفتاح لا يفتحه إلا أنت ومن تشاركها معه بالاسم، فلا يقرؤها المدير ولا من يملك النسخ الاحتياطية. ولا تظهر في البحث العام.</div>
+      <div className="desk-private" role="note">جهات اتصالك خاصة بك: مشفّرة بمفتاح لا يفتحه إلا أنت ومن تشاركها معه بالاسم، فلا يقرؤها المدير من البرنامج ولا من يملك نسخة من القاعدة أو النسخ الاحتياطية. ولا تظهر في البحث العام. ما لا يحميه: التشفير يجري على الخادم، فمن يتحكم بالخادم نفسه ويغيّر البرنامج عليه يستطيع التقاط كلمة سرّك عند دخولك التالي؛ للمصادر الأشد حساسية لا تكتب ما يدل عليها هنا.</div>
       <Vault onChange={() => l.reload()} />
       <div className="desk-filters">
         <input className="inp" type="search" aria-label="ابحث في جهات الاتصال" placeholder="ابحث بالاسم أو الجهة أو المجال…" value={q} onChange={(e) => setQ(e.target.value)} />

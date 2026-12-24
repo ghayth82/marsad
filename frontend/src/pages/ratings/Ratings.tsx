@@ -6,6 +6,7 @@ import { LoadState, NotFound, useLoad } from "../../ui/LoadState";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
 import { countAr, fmtDateAr, W } from "../../lib/i18n";
+import { type Job, withJob } from "../../lib/jobs";
 
 type Ind = { key?: string; ar: string; how?: string; value: number | null; ci: [number, number] | null; sample: number; min_sample: number;
   enough: boolean; good: number; bad: number; examples_bad?: Ex[]; examples_good?: Ex[]; anonymous?: number; anonymous_share?: number | null;
@@ -22,6 +23,7 @@ type Meth = { current: { version: number; weights: Record<string, number>; min_s
 
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v * 100)}٪`);
 const COLS = ["accuracy", "attribution", "corrections", "sensational"];
+const OUTLET = { one: "جهة", two: "جهتان", few: "جهات", many: "جهة", fem: true };
 const NOTICE = "داخلي فقط · لا يُنشر قبل المراجعة القانونية";
 
 export function Ratings() {
@@ -38,11 +40,31 @@ export function Ratings() {
   );
 }
 
+type Ranked = { rows: (Row & { computed_at?: string | null; from_snapshot?: boolean })[]; indicators: Record<string, string>; period_days: number;
+  methodology_version: number; total: number; has_more: boolean; pending: { id: number; name: string; items: number }[]; pending_total: number };
+
 function Ranking() {
-  const l = useLoad(() => api<{ rows: Row[]; indicators: Record<string, string>; period_days: number; methodology_version: number }>("/api/ratings"), []);
+  const [limit, setLimit] = useState(50);
+  const l = useLoad(() => api<Ranked>(`/api/ratings?limit=${limit}`), [limit]);
   const d = l.data;
   const nav = useNavigate();
+  const can = useCan();
+  const [msg, setMsg] = useState("");
+  const [busy, setBusy] = useState(false);
   if (!d) return <LoadState l={l} what="الترتيب" />;
+  const one = async (id: number) => {
+    setBusy(true); setMsg("");
+    try { await api(`/api/ratings/outlets/${id}/snapshot`, { method: "POST" }); l.reload(); } catch (x) { setMsg((x as Error).message); } finally { setBusy(false); }
+  };
+  const all = async () => {
+    setBusy(true); setMsg("");
+    try {
+      const first = await api<Job<{ outlets: number }>>("/api/ratings/recompute", { method: "POST" });
+      const r = await withJob(first, (t) => setMsg(t.replace("جارٍ الاستيراد", "يُحسب التقييم")));
+      setMsg(`حُسب تقييم ${countAr(r.outlets, OUTLET)}.`); l.reload();
+    } catch (x) { setMsg((x as Error).message); } finally { setBusy(false); }
+  };
+  const newest = d.rows.map((r) => r.computed_at).filter(Boolean).sort().pop();
   return (
     <div className="cols">
       <section className="card grow">
@@ -50,10 +72,14 @@ function Ranking() {
           <h2 style={{ flex: 1 }}>الترتيب · آخر {countAr(d.period_days, W.day)}</h2>
           <Link className="btn sm" to="methodology">المنهجية (الإصدار {d.methodology_version})</Link>
           <Link className="btn sm" to="review">المراجعة البشرية</Link>
+          {can("ratings.configure") && <button className="btn sm" disabled={busy} onClick={all}
+            title="يحسب لقطة جديدة لكل جهة الآن (في الخلفية). يجري وحده كل ليلة.">احسب الكل الآن</button>}
           <ExportMenu dataset="ratings" title="تقييم المواقع (داخلي فقط)" />
         </div>
-        <p className="mu" style={{ fontSize: 13 }}>كل رقم يمكن تتبّعه إلى الأخبار التي حُسب منها. «—» يعني أن العيّنة أقل من الحد الأدنى فلا يُعرض رقم.</p>
-        {!d.rows.length && <span className="mu">لا جهات لها أخبار في الفترة بعد.</span>}
+        <p className="mu" style={{ fontSize: 13 }}>كل رقم يمكن تتبّعه إلى الأخبار التي حُسب منها. «—» يعني أن العيّنة أقل من الحد الأدنى فلا يُعرض رقم.
+          {" "}الترتيب من آخر حساب محفوظ لكل جهة (كل ليلة){newest ? `، آخره ${fmtDateAr(newest)}` : ""}؛ البطاقة تحسب الجهة من جديد عند فتحها.</p>
+        {msg && <div className="msg" role="status">{msg}</div>}
+        {!d.rows.length && !d.pending_total && <span className="mu">لا جهات لها أخبار في الفترة بعد.</span>}
         <div style={{ overflowX: "auto" }}>
           <table className="tbl" style={{ width: "100%", borderCollapse: "collapse" }}>
             <thead><tr><th style={{ textAlign: "start" }}>الجهة</th>{COLS.map((k) => <th key={k}>{d.indicators[k]}</th>)}<th>الأخبار</th><th>المؤشر</th></tr></thead>
@@ -69,6 +95,16 @@ function Ranking() {
             </tbody>
           </table>
         </div>
+        {d.has_more && <button className="btn sm" style={{ alignSelf: "center" }} onClick={() => setLimit(limit + 50)}>عرض المزيد ({countAr(d.total - d.rows.length, OUTLET)})</button>}
+        {d.pending_total > 0 && (
+          <details aria-label="لم تُحسب بعد">
+            <summary className="mu">لم تُحسب بعد بالمنهجية الحالية: {countAr(d.pending_total, OUTLET)}</summary>
+            {d.pending.map((p) => (
+              <div className="row" key={p.id}><span className="f"><Link to={`outlets/${p.id}`}>{p.name}</Link> <span className="mu">· {countAr(p.items, W.item)}</span></span>
+                <button className="btn sm" disabled={busy} onClick={() => one(p.id)}>احسب الآن لهذه الجهة</button></div>
+            ))}
+          </details>
+        )}
       </section>
     </div>
   );

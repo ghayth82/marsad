@@ -13,9 +13,10 @@ export function SessionExpired() {
   const [needTotp, setNeedTotp] = useState(false);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
+  const [idle, setIdle] = useState(false);
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    const on = () => { setOpen(true); setErr(""); };
+    const on = (e: Event) => { setOpen(true); setErr(""); setIdle(/عدم النشاط/.test(((e as CustomEvent).detail?.reason as string) || "")); };
     window.addEventListener("marsad:expired", on);
     return () => window.removeEventListener("marsad:expired", on);
   }, []);
@@ -40,7 +41,8 @@ export function SessionExpired() {
     <div className="modal-back session-expired" role="dialog" aria-modal="true" aria-labelledby="exp-h"
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.45)", display: "grid", placeItems: "center", zIndex: 1000, padding: 16 }}>
       <form className="card" onSubmit={submit} style={{ maxWidth: 420, width: "100%", display: "flex", flexDirection: "column", gap: 10 }}>
-        <h2 id="exp-h" style={{ margin: 0 }}>انتهت جلستك</h2>
+        <h2 id="exp-h" style={{ margin: 0 }}>{idle ? "انتهت جلستك لعدم النشاط" : "انتهت جلستك"}</h2>
+        {idle && <span className="mu">لحماية حسابك على جهاز قد يستعمله غيرك، تنتهي الجلسة بعد مدة دون كتابة أو ضغط (يحددها المدير).</span>}
         <span className="mu">ادخل من جديد لتكمل. ما كتبته في الصفحة باقٍ كما هو؛ بعد الدخول أعد الضغط على الزر الذي كنت تستعمله.</span>
         <label className="fld">البريد<input ref={first} className="inp" dir="ltr" type="email" autoComplete="username" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></label>
         <label className="fld">كلمة المرور<PasswordInput className="inp" autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></label>

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { api, apiForm } from "../../api";
 import { W, agoCount, countAr, fmtDateTimeAr, sizeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
+import { HealthMore, type HealthSignals, HealthWarnings, IdlePolicy, TransferImport } from "./Reliability";
 
 // داخل برنامج سطح المكتب: نافذة اختيار مجلد وإعادة تشغيل فورية
 type TauriBridge = { core: { invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> } };
@@ -13,7 +14,7 @@ export const tauri = (): TauriBridge | undefined => (window as unknown as { __TA
 
 type Disk = { path: string; free_gb: number; total_gb: number; label?: string };
 type Storage = {
-  data_dir: string; backup_dir: string; restart_required: boolean;
+  data_dir: string; backup_dir: string; restart_required: boolean; data_path?: string; backup_path?: string;
   pending: { data_dir: string | null; backup_dir: string | null; move_data: boolean; requested_by: string; requested_at: string } | null;
   last_error: { message: string; at: string } | null;
   history: { from: { data_dir: string }; to: { data_dir: string }; requested_by: string; applied_at: string }[];
@@ -25,7 +26,7 @@ export function Settings() {
   return (
     <div className="cols">
       <div className="grow">{can("system.manage") && <><StorageCard /><FilesCard /></>}</div>
-      <div className="side">{can("users.manage") && <><FourEyes /><SecurityPolicy /></>}{can("system.manage") && <><Privacy /><Transfer /><TelegramBot /><FactCheckKey /><ReportSchedule /><Sanctions /></>}</div>
+      <div className="side">{can("users.manage") && <><FourEyes /><SecurityPolicy /><IdlePolicy /></>}{can("system.manage") && <><Privacy /><Transfer /><TransferImport /><TelegramBot /><FactCheckKey /><ReportSchedule /><Sanctions /></>}</div>
       {can("system.manage") && <div className="grow"><SocialProviders /><C2paTrust /><LabToolsAdmin /></div>}
     </div>
   );
@@ -67,8 +68,8 @@ function StorageCard() {
   return (
     <section className="card">
       <h2>التخزين</h2>
-      <div className="row"><span className="f">مجلد البيانات<br /><code dir="ltr">{st.host?.data.path ?? st.data_dir}</code></span>{st.host && <span className="pill p-n">{st.host.data.free_gb} غيغابايت فارغة</span>}</div>
-      <div className="row"><span className="f">النسخ الاحتياطي<br /><code dir="ltr">{st.host?.backups.path ?? (st.backup_dir || "النسخ الاحتياطي (داخل مجلد البيانات)")}</code></span>{st.host && <span className="pill p-n">{st.host.backups.free_gb} غيغابايت فارغة</span>}</div>
+      <div className="row"><span className="f">مجلد البيانات<br /><code dir="ltr">{st.host?.data.path ?? st.data_path ?? st.data_dir}</code></span>{st.host && <span className="pill p-n">{st.host.data.free_gb} غيغابايت فارغة</span>}</div>
+      <div className="row"><span className="f">النسخ الاحتياطي<br /><code dir="ltr">{st.host?.backups.path ?? st.backup_path ?? (st.backup_dir || "النسخ الاحتياطي (داخل مجلد البيانات)")}</code></span>{st.host && <span className="pill p-n">{st.host.backups.free_gb} غيغابايت فارغة</span>}</div>
       {st.host?.backup_fallback && <div className="msg warn">قرص النسخ الاحتياطي غير موصول؛ تُحفظ النسخ مؤقتًا داخل مجلد البيانات.</div>}
       {st.last_error && <div className="msg err">لم يُطبَّق آخر تغيير: {st.last_error.message}</div>}
       {st.pending ? (
@@ -424,7 +425,7 @@ type Health = {
   worker_heartbeat: string | null; worker_age_s?: number | null;
   disks: { label: string; path: string; free: number | null; total: number | null }[];
   slowest: { route: string; count: number; p95_ms: number; max_ms: number }[]; error?: string;
-};
+} & HealthSignals;
 
 /** «صحة النظام» للمدير: هل القاعدة والطابور والعامل والأقراص بخير، وما أبطأ الصفحات. */
 export function SystemHealth() {
@@ -439,6 +440,8 @@ export function SystemHealth() {
       <div className="grow">
         <section className="card" aria-label="صحة النظام">
           <h2>صحة النظام</h2>
+          <span className="mu" style={{ fontSize: 12 }}>هل يعمل العامل والقاعدة والبحث والنسخ، وما الذي يحتاج إصلاحًا وكيف.</span>
+          <HealthWarnings h={h} />
           {h.error && <div className="msg warn">{h.error}</div>}
           <div className="row"><span className="f">قاعدة البيانات</span><b>{h.db_bytes != null ? sizeAr(h.db_bytes) : "—"}</b></div>
           <div className="row"><span className="f">المهام في الخلفية (العامل)</span><span className={`pill ${h.worker_age_s != null && h.worker_age_s < 180 ? "p-ok" : "p-warn"}`}>{worker}</span></div>
@@ -458,6 +461,7 @@ export function SystemHealth() {
               <b>{r.p95_ms} مللي ثانية (الأبطأ {r.max_ms})</b></div>
           ))}
         </section>
+        <HealthMore h={h} reload={load} />
       </div>
       {h.indexes.length > 0 && (
         <div className="side">

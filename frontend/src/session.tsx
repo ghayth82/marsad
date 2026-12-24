@@ -1,6 +1,7 @@
 import { createContext, useRef, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, ApiError, OFFLINE_EVT, ONLINE_EVT, type Me, type Prefs } from "./api";
 import "./lib/install"; // يلتقط عرض «تثبيت التطبيق» من المتصفح مبكرًا
+import { startActivityPings } from "./lib/activity";
 
 type Ctx = {
   me: Me | null;
@@ -59,6 +60,10 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     refresh().finally(() => setLoading(false));
   }, [refresh]);
+
+  // الجلسة تنتهي بعد عدم النشاط (يحدده المدير): الكتابة والضغط يُبلَّغان مرة كل دقيقة
+  const meId = me?.id;
+  useEffect(() => (meId ? startActivityPings() : undefined), [meId]);
 
   // إعادة المحاولة تلقائيًا ما دام الخادم لا يُجيب
   useEffect(() => {

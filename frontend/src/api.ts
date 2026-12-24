@@ -8,10 +8,10 @@ export class ApiError extends Error {
 
 /** انتهت الجلسة أثناء العمل: تفتح الواجهة نافذة دخول فوق الصفحة نفسها فلا يضيع ما كُتب.
  * مسارات الدخول نفسها مستثناة (خطأ كلمة المرور ليس انتهاء جلسة). */
-export function sessionExpired(path: string) {
+export function sessionExpired(path: string, reason = "") {
   const p = path.split("?")[0];
   if (p === "/api/me" || p.startsWith("/api/auth/") || p.startsWith("/api/setup") || p.startsWith("/api/invite")) return;
-  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("marsad:expired", { detail: { path } }));
+  if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("marsad:expired", { detail: { path, reason } }));
 }
 
 /** الاتصال بالخادم أثناء العمل: أي طلب يفشل بانقطاع الشبكة (أو بوابة لا تصل إلى الخادم) يُظهر شريط «تعذّر الاتصال» فورًا،
@@ -65,7 +65,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
   if (write) idemDone(method, path, body);
   netStatus(!unreachable(res.status));
   const data = res.status === 204 ? null : await res.json().catch(() => null);
-  if (res.status === 401) sessionExpired(path);
+  if (res.status === 401) sessionExpired(path, typeof data?.detail === "string" ? data.detail : "");
   if (!res.ok) {
     const d = data?.detail;
     const msg = typeof d === "string" ? d : Array.isArray(d) ? "قيمة غير صحيحة في الحقول"
@@ -134,7 +134,7 @@ export async function apiForm<T = unknown>(path: string, form: FormData): Promis
   }
   netStatus(!unreachable(res.status));
   const data = await res.json().catch(() => null);
-  if (res.status === 401) sessionExpired(path);
+  if (res.status === 401) sessionExpired(path, typeof data?.detail === "string" ? data.detail : "");
   if (!res.ok) {
     const d = data?.detail;
     throw new ApiError(res.status, typeof d === "string" ? d : "تعذّر رفع الملف");

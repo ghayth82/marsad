@@ -3,6 +3,7 @@ import { PasswordInput } from "../../ui/PasswordInput";
 import { askConfirm } from "../../ui/confirm";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { type Job, withJob } from "../../lib/jobs";
 import { useSubmit } from "../../ui/LoadState";
 import { W, countAr, fmtDateTimeAr, sizeAr } from "../../lib/i18n";
 import { Backups, tauri } from "./System";
@@ -15,7 +16,7 @@ type Pkg = {
   last_status?: "ok" | "error" | "running"; last_run_at?: string; last_message?: string; last_file?: string; last_size?: number;
 };
 type Found = { path: string; name: string; size: number; created_at: string; package: string; encrypted: boolean };
-type Inspect = { path: string; created_at: string; package: string; encrypted: boolean; same_device: boolean;
+type Inspect = { path: string; created_at: string; package: string; encrypted: boolean; same_device: boolean; passphrase_known?: boolean;
   contents: { id: string; label: string; rows?: number; files?: number; auto?: boolean }[] };
 
 const DAYS = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"];
@@ -147,7 +148,7 @@ function Editor({ value, cat, onCancel, onSaved }: { value: typeof EMPTY & { id?
         تشفير النسخ بعبارة مرور (موصى به للقرص الخارجي: قد يضيع أو يُسرق)</label>
       {f.encrypt && <label className="fld">عبارة المرور{f.has_passphrase ? " (اتركها فارغة لإبقاء الحالية)" : ""}
         <PasswordInput className="inp" aria-label="عبارة المرور" value={f.passphrase} onChange={(e) => setF({ ...f, passphrase: e.target.value })} placeholder="8 أحرف على الأقل" />
-        <span className="mu" style={{ fontSize: 12 }}>احفظها في مكان آمن: بدونها لا تُفتح النسخ على جهاز آخر.</span></label>}
+        <span className="msg warn" style={{ fontSize: 12 }}>اكتبها الآن على ورقة أو في مدير كلمات مرور قبل الحفظ. البرنامج يعرضها لك لاحقًا على هذا الجهاز وحده (بكلمة سرّك)؛ إن تعطّل الجهاز وضاعت العبارة فلا تُفتح هذه النسخ أبدًا، ولا يستطيع أحد استعادتها.</span></label>}
       {err && <div className="msg err" role="alert">{err}</div>}
       <div style={{ display: "flex", gap: 8 }}>
         <button className="btn pri" disabled={busy || !f.name.trim() || !f.items.length || (!f.builtin && !f.dest.trim())}
@@ -180,11 +181,11 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
   };
   const open = async (b: Found, p = pass) => {
     setSel(b); setInfo(null); setMsg(null);
-    if (b.encrypted && !p) return;
     try {
+      // نسخة باقة على هذا الجهاز: البرنامج يعرف عبارتها فلا تُطلب؛ غيرها يطلب العبارة
       const r = await api<Inspect>("/api/admin/backup/inspect", { method: "POST", body: { path: b.path, passphrase: p || null } });
       setInfo(r); setPicked(r.contents.filter((c) => !c.auto).map((c) => c.id));
-    } catch (x) { err(x); }
+    } catch (x) { if (!(b.encrypted && !p)) err(x); }
   };
   const go = async () => {
     if (!info) return;
@@ -233,6 +234,7 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
       {info && (
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <h3 style={{ margin: 0 }}>ما في نسخة {fmt(info.created_at)}</h3>
+          {info.passphrase_known && <span className="mu" style={{ fontSize: 12 }}>نسخة من باقة على هذا الجهاز: البرنامج يعرف عبارة مرورها، فلا حاجة لكتابتها.</span>}
           {!info.same_device && <div className="msg warn">هذه النسخة من جهاز آخر.{info.encrypted ? "" : " لأنها غير مشفّرة، تُسترد ملفاتها فقط؛ لنقل قاعدة البيانات بين الأجهزة استعمل «ملف النقل»."}</div>}
           <Checklist cat={{ db: info.contents.filter((c) => c.id.startsWith("db:")).map((c) => ({ ...c, hint: c.auto ? "أُضيف تلقائيًا للنسخة" : "" })),
             files: info.contents.filter((c) => c.id.startsWith("files:")).map((c) => ({ ...c, hint: "" })) }} picked={picked} onChange={setPicked} />
@@ -260,7 +262,8 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
 }
 
 type HealthRow = { id: string; name: string; last_status?: string; last_run_at?: string; last_message?: string; last_test_at?: string;
-  last_test_ok?: boolean; last_test_message?: string; encrypt: boolean; scheduled: boolean };
+  last_test_ok?: boolean; last_test_message?: string; encrypt: boolean; scheduled: boolean; stale?: boolean;
+  last_drill_at?: string; last_drill_ok?: boolean; last_drill_message?: string; last_drill_ok_at?: string };
 type BkHealth = { packages: HealthRow[]; warnings: { id: string; kind: "unencrypted" | "auto_passphrase"; text: string; action: string }[] };
 
 /** صحة النسخ: آخر نسخة لكل باقة مجدولة، هل هي مشفّرة، وآخر اختبار استرداد؛ وتنبيه النسخة غير المشفّرة. */
@@ -268,6 +271,7 @@ function BackupHealth({ pkgs, onEdit, reload }: { pkgs: Pkg[]; onEdit: (p: Pkg) 
   const [h, setH] = useState<BkHealth | null>(null);
   const [reveal, setReveal] = useState<{ id: string; password: string; shown?: string } | null>(null);
   const [msg, setMsg] = useState("");
+  const [drilling, setDrilling] = useState("");
   const [, guard] = useSubmit();
   const load = () => api<BkHealth>("/api/admin/backup/health").then(setH).catch(() => {});
   useEffect(() => { load(); }, [pkgs]);
@@ -276,6 +280,15 @@ function BackupHealth({ pkgs, onEdit, reload }: { pkgs: Pkg[]; onEdit: (p: Pkg) 
     setMsg("");
     try { const r = await api<{ ok: boolean; message: string }>(`/api/admin/backup/packages/${id}/test`, { method: "POST" }); setMsg(r.ok ? `نجح اختبار الاسترداد: ${r.message}.` : `اختبار الاسترداد: ${r.message}`); }
     catch (x) { setMsg((x as Error).message); }
+    load(); reload();
+  });
+  const drill = (id: string) => guard(async () => {
+    setMsg(""); setDrilling(id);
+    try {
+      const first = await api<Job<{ ok: boolean; message: string }>>(`/api/admin/backup/packages/${id}/drill`, { method: "POST" });
+      const r = await withJob(first, () => setMsg("يُسترد في نسخة مؤقتة… (لا يمس بياناتك)"));
+      setMsg(r.ok ? `نجحت تجربة الاسترداد: ${r.message}.` : r.message);
+    } catch (x) { setMsg((x as Error).message); } finally { setDrilling(""); }
     load(); reload();
   });
   const show = () => guard(async () => {
@@ -314,8 +327,15 @@ function BackupHealth({ pkgs, onEdit, reload }: { pkgs: Pkg[]; onEdit: (p: Pkg) 
         <div className="row" key={p.id} data-health={p.name}>
           <span className="f"><b>{p.name}</b> {p.encrypt ? <span className="pill p-ok">مشفّرة</span> : <span className="pill p-bad">غير مشفّرة</span>}<br />
             <span className="mu">آخر نسخة: {p.last_run_at ? `${fmt(p.last_run_at)} (${p.last_status === "ok" ? "نجحت" : p.last_status === "running" ? "تعمل" : "فشلت"})` : "لم تُؤخذ بعد"}</span><br />
-            <span className="mu">آخر اختبار استرداد: {p.last_test_at ? `${fmt(p.last_test_at)} · ${p.last_test_ok ? "نجح" : "لم ينجح"}${p.last_test_message ? ` (${p.last_test_message})` : ""}` : "لم يُختبر بعد"}</span></span>
-          <button className="btn sm" disabled={!p.last_run_at} onClick={() => test(p.id)}>اختبر الاسترداد</button>
+            <span className="mu">آخر اختبار استرداد: {p.last_test_at ? `${fmt(p.last_test_at)} · ${p.last_test_ok ? "نجح" : "لم ينجح"}${p.last_test_message ? ` (${p.last_test_message})` : ""}` : "لم يُختبر بعد"}</span><br />
+            <span className="mu" data-drill={p.id}>آخر استرداد تجريبي ناجح: {p.last_drill_ok_at ? fmt(p.last_drill_ok_at) : "لم يُجرَّب بعد"}{p.last_drill_at && p.last_drill_ok === false ? ` · آخر تجربة لم تنجح (${p.last_drill_message})` : ""}</span>
+            {p.stale && <><br /><span className="msg warn" style={{ display: "inline-block", marginTop: 4 }}>توقفت هذه النسخة في منتصفها (أُعيد تشغيل البرنامج). شغّلها من جديد.</span></>}</span>
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <button className="btn sm" disabled={!p.last_run_at} onClick={() => test(p.id)}>اختبر الاسترداد</button>
+            <button className="btn sm" disabled={!p.last_run_at || !!drilling} data-why={!p.last_run_at ? "خذ نسخة أولًا" : undefined}
+              title="يسترد آخر نسخة فعلًا في قاعدة مؤقتة ثم يحذفها، ليتأكد أن الاسترداد يعمل. لا يمس بياناتك. يجري وحده مرة كل شهر."
+              onClick={() => drill(p.id)}>{drilling === p.id ? "يُجرَّب…" : "جرّب الاسترداد في نسخة مؤقتة"}</button>
+          </div>
         </div>
       ))}
     </section>
