@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { DateField } from "../../ui/DateField";
 import { LoadState, NotFound, useLoad, wait } from "../../ui/LoadState";
 import { Link, Route, Routes, useParams } from "react-router-dom";
 import { useReader } from "../../components/Reader";
@@ -107,7 +108,7 @@ function EntityPage() {
               {s.is_promise && <span className="pill p-ac">وعد</span>}
               {can("claims.create") && !tracked.some((t) => t.statement_id === s.id) && (track?.sid === s.id ? (
                 <span style={{ display: "flex", gap: 6 }}>
-                  <input className="inp" type="date" style={{ width: 150 }} value={track.due} onChange={(x) => setTrack({ ...track, due: x.target.value })} aria-label="موعد الوفاء" />
+                  <DateField label="موعد الوفاء" hideLabel compact style={{ width: 190 }} value={track.due} onChange={(v) => setTrack({ ...track, due: v })} />
                   <button className="btn sm pri" onClick={async () => { await api("/api/promises", { method: "POST", body: { statement_id: s.id, due_at: track.due || null } }); setTrack(null); load(); }}>تتبّع</button>
                 </span>) : <button className="btn sm" onClick={() => setTrack({ sid: s.id, due: "" })}>تتبّع كوعد</button>)}</div>
           ))}

@@ -1,4 +1,5 @@
 // الشاشة 14 (جزء): الموجزات والتقارير، وملخص للمدير، وتصدير Word وPDF.
+import { DateField } from "../../ui/DateField";
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
@@ -70,8 +71,8 @@ function ReportList() {
           <button className="btn" disabled={busy} onClick={() => gen("weekly")}>تقرير آخر 7 أيام</button>
           <h3>تقرير لفترة تختارها</h3>
           <div style={{ display: "flex", gap: 6 }}>
-            <label className="fld" style={{ flex: 1 }}>من<input className="inp" type="date" value={from} max={to} aria-invalid={reversed} aria-describedby={reversed ? "range-err" : undefined} onChange={(e) => setFrom(e.target.value)} /></label>
-            <label className="fld" style={{ flex: 1 }}>إلى<input className="inp" type="date" value={to} min={from} aria-invalid={reversed} aria-describedby={reversed ? "range-err" : undefined} onChange={(e) => setTo(e.target.value)} /></label>
+            <DateField label="من" style={{ flex: 1 }} value={from} onChange={setFrom} />
+            <DateField label="إلى" style={{ flex: 1 }} value={to} onChange={setTo} />
           </div>
           {reversed && <div id="range-err" className="msg warn" role="alert">تاريخ «إلى» قبل تاريخ «من». اجعل «من» أقدم التاريخين، ثم أنشئ التقرير.</div>}
           {(!from || !to) && <span className="mu" style={{ fontSize: 12 }}>اختر التاريخين ليُنشأ التقرير.</span>}

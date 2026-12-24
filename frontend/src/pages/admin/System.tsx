@@ -1,4 +1,5 @@
 import { C2paTrust, LabToolsAdmin } from "./LabTools";
+import { askConfirm } from "../../ui/confirm";
 import { type Job, withJob } from "../../lib/jobs";
 import { useEffect, useState } from "react";
 import { api, apiForm } from "../../api";
@@ -121,9 +122,9 @@ function FilesCard() {
   useEffect(() => { load(); }, []);
   if (!d) return <section className="card"><h2>أين ملفاتي؟</h2>{msg && <div className="msg err">{msg}</div>}</section>;
   const toggle = async (on: boolean) => {
-    if (!window.confirm(on
-      ? "ستُشفَّر ملفات وثائق التحقيقات كلها على القرص. تبقى أسماؤها مفهومة، لكنها لن تُفتح من ويندوز مباشرة، بل من داخل البرنامج فقط. هل تتابع؟"
-      : "سيُفك تشفير ملفات وثائق التحقيقات كلها، فتُفتح من ويندوز مباشرة ويقرؤها كل من يصل إلى هذا الجهاز. هل تتابع؟")) return;
+    if (!(await askConfirm({ title: on ? "تشفير وثائق التحقيقات" : "فك تشفير وثائق التحقيقات", message: on
+      ? "ستُشفَّر ملفات وثائق التحقيقات كلها على القرص. تبقى أسماؤها مفهومة، لكنها لن تُفتح من ويندوز مباشرة، بل من داخل البرنامج فقط."
+      : "سيُفك تشفير ملفات وثائق التحقيقات كلها، فتُفتح من ويندوز مباشرة ويقرؤها كل من يصل إلى هذا الجهاز.", ok: on ? "شفّرها" : "فكّ التشفير", danger: !on }))) return;
     setBusy(true); setMsg("");
     try {
       const r = await api<{ converted: number }>("/api/admin/storage/case-encryption", { method: "PUT", body: { on } });

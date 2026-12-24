@@ -10,12 +10,13 @@ import "@fontsource/ibm-plex-sans-arabic/400.css";
 import "@fontsource/ibm-plex-sans-arabic/600.css";
 import "@fontsource/ibm-plex-sans-arabic/700.css";
 import "./theme.css";
+import "./styles/onboarding.css";
 import { StrictMode, Suspense, lazy, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { ItemPage } from "./components/Reader";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Shell } from "./components/Shell";
-import { SECTIONS, visibleSections } from "./nav";
+import { ALIASES, SECTIONS, visibleSections } from "./nav";
 import { AcceptInvite, Login, Setup } from "./pages/Auth";
 import { JoinInvite } from "./pages/training/JoinInvite";
 import { Dashboard, Placeholder } from "./pages/Dashboard";
@@ -147,6 +148,7 @@ function Routed() {
         <Route path="item/:id" element={allowed.has("/live") || allowed.has("/stories") || allowed.has("/entities") ? <ItemPage /> : <Forbidden />} />
         <Route path="ratings/*" element={allowed.has("/ratings") ? <Ratings /> : <Forbidden />} />
         <Route path="claims" element={<Navigate to="/rumors" replace />} />
+        {Object.entries(ALIASES).map(([from, to]) => <Route key={from} path={from.slice(1)} element={<Navigate to={to} replace />} />)}
         <Route path="claims/*" element={allowed.has("/claims") || allowed.has("/rumors") ? <Claims /> : <Forbidden />} />
         {SECTIONS.filter((s) => !BUILT.has(s.path)).map((s) => (
           <Route key={s.path} path={s.path.slice(1) + "/*"} element={allowed.has(s.path) ? <Placeholder title={s.ar} /> : <Forbidden />} />

@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import { askConfirm } from "../../ui/confirm";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
 import { fmtPublished } from "../../lib/time";
 import { useReader } from "../../components/Reader";
@@ -72,7 +73,7 @@ function StoryPage() {
       r.from_story_id ? () => api(`/api/items/${itemId}/story`, { method: "PUT", body: { story_id: r.from_story_id } }) : null);
   };
   const merge = async (other: S) => {
-    if (!confirm(`ستنتقل أخبار القصة «${other.title}» (${countAr(other.item_count, W.item)}) إلى هذه القصة «${v.story.title}»، وتبقيان قصة واحدة.\nيمكنك التراجع بعدها مباشرة. متابعة؟`)) return;
+    if (!(await askConfirm({ title: "دمج قصتين", message: `ستنتقل أخبار القصة «${other.title}» (${countAr(other.item_count, W.item)}) إلى هذه القصة «${v.story.title}»، وتبقيان قصة واحدة.\nيمكنك التراجع بعدها مباشرة.`, ok: "ادمج القصتين" }))) return;
     const r = await api<{ moved: number[]; from_story_id: number }>(`/api/stories/${id}/merge`, { method: "POST", body: { other_id: other.id } });
     done(`دُمجت «${other.title}» في هذه القصة (${countAr(r.moved.length, W.item)}). سُجّل التعديل.`,
       () => api("/api/stories/move-items", { method: "POST", body: { item_ids: r.moved, story_id: r.from_story_id } }));

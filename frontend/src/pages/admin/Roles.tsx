@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { askConfirm } from "../../ui/confirm";
 import { api } from "../../api";
 import { useSubmit } from "../../ui/LoadState";
 import { ROLE_WORDS, type Perm, type Role } from "./Users";
@@ -57,7 +58,7 @@ export function Roles() {
                 {ROLE_WORDS[r.key] && <p className="rl-desc">{ROLE_WORDS[r.key]}</p>}
                 <span className="mu">{r.description} · {countAr(r.permissions.length, { one: "صلاحية", two: "صلاحيتان", few: "صلاحيات", many: "صلاحية", fem: true })}</span></span>
               <button className="btn sm" onClick={() => startEdit(r)}>الصلاحيات</button>
-              {!r.builtin && <button className="btn sm danger" onClick={() => { if (confirm(`حذف دور «${r.name_ar}»؟ من يحمله يفقد صلاحياته، وتبقى أدواره الأخرى.`)) run(() => api(`/api/admin/roles/${r.key}`, { method: "DELETE" }), "حُذف الدور."); }}>حذف</button>}
+              {!r.builtin && <button className="btn sm danger" onClick={async () => { if (await askConfirm({ message: `حذف دور «${r.name_ar}»؟ من يحمله يفقد صلاحياته، وتبقى أدواره الأخرى.`, ok: "احذف الدور", danger: true })) run(() => api(`/api/admin/roles/${r.key}`, { method: "DELETE" }), "حُذف الدور."); }}>حذف</button>}
             </div>
           ))}
         </section>

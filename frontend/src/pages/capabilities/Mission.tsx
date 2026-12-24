@@ -38,7 +38,7 @@ export function Mission() {
 
 function Step({ n, title, done, children, active }: { n: number; title: string; done?: boolean; active?: boolean; children: React.ReactNode }) {
   return (
-    <section className={`card mission-step${done ? " done" : ""}`} aria-labelledby={`st-${n}`} style={active === false ? { opacity: 0.55 } : undefined} data-step={n}>
+    <section className={`card mission-step${done ? " done" : ""}`} aria-labelledby={`st-${n}`} data-inactive={active === false ? "1" : undefined} data-step={n}>
       <h3 id={`st-${n}`} style={{ margin: 0 }}><span className={`pill ${done ? "p-ok" : "p-ac"}`}>{done ? "✓" : n}</span> {title}</h3>
       {active !== false && children}
     </section>
@@ -72,13 +72,23 @@ function VerdictStep({ n, cid, onDone }: { n: number; cid: number | null; onDone
   );
 }
 
+/** نص الاعتماد حسب قاعدة الجهة: المراجعة الثنائية، أو الاعتماد الذاتي حين لا يوجد محرّر آخر. */
+export function approvalNote(r: { four_eyes: boolean; approvers: number } | null): string {
+  if (!r) return "الحكم مسودة حتى يُعتمد. الرد الجاهز يظهر هنا بعد الاعتماد.";
+  if (r.four_eyes) return "الحكم مسودة حتى يعتمده محرّر غير كاتبه (المراجعة الثنائية). الرد الجاهز يظهر هنا بعد الاعتماد.";
+  if (r.approvers <= 1) return "الحكم مسودة حتى يُعتمد. تعمل وحدك، فيمكنك اعتماده بنفسك ويُكتب عليه «اعتماد ذاتي». الرد الجاهز يظهر هنا بعد الاعتماد.";
+  return "الحكم مسودة حتى يعتمده محرّر. الرد الجاهز يظهر هنا بعد الاعتماد.";
+}
+
 function ApprovalStep({ n, c, reload }: { n: number; c: ClaimState | null; reload: () => void }) {
   const can = useCan();
   const approved = !!c?.has_approved;
+  const [rule, setRule] = useState<{ four_eyes: boolean; approvers: number } | null>(null);
+  useEffect(() => { api<{ four_eyes: boolean; approvers: number }>("/api/workflow/people").then(setRule).catch(() => setRule(null)); }, []);
   return (
     <Step n={n} title="الاعتماد ثم الرد الجاهز" done={approved} active={!!c && c.status !== "new"}>
       {!approved && <>
-        <div className="msg warn" role="status">الحكم مسودة حتى يعتمده محرّر غير كاتبه (المراجعة الثنائية). الرد الجاهز يظهر هنا بعد الاعتماد.</div>
+        <div className="msg warn" role="status">{approvalNote(rule)}</div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           {c && <Link className="btn" to={`/claims/${c.id}`}>افتح بطاقة الشائعة{can("verdicts.approve") ? " للاعتماد" : ""}</Link>}
           <button className="btn sm" onClick={reload}>تحقّق من الاعتماد</button>

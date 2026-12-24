@@ -1,4 +1,5 @@
 // البند 12: صفحة «الإحصاءات». كل رقم يُنقر فيفتح الادّعاءات أو المواد التي حُسب منها.
+import { DateField } from "../../ui/DateField";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
@@ -99,8 +100,8 @@ export function Stats() {
         <div className="seg" role="group" aria-label="الفترة">
           {["7", "30", "90"].map((x) => <button key={x} className={!start && days === x ? "on" : ""} onClick={() => set("days", x)}>{countAr(Number(x), W.day)}</button>)}
         </div>
-        <label className="fld" style={{ width: 150 }}>من<input className="inp" type="date" value={start} onChange={(e) => set("start", e.target.value)} /></label>
-        <label className="fld" style={{ width: 150 }}>إلى<input className="inp" type="date" value={end} onChange={(e) => set("end", e.target.value)} disabled={!start} /></label>
+        <DateField label="من" compact style={{ width: 190 }} value={start} onChange={(v) => set("start", v)} />
+        <DateField label="إلى" compact style={{ width: 190 }} value={end} onChange={(v) => set("end", v)} disabled={!start} />
         <label className="fld" style={{ width: 150 }}>الموضوع
           <select className="inp" value={topic} onChange={(e) => set("topic", e.target.value)}>
             <option value="">كل المواضيع</option>{opts?.topics.map((t) => <option key={t}>{t}</option>)}

@@ -377,7 +377,9 @@ def toggle_one(kid: int, body: PublicIn, user: User = Depends(require("verdicts.
 @public.get("/public/corrections", include_in_schema=False)
 def public_page(db: Session = Depends(get_db)):
     if not corrections.is_public(db):
-        raise HTTPException(404, "غير موجود")
+        from marsad.core.public_page import unavailable
+
+        return unavailable(db)
     return HTMLResponse(corrections.public_html(db),
                         headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'"})
 

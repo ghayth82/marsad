@@ -1,4 +1,5 @@
 // البند 14: الواجهة البرمجية — رموز الوصول بصلاحيات وتاريخ انتهاء، إشعارات Webhook موقّعة، وتوثيق المسارات.
+import { askConfirm } from "../../ui/confirm";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { useSubmit } from "../../ui/LoadState";
@@ -47,7 +48,7 @@ export function ApiAccess() {
               <span className="f"><b>{t.name}</b> <span className="mu" dir="ltr">{t.prefix}…</span><br />
                 <span className="mu">{t.scopes.map((s) => d.scopes[s] ?? (s === "share.send" ? "أرسل إلى المرصد (رمز شخصي)" : s)).join("، ")} · ينتهي {fmt(t.expires_at)} · آخر استعمال {fmt(t.last_used_at)} ({t.uses})</span></span>
               <span className={`pill ${t.revoked || t.expired ? "p-n" : "p-ok"}`}>{t.revoked ? "مسحوب" : t.expired ? "منتهٍ" : "فعّال"}</span>
-              {!t.revoked && <button className="btn sm danger" onClick={async () => { if (confirm(`سحب الرمز «${t.name}»؟ يتوقف النظام الذي يستعمله فورًا.`)) { await api(`/api/api-access/tokens/${t.id}`, { method: "DELETE" }); load(); } }}>سحب</button>}
+              {!t.revoked && <button className="btn sm danger" onClick={async () => { if (await askConfirm({ message: `سحب الرمز «${t.name}»؟ يتوقف النظام الذي يستعمله فورًا.`, ok: "اسحب الرمز", danger: true })) { await api(`/api/api-access/tokens/${t.id}`, { method: "DELETE" }); load(); } }}>سحب</button>}
             </div>
           ))}
         </section>
@@ -60,7 +61,7 @@ export function ApiAccess() {
               <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
                 <code dir="ltr" style={{ flex: 1 }}>{w.url}</code>
                 <button className="btn sm" onClick={async () => { await api(`/api/api-access/webhooks/${w.id}/test`, { method: "POST" }); load(); }}>اختبار</button>
-                <button className="btn sm danger" onClick={async () => { if (confirm("إيقاف هذا الإشعار؟ لن يصل البرنامج الآخر أي جديد.")) { await api(`/api/api-access/webhooks/${w.id}`, { method: "DELETE" }); load(); } }}>إيقاف</button>
+                <button className="btn sm danger" onClick={async () => { if (await askConfirm({ message: "إيقاف هذا الإشعار؟ لن يصل البرنامج الآخر أي جديد.", ok: "أوقف الإشعار", danger: true })) { await api(`/api/api-access/webhooks/${w.id}`, { method: "DELETE" }); load(); } }}>إيقاف</button>
               </div>
               <span className="mu">{w.events.map((e) => d.events[e] ?? e).join("، ")}</span>
               {w.deliveries.slice(0, 5).map((x) => (

@@ -64,6 +64,7 @@
 .hp-index button{border:1px solid var(--bd);background:var(--sf);color:var(--tx);border-radius:999px;padding:6px 12px;font:inherit;cursor:pointer}
 .hp-index button.on{background:var(--ac);border-color:var(--ac);color:var(--onac);font-weight:700}
 .hp-gloss{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:6px 14px;margin:0}
+.hp-gloss .hp-pair{display:contents}
 .hp-gloss dt{font-weight:700}
 .hp-gloss dd{margin:0;color:var(--mu)}
 .hp-steps{margin:0;padding-inline-start:20px;line-height:1.9}

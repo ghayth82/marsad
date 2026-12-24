@@ -1,5 +1,6 @@
 // معايير النشر على بطاقة الادّعاء: خطوات العمل، إشعار التصحيح، لماذا اخترنا الادّعاء والتواصل مع صاحبه،
 // رابط المقال المنشور (ClaimReview)، البيان التوضيحي، والحزمة الجاهزة للنشر. لا شيء يُنشر وحده.
+import { DateField } from "../../ui/DateField";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, ApiError } from "../../api";
@@ -26,7 +27,9 @@ export const labelFull = (v: { label: string; sublabel?: string } | null | undef
 
 // ---------- خطوات العمل ----------
 
-export type Step = { n: number; label: string; state: "done" | "now" | "todo" };
+export type Step = { n: number; label: string; state: "done" | "now" | "todo" | "skipped" };
+/** حالة الخطوة بكلمة يقرؤها قارئ الشاشة (العلامة وحدها لا تكفي). */
+export const STEP_STATE_AR: Record<Step["state"], string> = { done: "تمّ", now: "الآن", todo: "لم يبدأ", skipped: "تُخطّيت" };
 
 /** «١ الأدلة ← ٢ الحكم ← ٣ قبل النشر ← ٤ الاعتماد»: أين وصل الادّعاء. */
 export function steps(c: { evidence: unknown[]; proposals?: unknown[]; has_approved: boolean }, prepublishReady: boolean | null): Step[] {
@@ -35,7 +38,8 @@ export function steps(c: { evidence: unknown[]; proposals?: unknown[]; has_appro
   const approved = c.has_approved && !proposed;
   const st = (done: boolean, now: boolean): Step["state"] => (done ? "done" : now ? "now" : "todo");
   return [
-    { n: 1, label: "الأدلة", state: st(hasEv || proposed || approved, !hasEv) },
+    // حكم دون أي دليل: خطوة الأدلة «تُخطّيت» لا «تمّت»، فلا يظن أحد أن الحكم مسنود
+    { n: 1, label: "الأدلة", state: !hasEv && (proposed || approved) ? "skipped" : st(hasEv, !hasEv) },
     { n: 2, label: "الحكم", state: st(proposed || approved, hasEv && !proposed && !approved) },
     { n: 3, label: "قبل النشر", state: st(approved || (proposed && !!prepublishReady), proposed && !prepublishReady) },
     { n: 4, label: "الاعتماد", state: st(approved, proposed && !!prepublishReady) },
@@ -48,7 +52,9 @@ export function ProgressStrip({ list }: { list: Step[] }) {
     <ol className="claim-steps" aria-label="خطوات التحقق">
       {list.map((s, i) => (
         <li key={s.n} className={`st-${s.state}`} aria-current={s.state === "now" ? "step" : undefined}>
-          <span className="n" aria-hidden>{s.state === "done" ? "✓" : AR_DIGITS[s.n]}</span>{s.label}
+          <span className="n" aria-hidden>{s.state === "done" ? "✓" : s.state === "skipped" ? "–" : AR_DIGITS[s.n]}</span>{s.label}
+          <span className="sr-only">: {STEP_STATE_AR[s.state]}</span>
+          {s.state === "skipped" && <span className="mu" style={{ fontSize: 12 }} aria-hidden> (تُخطّيت)</span>}
           {i < list.length - 1 && <span className="arr" aria-hidden>←</span>}
         </li>
       ))}
@@ -87,7 +93,7 @@ export function IfcnPanel({ cid, why, prefill, contact, can, onDone }: { cid: nu
       {can && <button className="btn sm" style={{ alignSelf: "flex-start" }} disabled={busy || text.trim().length < 5} onClick={() => save({ why: text }, "حُفظ سبب الاختيار.")}>احفظ السبب</button>}
       <h3>التواصل مع صاحب الشائعة</h3>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <label className="fld" style={{ flex: "1 1 140px" }}>التاريخ<input className="inp" type="date" disabled={!can} value={ct.date ?? ""} onChange={(e) => setCt({ ...ct, date: e.target.value })} /></label>
+        <DateField label="التاريخ" compact style={{ flex: "1 1 180px" }} disabled={!can} value={ct.date ?? ""} onChange={(v) => setCt({ ...ct, date: v })} />
         <label className="fld" style={{ flex: "1 1 140px" }}>الوسيلة<select className="inp" disabled={!can} value={ct.channel ?? ""} onChange={(e) => setCt({ ...ct, channel: e.target.value })}>
           <option value="">اختر…</option>{Object.entries(CHANNELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         <label className="fld" style={{ flex: "1 1 140px" }}>النتيجة<select className="inp" disabled={!can} value={ct.result ?? ""} onChange={(e) => setCt({ ...ct, result: e.target.value })}>

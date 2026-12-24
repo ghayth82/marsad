@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from marsad.api.deps import current_user, require
 from marsad.audit import record
 from marsad.core import exports as ex
+from marsad.core.public_page import unavailable
 from marsad.db import get_db
 from marsad.models import User
 from marsad.models.claims import Claim
@@ -322,7 +323,7 @@ _PUBLIC_CSP = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe
 @public.get("/public/bulletins", include_in_schema=False)
 def public_list(db: Session = Depends(get_db)):
     if not bl.is_public(db):
-        raise HTTPException(404, "غير موجود")
+        return unavailable(db)
     rows = db.scalars(select(Bulletin).where(Bulletin.status == "approved").order_by(Bulletin.period_end.desc()).limit(52)).all()
     return HTMLResponse(bl.public_html(db, rows), headers=_PUBLIC_CSP)
 
@@ -331,7 +332,7 @@ def public_list(db: Session = Depends(get_db)):
 def public_one(bid: int, db: Session = Depends(get_db)):
     b = db.get(Bulletin, bid)
     if not bl.is_public(db) or b is None or b.status != "approved":
-        raise HTTPException(404, "غير موجود")
+        return unavailable(db)
     html = bl.public_html(db, [b], one=True)
     try:  # عدّاد المشاهدات: رقم فقط، دون ملف تعريف ولا عنوان الزائر
         bl.count(db, b, "views")
@@ -347,7 +348,7 @@ def public_share(bid: int, net: str, request: Request, db: Session = Depends(get
 
     b = db.get(Bulletin, bid)
     if not bl.is_public(db) or b is None or b.status != "approved" or net not in bl.SHARE_NETS:
-        raise HTTPException(404, "غير موجود")
+        return unavailable(db)
     try:
         bl.count(db, b, "shares")
         db.commit()

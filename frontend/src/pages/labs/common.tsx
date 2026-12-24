@@ -1,4 +1,5 @@
 import { Term } from "../../hints/HintLayer";
+import { DateTimeField } from "../../ui/DateField";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, apiForm } from "../../api";
@@ -88,8 +89,7 @@ export function UploadForm({ accept, onDone, label, sample, claimId }: { accept:
         </div>
       )}
       {isPost && !tools?.ytdlp && <span className="mu" style={{ fontSize: 12 }}>هذا رابط منشور لا رابط ملف. نزّل الفيديو على جهازك ثم ارفعه (أو يفعّل المدير «جلب الفيديو من المنصات»).</span>}
-      <label className="fld">التاريخ المدّعى (اختياري)<input className="inp" type="datetime-local" value={claimed} onChange={(e) => setClaimed(e.target.value)} aria-label="التاريخ المدّعى" />
-        <span className="mu" style={{ fontWeight: 400 }}>متى يُقال إن الصورة التُقطت؟ اتركه فارغًا إن لم تعرف.</span></label>
+      <DateTimeField label="التاريخ المدّعى (اختياري)" value={claimed} onChange={setClaimed} hint="متى يُقال إن الصورة التُقطت؟ اتركه فارغًا إن لم تعرف." />
       {err && <div className="msg err" role="alert">{err}</div>}
       <button className="btn pri" disabled={busy || (!file && !url.trim())}>{busy ? "يجري الفحص…" : file ? "افحص الملف المختار" : "افحص"}</button>
       {sample && <button type="button" className="btn" disabled={busy} onClick={async () => {

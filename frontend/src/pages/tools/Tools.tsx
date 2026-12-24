@@ -1,4 +1,6 @@
 // البند 13: «أدوات التحقق» — البلاغات، الأرقام الرسمية، الوعود، تفريغ التسجيلات، الأرشفة الفورية.
+import { askConfirm } from "../../ui/confirm";
+import { DateField } from "../../ui/DateField";
 import { SnapshotEvidence, useStamps } from "../../components/SnapshotEvidence";
 import { TipMatches } from "../../components/TipMatches";
 import { type Job, withJob } from "../../lib/jobs";
@@ -153,7 +155,7 @@ function Figures() {
           <tbody>{rows.map((r) => (
             <tr key={r.id}><td>{r.url ? <a href={r.url} target="_blank" rel="noreferrer noopener">{r.indicator}</a> : r.indicator}</td>
               <td>{r.value} {r.unit}</td><td>{r.as_of}</td><td>{r.agency}</td><td className="mu">{r.keywords.join("، ")}</td>
-              {manage && <td><button className="btn sm" onClick={async () => { if (confirm(`حذف «${r.indicator}» بتاريخ ${r.as_of}؟`)) { await api(`/api/figures/${r.id}`, { method: "DELETE" }); load(); } }}>حذف</button></td>}</tr>))}</tbody>
+              {manage && <td><button className="btn sm" onClick={async () => { if (await askConfirm({ message: `حذف «${r.indicator}» بتاريخ ${r.as_of}؟`, ok: "احذف الرقم", danger: true })) { await api(`/api/figures/${r.id}`, { method: "DELETE" }); load(); } }}>حذف</button></td>}</tr>))}</tbody>
         </table></div>
         {!rows.length && <span className="mu">الجدول فارغ.</span>}
       </section>
@@ -257,8 +259,8 @@ function Promises() {
           }); }}>
             <label className="fld">صاحب الوعد<input className="inp" required value={f.entity_name} onChange={(e) => setF({ ...f, entity_name: e.target.value })} placeholder="وزير الأشغال" /></label>
             <label className="fld">نص الوعد<textarea className="inp" required rows={2} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} /></label>
-            <label className="fld">تاريخ التصريح<input className="inp" type="date" value={f.said_at} onChange={(e) => setF({ ...f, said_at: e.target.value })} /></label>
-            <label className="fld">موعد الوفاء<input className="inp" type="date" value={f.due_at} onChange={(e) => setF({ ...f, due_at: e.target.value })} /></label>
+            <DateField label="تاريخ التصريح" value={f.said_at} onChange={(v) => setF({ ...f, said_at: v })} />
+            <DateField label="موعد الوفاء" value={f.due_at} onChange={(v) => setF({ ...f, due_at: v })} />
             <label className="fld">رابط المصدر<input className="inp" dir="ltr" value={f.source_url} onChange={(e) => setF({ ...f, source_url: e.target.value })} /></label>
             <button className="btn sm pri">ابدأ المتابعة</button>
           </form>

@@ -73,8 +73,9 @@ export function DropZone({ accept, onFiles, title = "اسحب الملف إلى 
          onClick={(e) => { if (e.target === e.currentTarget) input.current?.click(); }}>
       <span className="dz-title">{busy ? "يجري الفحص…" : title}</span>
       <span className="dz-or">{withoutShortcut(`${multiple ? "أو الصقها" : "أو الصقه"} من الحافظة (Ctrl+V)، أو`)}</span>
-      <label className="btn dz-btn">اختر ملفًا من جهازك
-        <input ref={input} className="sr" type="file" accept={accept} multiple={multiple} aria-label={inputLabel} disabled={busy}
+      <label className="btn dz-btn" tabIndex={busy ? -1 : 0} role="button"
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); input.current?.click(); } }}>اختر ملفًا من جهازك
+        <input ref={input} className="sr" type="file" tabIndex={-1} accept={accept} multiple={multiple} aria-label={inputLabel} disabled={busy}
                onChange={(e) => { take(e.target.files); e.target.value = ""; }} />
       </label>
       {chosen && <span className="mu">{chosen}</span>}

@@ -273,8 +273,9 @@ function ImportExport({ onDone }: { onDone: (t: string) => void }) {
       <button className="btn" disabled={busy} onClick={seed}>إضافة القائمة المقترحة (50 مصدرًا)</button>
       <span className="mu">أردنية وعربية ودولية ومنصات تحقق وتغطية إعلامية عالمية. تعدّلها أو توقف ما لا تريده.</span>
       {seedRes && <ResultList r={seedRes} />}
-      <label className="btn" style={{ cursor: "pointer" }}>استيراد قائمة (Excel أو CSV أو نص)
-        <input type="file" accept=".csv,.tsv,.txt,.xlsx,.xlsm,text/csv,text/plain" className="sr" aria-label="ملف قائمة المصادر"
+      <label className="btn" style={{ cursor: "pointer" }} tabIndex={0} role="button"
+        onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.querySelector("input")?.click(); } }}>استيراد قائمة (Excel أو CSV أو نص)
+        <input type="file" tabIndex={-1} accept=".csv,.tsv,.txt,.xlsx,.xlsm,text/csv,text/plain" className="sr" aria-label="ملف قائمة المصادر"
           onChange={(e) => { setPasted(""); setFile(e.target.files?.[0] ?? null); e.target.value = ""; }} />
       </label>
       <span className="mu">أي جدول فيه عمود للروابط («الرابط»)، ومعه إن شئت «الجهة» و«النوع» و«الوسوم». أو رابط واحد في كل سطر. يكتشف البرنامج طريقة قراءة كل موقع بعد الإضافة.</span>

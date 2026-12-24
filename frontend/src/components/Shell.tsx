@@ -13,6 +13,7 @@ import { ReaderDrawer } from "./Reader";
 import { Bell } from "../ui/Bell";
 import { HelpDrawer } from "../pages/Help";
 import { UserMenu } from "./UserMenu";
+import { ConfirmHost } from "../ui/confirm";
 
 const COLLAPSE_KEY = "marsad.nav.collapsed";
 const PHONE_SLOTS = 5; // الهاتف: خمس وجهات في الشريط السفلي، والباقي في «المزيد»
@@ -222,6 +223,7 @@ export function Shell() {
         </main>
       </div>
       <HintLayer on={ap.hints} />
+      <ConfirmHost />
       {tour && <Tour onClose={() => setTour(false)} firstRun={!tourDone && !new URLSearchParams(loc.search).has("tour")} phone={phone} />}
     </Frame>
   );

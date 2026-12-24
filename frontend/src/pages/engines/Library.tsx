@@ -1,4 +1,5 @@
 // مكتبة المحركات: كل ما تحتاج معرفته قبل الاختيار أو التفعيل — للمحلية المجانية وللمدفوعة.
+import { askConfirm } from "../../ui/confirm";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../api";
@@ -123,7 +124,7 @@ export function Library({ reloadEngines }: { reloadEngines: () => Promise<void> 
                       : <>
                         {!m.engine_id && <button className="btn sm pri" onClick={() => act(() => api(`/api/engines/local/${m.id}/activate`, { method: "POST" }), `${m.name} صار جاهزًا، وتختاره في «خيارات متقدمة».`)}>تفعيل</button>}
                         {m.engine_id && <button className="btn sm" onClick={() => nav("/engines/settings")}>اختر دوره</button>}
-                        <button className="btn sm" onClick={() => { if (confirm(`حذف ملف ${m.name} من القرص (${m.size_gb} غيغابايت)؟ يبقى في القائمة لتنزّله متى شئت.`)) act(() => api(`/api/engines/local/${m.id}`, { method: "DELETE" }), "حُذف الملف وتحررت المساحة."); }}>حذف من القرص</button>
+                        <button className="btn sm" onClick={async () => { if (await askConfirm({ message: `حذف ملف ${m.name} من القرص (${m.size_gb} غيغابايت)؟ يبقى في القائمة لتنزّله متى شئت.`, ok: "احذف من القرص", danger: true })) act(() => api(`/api/engines/local/${m.id}`, { method: "DELETE" }), "حُذف الملف وتحررت المساحة."); }}>حذف من القرص</button>
                       </>}
                     <a className="mu" href={`https://huggingface.co/${m.mirror}`} target="_blank" rel="noreferrer">مصدر الملف ↗</a>
                   </div>

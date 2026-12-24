@@ -13,6 +13,8 @@ describe("معايير النشر على بطاقة الادّعاء", () => {
     expect(steps({ evidence: [1], proposals: [1], has_approved: false }, false).map((s) => s.state)).toEqual(["done", "done", "now", "todo"]);
     expect(steps({ evidence: [1], proposals: [1], has_approved: false }, true).map((s) => s.state)).toEqual(["done", "done", "done", "now"]);
     expect(steps({ evidence: [1], proposals: [], has_approved: true }, null).every((s) => s.state === "done")).toBe(true);
+    // حكم مقترح دون أي دليل: «تُخطّيت» لا ✓
+    expect(steps({ evidence: [], proposals: [1], has_approved: false }, false)[0].state).toBe("skipped");
   });
   it("الوصف الإضافي يصح مع أحكامه فقط", () => {
     expect(sublabelsFor(g, "مضلل")).toEqual(["ساخر", "مجتزأ / خارج السياق"]);

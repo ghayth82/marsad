@@ -1,6 +1,7 @@
 // «المراصد الشريكة» و«المطابقة بالمعنى»: إعدادات المدير.
 // - الموجز الصادر: أحكامنا المعتمدة المنشورة فقط، مطفأ افتراضيًا، برمز يعطيه المدير للشريك بنفسه.
 // - الموجزات الواردة: أحكام الشركاء تظهر «حكم من مرصد شريك» ولا تصير حكمًا لنا.
+import { askConfirm } from "../../ui/confirm";
 import { useState } from "react";
 import { api, apiForm } from "../../api";
 import { countAr, fmtDateTimeAr, W } from "../../lib/i18n";
@@ -66,7 +67,7 @@ export function Partners() {
               {p.url ? <button className="btn sm" disabled={busy} onClick={() => imp(p.id)}>حدّث الآن</button>
                 : <label className="btn sm">استورد ملفًا<input type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && imp(p.id, e.target.files[0])} /></label>}
               <button className="btn sm" disabled={busy} onClick={() => run(async () => { await api(`/api/federation/feeds/${p.id}`, { method: "PATCH", body: { enabled: !p.enabled } }); l.reload(); })}>{p.enabled ? "أوقف" : "شغّل"}</button>
-              <button className="btn sm" disabled={busy} onClick={() => { if (confirm(`حذف «${p.name}» وأحكامه المستوردة؟`)) run(async () => { await api(`/api/federation/feeds/${p.id}`, { method: "DELETE" }); l.reload(); }); }}>احذف</button>
+              <button className="btn sm" disabled={busy} onClick={async () => { if (await askConfirm({ message: `حذف «${p.name}» وأحكامه المستوردة؟`, ok: "احذف المرصد الشريك", danger: true })) run(async () => { await api(`/api/federation/feeds/${p.id}`, { method: "DELETE" }); l.reload(); }); }}>احذف</button>
             </div>
           ))}
         </section>

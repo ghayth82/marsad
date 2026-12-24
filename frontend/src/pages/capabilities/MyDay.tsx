@@ -1,4 +1,5 @@
 // «ماذا فعلتُ اليوم»: ما عملتَ عليه اليوم من سجل العمليات (ادّعاءات، أدلة، أحكام)، وسجل تسليم للمناوبة التالية.
+import { DateField } from "../../ui/DateField";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
@@ -18,7 +19,7 @@ export function MyDay() {
     <section className="card" aria-labelledby="day-h" data-my-day style={{ maxWidth: 860 }}>
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <h2 id="day-h" style={{ flex: 1 }}>ماذا فعلتُ اليوم</h2>
-        <input className="inp" type="date" style={{ width: 170 }} value={date} max={isoDay(new Date())} onChange={(e) => e.target.value && setDate(e.target.value)} aria-label="اليوم" />
+        <DateField label="اليوم" hideLabel compact style={{ width: 190 }} value={date} max={isoDay(new Date())} onChange={(v) => v && setDate(v)} />
         <ExportMenu href="/api/me/day" params={{ date }} title="سجل التسليم" label="سجل التسليم للمناوبة" formats={["docx", "print", "text"]} />
       </div>
       <LoadState l={l} what="سجل اليوم" />

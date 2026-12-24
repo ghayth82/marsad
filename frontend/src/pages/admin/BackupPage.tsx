@@ -1,4 +1,5 @@
 // النسخ الاحتياطي: باقات يختار فيها المدير ما يُنسخ ومكانه وموعده، واسترداد ما يختاره من أي نسخة.
+import { askConfirm } from "../../ui/confirm";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { useSubmit } from "../../ui/LoadState";
@@ -43,7 +44,7 @@ export function BackupPage() {
   const [, guard] = useSubmit();
   const run = (p: Pkg) => guard(async () => { setMsg(""); try { await api(`/api/admin/backup/packages/${p.id}/run`, { method: "POST" }); } catch (x) { setMsg((x as Error).message); } load(); });
   const del = async (p: Pkg) => {
-    if (!window.confirm(`حذف الباقة «${p.name}» من القائمة؟ النسخ التي أُخذت تبقى في مكانها على القرص.`)) return;
+    if (!(await askConfirm({ message: `حذف الباقة «${p.name}» من القائمة؟ النسخ التي أُخذت تبقى في مكانها على القرص.`, ok: "احذف الباقة", danger: true }))) return;
     await api(`/api/admin/backup/packages/${p.id}`, { method: "DELETE" }); load();
   };
 
@@ -189,7 +190,7 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
     const warn = mode === "replace"
       ? "«استبدل» يعيد الأقسام المختارة كما كانت في النسخة، ويحذف ما أُضيف بعدها وما يرتبط به. ستُؤخذ نسخة أمان من الوضع الحالي أولًا. هل تتابع؟"
       : "سيُعاد من النسخة ما ليس موجودًا الآن فقط، ولن يُمس ما تغيّر بعدها. ستُؤخذ نسخة أمان من الوضع الحالي أولًا. هل تتابع؟";
-    if (!window.confirm(warn)) return;
+    if (!(await askConfirm({ title: mode === "replace" ? "استبدال من النسخة" : "إضافة الناقص فقط", message: warn.replace(" هل تتابع؟", ""), ok: mode === "replace" ? "استبدل" : "أضف الناقص", danger: mode === "replace" }))) return;
     setBusy(true); setMsg(null);
     try {
       const r = await api<{ summary: { added: number; updated: number; removed: number; skipped: number; files: number }; safety_backup: string | null }>(

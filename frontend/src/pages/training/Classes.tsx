@@ -1,5 +1,6 @@
 // الصفوف الدراسية: المدرّس ينشئ صفًا برمز انضمام، ويضع واجبات بمعايير تصحيح، ويصحّح التعليل، ويصدّر الدرجات.
 // الطالب ينضم بالرمز، ويحل الواجبات، ويرى درجاته وملاحظات مدرّسه وحده، ويشارك في تحدي الأسبوع.
+import { askConfirm } from "../../ui/confirm";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
@@ -226,8 +227,8 @@ function ClassSettings({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
       onSubmit={(e) => { e.preventDefault(); put({ name }, "حُفظ اسم الصف."); }}>
       <label className="fld" style={{ flex: "1 1 220px" }}>اسم الصف<input className="inp" value={name} maxLength={200} onChange={(e) => setName(e.target.value)} /></label>
       <button className="btn sm pri" disabled={busy || !name.trim() || name.trim() === c.name}>احفظ الاسم</button>
-      <button type="button" className="btn sm" disabled={busy} onClick={() => {
-        if (!c.archived && !window.confirm("أرشفة الصف تمنع الانضمام إليه برمزه، وتبقى واجباته ودرجاته محفوظة. متابعة؟")) return;
+      <button type="button" className="btn sm" disabled={busy} onClick={async () => {
+        if (!c.archived && !(await askConfirm({ message: "أرشفة الصف تمنع الانضمام إليه برمزه، وتبقى واجباته ودرجاته محفوظة.", ok: "أرشف الصف" }))) return;
         put({ archived: !c.archived }, c.archived ? "أُعيد الصف من الأرشيف." : "أُرشف الصف.");
       }}>{c.archived ? "أعده من الأرشيف" : "أرشف الصف"}</button>
       <label className="chk" style={{ flexBasis: "100%" }}><input type="checkbox" checked={!!c.cert_show_teacher} disabled={busy}
@@ -247,7 +248,7 @@ function CodeBox({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
       <span>رمز الانضمام: <b dir="ltr" className="join-code">{c.join_code}</b></span>
       <button type="button" className="btn sm" onClick={() => navigator.clipboard?.writeText(c.join_code ?? "").then(() => setCopied(true))}>{copied ? "نُسخ" : "انسخ الرمز"}</button>
       <button type="button" className="btn sm" disabled={busy} onClick={() => guard(async () => {
-        if (!window.confirm("رمز جديد يُبطل القديم. من لم ينضم بعد يحتاج الرمز الجديد. متابعة؟")) return;
+        if (!(await askConfirm({ message: "رمز جديد يُبطل القديم. من لم ينضم بعد يحتاج الرمز الجديد.", ok: "أنشئ رمزًا جديدًا" }))) return;
         await api(`/api/classroom/classes/${c.id}/code`, { method: "POST" }); setCopied(false); await onDone();
       })}>رمز جديد</button>
     </div>
@@ -310,8 +311,8 @@ export function AssignmentEditor({ cid, a, onDone, onCancel }: { cid: number; a?
     setM(null);
     const body = { title: f.title, instructions: f.instructions, exercise_ids: ids, rubric, due_at: dueIso(f.day, f.time), peer_review: peer };
     if (a && (a.graded_count ?? 0) > 0 && JSON.stringify(a.rubric) !== JSON.stringify(rubric)
-      && !window.confirm(`صُحّحت ${countAr(a.graded_count ?? 0, ANSWERS)} من قبل. تغيير المعايير يعيد التصحيح الآلي، والمعيار اليدوي الجديد يحتاج تصحيحك. `
-        + "تبقى الإجابات مقفلة ودرجاتها السابقة ظاهرة للطلاب مع «يُعاد التصحيح» حتى تكمل. متابعة؟")) return;
+      && !(await askConfirm({ title: "تغيير معايير التصحيح", message: `صُحّحت ${countAr(a.graded_count ?? 0, ANSWERS)} من قبل. تغيير المعايير يعيد التصحيح الآلي، والمعيار اليدوي الجديد يحتاج تصحيحك. `
+        + "تبقى الإجابات مقفلة ودرجاتها السابقة ظاهرة للطلاب مع «يُعاد التصحيح» حتى تكمل.", ok: "غيّر المعايير" }))) return;
     try {
       const r = a ? await api<{ id: number }>(`/api/classroom/assignments/${a.id}`, { method: "PUT", body })
         : await api<{ id: number }>(`/api/classroom/classes/${cid}/assignments`, { method: "POST", body });
@@ -428,7 +429,7 @@ function Students({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
     } catch (x) { setM({ k: "err", t: (x as Error).message }); }
   });
   const remove = (uid: number, name: string) => guard(async () => {
-    if (!window.confirm(`إخراج ${name} من الصف؟ تبقى إجاباته محفوظة، ويعود إن انضم بالرمز.`)) return;
+    if (!(await askConfirm({ message: `إخراج ${name} من الصف؟ تبقى إجاباته محفوظة، ويعود إن انضم بالرمز.`, ok: "أخرجه من الصف", danger: true }))) return;
     await api(`/api/classroom/classes/${c.id}/members/${uid}`, { method: "DELETE" });
     await onDone();
   });
@@ -692,10 +693,10 @@ function TeacherAssignment({ a, reload }: { a: AssignFull; reload: () => unknown
       try { r = await go(false); }
       catch (x) {
         const msg = (x as Error).message;
-        if (!/مضى/.test(msg) || !window.confirm(`${msg}\n\nانشر كما هو؟`)) throw x;
+        if (!/مضى/.test(msg) || !(await askConfirm({ title: "موعد التسليم مضى", message: msg, ok: "انشر كما هو", cancel: "عدّل الموعد" }))) throw x;
         r = await go(true);
       }
-      setM({ k: "ok", t: `نُشر الواجب، ووصل تنبيه إلى ${countAr(r.notified, STUDENTS)}.` }); await reload();
+      setM({ k: "ok", t: r.notified ? `نُشر الواجب، ووصل تنبيه إلى ${countAr(r.notified, STUDENTS)}.` : "نُشر الواجب. لا طلاب في الصف بعد، فلم يصل تنبيه لأحد؛ يرونه حين ينضمون." }); await reload();
     } catch (x) { setM({ k: "err", t: (x as Error).message }); }
   });
   const release = (eid: number, count: number) => guard(async () => {

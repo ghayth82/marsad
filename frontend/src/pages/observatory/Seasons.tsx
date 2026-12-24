@@ -1,4 +1,5 @@
 // المواسم (التحذير المبكر): قواعد يعدّلها المحرر — متى يأتي الموسم، وموضوعاته، والكلمات التي يُراقب ذكرها في الرصد.
+import { askConfirm } from "../../ui/confirm";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
@@ -31,7 +32,7 @@ export function Seasons() {
   const d = l.data;
   if (!d) return <LoadState l={l} what="المواسم" />;
   const remove = (r: Rule) => submit(async () => {
-    if (!confirm(`حذف قاعدة «${r.name}»؟`)) return;
+    if (!(await askConfirm({ message: `حذف قاعدة «${r.name}»؟`, ok: "احذف القاعدة", danger: true }))) return;
     try { await api(`/api/observatory/seasons/${r.id}`, { method: "DELETE" }); setMsg({ k: "ok", t: "حُذفت القاعدة." }); reload(); }
     catch (e) { setMsg({ k: "err", t: (e as Error).message }); }
   });

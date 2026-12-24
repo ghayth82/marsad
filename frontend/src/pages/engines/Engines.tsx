@@ -1,6 +1,7 @@
 // «المساعد الذكي»: شاشة أولى بسيطة لغير التقنيين (مفتاح تشغيل وخياران كبيران وجرّب الآن)،
 // ثم «اسأل المساعد». كل ما هو تقني (عدة محركات ودمج، محرك لكل مهمة، العناوين، الأسعار، الدقة، المكتبة)
 // تحت «خيارات متقدمة». أي خلاف بين المحركات يُعرض دائمًا والقرار للصحفي.
+import { askConfirm } from "../../ui/confirm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Library, ProviderCard, type Catalog, type ProviderInfo } from "./Library";
 import { OptionalModels } from "../../components/OptionalModels";
@@ -541,7 +542,7 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
               <div className="tabs">
                 <button className="btn pri">حفظ</button>
                 <button type="button" className="btn" onClick={() => openDraft(null)}>إلغاء</button>
-                {draft.id && <button type="button" className="btn danger" onClick={() => { if (confirm(`حذف «${draft.name}»؟ تبقى الأجوبة السابقة محفوظة.`)) run(async () => { await api(`/api/engines/${draft.id}`, { method: "DELETE" }); openDraft(null); }, "حُذف المحرك."); }}>حذف</button>}
+                {draft.id && <button type="button" className="btn danger" onClick={async () => { if (await askConfirm({ message: `حذف «${draft.name}»؟ تبقى الأجوبة السابقة محفوظة.`, ok: "احذف المحرك", danger: true })) run(async () => { await api(`/api/engines/${draft.id}`, { method: "DELETE" }); openDraft(null); }, "حُذف المحرك."); }}>حذف</button>}
               </div>
             </form>
           )}

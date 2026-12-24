@@ -26,3 +26,5 @@
 .desk-prop{display:flex;flex-direction:column;gap:4px;padding-bottom:8px;border-bottom:1px solid var(--bd)}
 .desk-prop:last-child{border-bottom:none}
 @media (max-width:900px){.desk-cols{grid-template-columns:1fr}}
+.claim-steps .st-skipped{color:var(--warn)}
+.claim-steps .st-skipped .n{background:var(--warns);border-color:var(--warn);color:var(--warn)}

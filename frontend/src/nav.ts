@@ -130,6 +130,13 @@ export function sectionTitle(pathname: string, en: boolean): string {
   const s = SECTIONS.find((x) => x.path === (startsWith(pathname, "/claims") ? "/claims" : tab))
     ?? (startsWith(pathname, "/help") ? SECTIONS.find((x) => x.path === "/help") : undefined)
     ?? (startsWith(pathname, "/search") ? SECTIONS.find((x) => x.path === "/search") : undefined);
-  if (!s) return en ? "Home" : "الرئيسية";
+  if (!s) return pathname === "/" || pathname === "" ? (en ? "Home" : "الرئيسية") : (en ? "Page not found" : "الصفحة غير موجودة");
   return en ? s.en : s.ar;
 }
+
+/** روابط قديمة أو متوقعة تُحوَّل إلى مكانها بدل «الصفحة غير موجودة». */
+export const ALIASES: Record<string, string> = {
+  "/learn": "/training", "/lessons": "/training", "/classes": "/training/classes",
+  "/media": "/media-lab", "/visual-lab": "/media-lab", "/images": "/media-lab", "/audio": "/audio-lab",
+  "/settings": "/me", "/preferences": "/me", "/guide": "/help", "/manual": "/help/manual",
+};

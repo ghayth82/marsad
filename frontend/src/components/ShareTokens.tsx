@@ -1,4 +1,5 @@
 // «أرسل إلى المرصد» في «تفضيلاتي»: رموز شخصية للإضافة وللهاتف، صلاحيتها الوحيدة إنشاء ادّعاء باسمك.
+import { askConfirm } from "../ui/confirm";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
@@ -36,7 +37,7 @@ export function ShareTokens() {
     });
   };
   const revoke = (t: Tok) => guard(async () => {
-    if (!confirm(`إلغاء الرمز «${t.name}»؟ لن تستطيع الإضافة أو الجهاز الذي يستعمله الإرسال بعده.`)) return;
+    if (!(await askConfirm({ title: "إلغاء الرمز", message: `إلغاء الرمز «${t.name}»؟ لن تستطيع الإضافة أو الجهاز الذي يستعمله الإرسال بعده.`, ok: "ألغِ الرمز", danger: true }))) return;
     setErr("");
     try {
       await api(`/api/me/share-tokens/${t.id}`, { method: "DELETE" });

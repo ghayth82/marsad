@@ -1,5 +1,6 @@
 // قائمة «تصدير» الموحّدة: زر يفتح نافذة صغيرة، يختار فيها المستخدم الصيغة (والفترة والحالة حيث تنفع)، ثم ينزّل الملف برابط عادي.
 // الرابط العادي <a download> يعمل في نسخة سطح المكتب وفي المتصفح، والطباعة تُفتح في لسان جديد وتظهر نافذة الطباعة.
+import { DateField } from "../ui/DateField";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import "../styles/export.css";
 
@@ -201,8 +202,8 @@ export function ExportMenu({ dataset, href, title, formats, params, from: from0 
             <fieldset className="exp-range">
               <legend>الفترة (اختياري)</legend>
               <div className="exp-row">
-                <label>من<input className="inp" type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} aria-label="من تاريخ" /></label>
-                <label>إلى<input className="inp" type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} aria-label="إلى تاريخ" /></label>
+                <DateField label="من تاريخ" compact value={from} max={to || undefined} onChange={setFrom} />
+                <DateField label="إلى تاريخ" compact value={to} min={from || undefined} onChange={setTo} />
               </div>
               <div className="exp-quick">
                 <button type="button" className="btn sm" onClick={() => quick(7)}>آخر 7 أيام</button>

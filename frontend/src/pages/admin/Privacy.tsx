@@ -1,5 +1,6 @@
 // «حماية البيانات الشخصية»: طلبات أصحاب البيانات، مدد الاحتفاظ (معاينة ثم تنفيذ بضغطة)، خطة التسرّب بساعتيها،
 // مسؤول حماية البيانات، وسجل أنشطة المعالجة. أدوات تنظيم لا رأي قانوني: تحتاج مراجعة محامٍ.
+import { askConfirm } from "../../ui/confirm";
 import { useState } from "react";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
@@ -113,9 +114,9 @@ function Retention({ rows, reload }: { rows: Ret[]; reload: () => unknown }) {
       setMsg({ k: "ok", t: "حُفظت المدد. لم يُمحَ شيء؛ المعاينة أدناه." }); reload();
     } catch (x) { setMsg({ k: "err", t: (x as Error).message }); }
   });
-  const exec = (r: Ret) => {
-    const c = window.prompt(`${r.label}: ${r.action}. سيُطبَّق على ${r.due}. اكتب «نفّذ» للتأكيد.`);
-    if (!c) return;
+  const exec = async (r: Ret) => {
+    if (!(await askConfirm({ title: "تنفيذ مدة الاحتفاظ", message: `${r.label}: ${r.action}. سيُطبَّق على ${r.due}. لا يُتراجع عنه.`, ok: "نفّذ الآن", danger: true, typeToConfirm: "نفّذ" }))) return;
+    const c = "نفّذ";
     run(async () => {
       try { const x = await api<{ rows: number }>(`/api/pdpl/retention/${r.key}/run`, { method: "POST", body: { confirm: c } }); setMsg({ k: "ok", t: `نُفّذ على ${x.rows}.` }); reload(); }
       catch (e) { setMsg({ k: "err", t: (e as Error).message }); }

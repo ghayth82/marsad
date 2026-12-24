@@ -219,8 +219,8 @@ function VerdictGlossary({ query }: { query: string }) {
     <section id="verdicts" className="card" aria-label="تعريف الأحكام">
       <h2>تعريف الأحكام</h2>
       <dl className="hp-gloss">
-        {rows.map((x) => (<span key={x.term} style={{ display: "contents" }}><dt>{x.term}{x.kind === "sub" ? " (وصف إضافي)" : ""}</dt>
-          <dd>{x.definition}{x.of ? ` يرافق حكم ${x.of}.` : ""} <span className="mu">مثال: {x.example}</span></dd></span>))}
+        {rows.map((x) => (<div key={x.term} className="hp-pair"><dt>{x.term}{x.kind === "sub" ? " (وصف إضافي)" : ""}</dt>
+          <dd>{x.definition}{x.of ? ` يرافق حكم ${x.of}.` : ""} <span className="mu">مثال: {x.example}</span></dd></div>))}
       </dl>
     </section>
   );
@@ -262,7 +262,7 @@ export function Help() {
         <h2>قاموس المصطلحات</h2>
         <span className="mu">كلمات قد تقابلها، بلغة بسيطة.</span>
         <dl className="hp-gloss">
-          {gloss.map(([k, v]) => (<span key={k} style={{ display: "contents" }}><dt>{k}</dt><dd>{v}</dd></span>))}
+          {gloss.map(([k, v]) => (<div key={k} className="hp-pair"><dt>{k}</dt><dd>{v}</dd></div>))}
         </dl>
       </section>
     </div>

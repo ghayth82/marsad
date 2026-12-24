@@ -1,4 +1,6 @@
 import { useEffect, useState } from "react";
+import { askConfirm } from "../../ui/confirm";
+import { DateField } from "../../ui/DateField";
 import { api, type Access } from "../../api";
 import { useSubmit } from "../../ui/LoadState";
 import { useSession } from "../../session";
@@ -87,10 +89,8 @@ function RolePicker({ roles, value, onChange }: { roles: Role[]; value: Record<s
               <span><b>{r.name_ar}</b> <span className="mu">{ROLE_WORDS[r.key] ?? r.description}</span></span>
             </label>
             {on && (
-              <label className="chk mu">ينتهي الدور في (اختياري)
-                <input className="inp" type="date" style={{ height: 32, width: 150 }} value={toLocal(value[r.key])}
-                  onChange={(e) => onChange({ ...value, [r.key]: fromLocal(e.target.value) })} aria-label={`انتهاء دور ${r.name_ar}`} />
-              </label>
+              <DateField label={`ينتهي دور ${r.name_ar} في (اختياري)`} compact style={{ width: 210 }} value={toLocal(value[r.key])}
+                onChange={(v) => onChange({ ...value, [r.key]: fromLocal(v) })} />
             )}
           </div>
         );
@@ -193,14 +193,14 @@ function UserEditor({ user, roles, perms, onSaved }: { user: U; roles: Role[]; p
       <h3>الحساب</h3>
       <div className="tabs">
         {!user.has_password && <button className="btn sm" onClick={() => run(async () => { const r = await api<{ invite_token: string }>(`/api/admin/users/${user.id}/invite`, { method: "POST" }); setLink(inviteLink(r.invite_token)); setResetLink(false); }, "أُنشئ رابط دعوة جديد، والرابط السابق لم يعد يعمل.")}>رابط دعوة جديد</button>}
-        {user.has_password && user.id !== me?.id && <button className="btn sm" onClick={() => {
-          if (!confirm(`إعادة تعيين كلمة سرّ «${user.full_name || user.email}»؟\nتُمسح كلمة سرّه الحالية، وتُنهى جلساته على كل الأجهزة، وتُلغى رموز «أرسل إلى المرصد» التي أنشأها، ويصله تنبيه بذلك، ويُسجَّل باسمك في سجل العمليات. أرسل إليه الرابط بنفسك ليختار كلمة سر جديدة.`)) return;
+        {user.has_password && user.id !== me?.id && <button className="btn sm" onClick={async () => {
+          if (!(await askConfirm({ title: "إعادة تعيين كلمة المرور", message: `إعادة تعيين كلمة مرور «${user.full_name || user.email}»؟\nتُمسح كلمة مروره الحالية، وتُنهى جلساته على كل الأجهزة، وتُلغى رموز «أرسل إلى المرصد» التي أنشأها، ويصله تنبيه بذلك، ويُسجَّل باسمك في سجل العمليات. أرسل إليه الرابط بنفسك ليختار كلمة مرور جديدة.`, ok: "أعد التعيين", danger: true }))) return;
           run(async () => { const r = await api<{ invite_token: string; two_step_kept: boolean }>(`/api/admin/users/${user.id}/password-reset`, { method: "POST" }); setLink(inviteLink(r.invite_token)); setResetLink(true); },
             "أُعيد تعيين كلمة السر وأُنهيت جلساته. أرسل إليه الرابط أدناه بنفسك؛ يعمل يومين ومرة واحدة.");
         }}>إعادة تعيين كلمة السر</button>}
         {user.locked && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/unlock`, { method: "POST" }), "فُتح الحساب، ويستطيع الدخول الآن.")}>فتح القفل</button>}
         {user.totp_enabled && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/totp`, { method: "DELETE" }), "أُلغي التحقق بخطوتين لهذا الحساب. يدخل بكلمة المرور، ويمكنه تفعيله من جديد من «تفضيلاتي».")}>إعادة ضبط التحقق بخطوتين</button>}
-        <button className={`btn sm ${user.is_active ? "danger" : ""}`} onClick={() => { if (user.is_active && !confirm(`إيقاف حساب «${user.full_name || user.email}»؟ لن يستطيع الدخول، ويبقى عمله محفوظًا. يمكنك تفعيله لاحقًا.`)) return; run(() => api(`/api/admin/users/${user.id}/active`, { method: "PUT", body: { active: !user.is_active } }), user.is_active ? "أُوقف الحساب، وعمله محفوظ." : "فُعّل الحساب، ويستطيع الدخول الآن."); }}>{user.is_active ? "إيقاف الحساب" : "تفعيل الحساب"}</button>
+        <button className={`btn sm ${user.is_active ? "danger" : ""}`} onClick={async () => { if (user.is_active && !(await askConfirm({ title: "إيقاف الحساب", message: `إيقاف حساب «${user.full_name || user.email}»؟ لن يستطيع الدخول، ويبقى عمله محفوظًا. يمكنك تفعيله لاحقًا.`, ok: "أوقف الحساب", danger: true }))) return; run(() => api(`/api/admin/users/${user.id}/active`, { method: "PUT", body: { active: !user.is_active } }), user.is_active ? "أُوقف الحساب، وعمله محفوظ." : "فُعّل الحساب، ويستطيع الدخول الآن."); }}>{user.is_active ? "إيقاف الحساب" : "تفعيل الحساب"}</button>
       </div>
       {link && <InviteBox link={link} reset={resetLink} />}
     </section>

@@ -1,4 +1,6 @@
 // الشاشة 10: غرفة التحقيق.
+import { askConfirm } from "../../ui/confirm";
+import { DateField } from "../../ui/DateField";
 import { useEffect, useMemo, useState } from "react";
 import { Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, apiForm } from "../../api";
@@ -362,7 +364,7 @@ function RecordsTab({ o, kind, edit }: { o: Overview; kind: "event" | "task" | "
       ))}
       {edit && (
         <form onSubmit={add} style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 8 }}>
-          {kind === "event" && <input className="inp" type="date" style={{ width: 160 }} value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} aria-label="التاريخ" />}
+          {kind === "event" && <DateField label="التاريخ" hideLabel compact style={{ width: 190 }} value={f.date} onChange={(v) => setF({ ...f, date: v })} />}
           {kind === "note" ? <textarea className="inp" rows={2} style={{ flex: 1 }} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} aria-label="ملاحظة" />
             : <input className="inp" style={{ flex: 1 }} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} aria-label={kind === "task" ? "مهمة جديدة" : "الحدث"} />}
           <button className="btn" disabled={kind === "note" ? !f.text.trim() : !f.title.trim()}>إضافة</button>
@@ -429,7 +431,7 @@ function MoneyTab({ o, edit }: { o: Overview; edit: boolean }) {
             <datalist id="case-currencies">{["د.أ", "دولار", "يورو", "ر.س", "د.إ", "ج.م", "شيكل", "د.ك", "د.ع"].map((c) => <option key={c} value={c} />)}</datalist>
           </div>
           {f.amount && !Number.isNaN(amount) && <span className="mu" style={{ fontSize: 12 }}>يُسجَّل: {money(amount)} {f.currency}</span>}
-          <input className="inp" type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} aria-label="تاريخ الحركة" />
+          <DateField label="تاريخ الحركة" compact value={f.date} onChange={(v) => setF({ ...f, date: v })} />
           <select className="inp" value={f.doc} onChange={(e) => setF({ ...f, doc: e.target.value })} aria-label="الوثيقة المصدر">
             <option value="">الوثيقة المصدر (اختياري)…</option>
             {o.documents.map((x) => <option key={x.number} value={x.number}>وثيقة {x.number}: {x.filename}</option>)}
@@ -475,8 +477,8 @@ function TeamTab({ o, reload }: { o: Overview; reload: () => void }) {
     try { await api(`/api/cases/${o.id}/members`, { method: "POST", body }); reload(); setF({ user_id: "", access: "edit" }); setMsg({ t: ok }); }
     catch (x) { setMsg({ t: (x as Error).message, err: true }); }
   });
-  const remove = (m: Overview["members"][number]) => {
-    if (window.confirm(`إزالة ${m.name || m.email} من التحقيق؟ لن يرى التحقيق ولا وثائقه بعد الآن، ويبقى ما أضافه في السجل.`))
+  const remove = async (m: Overview["members"][number]) => {
+    if (await askConfirm({ message: `إزالة ${m.name || m.email} من التحقيق؟ لن يرى التحقيق ولا وثائقه بعد الآن، ويبقى ما أضافه في السجل.`, ok: "أزله من التحقيق", danger: true }))
       set({ user_id: m.user_id, access: null }, `أُزيل ${m.name || m.email}.`);
   };
   return (
