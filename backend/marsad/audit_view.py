@@ -169,7 +169,7 @@ KEYS = {"label": "الحكم", "grade": "درجة الدليل", "evidence_grade
         "kind": "النوع", "url": "الرابط", "sha256": "البصمة", "fmt": "الصيغة", "user": "المستخدم", "access": "الصلاحية",
         "roles": "الأدوار", "role": "الدور", "permission": "الصلاحية", "effect": "الأثر", "permissions": "الصلاحيات",
         "name": "الاسم", "email": "البريد", "evidence_id": "رقم الدليل", "provider": "الخدمة", "model": "النموذج",
-        "self_approved": "اعتمد عمله بنفسه", "by": "بواسطة", "converted": "ملفات حُوّلت", "tables": "الجداول", "files": "الملفات",
+        "self_approved": "اعتمد عمله بنفسه", "device": "الجهاز", "by": "بواسطة", "converted": "ملفات حُوّلت", "tables": "الجداول", "files": "الملفات",
         "token": "الرمز", "entries": "العناصر", "wayback": "أرشيف الإنترنت", "official_item_id": "المصدر الرسمي",
         "count": "العدد", "expires_at": "ينتهي في", "users": "المستخدمون", "full_name": "الاسم",
         "sessions_ended": "أُنهيت جلساته", "share_tokens_revoked": "رموز إرسال أُلغيت", "two_step_kept": "بقي التحقق بخطوتين",

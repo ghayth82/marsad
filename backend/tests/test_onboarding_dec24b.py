@@ -146,9 +146,21 @@ def test_weekly_challenge_exercise_not_solvable_in_practice_before_challenge(adm
     c = t.post("/api/classroom/classes", json={"name": "صف التحدي"}).json()
     st, _ = invite_user(admin, make_client, "s1@example.com", ["trainee"])
     st.post("/api/classroom/join", json={"code": c["join_code"]})
-    ch = st.get(f"/api/classroom/classes/{c['id']}/challenge").json()
-    eid = (ch.get("challenge") or {}).get("id")
-    assert eid, ch
+    rows = t.get("/api/classroom/exercises").json()
+    eid = next(r["id"] for r in rows if r["published"] and r.get("scope") == "open")
+    assert t.post(f"/api/classroom/classes/{c['id']}/challenge", json={"exercise_id": eid}).status_code == 200
     r = st.post(f"/api/training/{eid}/submit", json={"label": "مضلل", "grade": "قاطع", "reasoning": ""})
-    if r.status_code != 404:  # التمرين العام وحده يُحل في «التمارين»
-        assert r.status_code == 422 and "تحدي الأسبوع" in r.json()["detail"]
+    assert r.status_code == 422 and "تحدي الأسبوع" in r.json()["detail"]
+    other = next(r["id"] for r in rows if r["published"] and r.get("scope") == "open" and r["id"] != eid)
+    assert st.post(f"/api/training/{other}/submit", json={"label": "مضلل", "grade": "قاطع", "reasoning": ""}).status_code == 200
+
+
+def test_my_day_leaves_out_logins(admin, make_client):
+    from tests.conftest import ADMIN
+
+    for _ in range(2):
+        c = make_client()
+        assert c.post("/api/auth/login", json={"email": ADMIN["email"], "password": ADMIN["password"]}).status_code == 200
+    d = admin.get("/api/me/day").json()
+    labels = [x["label"] for g in d["groups"] for x in g["items"]]
+    assert "دخول" not in labels

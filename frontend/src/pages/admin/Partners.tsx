@@ -51,7 +51,8 @@ export function Partners() {
               : <button className="btn sm pri" disabled={busy} onClick={() => out(true)}>افتح الموجز</button>}
             {d.outgoing.enabled && <button className="btn sm" disabled={busy} onClick={() => out(true, true)}>رمز جديد (يُبطل القديم)</button>}
           </div>
-          {token && <div className="msg warn" role="status">الرمز يظهر مرة واحدة: انسخه وأعطه للشريك بنفسك. العنوان: <bdi dir="ltr">{location.origin}{d.outgoing.path}</bdi> · الرمز: <bdi dir="ltr">{token}</bdi></div>}
+          {token && <div className="msg warn" role="status">الرمز يظهر مرة واحدة: انسخه وأعطه للشريك بنفسك. العنوان: <bdi dir="ltr">{location.origin}{d.outgoing.path}</bdi> · الرمز: <bdi dir="ltr">{token}</bdi>
+            {/^(localhost|127\.|\[::1\])/.test(location.hostname) && <><br />هذا عنوان جهازك المحلي، ولا يصل إليه الشريك من الإنترنت. أعطه عنوان خادمكم (مثل https://marsad.example.org) بعد نقل البرنامج إلى خادم.</>}</div>}
         </section>
         <section className="card" aria-labelledby="in-h">
           <h2 id="in-h">مراصد شريكة نستقبل أحكامها</h2>

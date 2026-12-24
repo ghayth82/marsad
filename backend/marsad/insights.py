@@ -96,7 +96,8 @@ def day_log(db: Session, user, day: datetime | None = None, tz=None) -> dict:
     end = start + timedelta(days=1)
     rows = [a for a in db.scalars(select(AuditLog).where(AuditLog.actor_id == user.id, AuditLog.at >= start, AuditLog.at < end)
                                   .order_by(AuditLog.at)).all()
-            if not a.action.startswith(("auth.", "session.", "prefs.", "presence.", "security."))]
+            if not a.action.startswith(("auth.", "session.", "prefs.", "presence.", "security.", "login.", "logout", "invite.accepted",
+                                        "totp."))]  # الدخول والحساب ليسا عملًا يُسلَّم للمناوبة
     groups = {k: {"key": k, "label": lab, "items": []} for k, lab, _ in GROUPS}
     claims: set[str] = set()
     for a, v in zip(rows, audit_view.view(db, rows)):

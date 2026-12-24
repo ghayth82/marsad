@@ -426,7 +426,7 @@ function Sessions() {
       {rows?.map((s) => (
         <div className="row" key={s.id} data-session={s.id}>
           <span className="f"><b>{s.device}</b>{s.current && <span className="pill p-ok"> هذا الجهاز</span>}<br />
-            <span className="mu">آخر نشاط {fmtDateTimeAr(s.last_seen_at)}{s.ip ? <> · <bdi dir="ltr">{s.ip}</bdi></> : null}</span></span>
+            <span className="mu">فُتحت {fmtDateTimeAr(s.created_at)} · آخر نشاط {fmtDateTimeAr(s.last_seen_at)}{s.ip ? <> · <bdi dir="ltr">{s.ip}</bdi></> : null}</span></span>
           {!s.current && <button className="btn sm" onClick={() => end(s.id)}>أنهِ الجلسة</button>}
         </div>
       ))}

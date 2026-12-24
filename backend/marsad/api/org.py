@@ -373,7 +373,7 @@ def _claim_public(c: Claim, db: Session | None = None) -> dict:
     return out
 
 
-@v1.get("/claims", summary="الادّعاءات (الأحدث أولًا)")
+@v1.get("/claims", summary="الشائعات (الأحدث أولًا)")
 def v1_claims(since: str | None = None, limit: int = 100, _: ApiToken = Depends(token("claims.read")), db: Session = Depends(get_db)):
     """لا تظهر هنا الادّعاءات المرتبطة بتحقيق ولا المعلّمة سرية (public_api.withheld)."""
     limit = min(max(limit, 1), 500)
@@ -392,7 +392,7 @@ def v1_claims(since: str | None = None, limit: int = 100, _: ApiToken = Depends(
     return {"claims": [_claim_public(c, db) for c in out[:limit]]}
 
 
-@v1.get("/claims/{cid}", summary="ادّعاء واحد بحكمه المعتمد")
+@v1.get("/claims/{cid}", summary="شائعة واحدة بحكمها المعتمد")
 def v1_claim(cid: int, _: ApiToken = Depends(token("claims.read")), db: Session = Depends(get_db)):
     c = _claim(db, cid)
     if public_api.withheld(db, [c]) or c.status == "triage":
@@ -406,7 +406,7 @@ class V1ClaimIn(BaseModel):
     source_url: str = Field("", max_length=1000)
 
 
-@v1.post("/claims", summary="إنشاء ادّعاء ليُتحقق منه", status_code=201)
+@v1.post("/claims", summary="تسجيل شائعة ليُتحقق منها", status_code=201)
 def v1_create(body: V1ClaimIn, t: ApiToken = Depends(token("claims.write")), db: Session = Depends(get_db)):
     from marsad.audit import record
     from marsad.models.claims import Evidence

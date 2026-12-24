@@ -148,7 +148,7 @@ function Editor({ value, cat, onCancel, onSaved }: { value: typeof EMPTY & { id?
         تشفير النسخ بعبارة مرور (موصى به للقرص الخارجي: قد يضيع أو يُسرق)</label>
       {f.encrypt && <label className="fld">عبارة المرور{f.has_passphrase ? " (اتركها فارغة لإبقاء الحالية)" : ""}
         <PasswordInput className="inp" aria-label="عبارة المرور" value={f.passphrase} onChange={(e) => setF({ ...f, passphrase: e.target.value })} placeholder="8 أحرف على الأقل" />
-        <span className="msg warn" style={{ fontSize: 12 }}>اكتبها الآن على ورقة أو في مدير كلمات مرور قبل الحفظ. البرنامج يعرضها لك لاحقًا على هذا الجهاز وحده (بكلمة سرّك)؛ إن تعطّل الجهاز وضاعت العبارة فلا تُفتح هذه النسخ أبدًا، ولا يستطيع أحد استعادتها.</span></label>}
+        <span className="msg warn" style={{ fontSize: 12 }}>اكتبها الآن على ورقة أو في مدير كلمات مرور قبل الحفظ. البرنامج يعرضها لك لاحقًا على هذا الجهاز وحده (بكلمة مرورك)؛ إن تعطّل الجهاز وضاعت العبارة فلا تُفتح هذه النسخ أبدًا، ولا يستطيع أحد استعادتها.</span></label>}
       {err && <div className="msg err" role="alert">{err}</div>}
       <div style={{ display: "flex", gap: 8 }}>
         <button className="btn pri" disabled={busy || !f.name.trim() || !f.items.length || (!f.builtin && !f.dest.trim())}

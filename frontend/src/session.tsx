@@ -1,4 +1,5 @@
 import { createContext, useRef, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
+import { visiblePermissions } from "./nav";
 import { api, ApiError, OFFLINE_EVT, ONLINE_EVT, type Me, type Prefs } from "./api";
 import "./lib/install"; // يلتقط عرض «تثبيت التطبيق» من المتصفح مبكرًا
 import { startActivityPings } from "./lib/activity";
@@ -117,9 +118,13 @@ export function useSession(): Ctx {
   return c;
 }
 
+/** هل يستطيع؟ مع «عرض كـ» دور واحد تُخفى أزرار الأدوار الأخرى في الصفحات أيضًا، لا من القائمة وحدها
+ * (الخادم يبقى الحَكَم: الصلاحيات الفعلية لا تتغير). */
 export function useCan() {
   const { me } = useSession();
-  return (p: string) => !!me?.access.effective.includes(p);
+  if (!me) return () => false;
+  const perms = visiblePermissions(me.access, me.preferences.view_as_role);
+  return (p: string) => perms.has(p);
 }
 
 /** شريط حين لا يُجيب الخادم: يرسو أسفل الشاشة (فوق شريط الهاتف السفلي) فلا يغطي الرأس ولا يحجب النقر على المحتوى؛
