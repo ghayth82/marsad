@@ -131,7 +131,7 @@ def test_claims_export_latest_approved_verdict_and_files(admin, make_client):
     body = "\n".join(p.text for p in d.paragraphs)
     assert "صحيح جزئيًا" in body and ("صُحّح هذا الحكم" in body or "تصحيح بتاريخ" in body) and all(_rtl(p) for p in d.paragraphs if p.text.strip())
     assert "البصمة تطابق صورة من 2024" in "\n".join(c.text for t in d.tables for row in t.rows for c in row.cells)
-    assert "تقرير الادّعاء" in admin.get(f"/api/export/claim/{cid}", params={"fmt": "print"}).text
+    assert "تقرير الشائعة" in admin.get(f"/api/export/claim/{cid}", params={"fmt": "print"}).text
     assert admin.get("/api/export/claim/99999").status_code == 404
 
 
