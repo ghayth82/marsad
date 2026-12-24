@@ -144,7 +144,7 @@ def test_case54_public_tipline(admin, make_client, fake):
     r = admin.post("/api/tips/poll").json()
     assert r == {"tips": 2, "linked": 0}
     assert "صندوق بلاغات" in SENT[0]["text"] and SENT[0]["chat_id"] == 900
-    codes = [s["text"].split("رقم متابعته ")[1].split(".")[0] for s in SENT[1:]]
+    codes = [s["text"].split("رقم متابعته ")[1].split(".")[0] for s in SENT if "رقم متابعته " in s.get("text", "")]
     assert all(c.startswith("T-") for c in codes) and len(set(codes)) == 2
     assert admin.post("/api/tips/poll").json()["tips"] == 0  # لا تكرار
     d = admin.get("/api/tips").json()
