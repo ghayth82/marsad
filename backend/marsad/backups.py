@@ -63,7 +63,7 @@ DB_GROUPS: dict[str, dict] = {
     "stories": {"label": "القصص والكيانات", "hint": "تجميع القصص، والأشخاص والجهات وتصريحاتهم ووعودهم",
                 "tables": ["stories", "entities", "entity_mentions", "statements", "promises"]},
     "claims": {"label": "الشائعات والادعاءات", "hint": "الشائعات وأدلتها وأحكامها والتصحيحات",
-               "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections", "campaigns",
+               "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections", "campaigns", "claim_notes", "claim_appeals",
                           "claim_places", "verification_notes",
                           "claim_senders", "sender_view_grants",  # مرسلو واتساب (مشفّرون) ومن يراهم (J1)
                           "text_vectors", "partner_feeds", "partner_verdicts",  # متجهات المعنى وأحكام المراصد الشريكة

@@ -210,7 +210,7 @@ def to_claim(cid: int, body: ClaimIn, user: User = Depends(require("claims.creat
     from marsad.claims.core import claim_sentence
 
     # جملة واحدة قابلة للتحقق (العنوان أو أول جملة)، والباقي يبقى مصدرًا في المادة الأولى
-    text = (body.text or "").strip() or claim_sentence(first.title if first else "", (first.text if first else "") or (c.text or ""))
+    text = (body.text or "").strip() or claim_sentence(first.title if first else "", (c.text or "") or (first.text if first else ""))
     try:
         cl = create_claim(db, user, text[:4000], item=first, origin="campaign")
     except ClaimError as e:

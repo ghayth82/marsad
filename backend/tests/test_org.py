@@ -193,7 +193,9 @@ def test_case63_public_corrections_log(admin, make_client, receiver):
     r = propose(admin, cid, "صحيح جزئيًا")
     assert r.status_code == 422 and "سبب التصحيح" in r.json()["detail"]
     assert propose(admin, cid, "صحيح جزئيًا", "ظهر تسجيل أصلي يثبت أن الفيضان حدث فعلًا في حي آخر").status_code == 200
-    admin.post(f"/api/claims/{cid}/approve", json={"approve": True})
+    # لم يُضف دليل منذ الحكم السابق: الاعتماد يحتاج سببًا مكتوبًا (J2)
+    assert admin.post(f"/api/claims/{cid}/approve", json={"approve": True}).status_code == 422
+    admin.post(f"/api/claims/{cid}/approve", json={"approve": True, "note": "التسجيل الأصلي وصل هاتفيًا"})
     k = admin.get("/api/corrections").json()
     assert k["public"] is False
     row = k["corrections"][0]

@@ -140,7 +140,7 @@ def test_correction_notice_in_report_and_card(admin, make_client):
     ed = _approve(admin, make_client, cid)
     admin.post(f"/api/claims/{cid}/verdict", json={"label": "مضلل", "evidence_grade": "قاطع", "explanation": "الصورة حقيقية لكنها قديمة.",
                                                    "correction_reason": "ظهر أصل الصورة"})
-    assert ed.post(f"/api/claims/{cid}/approve", json={}).status_code == 200
+    assert ed.post(f"/api/claims/{cid}/approve", json={"note": "سبب الاعتماد دون دليل جديد"}).status_code == 200
     line = admin.get(f"/api/claims/{cid}").json()["correction"]["line"]
     assert line.startswith("تصحيح بتاريخ") and "كان الحكم «مفبرك» وصار «مضلل»" in line
     assert line in admin.get(f"/api/export/claim/{cid}?fmt=text").text

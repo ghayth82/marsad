@@ -30,10 +30,11 @@ def _words(t: str) -> set[str]:
 
 def _different_events(titles: list[set[str]]) -> bool:
     """أغلب أزواج العناوين غير متقاربة: الجملة نفسها في أخبار عن أحداث مختلفة."""
+    titles = [t for t in titles if t]  # منشورات بلا عنوان (حملة على منصة): لا يُعرف أنها أحداث مختلفة، فلا يُحذف شيء
     pairs = list(combinations(titles[:12], 2))
-    if not pairs:
+    if len(titles) < MIN_ITEMS or not pairs:
         return False
-    far = sum(1 for a, b in pairs if not a or not b or len(a & b) / len(a | b) < TITLE_SAME)
+    far = sum(1 for a, b in pairs if len(a & b) / len(a | b) < TITLE_SAME)
     return far >= 0.7 * len(pairs)
 
 

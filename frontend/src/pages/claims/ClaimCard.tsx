@@ -209,12 +209,12 @@ function Card({ id: idProp }: { id?: string } = {}) {
               <label className="fld" htmlFor="ev-title">ما الذي وجدته وما الذي يثبته؟
                 <textarea id="ev-title" aria-label="ما الذي وجدته وما الذي يثبته؟" className="inp" rows={3} dir="auto" style={{ height: "auto", padding: 10 }} value={ev.title} onChange={(x) => setEv({ ...ev, title: x.target.value })}
                   placeholder="مثال: اتصلت بالناطق باسم الوزارة فنفى صدور أي قرار بهذا الشأن." /></label>
-              <label className="fld" htmlFor="ev-url">رابط المصدر (اختياري؛ يلزم لدرجة «قاطع»)
-                <input id="ev-url" aria-label="رابط الدليل (اختياري)" className="inp" dir="ltr" value={ev.url} onChange={(x) => setEv({ ...ev, url: x.target.value, grade: !x.target.value.trim() && ev.grade === "قاطع" ? "" : ev.grade })} placeholder="https://…" /></label>
+              <label className="fld" htmlFor="ev-url">رابط المصدر (اختياري؛ يلزم لدرجة «قاطع» إلا لنتيجة فحص)
+                <input id="ev-url" aria-label="رابط الدليل (اختياري)" className="inp" dir="ltr" value={ev.url} onChange={(x) => setEv({ ...ev, url: x.target.value, grade: !x.target.value.trim() && ev.grade === "قاطع" && ev.kind !== "check" ? "" : ev.grade })} placeholder="https://…" /></label>
               <div className="tabs">
                 <label className="fld" htmlFor="ev-grade" style={{ width: 200 }}>درجة هذا الدليل
                   <select id="ev-grade" aria-label="درجة هذا الدليل" className="inp" value={ev.grade} onChange={(x) => setEv({ ...ev, grade: x.target.value })}>
-                    <option value="">اختر…</option>{GRADES.map((g) => <option key={g} value={g} disabled={g === "قاطع" && !ev.url.trim()}>{g === "قاطع" && !ev.url.trim() ? "قاطع (يحتاج رابطًا للمصدر)" : g}</option>)}
+                    <option value="">اختر…</option>{GRADES.map((g) => <option key={g} value={g} disabled={g === "قاطع" && !ev.url.trim() && ev.kind !== "check"}>{g === "قاطع" && !ev.url.trim() && ev.kind !== "check" ? "قاطع (يحتاج رابطًا للمصدر)" : g}</option>)}
                   </select></label>
                 <label className="fld" htmlFor="ev-level" style={{ width: 180 }}>نوع المصدر
                   <select id="ev-level" aria-label="نوع المصدر" className="inp" value={ev.level} onChange={(x) => setEv({ ...ev, level: x.target.value })}>

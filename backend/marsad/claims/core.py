@@ -334,15 +334,15 @@ def strip_headline(text: str) -> str:
 
 
 def claim_sentence(title: str, text: str, limit: int = 300) -> str:
-    """جملة واحدة قابلة للتحقق من منشور أو خبر: العنوان (دون «عاجل:») إن كان جملة، وإلا أول جملة من النص.
-    لا عنوان مقصوص ثم النص كله ملصقًا به، ولا قطع في منتصف كلمة."""
-    t = strip_headline(" ".join((title or "").split()))
-    body = " ".join((text or "").split())
-    if body and t and normalize_ar(body).startswith(normalize_ar(t.rstrip("…. "))[:40]):
-        t = ""  # النص يبدأ بالعنوان نفسه (أو العنوان مقصوص منه): الجملة من النص
-    if len(t) < 15 or t.endswith("…"):
-        first = re.split(r"(?<=[.!؟?])\s+|\n", strip_headline(body))[0] if body else ""
-        t = first or t
+    """جملة واحدة قابلة للتحقق من منشور أو خبر: أول جملة كاملة من النص المشترك (دون «عاجل:»)، لا عنوان مقصوص
+    ثم النص كله ملصقًا به، ولا قطع في منتصف كلمة. العنوان بديل حين لا نص."""
+    from marsad.text import normalize_ar as _n
+
+    parts = [strip_headline(" ".join(x.split())) for x in re.split(r"(?<=[.!؟?])\s+|\n+", text or "") if x.strip()]
+    norms = [_n(x.rstrip("…. ")) for x in parts]
+    keep = [x for k, x in enumerate(parts)
+            if not x.endswith("…") and not any(o != norms[k] and o.startswith(norms[k]) for o in norms)]  # سطر مقصوص من التالي
+    t = next((x for x in keep if len(x) >= 15), "") or strip_headline(" ".join((title or "").split()))
     t = t.strip()
     if len(t) > limit:
         cut = t[:limit]
@@ -400,6 +400,8 @@ DERIVED_CAP = "نسخة معدّلة أو معاد ضغطها من ملف آخر
 def sourced(e) -> bool:
     """دليل يمكن الرجوع إلى مصدره: رابط أو مادة مرصودة أو ملف ببصمته أو نتيجة فحص من المختبر أو نسخة مؤرشفة."""
     d = e.data or {}
+    if e.kind == "check":  # «نتيجة فحص»: ما فحصه الصحفي بنفسه (مطابقة بصمة، أرقام وثيقة) مصدره الفحص نفسه
+        return True
     return bool(e.url or e.item_id or e.file_path or e.sha256 or d.get("media_id") or d.get("snapshot_id") or d.get("image_sha"))
 
 

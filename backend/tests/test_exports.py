@@ -101,7 +101,7 @@ def test_claims_export_latest_approved_verdict_and_files(admin, make_client):
     # تصحيح: حكم جديد معتمد يحل محل الأول
     admin.post(f"/api/claims/{cid}/verdict", json={"label": "صحيح جزئيًا", "evidence_grade": "قاطع", "explanation": "القرار يخص نوعًا واحدًا.",
                                                    "correction_reason": "بيان جديد"})
-    assert ed.post(f"/api/claims/{cid}/approve", json={}).status_code == 200
+    assert ed.post(f"/api/claims/{cid}/approve", json={"note": "سبب الاعتماد دون دليل جديد"}).status_code == 200
     r = admin.get("/api/export/claims", params={"fmt": "xlsx"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats")
     name = unquote(r.headers["content-disposition"].split("''")[1])
@@ -243,7 +243,7 @@ def test_report_latest_verdict_counts_cost_and_custom(admin, make_client, feed):
     ed.post(f"/api/claims/{cid}/approve", json={})
     admin.post(f"/api/claims/{cid}/verdict", json={"label": "صحيح", "evidence_grade": "قاطع", "explanation": "صورة حديثة فعلًا.",
                                                    "correction_reason": "تبيّن أنها من اليوم"})
-    ed.post(f"/api/claims/{cid}/approve", json={})
+    ed.post(f"/api/claims/{cid}/approve", json={"note": "سبب الاعتماد دون دليل جديد"})
     pend = debunk(admin, "قرار بإغلاق طريق المطار ثلاثة أيام")  # مقترح بانتظار الاعتماد
     w = ed.post("/api/reports/weekly").json()
     c = w["content"]

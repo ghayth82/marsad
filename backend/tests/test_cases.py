@@ -282,8 +282,8 @@ def test_csv_and_xlsx_ledgers_become_money_flows_and_timeline(admin):
     assert any(e["relation"] == "تحويل مالي" for e in g["edges"])
     # القصة تبدأ بجمل مُسندة
     d = admin.post(f"/api/cases/{cid}/drafts", json={}).json()
-    assert "في 1/3/2024، دفعت وزارة الأشغال العامة مبلغ 2,400,000 دينار إلى شركة الأفق للمقاولات (دفعة العقد) [وثيقة 1]." in d["body"]
-    assert "[وثيقة 2]" in d["body"] and d["check"]["all_sourced"] is True
+    assert "في 1/3/2024، دفعت وزارة الأشغال العامة مبلغ 2,400,000 دينار إلى شركة الأفق للمقاولات (دفعة العقد) [وثيقة 1 صف 2]." in d["body"]  # الجدول يُحال إليه بالصف لا بالصفحة
+    assert "[وثيقة 2 صف" in d["body"] and d["check"]["all_sourced"] is True
 
 
 def test_money_direction_and_job_titles():

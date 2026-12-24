@@ -123,10 +123,10 @@ def main() -> int:
         # 3) دليل مكتوب ثم الحكم
         page.get_by_role("tab", name="اكتب دليلًا").click()
         page.get_by_label("ما الذي وجدته وما الذي يثبته؟").fill("البصمة البصرية تطابق صورة منشورة في مارس 2024")
+        # «قاطع» يُكتسب: الملاحظة دون رابط لا تكون «قاطع» (الخيار معطّل وسببه ظاهر)، ونتيجة الفحص تكون
+        opt = page.locator("#ev-grade option[value='قاطع']")
+        assert opt.evaluate("o => o.disabled"), opt.evaluate("o => o.outerHTML + ' | ' + document.querySelector('#ev-kind').value")
         page.get_by_label("نوع الدليل").select_option("check")
-        # «قاطع» يُكتسب: دليل له مصدر (رابط هنا)؛ دون رابط يبقى الخيار معطّلًا وسببه ظاهر
-        expect(page.get_by_label("درجة هذا الدليل", exact=True).locator("option[value='قاطع']")).to_be_disabled()
-        page.get_by_label("رابط الدليل (اختياري)").fill("https://archive.example/flood-2024")
         page.get_by_label("درجة هذا الدليل", exact=True).select_option("قاطع")
         page.get_by_role("button", name="إضافة دليل").click()
         expect(page.get_by_text("أُضيف الدليل.")).to_be_visible()
