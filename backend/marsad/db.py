@@ -107,5 +107,7 @@ def get_db() -> Iterator[Session]:
 def migrate() -> None:
     """يطبّق الترحيلات حتى آخر إصدار. يُستدعى عند بدء كل خدمة."""
     from marsad.migrate import upgrade
+    from marsad.transfer import backup_before_migrate
 
+    backup_before_migrate(get_engine())  # ترحيل معلّق على قاعدة فيها بيانات: نسخة أمان أولًا
     upgrade(get_engine())

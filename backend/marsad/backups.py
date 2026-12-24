@@ -208,11 +208,28 @@ def _store_marker(store_dir: Path, encrypted: bool) -> dict:
 
 # ---------- إنشاء نسخة ----------
 
-def package_dir(dest: str, name: str) -> Path:
-    """مكان نسخ الباقة. دون مكان (النسخة اليومية افتراضيًا): داخل مجلد «النسخ الاحتياطي» الذي يحدده «التخزين»."""
+def package_dir(dest: str, name: str, store: str | None = None) -> Path:
+    """مكان نسخ الباقة. دون مكان (النسخة اليومية افتراضيًا): داخل مجلد «النسخ الاحتياطي» الذي يحدده «التخزين».
+    store: اسم مجلد آخر للباقة نفسها حين يتغيّر تشفيرها أو عبارتها (النسخ السابقة تبقى في مجلدها القديم)."""
+    folder = naming.clean(store or name, 80) or "باقة"
     if not dest:
-        return ensure_storage().backups / (naming.clean(name, 60) or "باقة")
-    return expand_path(dest) / ROOT_NAME / (naming.clean(name, 60) or "باقة")
+        return ensure_storage().backups / folder
+    return expand_path(dest) / ROOT_NAME / folder
+
+
+def pkg_dir(pkg: dict) -> Path:
+    return package_dir(pkg.get("dest", ""), pkg["name"], pkg.get("store"))
+
+
+def _store_state(d: Path) -> str:
+    """none | plain | enc: حالة مجلد الباقة على القرص."""
+    m = d / MARKER
+    if not m.exists():
+        return "none"
+    try:
+        return "enc" if json.loads(m.read_text(encoding="utf-8")).get("salt") else "plain"
+    except (OSError, json.JSONDecodeError):
+        return "plain"
 
 
 def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, passphrase: str | None = None,
@@ -424,8 +441,11 @@ def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", pa
         missing = [x for x in items if x not in available]
         if missing:
             raise BackupError("هذه النسخة لا تحوي: " + "، ".join(missing))
-        if dbs and h.get("revision") != current_revision(engine):
-            raise BackupError("النسخة من إصدار قاعدة بيانات مختلف عن هذا البرنامج. حدّث البرنامج أو استعمل ملف النقل.")
+        from marsad.transfer import revision_relation, upgrade_rows
+
+        rel = revision_relation(h.get("revision"), current_revision(engine)) if dbs else "same"
+        if rel == "newer":
+            raise BackupError("النسخة من إصدار أحدث من هذا البرنامج. حدّث البرنامج أولًا ثم استردّ منها.")
         rekey = None
         if dbs and h.get("secret_id") != _secret_id():
             if not box:
@@ -467,6 +487,10 @@ def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", pa
                             r["value"] = _rekey_setting(r["key"], r.get("value"), rekey)
                     rows.append(r)
                 data[tn] = rows
+            if rel == "older":  # نسخة من إصدار أقدم: تُرقّى بالترحيلات نفسها في قاعدة مؤقتة قبل الاسترداد
+                up = upgrade_rows(h["revision"], data)
+                data = {tn: up.get(tn, []) for tn in data}
+                result["upgraded_from"] = h["revision"]
             removed: dict[str, int] = {}
             with engine.begin() as conn:
                 if engine.dialect.name == "sqlite":
@@ -505,7 +529,9 @@ def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", pa
                     continue
                 f = json.loads(line)
                 rel = f["rel"]
-                if f["g"] not in file_groups or ".." in Path(rel).parts or Path(rel).is_absolute():
+                from marsad.transfer import safe_rel
+
+                if f["g"] not in file_groups or not safe_rel(rel):
                     continue
                 dest = root / rel
                 if dest.exists():
@@ -546,9 +572,33 @@ DAILY_ID = "daily"
 
 def daily_default() -> dict:
     """النسخة اليومية: موجودة من البداية، قاعدة البيانات كاملة كل يوم في مجلد «النسخ الاحتياطي».
-    يعدّلها المدير كأي باقة (ما يُنسخ، المكان، الموعد، العدد، التشفير)، ولا تُحذف."""
+    يعدّلها المدير كأي باقة (ما يُنسخ، المكان، الموعد، العدد، التشفير)، ولا تُحذف.
+
+    التثبيت الجديد: مشفّرة من أول نسخة بعبارة مرور يولّدها البرنامج (محفوظة مشفّرة بسرّه)، فمن يصل إلى مجلد النسخ
+    وحده لا يقرأ شيئًا. الاسترداد على الجهاز نفسه لا يسأل عنها؛ وللفتح على جهاز آخر يعرضها المدير بكلمة سرّه
+    من صفحة النسخ ويحفظها، أو يضع عبارة يختارها."""
+    import secrets
+
     return {"id": DAILY_ID, "builtin": True, "name": "النسخة اليومية", "items": sorted(f"db:{g}" for g in DB_GROUPS),
-            "dest": "", "schedule": {"kind": "daily", "time": "03:23", "weekday": 4, "day": 1}, "keep": 14, "encrypt": False}
+            "dest": "", "schedule": {"kind": "daily", "time": "03:23", "weekday": 4, "day": 1}, "keep": 14, "encrypt": True,
+            "passphrase_enc": crypto.encrypt(secrets.token_urlsafe(24)), "auto_passphrase": True}
+
+
+def warnings(db: Session) -> list[dict]:
+    """تنبيهات صفحة النسخ: نسخة يومية غير مشفّرة (تثبيت قديم)، أو مشفّرة بعبارة لم يطّلع عليها المدير بعد."""
+    out = []
+    for p in packages(db):
+        if p.get("schedule", {}).get("kind", "manual") == "manual":
+            continue
+        if not p.get("encrypt"):
+            out.append({"id": p["id"], "kind": "unencrypted",
+                        "text": f"«{p['name']}» غير مشفّرة؛ من يصل إلى المجلد يقرأ كل البيانات.", "action": "ضع عبارة مرور"})
+        elif p.get("auto_passphrase") and not p.get("passphrase_seen"):
+            out.append({"id": p["id"], "kind": "auto_passphrase",
+                        "text": f"«{p['name']}» مشفّرة بعبارة مرور وضعها البرنامج. لتفتحها على جهاز آخر (بعد عطل الجهاز مثلًا) "
+                                "اعرض العبارة واحفظها في مكان آمن خارج هذا الجهاز، أو ضع عبارة تختارها.",
+                        "action": "اعرض عبارة المرور"})
+    return out
 
 
 def ensure_daily(db: Session) -> bool:
@@ -575,7 +625,19 @@ def _save(db: Session, rows: list[dict], actor=None) -> None:
 def public(pkg: dict) -> dict:
     """الباقة كما تُعرض: دون عبارة المرور."""
     where = str(expand_path(pkg["dest"])) if pkg.get("dest") else str(ensure_storage().backups)
-    return {k: v for k, v in pkg.items() if k != "passphrase_enc"} | {"has_passphrase": bool(pkg.get("passphrase_enc")), "dest_path": where}
+    return {k: v for k, v in pkg.items() if k != "passphrase_enc"} | {"has_passphrase": bool(pkg.get("passphrase_enc")), "dest_path": where,
+                                                                      "store_path": str(pkg_dir(pkg))}
+
+
+def reveal_passphrase(db: Session, pid: str) -> str:
+    """عبارة مرور الباقة لمديرها (بعد كلمة سرّه)، فيحفظها لفتح النسخ على جهاز آخر. يُعلَّم أنه اطّلع عليها."""
+    rows = packages(db)
+    pkg = next((r for r in rows if r["id"] == pid), None)
+    if pkg is None or not pkg.get("passphrase_enc"):
+        raise BackupError("لا عبارة مرور لهذه الباقة")
+    pp = crypto.decrypt(pkg["passphrase_enc"])
+    _set_status(db, pid, passphrase_seen=True)
+    return pp
 
 
 def validate(body: dict, old: dict | None = None) -> dict:
@@ -614,18 +676,30 @@ def validate(body: dict, old: dict | None = None) -> dict:
            "schedule": {"kind": kind, "time": f"{hh:02d}:{mm:02d}", "weekday": weekday, "day": day},
            "keep": keep, "encrypt": encrypt}
     pp = body.get("passphrase")
+    if pp is not None and len(pp) > 1024:
+        raise BackupError("عبارة المرور طويلة جدًا")
+    changed_pass = False
     if encrypt:
         if pp:
             if len(pp) < 8:
                 raise BackupError("عبارة المرور 8 أحرف على الأقل")
-            if old and old.get("passphrase_enc") and old.get("encrypt") and crypto.decrypt(old["passphrase_enc"]) != pp \
-                    and (package_dir(dest, name) / MARKER).exists():
-                raise BackupError("لهذه الباقة نسخ بعبارة مرور أخرى. أنشئ باقة جديدة بعبارة جديدة.")
+            changed_pass = bool(old and old.get("passphrase_enc") and old.get("encrypt") and crypto.decrypt(old["passphrase_enc"]) != pp)
             pkg["passphrase_enc"] = crypto.encrypt(pp)
+            pkg.pop("auto_passphrase", None)
+            pkg.pop("passphrase_seen", None)
         elif not pkg.get("passphrase_enc"):
             raise BackupError("اكتب عبارة مرور للتشفير (8 أحرف على الأقل). احفظها: بدونها لا تُفتح النسخ على جهاز آخر.")
     else:
         pkg.pop("passphrase_enc", None)
+        pkg.pop("auto_passphrase", None)
+    # نسخ الباقة في مجلدها لا تختلط: إن تغيّر التشفير أو العبارة ومجلدها فيه نسخ سابقة، تبدأ في مجلد جديد بجانبه
+    # (السابقة تبقى في مكانها ولا تُحذف، وتُفتح بعبارتها القديمة).
+    if old:
+        state = _store_state(package_dir(dest, name, pkg.get("store")))
+        if (state == "plain" and encrypt) or (state == "enc" and (not encrypt or changed_pass)):
+            label = "مشفّرة" if encrypt else "غير مشفّرة"
+            pkg["store"] = f"{name} - {label} من {datetime.now():%Y-%m-%d %H%M}"
+            pkg["previous_store"] = str(package_dir(dest, name, (old or {}).get("store")))
     return pkg
 
 
@@ -683,7 +757,7 @@ def run_package(db: Session, pid: str) -> dict:
     _set_status(db, pid, last_status="running", last_started_at=started)
     try:
         pp = crypto.decrypt(pkg["passphrase_enc"]) if pkg.get("encrypt") and pkg.get("passphrase_enc") else None
-        r = create_backup(get_engine(), pkg["items"], package_dir(pkg["dest"], pkg["name"]), pkg["name"], pp, keep=pkg.get("keep", 7))
+        r = create_backup(get_engine(), pkg["items"], pkg_dir(pkg), pkg["name"], pp, keep=pkg.get("keep", 7))
         _set_status(db, pid, last_status="ok", last_run_at=started, last_file=r["file"], last_size=r["size"],
                     last_message=f"{count_ar(r['tables'], RECORD)} و{count_ar(r['files'], 'file', zero='لا ملفات')}")
         return {"ok": True, **r}
@@ -695,6 +769,65 @@ def run_package(db: Session, pid: str) -> dict:
         db.add(Notification(kind="backup.failed", text=f"فشلت النسخة الاحتياطية «{pkg['name']}»: {msg}"))
         db.commit()
         return {"ok": False, "error": msg}
+
+
+def verify(path: str, passphrase: str | None) -> dict:
+    """اختبار الاسترداد دون كتابة شيء: تُفتح النسخة، ويُفك تشفير كل جدول ويُقرأ سطرًا سطرًا، وتُقرأ قائمة الملفات
+    ويُتأكد من وجود كل ملف في المخزن. يُرجع الأعداد أو يرفع BackupError بالسبب."""
+    p = expand_path(path)
+    z, h, box = _open(p, passphrase)
+    try:
+        unseal = (lambda b: box.decrypt(b)) if box else (lambda b: b)
+        rows = 0
+        for n in z.namelist():
+            if n.startswith("tables/") and n.endswith(".jsonl"):
+                try:
+                    for line in unseal(z.read(n)).decode().splitlines():
+                        if line.strip():
+                            json.loads(line)
+                            rows += 1
+                except (InvalidToken, ValueError):
+                    raise BackupError(f"جدول تالف في النسخة: {n[7:-6]}") from None
+        missing = files = 0
+        store = p.parent / STORE_NAME
+        for line in unseal(z.read("files.jsonl")).decode().splitlines():
+            if line.strip():
+                f = json.loads(line)
+                files += 1
+                if not (store / (f["rel"] + (".enc" if box else ""))).exists():
+                    missing += 1
+        return {"rows": rows, "files": files, "missing_files": missing, "revision": h.get("revision")}
+    finally:
+        z.close()
+
+
+def restore_test(db: Session, pid: str) -> dict:
+    """«اختبر الاسترداد» لآخر نسخة من الباقة، ويُحفظ وقته ونتيجته (تظهر في بطاقة صحة النسخ)."""
+    pkg = next((r for r in packages(db) if r["id"] == pid), None)
+    if pkg is None:
+        raise BackupError("الباقة غير موجودة")
+    if not pkg.get("last_file") or not Path(pkg["last_file"]).exists():
+        raise BackupError("لا نسخة بعد لهذه الباقة. انسخ أولًا ثم اختبر.")
+    at = datetime.now(timezone.utc).isoformat()
+    try:
+        pp = crypto.decrypt(pkg["passphrase_enc"]) if pkg.get("passphrase_enc") else None
+        r = verify(pkg["last_file"], pp)
+    except BackupError as e:
+        _set_status(db, pid, last_test_at=at, last_test_ok=False, last_test_message=str(e))
+        raise
+    msg = f"قُرئ {count_ar(r['rows'], RECORD)}" + (f"؛ ينقص {count_ar(r['missing_files'], 'file')} من المخزن" if r["missing_files"] else "")
+    _set_status(db, pid, last_test_at=at, last_test_ok=not r["missing_files"], last_test_message=msg)
+    return {**r, "ok": not r["missing_files"], "message": msg}
+
+
+def health(db: Session) -> dict:
+    """بطاقة صحة النسخ: آخر نسخة، هل هي مشفّرة، آخر اختبار استرداد، والتنبيهات."""
+    rows = []
+    for p in packages(db):
+        rows.append({k: p.get(k) for k in ("id", "name", "last_status", "last_run_at", "last_message", "last_test_at",
+                                           "last_test_ok", "last_test_message", "encrypt", "builtin")}
+                    | {"scheduled": (p.get("schedule") or {}).get("kind", "manual") != "manual"})
+    return {"packages": rows, "warnings": warnings(db)}
 
 
 def _slot(pkg: dict, now_local: datetime) -> datetime | None:

@@ -34,7 +34,8 @@ from marsad.core.paths import ensure_storage
 from marsad.db import Base
 from marsad.core.arabic import RECORD, count_ar
 
-FORMAT = 1
+FORMAT = 2  # 2: كل محتوى الملف مشفّر بعبارة المرور (الجداول والملفات وقائمة المحتوى)؛ 1: الإصدار السابق (الجداول نصًا)
+LEGACY_FORMATS = {1}
 SKIP_TABLES = {"session_tokens", "alembic_version"}
 # مفاتيح مجلدات المحتوى (الأسماء على القرص من paths.SUBDIRS)؛ archive يشمل ملفات إصدارات سابقة لم تُرتَّب
 FILE_DIRS = ("archive", "uploads", "reports", "monitor", "media", "audio", "cases", "claims", "stories", "tools")
@@ -48,11 +49,79 @@ class TransferError(Exception):
     pass
 
 
-def _pass_key(passphrase: str, salt: bytes) -> Fernet:
+def _raw_key(passphrase: str, salt: bytes) -> bytes:
     if len(passphrase) < 8:
         raise TransferError("عبارة المرور 8 أحرف على الأقل")
-    k = hashlib.scrypt(passphrase.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
-    return Fernet(base64.urlsafe_b64encode(k))
+    return hashlib.scrypt(passphrase.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+
+def _pass_key(passphrase: str, salt: bytes) -> Fernet:
+    return Fernet(base64.urlsafe_b64encode(_raw_key(passphrase, salt)))
+
+
+# ---------- تشفير المحتوى (الصيغة 2) ----------
+# كل عنصر في الملف يُشفَّر بمفتاح من عبارة المرور (AES-256-GCM) على قطع من 1 ميغابايت، فيُشفَّر الفيديو الكبير
+# دون تحميله كله في الذاكرة. اسم العنصر جزء من التوقيع (لا يُبدَّل عنصر بآخر)، والقطعة الأخيرة معلَّمة (لا يُقتطع الملف).
+
+MAGIC = b"MRS2"
+CHUNK = 1024 * 1024
+
+
+class _Seal:
+    def __init__(self, key: bytes):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        self.aead = AESGCM(hashlib.sha256(b"marsad-transfer-v2:" + key).digest())
+
+    def _nonce(self, prefix: bytes, i: int) -> bytes:
+        return prefix + i.to_bytes(4, "big")
+
+    def write(self, z: zipfile.ZipFile, name: str, src) -> None:
+        """src: bytes أو ملف مفتوح للقراءة."""
+        import io
+
+        f = io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src
+        prefix = os.urandom(8)
+        with z.open(name, "w", force_zip64=True) as out:
+            out.write(MAGIC + prefix)
+            i, cur = 0, f.read(CHUNK)
+            while True:
+                nxt = f.read(CHUNK) if cur else b""
+                last = not nxt
+                ct = self.aead.encrypt(self._nonce(prefix, i), cur, name.encode() + (b"|last" if last else b"|more"))
+                out.write(len(ct).to_bytes(4, "big") + ct)
+                if last:
+                    break
+                cur, i = nxt, i + 1
+
+    def chunks(self, z: zipfile.ZipFile, name: str):
+        from cryptography.exceptions import InvalidTag
+
+        with z.open(name) as f:
+            head = f.read(12)
+            if head[:4] != MAGIC:
+                raise TransferError("الملف تالف أو ليس ملف نقل من «مرصد التحقق»")
+            prefix, i = head[4:], 0
+            while True:
+                ln = f.read(4)
+                if len(ln) < 4:
+                    raise TransferError("الملف ناقص (انقطع أثناء النسخ؟)")
+                ct = f.read(int.from_bytes(ln, "big"))
+                for tag in (b"|more", b"|last"):
+                    try:
+                        pt = self.aead.decrypt(self._nonce(prefix, i), ct, name.encode() + tag)
+                        break
+                    except InvalidTag:
+                        pt = None
+                if pt is None:
+                    raise TransferError("عبارة المرور غير صحيحة أو الملف تالف")
+                yield pt
+                if tag == b"|last":
+                    return
+                i += 1
+
+    def read(self, z: zipfile.ZipFile, name: str) -> bytes:
+        return b"".join(self.chunks(z, name))
 
 
 def _ser(v):
@@ -86,30 +155,68 @@ def export_bundle(engine: Engine, out: Path, passphrase: str, include_files: boo
     from marsad.migrate import current_revision
 
     salt = os.urandom(16)
-    box = _pass_key(passphrase, salt)
+    seal = _Seal(_raw_key(passphrase, salt))
     paths = ensure_storage()
     counts = {}
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(out.suffix + ".part")
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+    # أسماء العناصر داخل الملف أرقام لا أسماء ملفات (أسماء الملفات قد تحمل عنوان تحقيق أو اسم شخص)
+    index: dict = {"tables": {}, "files": []}
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
         with engine.connect() as conn:
-            for t in _tables():
+            for n, t in enumerate(_export_tables(engine)):
                 rows = conn.execute(select(t)).mappings().all()
                 counts[t.name] = len(rows)
-                z.writestr(f"tables/{t.name}.jsonl", "\n".join(json.dumps({k: _ser(v) for k, v in r.items()}, ensure_ascii=False) for r in rows))
+                body = "\n".join(json.dumps({k: _ser(v) for k, v in r.items()}, ensure_ascii=False) for r in rows)
+                entry = f"t/{n:04d}"
+                seal.write(z, entry, _deflate(body.encode()))
+                index["tables"][t.name] = entry
         files = 0
         for d in FILE_DIRS if include_files else ():
             base = paths.dirs[d]
             for p in base.rglob("*"):
                 if p.is_file():
-                    z.write(p, f"files/{d}/{p.relative_to(base).as_posix()}")
+                    entry = f"f/{files:06d}"
+                    with open(p, "rb") as fh:
+                        seal.write(z, entry, fh)
+                    index["files"].append({"d": d, "rel": p.relative_to(base).as_posix(), "e": entry})
                     files += 1
-        z.writestr("secret.enc", box.encrypt(crypto.master_secret().encode()))
+        seal.write(z, "secret", crypto.master_secret().encode())
         manifest = {"format": FORMAT, "created_at": datetime.now(timezone.utc).isoformat(), "revision": current_revision(engine),
-                    "salt": base64.b64encode(salt).decode(), "tables": counts, "files": files}
-        z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=1))
+                    "tables": counts, "files": files}
+        seal.write(z, "index", json.dumps({**index, "manifest": manifest}, ensure_ascii=False).encode())
+        # الجزء المقروء دون عبارة المرور: الصيغة والملح فقط (لا أسماء ولا أعداد ولا تواريخ)
+        z.writestr("manifest.json", json.dumps({"format": FORMAT, "app": "marsad", "encrypted": True,
+                                                "salt": base64.b64encode(salt).decode()}, indent=1))
     tmp.replace(out)
     return manifest
+
+
+def _export_tables(engine: Engine):
+    """جداول الإصدار الحالي؛ وقبل ترحيل معلّق (نسخة الأمان قبل الترقية) تُقرأ الجداول كما هي في القاعدة فعلًا."""
+    from marsad.migrate import current_revision, head_revision
+
+    model = _tables()
+    if current_revision(engine) == head_revision():
+        return model
+    from sqlalchemy import MetaData
+
+    md = MetaData()
+    md.reflect(engine)
+    names = {t.name for t in model}
+    return [t for t in md.sorted_tables if t.name in names]
+
+
+def _deflate(b: bytes) -> bytes:
+    import zlib
+
+    return zlib.compress(b, 6)
+
+
+def _inflate(b: bytes) -> bytes:
+    import zlib
+
+    return zlib.decompress(b)
 
 
 def _rekey(old: Fernet, new_secret: str):
@@ -139,47 +246,186 @@ def _rekey_setting(key: str, value, f):
     return value
 
 
+class _Bundle:
+    """يقرأ ملف النقل بصيغتيه: 2 (كل شيء مشفّر) و1 (الإصدار السابق: الجداول نصًا، مع تحذير)."""
+
+    def __init__(self, z: zipfile.ZipFile, passphrase: str):
+        self.z = z
+        try:
+            head = json.loads(z.read("manifest.json"))
+        except (KeyError, json.JSONDecodeError):
+            raise TransferError("ليس ملف نقل من «مرصد التحقق»") from None
+        fmt = head.get("format")
+        salt = base64.b64decode(head.get("salt") or "")
+        self.warnings: list[str] = []
+        if fmt == FORMAT:
+            self.seal = _Seal(_raw_key(passphrase, salt))
+            try:
+                idx = json.loads(self.seal.read(z, "index"))
+            except TransferError:
+                raise TransferError("عبارة المرور غير صحيحة") from None
+            self.manifest = idx["manifest"]
+            self._tables = idx["tables"]
+            self._files = idx["files"]
+            self.old_secret = self.seal.read(z, "secret").decode()
+        elif fmt in LEGACY_FORMATS:
+            self.seal = None
+            self.manifest = head
+            try:
+                self.old_secret = _pass_key(passphrase, salt).decrypt(z.read("secret.enc")).decode()
+            except InvalidToken:
+                raise TransferError("عبارة المرور غير صحيحة") from None
+            names = set(z.namelist())
+            self._tables = {n[7:-6]: n for n in names if n.startswith("tables/") and n.endswith(".jsonl")}
+            self._files = []
+            for n in names:
+                if n.startswith("files/") and not n.endswith("/") and n.count("/") >= 2:
+                    _, d, rel = n.split("/", 2)
+                    self._files.append({"d": d, "rel": rel, "e": n})
+            self.warnings.append("هذا ملف نقل من إصدار سابق: جداوله غير مشفّرة داخل الملف. بعد الاستيراد احذف الملف القديم "
+                                 "من أي مكان نسخته إليه، وأنشئ ملف نقل جديدًا (مشفّرًا كله) إن احتجت.")
+        else:
+            raise TransferError("صيغة ملف النقل غير مدعومة في هذا الإصدار")
+
+    def table(self, name: str) -> list[dict] | None:
+        e = self._tables.get(name)
+        if e is None:
+            return None
+        raw = _inflate(self.seal.read(self.z, e)) if self.seal else self.z.read(e)
+        return [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+
+    def files(self):
+        """(المجلد، المسار النسبي، دالة تكتب المحتوى في ملف مفتوح)؛ المسارات الخطرة مرفوضة."""
+        for f in self._files:
+            d, rel = f["d"], f["rel"]
+            if d not in FILE_DIRS or not safe_rel(rel):
+                continue
+
+            def copy(fdst, e=f["e"]):
+                if self.seal:
+                    for c in self.seal.chunks(self.z, e):
+                        fdst.write(c)
+                else:
+                    with self.z.open(e) as fsrc:
+                        shutil.copyfileobj(fsrc, fdst)
+
+            yield d, rel, copy
+
+
+def safe_rel(rel: str) -> bool:
+    """مسار نسبي داخل المجلد فقط: لا «..»، ولا مسار مطلق (/ أو \\ أو حرف قرص C:)، ولا شرطة عكسية."""
+    if not rel or "\\" in rel or "\x00" in rel:
+        return False
+    if rel.startswith("/") or (len(rel) > 1 and rel[1] == ":"):
+        return False
+    from pathlib import PurePosixPath
+
+    parts = PurePosixPath(rel).parts
+    if PurePosixPath(rel).is_absolute() or ".." in parts:
+        return False
+    return not (os.name == "nt" and any(":" in x for x in parts))  # «a:b» على ويندوز مجرى بيانات مخفي
+
+
+def revision_relation(rev: str | None, here: str | None) -> str:
+    """same | older | newer: موقع إصدار قاعدة بيانات النسخة من إصدار هذا البرنامج."""
+    if rev == here:
+        return "same"
+    from alembic.script import ScriptDirectory
+    from alembic.config import Config
+
+    from marsad.migrate import MIGRATIONS
+
+    cfg = Config()
+    cfg.set_main_option("script_location", str(MIGRATIONS))
+    sd = ScriptDirectory.from_config(cfg)
+    known = {r.revision for r in sd.walk_revisions()}
+    if rev not in known:
+        return "newer"
+    return "older"
+
+
+def upgrade_rows(rev: str, data: dict[str, list[dict]]) -> dict[str, list[dict]]:
+    """صفوف من إصدار قاعدة بيانات أقدم: تُحمَّل في قاعدة مؤقتة بإصدارها، ثم تُرحَّل إلى الإصدار الحالي، وتُقرأ منها.
+    هكذا تُطبَّق الترحيلات نفسها على النسخة القديمة (أعمدة جديدة بقيمها الافتراضية، وتحويلات البيانات)."""
+    import tempfile
+
+    from alembic import command
+    from sqlalchemy import MetaData, create_engine
+
+    from marsad.migrate import _config
+
+    tmpdir = Path(tempfile.mkdtemp(prefix="marsad-upgrade-", dir=ensure_storage().tmp))
+    eng = create_engine(f"sqlite:///{tmpdir / 'old.db'}")
+    try:
+        with eng.begin() as conn:
+            command.upgrade(_config(conn), rev)
+        md = MetaData()
+        md.reflect(eng)
+        with eng.begin() as conn:
+            conn.exec_driver_sql("PRAGMA foreign_keys = OFF")
+            for t in md.sorted_tables:
+                rows = data.get(t.name)
+                if not rows:
+                    continue
+                cols = {c.name for c in t.columns}
+                rows = [{k: v for k, v in r.items() if k in cols} for r in rows]
+                conn.execute(t.delete())
+                for k in range(0, len(rows), 500):
+                    conn.execute(insert(t), rows[k:k + 500])
+        with eng.begin() as conn:
+            command.upgrade(_config(conn), "head")
+        out: dict[str, list[dict]] = {}
+        with eng.connect() as conn:
+            for t in _tables():
+                if t.name in data or t.name in {x.name for x in md.sorted_tables}:
+                    try:
+                        out[t.name] = [dict(r) for r in conn.execute(select(t)).mappings()]
+                    except Exception:  # noqa: BLE001 — جدول لم يكن في الإصدار القديم ولا أنشأه ترحيل
+                        continue
+        return out
+    finally:
+        eng.dispose()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
+
 def import_bundle(engine: Engine, src: Path, passphrase: str, force: bool = False) -> dict:
     from marsad.migrate import current_revision
 
     with zipfile.ZipFile(src) as z:
-        try:
-            manifest = json.loads(z.read("manifest.json"))
-        except KeyError:
-            raise TransferError("ليس ملف نقل من «مرصد التحقق»") from None
-        if manifest.get("format") != FORMAT:
-            raise TransferError("صيغة ملف النقل غير مدعومة في هذا الإصدار")
-        try:
-            old_secret = _pass_key(passphrase, base64.b64decode(manifest["salt"])).decrypt(z.read("secret.enc")).decode()
-        except InvalidToken:
-            raise TransferError("عبارة المرور غير صحيحة") from None
+        b = _Bundle(z, passphrase)
+        manifest = b.manifest
         here = current_revision(engine)
-        if manifest["revision"] != here:
-            raise TransferError(f"الملف من إصدار قاعدة بيانات «{manifest['revision']}» وهذه النسخة «{here}». حدّث الأقدم منهما أولًا.")
+        rel = revision_relation(manifest.get("revision"), here)
+        if rel == "newer":
+            raise TransferError(f"الملف من إصدار أحدث من هذا البرنامج («{manifest.get('revision')}»). حدّث البرنامج أولًا ثم أعد الاستيراد.")
         from marsad.models import User
 
         with Session(engine) as s:
             if s.scalar(select(func.count()).select_from(User)) and not force:
                 raise TransferError("هذه النسخة فيها حسابات. الاستيراد على نسخة جديدة فقط (قبل إنشاء أول حساب).")
-        rekey = _rekey(Fernet(crypto.derive(old_secret)), crypto.master_secret())
-        names = set(z.namelist())
+        rekey = _rekey(Fernet(crypto.derive(b.old_secret)), crypto.master_secret())
+        tables = _tables()
+        raw: dict[str, list[dict]] = {}
+        names = [t.name for t in tables]
+        if rel == "older":  # جداول أُلغيت لاحقًا أو أُعيدت تسميتها تُقرأ بأسمائها في الملف
+            names = sorted(set(names) | set(b._tables))
+        for n in names:
+            rows = b.table(n)
+            if rows is not None:
+                raw[n] = [{k: _de(v) for k, v in r.items()} for r in rows]
+        if rel == "older":
+            raw = upgrade_rows(manifest["revision"], raw)
+            b.warnings.append(f"الملف من إصدار أقدم («{manifest['revision']}») فرُقّيت بياناته إلى الإصدار الحالي أثناء الاستيراد.")
         with engine.begin() as conn:
-            if force:
-                for t in reversed(_tables()):
-                    conn.execute(t.delete())
-            else:
-                for t in reversed(_tables()):  # بيانات أولية من الترحيل (الأدوار الجاهزة...) تُستبدل بما في الملف
-                    conn.execute(t.delete())
-            for t in _tables():
-                name = f"tables/{t.name}.jsonl"
-                if name not in names:
+            for t in reversed(tables):  # بيانات أولية من الترحيل (الأدوار الجاهزة...) تُستبدل بما في الملف
+                conn.execute(t.delete())
+            for t in tables:
+                if t.name not in raw:
                     continue
                 cols = {c.name for c in t.columns}
                 rows = []
-                for line in z.read(name).decode().splitlines():
-                    if not line.strip():
-                        continue
-                    r = {k: _de(v) for k, v in json.loads(line).items() if k in cols}
+                for r0 in raw[t.name]:
+                    r = {k: v for k, v in r0.items() if k in cols}
                     for (tn, col) in ENCRYPTED_COLUMNS:
                         if tn == t.name and r.get(col):
                             r[col] = rekey(r[col])
@@ -189,23 +435,24 @@ def import_bundle(engine: Engine, src: Path, passphrase: str, force: bool = Fals
                 for k in range(0, len(rows), 500):
                     conn.execute(insert(t), rows[k:k + 500])
             if engine.dialect.name == "postgresql":
-                for t in _tables():
+                for t in tables:
                     if "id" in t.columns and t.columns["id"].autoincrement is not False and t.columns["id"].primary_key:
                         conn.execute(text(f"SELECT setval(pg_get_serial_sequence('{t.name}', 'id'), "
                                           f"COALESCE((SELECT MAX(id) FROM {t.name}), 0) + 1, false)"))
         paths = ensure_storage()
         files = 0
-        for n in names:
-            if n.startswith("files/") and not n.endswith("/"):
-                _, d, rel = n.split("/", 2)
-                if d not in FILE_DIRS or ".." in Path(rel).parts:
-                    continue
-                dest = paths.dirs[d] / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                if not dest.exists():
-                    with z.open(n) as fsrc, open(dest, "wb") as fdst:
-                        shutil.copyfileobj(fsrc, fdst)
-                    files += 1
+        for d, rel_path, copy in b.files():
+            dest = paths.dirs[d] / rel_path
+            if not dest.resolve().is_relative_to(paths.dirs[d].resolve()):
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            if not dest.exists():
+                part = dest.with_name(dest.name + ".part")
+                with open(part, "wb") as fdst:
+                    copy(fdst)
+                part.replace(dest)
+                files += 1
+        warnings = b.warnings
     try:  # فهرس البحث يُعاد بناؤه إن كان Meilisearch مضبوطًا
         from marsad.search import rebuild
 
@@ -213,7 +460,26 @@ def import_bundle(engine: Engine, src: Path, passphrase: str, force: bool = Fals
             rebuild(s)
     except Exception:
         pass
-    return {"tables": manifest["tables"], "files": files, "from": manifest["created_at"]}
+    return {"tables": manifest["tables"], "files": files, "from": manifest["created_at"], "warnings": warnings,
+            "format": manifest.get("format", 1)}
+
+
+EXPORT_TTL_HOURS = 24
+
+
+def prune_exports(max_age_hours: int = EXPORT_TTL_HOURS, now: float | None = None) -> int:
+    """ملف النقل لا يبقى على الخادم: يُحذف بعد تنزيله، وما لم يُنزَّل يُحذف بعد 24 ساعة (ومعه بقايا تصدير انقطع)."""
+    import re
+    import time
+
+    d = ensure_storage().exports
+    now = now or time.time()
+    n = 0
+    for p in d.glob("marsad-*.marsad*") if d.is_dir() else ():
+        if re.fullmatch(r"marsad-\d{8}-\d{6}\.marsad(\.part)?", p.name) and now - p.stat().st_mtime > max_age_hours * 3600:
+            p.unlink(missing_ok=True)
+            n += 1
+    return n
 
 
 # ---------- النسخ الاحتياطي (الجهاز) ----------
@@ -238,6 +504,27 @@ def backup_now(engine: Engine) -> Path:
     export_bundle(engine, out, _backup_pass(), include_files=False)
     for old in sorted(d.glob("marsad-*.marsad"), reverse=True)[KEEP:]:
         old.unlink(missing_ok=True)
+    return out
+
+
+def backup_before_migrate(engine: Engine) -> Path | None:
+    """قبل تطبيق ترحيل على قاعدة فيها حسابات: نسخة كاملة من القاعدة كما هي (بإصدارها القديم) في «النسخ الاحتياطي/db»،
+    فإن فشل الترحيل أو ظهر خطأ بعده تُستعاد. الاستعادة ترقّي النسخة إلى الإصدار الحالي تلقائيًا (upgrade_rows)."""
+    import logging
+
+    from marsad.migrate import current_revision, head_revision
+
+    try:
+        cur = current_revision(engine)
+        if cur is None or cur == head_revision():
+            return None
+        with engine.connect() as conn:
+            if not conn.execute(text("SELECT 1 FROM users LIMIT 1")).first():
+                return None
+    except Exception:  # noqa: BLE001 — قاعدة جديدة أو بلا جدول الحسابات
+        return None
+    out = backup_now(engine)
+    logging.getLogger(__name__).info("نسخة أمان قبل ترقية قاعدة البيانات من %s: %s", cur, out)
     return out
 
 

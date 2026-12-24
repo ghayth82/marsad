@@ -227,7 +227,12 @@ def backup_packages(timestamp: int) -> int:
     """كل خمس دقائق: باقات النسخ الاحتياطي التي حان موعدها."""
     from marsad.backups import run_due
     from marsad.db import get_db
+    from marsad.transfer import prune_exports
 
+    try:
+        prune_exports()  # ملفات النقل التي لم تُنزَّل خلال 24 ساعة
+    except OSError:
+        pass
     db = next(get_db())
     try:
         return len(run_due(db))

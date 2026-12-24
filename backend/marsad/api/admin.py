@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -442,6 +442,54 @@ def backup_packages(_: User = Depends(manage_system), db: Session = Depends(get_
     return [backups.public(p) for p in backups.packages(db)]
 
 
+@router.get("/backup/health")
+def backup_health(_: User = Depends(manage_system), db: Session = Depends(get_db)):
+    """بطاقة صحة النسخ: آخر نسخة لكل باقة، التشفير، آخر اختبار استرداد، وتنبيه النسخة غير المشفّرة."""
+    from marsad import backups
+
+    return backups.health(db)
+
+
+class RevealIn(BaseModel):
+    password: str = Field(max_length=1024)
+
+
+@router.post("/backup/packages/{pid}/passphrase")
+def backup_reveal(pid: str, body: RevealIn, actor: User = Depends(manage_system), db: Session = Depends(get_db)):
+    """يعرض عبارة مرور الباقة بعد كلمة سر المدير، ليحفظها خارج الجهاز. يُسجَّل في سجل العمليات."""
+    from marsad import backups
+    from marsad.audit import record
+
+    try:
+        auth._ph.verify(actor.password_hash or "", body.password)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(403, "كلمة المرور غير صحيحة") from None
+    try:
+        pp = backups.reveal_passphrase(db, pid)
+    except backups.BackupError as e:
+        raise _bk_err(e) from None
+    record(db, actor, "backup.passphrase_reveal", "backup", pid)
+    db.commit()
+    return {"passphrase": pp, "note": "احفظها في مكان آمن خارج هذا الجهاز (ورقة في خزانة، أو مدير كلمات مرور). بدونها لا تُفتح النسخ على جهاز آخر."}
+
+
+@router.post("/backup/packages/{pid}/test")
+def backup_test(pid: str, actor: User = Depends(manage_system), db: Session = Depends(get_db)):
+    """«اختبر الاسترداد»: يفتح آخر نسخة ويقرأ كل ما فيها دون أن يغيّر شيئًا."""
+    from marsad import backups
+    from marsad.audit import record
+
+    try:
+        r = backups.restore_test(db, pid)
+    except backups.BackupError as e:
+        record(db, actor, "backup.test", "backup", pid, None, {"ok": False, "reason": str(e)})
+        db.commit()
+        raise _bk_err(e) from None
+    record(db, actor, "backup.test", "backup", pid, None, {"ok": r["ok"], "rows": r["rows"]})
+    db.commit()
+    return r
+
+
 @router.post("/backup/packages")
 def backup_create(body: PackageIn, actor: User = Depends(manage_system), db: Session = Depends(get_db)):
     from marsad import backups
@@ -631,7 +679,7 @@ def audit_export(fmt: str = "xlsx", actor_id: int | None = None, action: str = "
 # ---------- ملف النقل ----------
 
 class TransferIn(BaseModel):
-    passphrase: str
+    passphrase: str = Field(max_length=1024)
 
 
 @router.post("/transfer/export")
@@ -645,6 +693,7 @@ def transfer_export(body: TransferIn, actor: User = Depends(require("system.mana
 
     name = f"marsad-{_dt.now().strftime('%Y%m%d-%H%M%S')}.marsad"
     out = ensure_storage().exports / name
+    transfer.prune_exports()
     try:
         m = transfer.export_bundle(get_engine(), out, body.passphrase)
     except transfer.TransferError as e:
@@ -653,14 +702,18 @@ def transfer_export(body: TransferIn, actor: User = Depends(require("system.mana
 
     record(db, actor, "transfer.export", "file", name, after={"tables": sum(m["tables"].values()), "files": m["files"]})
     db.commit()
-    return {"name": name, "path": str(out), "size": out.stat().st_size, "records": sum(m["tables"].values()), "files": m["files"]}
+    return {"name": name, "path": str(out), "size": out.stat().st_size, "records": sum(m["tables"].values()), "files": m["files"],
+            "encrypted": True, "expires_hours": transfer.EXPORT_TTL_HOURS,
+            "note": "الملف كله مشفّر بعبارة المرور. يُحذف من الخادم بعد تنزيله، أو بعد 24 ساعة إن لم يُنزَّل."}
 
 
 @router.get("/transfer/{name}")
-def transfer_download(name: str, _: User = Depends(require("system.manage"))):
+def transfer_download(name: str, actor: User = Depends(require("system.manage")), db: Session = Depends(get_db)):
+    """ينزّل ملف النقل ثم يحذفه من الخادم (لا تبقى نسخة كاملة من البيانات في مجلد «ملفات النقل»)."""
     import re
 
     from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
 
     from marsad.core.paths import ensure_storage
 
@@ -668,8 +721,14 @@ def transfer_download(name: str, _: User = Depends(require("system.manage"))):
         raise HTTPException(404, "غير موجود")
     p = ensure_storage().exports / name
     if not p.exists():
-        raise HTTPException(404, "غير موجود")
-    return FileResponse(p, filename=name, media_type="application/octet-stream", headers={"X-Content-Type-Options": "nosniff"})
+        raise HTTPException(404, "حُذف ملف النقل من الخادم بعد تنزيله أو بعد مرور 24 ساعة. أنشئ ملفًا جديدًا.")
+    from marsad.audit import record
+
+    record(db, actor, "transfer.download", "file", name)
+    db.commit()
+    return FileResponse(p, filename=name, media_type="application/octet-stream",
+                        headers={"X-Content-Type-Options": "nosniff", "X-Marsad-Note": "deleted-after-download"},
+                        background=BackgroundTask(lambda: p.unlink(missing_ok=True)))
 
 
 # ---------- النسخ الاحتياطي والاستعادة ----------
