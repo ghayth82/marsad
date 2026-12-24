@@ -35,6 +35,7 @@ RETENTION_KINDS = {
     "contacts": ("جهات الاتصال (دفتر المصادر)", "يُنبَّه صاحب الدفتر ليراجعها؛ لا تُحذف من غيره لأنها مشفّرة له"),
     "foi": ("طلبات المعلومات وملفاتها", "يُنبَّه صاحب الطلب ليراجعه؛ لا يُحذف تلقائيًا"),
     "students": ("بيانات الطلاب (إجابات الواجبات والتحديات)", "تُحذف الإجابات الأقدم من المدة (الدرجات المصدّرة لا تتأثر)"),
+    "senders": ("أرقام مرسلي رسائل واتساب الملصوقة", "يُحذف الرقم المحفوظ وبصمته (الشائعة تبقى ويبقى «المرسل 1» فيها)"),
 }
 
 BREACH_STEPS = [
@@ -130,8 +131,9 @@ def request_view(r: DataSubjectRequest, now=None) -> dict:
             "days_left": round(left, 1), "late": r.status in ("open", "in_progress") and left < 0}
 
 
-def find_person(db: Session, identifiers: list[str]) -> list[dict]:
-    """أين تظهر بيانات الشخص: [{القسم، العدد، الصفوف}]. بحث بالنص كما كُتب وبصيغته الموحّدة."""
+def find_person(db: Session, identifiers: list[str], user=None) -> list[dict]:
+    """أين تظهر بيانات الشخص: [{القسم، العدد، الصفوف}]. بحث بالنص كما كُتب وبصيغته الموحّدة، والأرقام بكل صيغها
+    (0791234567 و+962 79 123 4567). أرقام مرسلي واتساب بالبصمة، ولا يظهر الرقم إلا لمن يملك «رؤية أرقام المرسلين»."""
     from marsad.models import User
     from marsad.models.analysis import Entity
     from marsad.models.claims import Claim
@@ -170,6 +172,7 @@ def find_person(db: Session, identifiers: list[str]) -> list[dict]:
                                                    like(InfoRequest.authority, terms))).limit(200)).all()
     foi_rows = [f"#{r.id}: {r.subject[:160]}" for r in foi]
     out.append({"key": "foi", "label": "طلبات المعلومات", "rows": foi_rows[:200]})
+    out += _more_places(db, terms, norms, user)
     owners = db.scalar(select(func.count(func.distinct(Contact.owner_id)))) or 0
     out.append({"key": "contacts", "label": "دفتر المصادر (مشفّر لكل صحفي)", "rows": [],
                 "note": f"لا يستطيع المدير قراءته. اطلب من أصحاب الدفاتر ({owners}) البحث في دفاترهم عن الاسم." if owners else ""})
@@ -178,10 +181,73 @@ def find_person(db: Session, identifiers: list[str]) -> list[dict]:
     return out
 
 
-def person_doc(db: Session, r: DataSubjectRequest):
+def _digits(t: str) -> str:
+    import re
+
+    from marsad.claims.senders import DIGITS
+
+    return re.sub(r"\D", "", (t or "").translate(DIGITS))
+
+
+def _more_places(db: Session, terms: list[str], norms: list[str], user) -> list[dict]:
+    """ما فات البحث الأول (r1 B7): أرقام مرسلي واتساب، والنص الأصلي الملصوق، والأدلة وملاحظاتها، وشروح الأحكام،
+    و«كيف تحققنا»، والأخبار المرصودة. الهاتف يُطابق بأرقامه لا بشكل كتابته."""
+    from sqlalchemy import String, cast
+
+    from marsad.claims import senders
+    from marsad.models.claims import Claim, Evidence, Verdict
+    from marsad.models.monitoring import Item
+    from marsad.models.observatory import VerificationNote
+
+    phones = [p for t in terms for p in senders.phone_variants(t)]
+    nsn = sorted({_digits(p)[-9:] for p in phones if len(_digits(p)) >= 9})  # الرقم الوطني دون مفتاح الدولة
+    words = [t for t in terms if not senders.phone_variants(t)]
+
+    def hit(text: str) -> bool:
+        if not text:
+            return False
+        if any(w and w in text for w in words) or any(n and n in normalize(text) for n in norms if n and not _digits(n)):
+            return True
+        d = _digits(text)
+        return any(n in d for n in nsn)
+
+    def cands(col):
+        conds = [col.ilike(f"%{w}%") for w in words] + [col.ilike(f"%{n[-4:]}%") for n in nsn]
+        return or_(*conds) if conds else None
+
+    from marsad.text import normalize_ar as normalize
+
+    out = []
+    snd = senders.find(db, terms, user)
+    out.append({"key": "senders", "label": "مرسلو رسائل واتساب الملصوقة", "rows": snd,
+                "note": "" if snd or not phones else "لا رقم مطابق محفوظ (أو طريقة الحفظ «لا يُحفظ»)."})
+    q = cands(cast(Claim.meta, String))
+    rows = [f"#{c.id}: النص الأصلي الملصوق أو الأرقام المستخرجة" for c in db.scalars(select(Claim).where(q).limit(400))
+            if hit(str((c.meta or {}).get("intake") or ""))] if q is not None else []
+    out.append({"key": "intake", "label": "النص الأصلي للشائعات الملصوقة", "rows": rows[:200]})
+    q = or_(*(x for x in (cands(Evidence.title), cands(Evidence.note), cands(Evidence.url)) if x is not None)) if (words or nsn) else None
+    rows = [f"#{e.claim_id}: دليل «{(e.title or '')[:80]}»" for e in db.scalars(select(Evidence).where(q).limit(400))
+            if hit(f"{e.title} {e.note} {e.url}")] if q is not None else []
+    out.append({"key": "evidence", "label": "الأدلة وملاحظاتها", "rows": rows[:200]})
+    q = cands(Verdict.explanation)
+    rows = [f"#{v.claim_id}: شرح الحكم «{v.label}»" for v in db.scalars(select(Verdict).where(q).limit(400))
+            if hit(v.explanation or "")] if q is not None else []
+    out.append({"key": "verdicts", "label": "شروح الأحكام", "rows": rows[:200]})
+    q = cands(VerificationNote.text)
+    rows = [f"#{n.claim_id}: «كيف تحققنا»" for n in db.scalars(select(VerificationNote).where(q).limit(400))
+            if hit(n.text or "")] if q is not None else []
+    out.append({"key": "howwe", "label": "«كيف تحققنا»", "rows": rows[:200]})
+    q = or_(*(x for x in (cands(Item.title), cands(Item.text)) if x is not None)) if (words or nsn) else None
+    rows = [f"خبر #{i.id}: {(i.title or '')[:120]}" for i in db.scalars(select(Item).where(q).order_by(Item.id.desc()).limit(400))
+            if hit(f"{i.title} {i.text}")] if q is not None else []
+    out.append({"key": "items", "label": "الأخبار المرصودة", "rows": rows[:200]})
+    return out
+
+
+def person_doc(db: Session, r: DataSubjectRequest, user=None):
     from marsad.core.exports import Doc
 
-    found = find_person(db, r.identifiers or [r.subject_name])
+    found = find_person(db, r.identifiers or [r.subject_name], user)
     v = request_view(r)
     blocks: list[tuple] = [("notice", DISCLAIMER),
                            ("kv", [("رقم الطلب", r.code), ("النوع", v["kind_ar"]), ("صاحب الطلب", r.subject_name),
@@ -242,6 +308,10 @@ def _candidates(db: Session, key: str, days: int, now=None):
         return [select(Contact).where(func.coalesce(Contact.last_contacted_at, Contact.updated_at) < cut)]
     if key == "foi":
         return [select(InfoRequest).where(InfoRequest.updated_at < cut)]
+    if key == "senders":
+        from marsad.models.privacy import ClaimSender
+
+        return [select(ClaimSender).where(ClaimSender.created_at < cut)]
     if key == "students":
         return [select(AssignmentAnswer).where(AssignmentAnswer.submitted_at < cut),
                 select(ChallengeEntry).where(ChallengeEntry.submitted_at < cut)]

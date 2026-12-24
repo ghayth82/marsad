@@ -1,6 +1,6 @@
 // «أول تحقق في 5 دقائق»: جولة تجريبية للطالب على بطاقة ادّعاء كاملة بمثال جاهز («جرّب بمثال»).
 // كل شيء في المتصفح: لا يُسجَّل ادّعاء ولا يُنشر شيء. في النهاية يُحفظ أنه أكملها (تفضيلاته) فلا تُعرض له مرة ثانية.
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../../session";
 
@@ -26,12 +26,9 @@ export function FirstCheck() {
   const [pick, setPick] = useState<number | null>(null);
   const [ev, setEv] = useState<number | null>(null);
   const [label, setLabel] = useState("");
-  const [start] = useState(() => Date.now());
-  const [now, setNow] = useState(Date.now());
-  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
-  const secs = Math.max(0, 300 - Math.floor((now - start) / 1000));
-  const left = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
-  const right = label === "مضلل" || label === "مفبرك";
+  // لا عدّاد تنازلي: يضغط على المبتدئ دون فائدة. «نحو 5 دقائق» يكفي
+  const right = label === "مضلل";
+  const fake = label === "مفبرك";
   const reply = `*مضلل*: صورة «فيضان وسط البلد اليوم» قديمة.\nالصورة منشورة عام 2019 عن فيضان في بلد آخر (وجدناها بالبحث العكسي)، ونشرة الطقس اليوم لا تذكر فيضانًا.`;
   const finish = () => { if (me && !me.preferences.first_check_done) void savePrefs({ first_check_done: true }); setStep(5); };
   return (
@@ -39,7 +36,7 @@ export function FirstCheck() {
       <section className="card">
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <h2 style={{ flex: 1 }}>أول تحقق في 5 دقائق</h2>
-          <span className="pill p-n" aria-label="الوقت المتبقي">{step < 5 ? `⏱ ${left}` : "انتهيت"}</span>
+          <span className="pill p-n">{step < 5 ? "نحو 5 دقائق" : "انتهيت"}</span>
         </div>
         <span className="mu">مثال جاهز يمرّ بأقسام بطاقة الشائعة كلها. تجربة فقط: لا تُحفظ شائعة ولا يُنشر شيء.</span>
         <ol className="chips" style={{ listStyle: "none", padding: 0, display: "flex", gap: 6, flexWrap: "wrap" }} aria-label="الخطوات">
@@ -66,7 +63,7 @@ export function FirstCheck() {
 
       {step === 2 && <section className="card" data-fc-step="3">
         <h3>3. هل رأيناها من قبل؟</h3>
-        <div className="msg warn" role="status"><b>شوهدت من قبل: هذه الصورة شبيهة جدًا بصورة هي دليل في الشائعة #12 (حكمها: مفبرك)</b>
+        <div className="msg warn" role="status"><b>شوهدت من قبل: هذه الصورة شبيهة جدًا بصورة هي دليل في الشائعة #12 (حكمها: مضلل)</b>
           <p style={{ margin: "4px 0" }}>«صورة فيضان في الزرقاء» — قبل سنة.</p></div>
         <span className="mu">حين تعود الصورة نفسها بقصة جديدة، يُظهر البرنامج هذا الشريط وحده. القرار لك: افتح الشائعة القديمة وقارن.</span>
         <button className="btn pri" onClick={() => setStep(3)}>التالي: الحكم</button>
@@ -75,7 +72,10 @@ export function FirstCheck() {
       {step === 3 && <section className="card" data-fc-step="4">
         <h3>4. ما الحكم؟</h3>
         <div className="seg" role="group" aria-label="الحكم">{LABELS.map((l) => <button key={l} className={label === l ? "on" : ""} aria-pressed={label === l} onClick={() => setLabel(l)}>{l}</button>)}</div>
-        {label && <div className={`msg ${right ? "ok" : "warn"}`} role="status">{right ? "صحيح: الصورة حقيقية لكنها من حدث آخر، فنُشرت بسياق مضلل. (يقبل كثيرون «مفبرك» أيضًا؛ في الواقع يناقش المحرّر الفرق.)" : "راجع الدليل: الصورة قديمة ومن مكان آخر."}</div>}
+        {label && <div className={`msg ${right ? "ok" : "warn"}`} role="status">{right
+          ? "صحيح: الصورة حقيقية لكنها من حدث آخر، فنُشرت بسياق مضلل. مادة حقيقية خارج سياقها = «مضلل»."
+          : fake ? "قريب، لكن «مفبرك» لما صُنع أو عُدّل ليخدع. هذه صورة حقيقية لم تُعدَّل، نُشرت في غير سياقها: الحكم «مضلل»."
+            : "راجع الدليل: الصورة قديمة ومن مكان آخر."}</div>}
         <span className="mu">في العمل الحقيقي: الحكم مسودة حتى يعتمده محرّر غير كاتبه (المراجعة الثنائية).</span>
         <button className="btn pri" disabled={!right} onClick={() => setStep(4)}>التالي: الرد</button>
       </section>}

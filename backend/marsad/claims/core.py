@@ -69,6 +69,10 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
               first_seen_at=seen, story_id=item.story_id if item else None, meta=meta)
     db.add(c)
     db.flush()
+    if info:  # المرسل يُحفظ بطريقة المدير ويُستبدل بـ«المرسل 1»، ولا رقم هاتف في نص الشائعة (D2، J1)
+        from marsad.claims import senders
+
+        senders.capture(db, c, info)
     claim_sig(c)
     if item:
         db.add(ClaimItem(claim_id=c.id, item_id=item.id, kind="first", score=1.0))

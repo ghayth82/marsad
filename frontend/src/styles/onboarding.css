@@ -85,3 +85,4 @@ p a:not(.btn),li a:not(.btn),dd a:not(.btn),.mu a:not(.btn),.msg a:not(.btn),.pa
 @media (max-width:720px){
   .claim-mini{display:flex;position:sticky;bottom:64px;z-index:20;gap:8px;align-items:center;justify-content:space-between;background:var(--sf);border:1px solid var(--bd);border-radius:10px;padding:8px 10px;box-shadow:0 4px 16px rgba(0,0,0,.12)}
 }
+.subtabs{scroll-padding-inline:44px}

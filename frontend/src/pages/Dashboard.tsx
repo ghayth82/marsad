@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useSession } from "../session";
-import { GetStarted, Goals } from "../components/GetStarted";
+import { Goals } from "../components/GetStarted";
 import { SmartInput } from "../components/SmartInput";
 import { countAr, fmtDateTimeAr, W } from "../lib/i18n";
 import { DATA_CHANGED } from "../lib/events";
@@ -112,13 +112,12 @@ export function Dashboard() {
   return (
     <>
       <SmartInput />
-      {/* «ابدأ من هنا» تحت صندوق الإدخال مباشرة حتى تكتمل خطواته، ثم تأتي البطاقات */}
-      <GetStarted onTour={() => nav("/?tour=1")} />
+      {/* «ماذا تريد أن تفعل؟» ومعها خطوات «ابدأ من هنا» تحت صندوق الإدخال مباشرة: دعوة واحدة واضحة للعمل */}
+      <Goals onTour={() => nav("/?tour=1")} />
       {err && <LoadError text={`تعذّر تحديث بطاقات الرئيسية. ${err}`} onRetry={load} />}
       <NeedsDecision />
       {canSeasons && <ExpectedCard />}
       {perms.has("claims.create") && <SendCard />}
-      <Goals />
       {cards.length === 0 && <div className="card"><span className="mu">لوحتك فارغة. أضف بطاقات من «تفضيلاتي».</span></div>}
       <div className="g4">
         {cards.map((k) => (

@@ -243,7 +243,11 @@ def get_claim_privacy(cid: int, _: User = Depends(viewer), db: Session = Depends
     from marsad.observatory import privacy
 
     c = _claim(db, cid)
-    return {"private_people": privacy.is_private(c), "suspects": privacy.scan(c.text)}
+    from marsad.claims.core import current_verdict
+
+    v = current_verdict(c)  # نص الشائعة وشرح الحكم معًا: الاسم في الشرح يخرج في الردود أيضًا (r1 B2)
+    sus = privacy.scan(c.text) + [{**f, "part": "شرح الحكم"} for f in privacy.scan(v.explanation or "") if v is not None]
+    return {"private_people": privacy.is_private(c), "suspects": sus}
 
 
 @router.put("/claims/{cid}/privacy")

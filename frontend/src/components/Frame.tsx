@@ -25,9 +25,12 @@ export function Frame({ prefs, children }: { prefs: Pick<Prefs, "pattern" | "the
   }, [prefs.language]);
   const a = { ...DEFAULT_APPEARANCE, ...(prefs.appearance ?? {}) };
   // النمط «أ» القديم كان داكنًا دائمًا: يبقى داكنًا لمن اختاره ما لم يختر «فاتح» صراحة
-  const dark = prefs.theme === "dark" || (prefs.theme === "system" && (systemDark || prefs.pattern === "a"));
+  // الأنماط الثلاثة: أ «غرفة الأخبار الليلية» داكن دائمًا، ب «تحريري فاتح»، ج «مساحة التحقيق» (الافتراضي)
+  // من اختار «أ» ثم «فاتح» صراحةً يرى ج الفاتح كما كان (قرار 24 نوفمبر)
+  const pattern = prefs.pattern === "b" ? "b" : prefs.pattern === "a" && prefs.theme !== "light" ? "a" : "c";
+  const dark = pattern === "a" || prefs.theme === "dark" || (prefs.theme === "system" && systemDark);
   return (
-    <div className="app" data-pattern="c" data-dark={dark ? "1" : "0"} data-accent={a.accent} data-contrast={a.contrast ? "1" : "0"}
+    <div className="app" data-pattern={pattern} data-dark={dark ? "1" : "0"} data-big={a.big ? "1" : "0"} data-accent={a.accent} data-contrast={a.contrast ? "1" : "0"}
       data-density={a.density} data-hints={a.hints ? "1" : "0"} data-easy={a.easy ? "1" : "0"}
       style={{
         ["--scale" as string]: prefs.font_scale, ["--font" as string]: FONTS[a.font] ?? FONTS.noto,

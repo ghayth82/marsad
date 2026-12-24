@@ -81,10 +81,10 @@ class KeyframesIn(BaseModel):
 @router.post("/media/{mid}/keyframes")
 def refresh_keyframes(mid: int, body: KeyframesIn, user: User = Depends(use), db: Session = Depends(get_db)):
     """يعيد استخراج لقطات الفيديو بفاصل يختاره الصحفي (إضافة إلى تغيّر المشاهد)."""
-    from marsad.api.labs import view
+    from marsad.api.labs import can_see, view
 
     m = db.get(MediaFile, mid)
-    if m is None or m.kind != "video":
+    if m is None or m.kind != "video" or not can_see(db, m, user):
         raise HTTPException(404, "الفيديو غير موجود")
     if not lab.abs_path(m).exists():
         raise HTTPException(422, "ملف الفيديو غير موجود في مكان الحفظ. ارفعه مرة أخرى.")
@@ -98,7 +98,7 @@ def refresh_keyframes(mid: int, body: KeyframesIn, user: User = Depends(use), db
     record(db, user, "labs.keyframes", "media", m.id, after={"frames": len(frames), "every": body.every})
     db.commit()
     db.refresh(m)
-    return view(m)
+    return view(m, user)
 
 
 class KeyframeAttachIn(BaseModel):
@@ -113,8 +113,10 @@ def _mmss(t: float) -> str:
 @router.post("/keyframes/{kid}/attach")
 def keyframe_attach(kid: int, body: KeyframeAttachIn, user: User = Depends(attach_perm), db: Session = Depends(get_db)):
     """يُرفق لقطة من فيديو دليلًا في الشائعة (صورة يُبحث عن أصلها)، دون درجة: الحكم بعد البحث للصحفي."""
+    from marsad.api.labs import can_see
+
     k = db.get(MediaFile, kid)
-    if k is None or k.kind != "keyframe":
+    if k is None or k.kind != "keyframe" or not can_see(db, k, user):
         raise HTTPException(404, "اللقطة غير موجودة")
     c = db.get(Claim, body.claim_id)
     if c is None:

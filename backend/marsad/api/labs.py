@@ -38,14 +38,27 @@ def _parse_when(s: str | None) -> datetime | None:
     return d
 
 
-def view(m: MediaFile) -> dict:
-    return {"id": m.id, "kind": m.kind, "mime": m.mime, "filename": m.filename, "size": m.size, "sha256": m.sha256,
+def view(m: MediaFile, user: User | None = None) -> dict:
+    return {"case_id": m.case_id, "confidential_seen": _conf_seen(m, user), "id": m.id, "kind": m.kind, "mime": m.mime, "filename": m.filename, "size": m.size, "sha256": m.sha256,
             "phash": m.phash, "width": m.width, "height": m.height, "duration": m.duration, "origin": m.origin, "url": m.url,
             "seen_at": m.seen_at.isoformat(), "overall": lab.overall(m),
             "checks": [{"id": c.id, "check": c.check, "label": LABELS.get(c.check, c.check), "grade": c.grade, "summary": _summary(c), "result": c.result}
                        for c in m.checks],
             "reverse_links": lab.reverse_search_links(m.url), "reused": bool(getattr(m, "reused", False)),
             "seen_before": _seen(m), "found_earlier": (m.data or {}).get("found_earlier", [])}
+
+
+def _conf_seen(m: MediaFile, user: User | None) -> str:
+    """الملف نفسه رُفع لتحقيق سري لا يعمل عليه المستخدم: يُقال ذلك فقط، دون أي تفصيل (r2 I9)."""
+    from sqlalchemy.orm import object_session
+
+    db = object_session(m)
+    if db is None:
+        return ""
+    mine = my_cases(db, user)
+    q = select(MediaFile.case_id).where(MediaFile.id != m.id, MediaFile.case_id.is_not(None), MediaFile.sha256 == m.sha256)
+    others = {x for x in db.scalars(q) if x not in mine}
+    return "شوهدت في مادة سرية لتحقيق لا تعمل عليه." if others else ""
 
 
 def _seen(m: MediaFile) -> list[dict]:
@@ -64,9 +77,33 @@ def _summary(c) -> str:
     return c.summary
 
 
-def _get(db: Session, mid: int) -> MediaFile:
+def case_of(db: Session, m: MediaFile) -> int | None:
+    """التحقيق السري الذي رُفعت له المادة (أو لأصلها، للقطات الفيديو)."""
+    if m.case_id:
+        return m.case_id
+    if m.parent_id:
+        p = db.get(MediaFile, m.parent_id)
+        return p.case_id if p is not None else None
+    return None
+
+
+def my_cases(db: Session, user: User | None) -> set[int]:
+    from marsad.models.cases import CaseMember
+
+    if user is None:
+        return set()
+    return set(db.scalars(select(CaseMember.case_id).where(CaseMember.user_id == user.id)))
+
+
+def can_see(db: Session, m: MediaFile, user: User | None) -> bool:
+    """مادة رُفعت لتحقيق سري: لفريق التحقيق وحده، ولو كان المستخدم مديرًا (r2 I9)."""
+    cid = case_of(db, m)
+    return cid is None or cid in my_cases(db, user)
+
+
+def _get(db: Session, mid: int, user: User | None = None) -> MediaFile:
     m = db.get(MediaFile, mid)
-    if m is None or m.kind == "keyframe":
+    if m is None or m.kind == "keyframe" or not can_see(db, m, user):
         raise HTTPException(404, "غير موجود")
     return m
 
@@ -76,9 +113,18 @@ URL_MAX = 200 * 1024 * 1024  # ملف يُنزَّل من رابط لفحصه (�
 
 @router.post("/media")
 def upload(file: UploadFile | None = File(None), url: str = Form(""), claimed_at: str = Form(""), claim_id: int | None = Form(None),
-                 note: str = Form(""), user: User = Depends(use), db: Session = Depends(get_db)):
-    """يفحص ملفًا. مع claim_id (من بطاقة الشائعة): يُقارن بتاريخ ظهور الشائعة ويُرفق دليلًا في الخطوة نفسها."""
+                 note: str = Form(""), case_id: int | None = Form(None), user: User = Depends(use), db: Session = Depends(get_db)):
+    """يفحص ملفًا. مع claim_id (من بطاقة الشائعة): يُقارن بتاريخ ظهور الشائعة ويُرفق دليلًا في الخطوة نفسها.
+    مع case_id (من صفحة تحقيق): المادة لفريق التحقيق وحده، لا تظهر في «آخر الفحوص» لغيرهم."""
     claimed = _parse_when(claimed_at)
+    if case_id is not None:
+        from marsad.cases import core as cases_core
+        from marsad.models.cases import Case
+
+        try:
+            cases_core.require_access(db, db.get(Case, case_id), user, "edit")
+        except cases_core.CaseError as e:
+            raise HTTPException(e.status, str(e)) from None
     claim = None
     if claim_id is not None:
         from marsad.rbac.service import effective_permissions
@@ -131,8 +177,13 @@ def upload(file: UploadFile | None = File(None), url: str = Form(""), claimed_at
     finally:
         if tmp_path is not None:
             tmp_path.unlink(missing_ok=True)
-    record(db, user, "labs.check", "media", m.id, after={"sha256": m.sha256, "kind": m.kind, "reused": m.reused})
-    out = view(m)
+    if case_id is not None and m.case_id is None and not m.reused:
+        m.case_id = case_id  # مادة جديدة رُفعت لتحقيق: سرية لفريقه
+    elif not can_see(db, m, user):
+        raise HTTPException(422, "هذا الملف نفسه محفوظ في مادة سرية لتحقيق لا تعمل عليه.")
+    record(db, user, "labs.check", "media", m.id, after={"sha256": m.sha256, "kind": m.kind, "reused": m.reused,
+                                                         **({"case": True} if m.case_id else {})})
+    out = view(m, user)
     if claim is not None:
         out["attached"] = _attach(db, user, m, claim, note)
     db.commit()
@@ -174,12 +225,16 @@ def sample(user: User = Depends(use), db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(422, str(e)) from None
     db.commit()
-    return view(m)
+    return view(m, user)
 
 
 @router.get("/media")
-def recent(kind: str | None = None, limit: int = 30, _: User = Depends(use), db: Session = Depends(get_db)):
+def recent(kind: str | None = None, limit: int = 30, case_id: int | None = None, user: User = Depends(use), db: Session = Depends(get_db)):
+    mine = my_cases(db, user)
     stmt = select(MediaFile).where(MediaFile.kind != "keyframe").order_by(MediaFile.id.desc()).limit(max(1, min(limit, 100)))
+    stmt = stmt.where(MediaFile.case_id.is_(None) | MediaFile.case_id.in_(mine or {-1}))  # السري لفريق تحقيقه وحده
+    if case_id is not None:
+        stmt = stmt.where(MediaFile.case_id == case_id)
     if kind:
         stmt = stmt.where(MediaFile.kind == kind)
     return [{"id": m.id, "kind": m.kind, "filename": m.filename, "seen_at": m.seen_at.isoformat(), "grade": lab.overall(m)["grade"]}
@@ -187,26 +242,29 @@ def recent(kind: str | None = None, limit: int = 30, _: User = Depends(use), db:
 
 
 @router.get("/media/{mid}")
-def one(mid: int, _: User = Depends(use), db: Session = Depends(get_db)):
-    return view(_get(db, mid))
+def one(mid: int, user: User = Depends(use), db: Session = Depends(get_db)):
+    return view(_get(db, mid, user), user)
 
 
 @router.post("/media/{mid}/recheck")
 def recheck(mid: int, claimed_at: str = Form(""), user: User = Depends(use), db: Session = Depends(get_db)):
-    m = _get(db, mid)
+    m = _get(db, mid, user)
     lab.analyze(db, m, _parse_when(claimed_at))
     db.commit()
-    return view(m)
+    return view(m, user)
 
 
 @router.get("/files/{sha}")
-def raw_file(sha: str, _: User = Depends(use), db: Session = Depends(get_db)):
+def raw_file(sha: str, user: User = Depends(use), db: Session = Depends(get_db)):
     """ملف من الأرشيف (الأصل، أو لقطة، أو خريطة تحليل الضغط) ببصمته."""
     if len(sha) != 64 or not all(c in "0123456789abcdef" for c in sha):
         raise HTTPException(404, "غير موجود")
     from marsad.models.labs import MediaFile
 
-    m = db.scalars(select(MediaFile).where(MediaFile.sha256 == sha)).first()
+    rows = db.scalars(select(MediaFile).where(MediaFile.sha256 == sha)).all()
+    m = next((x for x in rows if can_see(db, x, user)), None)
+    if rows and m is None:
+        raise HTTPException(404, "غير موجود")  # مادة سرية لتحقيق آخر
     hits = [lab.abs_path(m)] if m and lab.abs_path(m).exists() else []
     if not hits:  # ملف مشتق داخلي (خريطة تحليل، لقطة) محفوظ ببصمته
         root = ensure_storage().archive / "media" / sha[:2]
@@ -217,8 +275,8 @@ def raw_file(sha: str, _: User = Depends(use), db: Session = Depends(get_db)):
 
 
 @router.post("/audio/compare")
-def compare(a: int = Form(...), b: int = Form(...), _: User = Depends(use), db: Session = Depends(get_db)):
-    ma, mb = _get(db, a), _get(db, b)
+def compare(a: int = Form(...), b: int = Form(...), user: User = Depends(use), db: Session = Depends(get_db)):
+    ma, mb = _get(db, a, user), _get(db, b, user)
     if ma.kind not in ("audio", "video") or mb.kind not in ("audio", "video"):
         raise HTTPException(422, "المقارنة بين تسجيلين صوتيين")
     fa, fb = lab.fingerprint_of(ma), lab.fingerprint_of(mb)
@@ -309,7 +367,7 @@ def found_earlier(mid: int, body: FoundEarlierIn, user: User = Depends(use), db:
     ومع claim_id يُرفق دليلًا بدرجته: أقدم من ظهور الشائعة ← «مؤشر قوي» (يصبح ثابتًا بحفظ نسخة من الصفحة)."""
     from marsad.monitor.discover import clean_url
 
-    m = _get(db, mid)
+    m = _get(db, mid, user)
     try:
         u = clean_url(body.url)
     except ValueError:
@@ -403,7 +461,7 @@ def _attach(db: Session, user: User, m: MediaFile, c: Claim, note: str = "") -> 
 @router.post("/media/{mid}/attach")
 def attach(mid: int, body: AttachIn, user: User = Depends(require("labs.use", "claims.create")), db: Session = Depends(get_db)):
     """يضيف نتيجة المختبر دليلًا في بطاقة الشائعة، بدرجتها كما هي."""
-    m = _get(db, mid)
+    m = _get(db, mid, user)
     c = db.get(Claim, body.claim_id)
     if c is None:
         raise HTTPException(404, "الشائعة غير موجودة")
@@ -419,7 +477,7 @@ def report(mid: int, user: User = Depends(use), db: Session = Depends(get_db)):
 
     from fastapi.responses import HTMLResponse
 
-    m = _get(db, mid)
+    m = _get(db, mid, user)
     o = lab.overall(m)
     rows = "".join(f"<tr><td>{escape(LABELS.get(c.check, c.check))}</td><td>{escape(_summary(c))}</td><td><b>{escape(c.grade)}</b></td></tr>"
                    for c in m.checks if c.check not in ("hashes",))
@@ -539,7 +597,7 @@ def media_fetch(body: FetchIn, user: User = Depends(use), db: Session = Depends(
 
         shutil.rmtree(work, ignore_errors=True)
     record(db, user, "labs.fetch", "media", m.id, after={"url": body.url[:300], "sha256": m.sha256})
-    out = view(m)
+    out = view(m, user)
     if claim is not None:
         from marsad.rbac.service import effective_permissions
 
@@ -552,7 +610,7 @@ def media_fetch(body: FetchIn, user: User = Depends(use), db: Session = Depends(
 @router.post("/media/{mid}/ai-detect")
 def ai_detect(mid: int, user: User = Depends(use), db: Session = Depends(get_db)):
     """يرسل الصورة إلى كواشف التوليد التي أضافها المدير، بضغطة من الصحفي. كل نتيجة «مؤشر»، والخلاف يُعرض."""
-    m = _get(db, mid)
+    m = _get(db, mid, user)
     if m.kind != "image":
         raise HTTPException(422, "كاشف التوليد للصور فقط")
     r = _extra(extras.run_detectors, db, lab.abs_path(m), m.mime)
@@ -563,7 +621,7 @@ def ai_detect(mid: int, user: User = Depends(use), db: Session = Depends(get_db)
              ("المحركات مختلفة: " if r["disagree"] else "احتمال التوليد حسب الكاشف: ") + (names or "لا نتيجة"), r)
     record(db, user, "labs.ai_detect", "media", m.id, after={"engines": [x["name"] for x in r["results"]], "disagree": r["disagree"]})
     db.commit()
-    return view(m)
+    return view(m, user)
 
 
 class StampIn(BaseModel):
@@ -586,7 +644,7 @@ def stamp(body: StampIn, user: User = Depends(ARCHIVE), db: Session = Depends(ge
             _case(db, s.case_id, user)
         sha = s.sha256
     else:
-        sha = _get(db, body.id).sha256
+        sha = _get(db, body.id, user).sha256
     st = _extra(extras.stamp, db, user, body.kind, body.id, sha)
     record(db, user, "labs.stamp", body.kind, body.id, after={"sha256": sha, "tsa": st.tsa_url})
     db.commit()

@@ -1,7 +1,7 @@
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
 import { DEFAULT_APPEARANCE, type Prefs } from "../api";
-import { activeDestination, activeTab, navDestinations, sectionTitle } from "../nav";
+import { activeDestination, activeTab, isLearner, navDestinations, sectionTitle } from "../nav";
 import { Icon } from "./Icon";
 import { HintLayer } from "../hints/HintLayer";
 import { PAGE_INTRO } from "../hints/data";
@@ -14,9 +14,11 @@ import { Bell } from "../ui/Bell";
 import { HelpDrawer } from "../pages/Help";
 import { UserMenu } from "./UserMenu";
 import { ConfirmHost } from "../ui/confirm";
+import { AppBanners } from "./AppBanners";
 
 const COLLAPSE_KEY = "marsad.nav.collapsed";
-const PHONE_SLOTS = 5; // الهاتف: خمس وجهات في الشريط السفلي، والباقي في «المزيد»
+const PHONE_SLOTS = 5;
+const OWN_SEARCH = ["/live", "/search", "/rumors", "/stories", "/entities", "/help", "/sources", "/cases", "/contacts"]; // الهاتف: خمس وجهات في الشريط السفلي، والباقي في «المزيد»
 
 /** «/» يضع المؤشر في البحث، ما لم يكن المستخدم يكتب في حقل. */
 function useSlashToSearch(ref: React.RefObject<HTMLInputElement | null>) {
@@ -89,6 +91,7 @@ export function Shell() {
   const [tour, setTour] = useState(false);
   const [more, setMore] = useState(false);
   const [help, setHelp] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [phone, setPhone] = useState(() => !!window.matchMedia?.("(max-width: 720px)").matches);
   useEffect(() => {
     const m = window.matchMedia?.("(max-width: 720px)");
@@ -106,7 +109,7 @@ export function Shell() {
   const tourDone = me?.preferences.tour_done;
   // الجولة تُفتح وحدها بعد إنشاء الحساب أو قبول الدعوة، أو بطلبها (?tour=1)
   useEffect(() => { if (welcome && (!tourDone || new URLSearchParams(loc.search).has("tour"))) setTour(true); }, [welcome, tourDone]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setMore(false); }, [loc.pathname]);
+  useEffect(() => { setMore(false); setSearchOpen(false); }, [loc.pathname]);
   // البحث في الشريط يعرض ما كُتب حين نكون في صفحة النتائج
   useEffect(() => {
     if (search.current && loc.pathname === "/search") search.current.value = new URLSearchParams(loc.search).get("q") ?? "";
@@ -119,6 +122,8 @@ export function Shell() {
   const setAp = (c: Partial<typeof ap>) => savePrefs({ appearance: c } as unknown as Partial<Prefs>);
   const intro = PAGE_INTRO.find(([path]) => (path === "/" ? loc.pathname === "/" : loc.pathname.startsWith(path)));
   const tab = activeTab(loc.pathname);
+  // صفحات لها خانة بحثها: على الهاتف يُطوى البحث العام إلى زر، فلا تظهر خانتا بحث فوق بعضهما
+  const ownSearch = OWN_SEARCH.some((x) => loc.pathname === x || loc.pathname.startsWith(x + "/"));
   const destKey = activeDestination(loc.pathname, dests)?.key;
   const dest = dests.find((d) => d.key === destKey);
   const activeRoles = me.access.roles.filter((r) => r.active);
@@ -186,7 +191,9 @@ export function Shell() {
             <span className="crumb">{dest && dest.key !== "home" ? label(dest) : me.full_name || me.email}</span>
             <h1 ref={h1} tabIndex={-1}>{sectionTitle(loc.pathname, en)}</h1>
           </div>
-          <form role="search" className="top-search" onSubmit={(e) => {
+          {phone && ownSearch && !searchOpen && <button type="button" className="mode-btn" aria-label={en ? "Search everything" : "ابحث في كل شيء"}
+            title={en ? "Search everything" : "ابحث في كل شيء"} onClick={() => { setSearchOpen(true); setTimeout(() => search.current?.focus(), 0); }}><Icon name="search" /></button>}
+          <form role="search" className="top-search" hidden={phone && ownSearch && !searchOpen} onSubmit={(e) => {
             e.preventDefault();
             const q = String(new FormData(e.currentTarget).get("q") ?? "").trim();
             if (q) nav(`/search?q=${encodeURIComponent(q)}`);
@@ -207,9 +214,9 @@ export function Shell() {
           <Bell en={en} />
           <button className={`mode-btn hide-phone${ap.hints ? " on" : ""}`} onClick={() => setAp({ hints: !ap.hints })} aria-pressed={ap.hints}
             aria-label={en ? "Hints" : "التلميحات"} title={ap.hints ? (en ? "Hide hints" : "إخفاء التلميحات") : (en ? "Show hints" : "إظهار التلميحات: سطر يعرّف كل شاشة، وشرح قصير عند الوقوف على الأزرار")}><Icon name="hint" /></button>
-          <button className="mode-btn hide-phone" onClick={() => setHelp(true)} aria-haspopup="dialog" aria-expanded={help} aria-label={en ? "Help for this screen" : "شرح هذه الشاشة"}
+          <button className="mode-btn" onClick={() => setHelp(true)} aria-haspopup="dialog" aria-expanded={help} aria-label={en ? "Help for this screen" : "شرح هذه الشاشة"}
             title={en ? "Help for this screen" : "شرح هذه الشاشة من الدليل"}>؟</button>
-          <button className="mode-btn" onClick={() => savePrefs({ theme: dark ? "light" : "dark" })}
+          <button className="mode-btn hide-phone" onClick={() => savePrefs({ theme: dark ? "light" : "dark" })}
             title={dark ? (en ? "Switch to light" : "التبديل إلى الفاتح") : (en ? "Switch to dark" : "التبديل إلى الداكن")}
             aria-label={dark ? (en ? "Light mode" : "الوضع الفاتح") : (en ? "Dark mode" : "الوضع الداكن")}>{dark ? "☀" : "☾"}</button>
           <UserMenu />
@@ -217,7 +224,9 @@ export function Shell() {
         {dest && dest.sections.length > 1 && <SubTabs sections={dest.sections} tab={tab} label={label} en={en} />}
         <div className="sr-only" aria-live="polite" aria-atomic="true">{announced}</div>
         <main className="body" id="main" tabIndex={-1}>
-          {ap.hints && intro && <p className="page-intro">{intro[1]}</p>}
+          <AppBanners />
+          {ap.hints && intro && <p className="page-intro">{loc.pathname === "/" && isLearner(me.access, p.view_as_role)
+            ? "صفحتك الرئيسية: دروسك وتمارينك وصفوفك، وما ينتظرك منها الآن." : intro[1]}</p>}
           <Outlet />
           <ReaderDrawer />
         </main>

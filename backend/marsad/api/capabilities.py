@@ -196,11 +196,13 @@ def pdpl_request_update(rid: int, body: DsrUpdateIn, actor: User = Depends(ADMIN
 
 
 @router.get("/pdpl/requests/{rid}/find")
-def pdpl_find(rid: int, _: User = Depends(ADMIN), db: Session = Depends(get_db)):
+def pdpl_find(rid: int, actor: User = Depends(ADMIN), db: Session = Depends(get_db)):
     from marsad import pdpl
 
     r = _dsr(db, rid)
-    return {"request": pdpl.request_view(r), "found": pdpl.find_person(db, r.identifiers or [r.subject_name])}
+    found = pdpl.find_person(db, r.identifiers or [r.subject_name], actor)  # أرقام المرسلين لمن يُسمح له فقط (D2)
+    db.commit()  # إظهار رقم مرسل يُسجَّل
+    return {"request": pdpl.request_view(r), "found": found}
 
 
 @router.get("/pdpl/requests/{rid}/export")
@@ -211,7 +213,7 @@ def pdpl_export(rid: int, fmt: str = "docx", actor: User = Depends(ADMIN), db: S
     r = _dsr(db, rid)
     record(db, actor, "pdpl.export", "dsr", r.code, None, {"fmt": fmt})
     db.commit()
-    return ex.respond(pdpl.person_doc(db, r), fmt if fmt in ("docx", "print", "text") else "docx", ex.context(db), key="reports",
+    return ex.respond(pdpl.person_doc(db, r, actor), fmt if fmt in ("docx", "print", "text") else "docx", ex.context(db), key="reports",
                       label="بيانات شخص", title=f"طلب {r.code}")
 
 

@@ -269,3 +269,93 @@ def test_federation_feed_needs_https_with_token(admin):
     r = admin.post("/api/federation/feeds", json={"name": "شريك", "url": "http://partner.example/feed.json", "token": "abc"})
     assert r.status_code == 422 and "https" in r.json()["detail"]
     assert admin.post("/api/federation/feeds", json={"name": "شريك", "url": "http://partner.example/feed.json"}).status_code == 200
+
+
+# ---------- أرقام مرسلي واتساب (D2، r1 B7، s10 #4) ----------
+
+WA = "[24/12/2026, 10:15:00] +962 79 123 4567: وزارة التربية تعلن تعطيل المدارس غدا في كل المحافظات اتصلوا على 0781112233"
+
+
+def test_whatsapp_sender_encrypted_hidden_reveal_audited_and_admin_control(admin, make_client):
+    cid = admin.post("/api/claims", json={"text": WA}).json()["id"]
+    card = admin.get(f"/api/claims/{cid}").json()
+    blob = json.dumps(card, ensure_ascii=False)
+    assert "123 4567" not in blob and "791234567" not in blob  # الرقم لا يظهر في أي مكان من البطاقة
+    assert "0781112233" not in card["text"]  # ولا رقم هاتف في نص الشائعة
+    s = admin.get(f"/api/claims/{cid}/senders").json()
+    assert s["store"] == "encrypted" and s["can_view"] is False and s["senders"][0]["label"] == "المرسل 1"
+    assert admin.post(f"/api/claims/{cid}/senders/reveal", json={}).status_code == 403  # الافتراضي: لا أحد، ولو المدير
+    # المرسل نفسه مرة ثانية: يُعرف التكرار دون الرقم
+    c2 = admin.post("/api/claims", json={"text": WA.replace("وزارة التربية تعلن", "الحكومة تقرر").replace("0781112233", "")}).json()["id"]
+    assert admin.get(f"/api/claims/{c2}/senders").json()["senders"][0]["others"] == [cid]
+    # المدير يمنح شخصًا بعينه
+    ed, me = invite_user(admin, make_client, "ed@example.com", ["editor"])
+    assert ed.post(f"/api/claims/{cid}/senders/reveal", json={}).status_code == 403
+    uid = next(u["id"] for u in admin.get("/api/admin/users").json() if u["email"] == "ed@example.com")
+    v = admin.post("/api/admin/privacy/senders/grants", json={"subject": "user", "subject_id": uid, "expires_at": "31/12/2030"}).json()
+    assert v["grants"][0]["name"] and v["permission"] == "رؤية أرقام المرسلين"
+    r = ed.post(f"/api/claims/{cid}/senders/reveal", json={}).json()
+    assert r["senders"][0]["sender"] == "+962 79 123 4567"
+    audit = json.dumps(admin.get("/api/admin/audit?limit=50").json(), ensure_ascii=False)
+    assert "sender.reveal" in audit or "إظهار رقم مرسل" in audit
+    # الرؤية: «المدير والمحرّرون» تسري على السابق فورًا
+    admin.delete(f"/api/admin/privacy/senders/grants/{v['grants'][0]['id']}")
+    assert ed.post(f"/api/claims/{cid}/senders/reveal", json={}).status_code == 403
+    assert admin.put("/api/admin/privacy/senders", json={"view": "editors"}).status_code == 200
+    assert ed.post(f"/api/claims/{cid}/senders/reveal", json={}).status_code == 200
+    # التحويل إلى «لا يُحفظ» يسأل: احذف أو أبقِ
+    r = admin.put("/api/admin/privacy/senders", json={"store": "none"})
+    assert r.status_code == 409 and r.json()["ask"] == "delete_existing"
+    r = admin.put("/api/admin/privacy/senders", json={"store": "none", "delete_existing": False}).json()
+    assert r["store"] == "none" and r["counts"]["total"] == 2
+    c3 = admin.post("/api/claims", json={"text": WA.replace("وزارة التربية", "وزارة الصحة")}).json()["id"]
+    assert admin.get(f"/api/claims/{c3}/senders").json()["senders"] == []
+    admin.put("/api/admin/privacy/senders", json={"store": "encrypted"})
+    r = admin.put("/api/admin/privacy/senders", json={"store": "hash", "delete_existing": True}).json()
+    assert r["counts"]["encrypted"] == 0 and r["counts"]["total"] == 2
+    assert admin.put("/api/admin/privacy/senders", json={"view": "x"}).status_code == 422
+
+
+def test_pdpl_lookup_covers_senders_evidence_verdicts_and_phone_formats(admin):
+    cid = admin.post("/api/claims", json={"text": WA}).json()["id"]
+    other = admin.post("/api/claims", json={"text": "منشور عن ارتفاع أسعار الخبز في السوق المركزي غدًا"}).json()["id"]
+    admin.post(f"/api/claims/{other}/evidence", json={"kind": "note", "title": "اتصال", "note": f"اتصلنا بـ {NAME} على 079 123 4567"})
+    approve(admin, other, expl=f"نفى {NAME} أنه نشر الخبر.")
+    r = admin.post("/api/pdpl/requests", json={"kind": "access", "subject_name": NAME, "identifiers": [NAME, "0791234567"]})
+    assert r.status_code in (200, 201), r.text
+    rid = r.json()["id"]
+    found = {s["key"]: s for s in admin.get(f"/api/pdpl/requests/{rid}/find").json()["found"]}
+    assert found["senders"]["count"] == 1 and str(cid) in found["senders"]["rows"][0] and "+962" not in found["senders"]["rows"][0]
+    assert found["evidence"]["count"] == 1 and found["verdicts"]["count"] == 1
+    admin.put("/api/admin/privacy/senders", json={"view": "all"})
+    found = {s["key"]: s for s in admin.get(f"/api/pdpl/requests/{rid}/find").json()["found"]}
+    assert "+962 79 123 4567" in found["senders"]["rows"][0]  # يظهر لمن يُسمح له فقط
+
+
+# ---------- مواد المختبر السرية (r2 I9) ----------
+
+def _jpg(color=(10, 120, 200)):
+    from io import BytesIO
+
+    from PIL import Image
+
+    b = BytesIO()
+    Image.new("RGB", (80, 60), color).save(b, "JPEG")
+    return b.getvalue()
+
+
+def test_lab_media_uploaded_for_case_visible_only_to_case_team(admin, make_client):
+    case = admin.post("/api/cases", json={"title": "تحقيق سري في عقود"}).json()["id"]
+    up = admin.post("/api/labs/media", data={"case_id": str(case)}, files={"file": ("سري.jpg", _jpg(), "image/jpeg")})
+    assert up.status_code == 200, up.text
+    m = up.json()
+    assert m["case_id"] == case
+    j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
+    assert m["id"] not in [x["id"] for x in j.get("/api/labs/media").json()]
+    assert j.get(f"/api/labs/media/{m['id']}").status_code == 404
+    assert j.get(f"/api/labs/files/{m['sha256']}").status_code == 404
+    assert m["id"] in [x["id"] for x in admin.get("/api/labs/media").json()]
+    assert j.post("/api/labs/media", data={"case_id": str(case)}, files={"file": ("x.jpg", _jpg((1, 2, 3)), "image/jpeg")}).status_code == 404
+    # الملف نفسه يرفعه غير عضو: لا تفاصيل، فقط أنه في مادة سرية
+    r = j.post("/api/labs/media", files={"file": ("نفسه.jpg", _jpg(), "image/jpeg")})
+    assert r.status_code == 422 and "مادة سرية" in r.json()["detail"]

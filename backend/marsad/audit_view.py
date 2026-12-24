@@ -94,6 +94,8 @@ ACTIONS: dict[str, str] = {
     "class.create": "إنشاء صف دراسي", "class.code": "تغيير رمز انضمام صف", "class.invite": "دعوة طالب إلى صف",
     "class.invite_answer": "رد على دعوة إلى صف", "class.invite_admin": "قرار المدير في حساب متدرّب طلبه مدرّس",
     "class.member_role": "تغيير دور عضو في صف (متدرّب أو مراقب)", "assignment.release": "كشف دليل لطلاب واجب",
+    "assignment.solution": "كشف الحل النموذجي لطلاب واجب", "onboarding.newsroom": "اسم غرفة الأخبار ورابطها من الإعداد الأول",
+    "onboarding.ack": "خطوة من الإعداد الأول أو جاهزية غرفة الأخبار", "ui.default_pattern": "نمط الواجهة الافتراضي للمستخدمين",
     "claim.privacy": "علامة «يذكر أشخاصًا عاديين»", "bulletin.privacy_replace": "استبدال اسم في النشرة حفاظًا على الخصوصية",
     "class.member_remove": "إخراج طالب من صف", "assignment.publish": "نشر واجب", "assignment.grade": "تصحيح واجب",
     "claim.bundle": "تنزيل حزمة الشائعة الكاملة",

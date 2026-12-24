@@ -40,6 +40,7 @@ class Appearance(BaseModel):
     density: Literal["comfortable", "compact"] = "comfortable"
     hints: bool = True  # تلميحات الواجهة: تُخفى وتُظهر متى شاء المستخدم
     easy: bool = False  # «العربية الميسّرة»: تلميحات أقصر، وتُخفى كل كتل «تفاصيل فنية» في البرنامج كله
+    big: bool = False  # «واجهة كبيرة وبسيطة»: أزرار 48 بكسل، وتُطوى اللوحات الثانوية (يرافقه خط أكبر وتباين عالٍ)
 
 
 class Preferences(BaseModel):
@@ -53,6 +54,7 @@ class Preferences(BaseModel):
     tour_done: bool = False  # الجولة التعريفية عُرضت أو تُخطّيت
     first_item_read: bool = False  # فتح المستخدم أول خبر في القارئ («ابدأ من هنا»)
     first_check_done: bool = False  # أكمل «أول تحقق في 5 دقائق» (التجربة الموجّهة للطالب)
+    guided: bool = False  # «أفضّل الخطوات المرقّمة»: بطاقات الرئيسية تفتح «وضع المهمة»
     notes_read: list[int] = Field(default_factory=list)  # التنبيهات العامة التي قرأها (marsad.notifications)
     dashboard: list[str] = Field(default_factory=lambda: ["my_tasks", "rising_stories", "new_rumors", "alerts",
                                                           "sources_status", "daily_brief"])
@@ -97,6 +99,9 @@ def role_template(db: Session, user: User) -> dict:
 
 def effective_preferences(db: Session, user: User) -> dict:
     base = Preferences().model_dump(mode="json")
+    from marsad.onboarding import default_pattern
+
+    base["pattern"] = default_pattern(db)  # نمط الواجهة الافتراضي يختاره المدير؛ اختيار المستخدم يغلبه
     own = db.get(UserPreference, user.id)
     merged = _merge(_merge(base, role_template(db, user)), own.data if own else {})
     if merged.get("view_as_role") and merged["view_as_role"] not in {r.key for r in active_roles(user)}:

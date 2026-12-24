@@ -174,7 +174,9 @@ def join(body: JoinIn, request: Request, user: User = Depends(participant), db: 
             throttle.miss(b, k)
         _fail(e)
     db.commit()
-    return _class_row(db, c, False)
+    m = core.member(db, c, user)
+    role = (m.role if m else None) or "student"
+    return {**_class_row(db, c, False), "my_role": role, "my_role_ar": core.ROLES_AR.get(role, "متدرّب")}
 
 
 @router.get("/classroom/classes/{cid}")
@@ -202,6 +204,7 @@ def class_detail(cid: int, user: User = Depends(participant), db: Session = Depe
     else:
         m = core.member(db, c, user)
         out["show_name"] = bool(m and m.show_name)
+        out["my_role"] = (m.role if m else None) or "student"  # المراقب يعرف أنه مراقب: لا درجات ولا تحدٍّ
     return out
 
 
@@ -305,7 +308,7 @@ def invite(cid: int, body: InviteIn, user: User = Depends(current_user), db: Ses
         inv.user_id, inv.status = existing.id, "pending"
         if core.member(db, c, existing) is None:
             db.add(Notification(user_id=existing.id, kind="class.invite",
-                                text=f"دعاك {core.name_of(user)} إلى صف «{c.name}». اقبل الدعوة أو اعتذر عنها من «صفوفي».\n/training/classes"))
+                                text=f"دعوة من {core.name_of(user)} إلى صف «{c.name}». اقبلها أو اعتذر عنها من «صفوفي».\n/training/classes"))
         else:
             inv.status = "accepted"  # عضو من قبل: لا شيء يتغيّر، والرد هو نفسه
     elif email.split("@")[-1] in teacher_domains(db):
@@ -603,7 +606,7 @@ def assignment(aid: int, user: User = Depends(participant), db: Session = Depend
         x = mine.get(i)
         graded = x is not None and x.graded_at is not None
         # الحل النموذجي والدرجة بعد التصحيح (أو بعد الموعد للحل النموذجي)، فلا يعدّل الطالب إجابته بعد رؤيتها
-        reveal_answer = graded or (core.is_late(a) and x is not None)
+        reveal_answer = graded or (x is not None and (core.is_late(a) or bool((a.released or {}).get("solution"))))
         hints = training.hints_used(db, user.id, i, "assignment", a.id)
         items.append({**_ex_public(exs[i], reveal_answer, int((a.released or {}).get(str(i), 0)), hints),
                       "mine": {**_ans_row(x, a, graded), "peer": peer_for(db, x) if graded and a.peer_review else []} if x else None})
@@ -661,6 +664,60 @@ def release_evidence(aid: int, body: ReleaseIn, user: User = Depends(current_use
     record(db, user, "assignment.release", "assignment", a.id, None, {"exercise_id": body.exercise_id, "count": body.count})
     db.commit()
     return {"released": a.released}
+
+
+class SolutionIn(BaseModel):
+    reveal: bool = True
+
+
+@router.post("/classroom/assignments/{aid}/solution")
+def reveal_solution(aid: int, body: SolutionIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """«اكشف الحل للجميع» في الحصة: يظهر الحل النموذجي لكل من سلّم إجابته، وتُقفل إجابته فلا تُعدَّل بعد رؤيته.
+    من لم يسلّم بعد يراه حين يسلّم. لا يغيّر الدرجات."""
+    a, c = _assignment(db, aid)
+    _teacher(user, c)
+    a.released = {**(a.released or {}), "solution": 1 if body.reveal else 0}
+    if a.published and body.reveal:
+        from marsad.models.engines import Notification
+
+        for m, _u in core.members(db, c):
+            db.add(Notification(user_id=m.user_id, kind="class.assignment",
+                                text=f"كشف المدرّس الحل النموذجي لواجب «{a.title}» لمن سلّم.\n/training/assignments/{a.id}"))
+    record(db, user, "assignment.solution", "assignment", a.id, None, {"reveal": body.reveal})
+    db.commit()
+    return {"released": a.released}
+
+
+@router.get("/classroom/classes/{cid}/board")
+def class_board(cid: int, aid: int | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """«لوحة الحصة» للمدرّس: من انضم، ومن سلّم الواجب الحالي، ونسبة كل حكم اختاره الطلاب (دون أسماء)."""
+    c = _class(db, cid)
+    _teacher(user, c)
+    studs = core.members(db, c)
+    joined = [{"name": core.name_of(u), "joined_at": _iso(m.joined_at), "activated": bool(u.password_hash)} for m, u in studs]
+    stmt = select(Assignment).where(Assignment.class_id == c.id, Assignment.published.is_(True)).order_by(Assignment.id.desc())
+    published = list(db.scalars(stmt))
+    a = next((x for x in published if x.id == aid), None) if aid else (published[0] if published else None)
+    out = {"class_id": c.id, "name": c.name, "joined": joined, "students": len(studs),
+           "assignments": [{"id": x.id, "title": x.title} for x in published[:30]], "assignment": None}
+    if a is None:
+        return out
+    ids = {u.id for _m, u in studs}
+    rows = [x for x in db.scalars(select(AssignmentAnswer).where(AssignmentAnswer.assignment_id == a.id)) if x.user_id in ids]
+    done_users = {x.user_id for x in rows}
+    labels: dict[str, int] = {}
+    for x in rows:
+        lab = (x.response or {}).get("label") or ""
+        if lab:
+            labels[lab] = labels.get(lab, 0) + 1
+    exs = {e.id: e for e in db.scalars(select(Exercise).where(Exercise.id.in_(a.exercise_ids or [0])))}
+    correct = sorted({(exs[i].answer or {}).get("label", "") for i in a.exercise_ids or [] if i in exs} - {""})
+    out["assignment"] = {"id": a.id, "title": a.title, "exercises": len(a.exercise_ids or []),
+                         "submitted": sorted(core.name_of(u) for _m, u in studs if u.id in done_users),
+                         "waiting": sorted(core.name_of(u) for _m, u in studs if u.id not in done_users),
+                         "answers": len(rows), "labels": labels, "solution_shown": bool((a.released or {}).get("solution")),
+                         "correct": correct}
+    return out
 
 
 @router.post("/classroom/assignments/{aid}/answers")

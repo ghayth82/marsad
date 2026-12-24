@@ -4,9 +4,11 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../session";
 import { installApp, useInstallable } from "../lib/install";
+import { DEFAULT_APPEARANCE, type Prefs } from "../api";
+import { bigModeChanges } from "./AppBanners";
 
 export function UserMenu() {
-  const { me, logout } = useSession();
+  const { me, logout, savePrefs } = useSession();
   const [open, setOpen] = useState(false);
   const installable = useInstallable();
   const box = useRef<HTMLDivElement>(null);
@@ -32,6 +34,11 @@ export function UserMenu() {
           <span className="mu" dir="ltr" style={{ fontSize: 12 }}>{me.email}</span>
           <Link role="menuitem" className="btn sm" to="/me" onClick={() => setOpen(false)}>تفضيلاتي</Link>
           <Link role="menuitem" className="btn sm" to="/my-day" onClick={() => setOpen(false)}>ماذا فعلتُ اليوم</Link>
+          {(() => {
+            const big = !!{ ...DEFAULT_APPEARANCE, ...(me.preferences.appearance ?? {}) }.big;
+            return <button role="menuitemcheckbox" type="button" className="btn sm" aria-checked={big} data-big-toggle
+              onClick={() => savePrefs(bigModeChanges(!big) as unknown as Partial<Prefs>)}>{big ? "✓ واجهة كبيرة وبسيطة (أوقفها)" : "واجهة كبيرة وبسيطة"}</button>;
+          })()}
           {installable && <button role="menuitem" type="button" className="btn sm" onClick={() => { setOpen(false); installApp(); }}>ثبّت التطبيق على هذا الجهاز</button>}
           <button role="menuitem" type="button" className="btn sm danger" onClick={() => logout()}>تسجيل الخروج</button>
         </div>

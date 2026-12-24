@@ -379,6 +379,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import capabilities as cap_api; app.include_router(cap_api.router); app.include_router(cap_api.public)  # noqa: E702 — قدرات 24 ديسمبر
     from marsad.api import onboarding as onboarding_api; app.include_router(onboarding_api.router)  # noqa: E702 — الإعداد الأول والجاهزية (J4)
     from marsad.api import deskx as deskx_api; app.include_router(deskx_api.router); app.include_router(deskx_api.public)  # noqa: E702 — أدوات المكتب (J5)
+    from marsad.api import privacy as privacy_api; app.include_router(privacy_api.router)  # noqa: E702 — الخصوصية (J1)
 
     if static_dir is None:
         from marsad.core.paths import app_home

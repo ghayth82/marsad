@@ -6,14 +6,16 @@ import type { Prefs } from "../api";
 import { useCan, useSession } from "../session";
 import { countAr } from "../lib/i18n";
 import { useDialog } from "../ui/useDialog";
+import { isLearner } from "../nav";
+import { bigModeChanges } from "./AppBanners";
 
-type Stop = { title: string; text: string; to?: string; go?: string };
+type Stop = { title: string; text: string; to?: string; go?: string; big?: boolean };
 type Can = (p: string) => boolean;
 
 /** المحطات بحسب صلاحيات المستخدم. المحطة الأولى والأخيرة للجميع، وما بينهما مرقّم بترتيبه.
  * firstRun: أول دخول (بعد إنشاء الحساب أو قبول الدعوة) بلا «جديد في البرنامج»، فكل شيء جديد عليه أصلًا.
  * phone: المحطة الأخيرة تصف ما على الهاتف («المزيد» أسفل الشاشة) لا أزرار الشريط العلوي. */
-export function tourStops(can: Can, opts: { firstRun?: boolean; phone?: boolean } = {}): Stop[] {
+export function tourStops(can: Can, opts: { firstRun?: boolean; phone?: boolean; learner?: boolean } = {}): Stop[] {
   const mid: Stop[] = [];
   if (can("sources.manage")) {
     mid.push({ title: "أضف مصادرك", text: "من «الأخبار ← المصادر» الصق رابط موقع أو قناة، والبرنامج يتولى الباقي. أو أضف القائمة المقترحة (50 مصدرًا) بضغطة.", to: "/sources", go: "افتح المصادر" });
@@ -55,12 +57,19 @@ export function tourStops(can: Can, opts: { firstRun?: boolean; phone?: boolean 
   const help: Stop = opts.phone
     ? { title: "المساعدة معك دائمًا", text: "الشريط أسفل الشاشة فيه الوجهات، وتحت عنوان كل صفحة تبويباتها (اسحبها جانبًا لترى بقيتها). في «المزيد» تجد «شرح هذه الشاشة» و«التلميحات» التي تعرّف كل شاشة بسطر، وتخفيها متى شئت. الجرس يجمع تنبيهاتك، والبحث في الأعلى يبحث في كل شيء." }
     : { title: "المساعدة معك دائمًا", text: "القائمة على الجانب فيها وجهات قليلة، وتحت عنوان كل صفحة تبويباتها. زر المصباح في الأعلى يُظهر سطرًا يعرّف كل شاشة وشرحًا قصيرًا عند الوقوف على الأزرار، ويخفيه متى شئت. زر «؟» يشرح الشاشة التي أنت فيها، والجرس يجمع تنبيهاتك، والبحث في الأعلى يبحث في كل شيء (اضغط / للوصول إليه)." };
-  const total = numbered.length + admin.length + fresh.length + 2;
+  const total = numbered.length + admin.length + fresh.length + 3;
+  const stops = countAr(total, { one: "محطة", two: "محطتين", few: "محطات", many: "محطة", fem: true });
+  // المتدرّب لا يرى الرصد: الترحيب يقول ما يفعله هو
+  const intro = opts.learner
+    ? `هنا تتعلّم التحقق بأمثلة حقيقية مُجهّلة: دروس قصيرة وتمارين وصفوف، ودرجاتك وشهادتك. هذه جولة من ${stops} قصيرة، في دقيقة واحدة.`
+    : `البرنامج يتابع المواقع والقنوات التي يختارها فريقك، ويحفظ ما تنشره، ويساعدك في التحقق من الأخبار والصور والتسجيلات. هذه جولة من ${stops} قصيرة، في دقيقة واحدة.`;
+  const bigStop: Stop = { title: "هل تفضّل خطًا أكبر؟", text: "«واجهة كبيرة وبسيطة» تكبّر الخط والأزرار، وتجعل العربية أبسط والألوان أوضح، وتطوي اللوحات الثانوية. تشغّلها وتوقفها من قائمة حسابك أعلى الصفحة أو من «تفضيلاتي».", big: true };
   return [
-    { title: "أهلًا بك في مرصد التحقق", text: `البرنامج يتابع المواقع والقنوات التي يختارها فريقك، ويحفظ ما تنشره، ويساعدك في التحقق من الأخبار والصور والتسجيلات. هذه جولة من ${countAr(total, { one: "محطة", two: "محطتين", few: "محطات", many: "محطة", fem: true })} قصيرة، في دقيقة واحدة.` },
+    { title: "أهلًا بك في مرصد التحقق", text: intro },
     ...numbered,
     ...admin,
     ...fresh,
+    bigStop,
     help,
   ];
 }
@@ -73,7 +82,9 @@ export function Tour({ onClose, firstRun, phone }: { onClose: () => void; firstR
   const finish = () => { savePrefs({ tour_done: true } as Partial<Prefs>); onClose(); };
   const box = useDialog<HTMLDivElement>(finish);  // Esc يغلق الجولة (كـ«تخطَّ»)، والتركيز يبقى داخلها ثم يعود
   if (!me) return null;
-  const stops = tourStops(can, { firstRun, phone });
+  const learner = isLearner(me.access, me.preferences.view_as_role);
+  const bigOn = !!me.preferences.appearance?.big;
+  const stops = tourStops(can, { firstRun, phone, learner });
   const s = stops[Math.min(i, stops.length - 1)];
   const last = i >= stops.length - 1;
   return (
@@ -85,7 +96,8 @@ export function Tour({ onClose, firstRun, phone }: { onClose: () => void; firstR
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
           {i > 0 && <button className="btn" onClick={() => setI(i - 1)}>السابق</button>}
           {!last && <button className="btn pri" onClick={() => setI(i + 1)}>التالي</button>}
-          {last && <button className="btn pri" onClick={finish}>ابدأ العمل</button>}
+          {s.big && <button className="btn" data-tour-big onClick={() => { void savePrefs(bigModeChanges(!bigOn) as unknown as Partial<Prefs>); }}>{bigOn ? "✓ الواجهة كبيرة (أعدها عادية)" : "نعم، كبّر الواجهة"}</button>}
+          {last && <button className="btn pri" onClick={finish}>{learner ? "ابدأ التعلّم" : "ابدأ العمل"}</button>}
           {s.to && <button className="btn" onClick={() => { finish(); nav(s.to!); }}>{s.go}</button>}
           <span style={{ flex: 1 }} />
           {!last && <button className="linkish" onClick={finish}>تخطَّ الجولة</button>}

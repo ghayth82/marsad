@@ -48,26 +48,60 @@ export function GetStarted({ onTour }: { onTour: () => void }) {
   );
 }
 
-const GOALS: { perm: string; icon: string; text: string; to: string }[] = [
-  { perm: "sources.manage", icon: "sources", text: "أتابع موقعًا أو قناة", to: "/sources" },
-  { perm: "monitor.view", icon: "live", text: "أقرأ آخر الأخبار", to: "/live" },
-  { perm: "claims.create", icon: "rumors", text: "أتحقق من خبر أو شائعة", to: "/rumors" },
-  { perm: "labs.use", icon: "media", text: "أتحقق من صورة أو فيديو", to: "/media-lab" },
+// «ماذا تريد أن تفعل؟» مع خطوات «ابدأ من هنا» في بطاقة واحدة: ✓ على ما أنجزه المستخدم بنفسه. من لم يكمل البداية
+// (أو اختار «أفضّل الخطوات المرقّمة») تفتح له بطاقات التحقق والحفظ «وضع المهمة» خطوة بخطوة.
+const GOALS: { perm: string; icon: string; text: string; to: string; mission?: string; start?: keyof G }[] = [
+  { perm: "claims.create", icon: "rumors", text: "أتحقق من خبر أو شائعة", to: "/rumors", mission: "whatsapp", start: "claims" },
+  { perm: "labs.use", icon: "media", text: "أتحقق من صورة أو فيديو", to: "/media-lab", mission: "image", start: "media" },
+  { perm: "monitor.view", icon: "archive", text: "أحفظ صفحة قبل أن تُحذف", to: "/tools/archive", mission: "archive" },
+  { perm: "sources.manage", icon: "sources", text: "أتابع موقعًا أو قناة", to: "/sources", start: "sources" },
+  { perm: "monitor.view", icon: "live", text: "أقرأ آخر الأخبار", to: "/live", start: "items" },
   { perm: "labs.use", icon: "audio", text: "أتحقق من تسجيل صوتي", to: "/audio-lab" },
   { perm: "monitor.view", icon: "entities", text: "أبحث عن شخص أو جهة", to: "/entities" },
   { perm: "cases.create", icon: "cases", text: "أعمل على تحقيق", to: "/cases" },
-  { perm: "monitor.view", icon: "archive", text: "أحفظ صفحة قبل أن تُحذف", to: "/tools/archive" },
 ];
 
-export function Goals() {
+/** إلى أين تأخذ البطاقة: «وضع المهمة» لمن لم يكمل البداية أو يفضّل الخطوات المرقّمة (ولمن يسجّل الشائعات). */
+export function goalTarget(g: { to: string; mission?: string }, guided: boolean, canMission: boolean): string {
+  return g.mission && guided && canMission ? `/mission?job=${g.mission}` : g.to;
+}
+
+export function Goals({ onTour }: { onTour?: () => void }) {
   const can = useCan();
+  const { me } = useSession();
+  const key = `${KEY}.${me?.id ?? 0}`;
+  const [g, setG] = useState<G | null>(null);
+  const [hidden, setHidden] = useState(() => { try { return localStorage.getItem(key) === "1"; } catch { return false; } });
+  useEffect(() => {
+    const load = () => api<G>("/api/me/getting-started").then(setG).catch(() => {});
+    load();
+    addEventListener(DATA_CHANGED, load);
+    return () => removeEventListener(DATA_CHANGED, load);
+  }, []);
   const goals = GOALS.filter((x) => can(x.perm));
   if (!goals.length) return null;
+  const startList = goals.filter((x) => x.start);
+  const startDone = !!g && startList.every((x) => (g[x.start!] ?? 0) > 0);
+  const guided = !!me?.preferences.guided || (!!g && !startDone);
+  const showStart = !!g && !startDone && !hidden && startList.length > 0;
+  const hide = () => { try { localStorage.setItem(key, "1"); } catch { /* */ } setHidden(true); };
   return (
-    <section className="card" aria-labelledby="goals-h">
-      <h2 id="goals-h" data-hint="اختر ما تريد فعله فيأخذك البرنامج إلى الشاشة المناسبة.">ماذا تريد أن تفعل؟</h2>
+    <section className="card" aria-labelledby="goals-h" data-goals>
+      <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <h2 id="goals-h" style={{ flex: 1 }} data-hint="اختر ما تريد فعله فيأخذك البرنامج إلى الشاشة المناسبة.">ماذا تريد أن تفعل؟</h2>
+        {onTour && <button className="btn sm" onClick={onTour} data-hint="جولة قصيرة تعرّفك بالبرنامج في دقيقة.">جولة تعريفية</button>}
+        {showStart && <button className="btn sm" onClick={hide} data-hint="أخفِ علامات البداية. الجولة تبقى متاحة من «الدليل».">أخفِ علامات البداية</button>}
+      </div>
+      {showStart && <span className="mu" data-start>ابدأ من هنا: علامة ✓ على كل خطوة تنجزها بنفسك. {guided && can("claims.create") ? "بطاقات التحقق تأخذك خطوة بخطوة في «وضع المهمة»." : ""}</span>}
       <div className="goal-grid">
-        {goals.map((x) => <Link key={x.text} className="goal" to={x.to}><Icon name={x.icon} />{x.text}</Link>)}
+        {goals.map((x) => {
+          const done = showStart && x.start && g ? (g[x.start] ?? 0) > 0 : false;
+          return (
+            <Link key={x.text} className={`goal${done ? " done" : ""}`} to={goalTarget(x, guided, can("claims.create"))}>
+              <Icon name={x.icon} />{x.text}{done && <span className="pill p-ok" style={{ marginInlineStart: "auto" }}>✓<span className="sr-only"> تمّ</span></span>}
+            </Link>
+          );
+        })}
       </div>
     </section>
   );

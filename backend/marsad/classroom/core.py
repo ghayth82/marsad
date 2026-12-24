@@ -424,6 +424,8 @@ def submit_answer(db: Session, user: User, a: Assignment, exercise_id: int, resp
         raise ClassError("صُحّحت إجابتك عن هذا التمرين ورأيت الحل النموذجي، فلا تُعدَّل.")
     if ans is not None and is_late(a):
         raise ClassError("انتهى موعد التسليم، فلا تُعدَّل الإجابة بعده.")
+    if ans is not None and (a.released or {}).get("solution"):
+        raise ClassError("كشف المدرّس الحل النموذجي، فلا تُعدَّل إجابتك بعد رؤيته.")
     if len(reasoning) > 5000:
         raise ClassError("التعليل أطول من 5000 حرف")
     resp = {"label": response["label"], "grade": response["grade"], "reasoning": reasoning}

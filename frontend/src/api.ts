@@ -86,6 +86,7 @@ export type Appearance = {
   density: "comfortable" | "compact";
   hints: boolean;
   easy?: boolean;  // «العربية الميسّرة»: تلميحات أقصر، و«تفاصيل فنية» مخفية في كل البرنامج
+  big?: boolean;  // «واجهة كبيرة وبسيطة»: أزرار أكبر واللوحات الثانوية مطوية
 };
 
 export const DEFAULT_APPEARANCE: Appearance = { font: "noto", leading: "comfy", read_scale: 1, read_width: "medium", accent: "teal", contrast: false, density: "comfortable", hints: true, easy: false };
@@ -98,6 +99,7 @@ export type Prefs = {
   appearance: Appearance;
   tour_done: boolean;
   first_check_done?: boolean;  // أكمل «أول تحقق في 5 دقائق»
+  guided?: boolean;  // «أفضّل الخطوات المرقّمة»: بطاقات الرئيسية تفتح «وضع المهمة»
   dashboard: string[];
   view_as_role: string | null;
   follows: Record<string, string[]>;

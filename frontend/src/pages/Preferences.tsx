@@ -7,6 +7,34 @@ import { DASHBOARD_CARDS } from "./Dashboard";
 import { useSession } from "../session";
 import { countAr, fmtDateAr, fmtDateTimeAr } from "../lib/i18n";
 import { ShareTokens } from "../components/ShareTokens";
+import { bigModeChanges } from "../components/AppBanners";
+
+/** الأنماط الثلاثة للواجهة (لوحة التصميم). «أ» داكن دائمًا. */
+export const PATTERNS: [Prefs["pattern"], string, string][] = [
+  ["c", "ج: مساحة التحقيق", "رمادي هادئ بقائمة داكنة (الافتراضي)"],
+  ["b", "ب: تحريري فاتح", "ورقي فاتح بلون أزرق، كصفحة صحيفة"],
+  ["a", "أ: غرفة الأخبار الليلية", "داكن دائمًا بلون كهرماني، للعمل الليلي"],
+];
+
+/** للمدير: النمط الذي يبدأ به من لم يختر نمطه. */
+function DefaultPattern() {
+  const { me } = useSession();
+  const [v, setV] = useState<string | null>(null);
+  const [m, setM] = useState("");
+  const admin = !!me && ["users.manage", "system.manage"].some((x) => me.access.effective.includes(x));
+  useEffect(() => { if (admin) api<{ pattern: string }>("/api/ui-default").then((r) => setV(r.pattern)).catch(() => setV(null)); }, [admin]);
+  if (!admin || v === null) return null;
+  return (
+    <label className="fld" data-default-pattern>للمدير: النمط الافتراضي لكل مستخدم لم يختر نمطه
+      <select className="inp" value={v} onChange={async (e) => {
+        const pattern = e.target.value;
+        try { await api("/api/admin/ui-default", { method: "PUT", body: { pattern } }); setV(pattern); setM("حُفظ. من اختار نمطه بنفسه يبقى عليه."); }
+        catch (x) { setM((x as Error).message); }
+      }}>{PATTERNS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select>
+      {m && <span className="mu" role="status">{m}</span>}
+    </label>
+  );
+}
 
 const ACCENTS: [Appearance["accent"], string, string][] = [
   ["teal", "أخضر مزرق (الافتراضي)", "#0F766E"], ["blue", "أزرق", "#1F4FD1"], ["indigo", "نيلي", "#4F46E5"],
@@ -95,6 +123,13 @@ export function Preferences() {
             <div style={{ display: "flex", gap: 6, marginTop: 8 }}><button className="btn sm pri" type="button">زر رئيسي</button><a href="#ap-h">رابط</a></div>
           </div>
           <div className="g4">
+            <label className="fld">نمط الواجهة
+              <select className="inp" aria-label="نمط الواجهة" value={p.pattern} data-pattern-select
+                onChange={(e) => save({ pattern: e.target.value as Prefs["pattern"], ...(e.target.value === "a" && p.theme === "light" ? { theme: "system" as const } : {}) })}>
+                {PATTERNS.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
+              </select>
+              <span className="mu">{PATTERNS.find(([k]) => k === p.pattern)?.[2]}</span>
+            </label>
             <label className="fld">الوضع
               <select className="inp" aria-label="الوضع" value={p.pattern === "a" && p.theme === "system" ? "dark" : p.theme} onChange={(e) => save({ theme: e.target.value as Prefs["theme"] })}>
                 <option value="light">فاتح</option>
@@ -105,10 +140,17 @@ export function Preferences() {
             <label className="fld">اللغة
               <select className="inp" aria-label="اللغة" value={p.language} onChange={(e) => save({ language: e.target.value as Prefs["language"] })}>
                 <option value="ar">العربية</option>
-                <option value="en">English</option>
+                <option value="en">English (القوائم فقط — تجريبي)</option>
               </select>
+              {p.language === "en" && <span className="mu">الترجمة الإنجليزية تشمل القوائم والعناوين فقط؛ محتوى الصفحات يبقى بالعربية.</span>}
             </label>
+            <DefaultPattern />
           </div>
+          <label className="chk" data-big-pref><input type="checkbox" checked={!!a.big}
+            onChange={(e) => save(bigModeChanges(e.target.checked) as unknown as Partial<Prefs>)} />
+            <span><b>واجهة كبيرة وبسيطة</b>: خط أكبر (130٪)، عربية ميسّرة، تباين عالٍ، أزرار أكبر، وتُطوى اللوحات الثانوية. تجده أيضًا في قائمة حسابك أعلى الصفحة.</span></label>
+          <label className="chk" data-guided-pref><input type="checkbox" checked={!!p.guided} onChange={(e) => save({ guided: e.target.checked })} />
+            <span><b>أفضّل الخطوات المرقّمة</b>: بطاقات «ماذا تريد أن تفعل؟» في الرئيسية تفتح «وضع المهمة» خطوة بخطوة.</span></label>
 
           <h3>الخط</h3>
           <div className="g4">
@@ -177,7 +219,10 @@ export function Preferences() {
               </select>
             </label>
           </div>
-          <div><button className="btn" type="button" onClick={() => save({ theme: "system", pattern: "c", font_scale: 1, appearance: DEFAULT_APPEARANCE })}>إرجاع المظهر الافتراضي</button></div>
+          <div><button className="btn" type="button" onClick={async () => {
+            const d = await api<{ pattern: Prefs["pattern"] }>("/api/ui-default").catch(() => ({ pattern: "c" as const }));
+            save({ theme: "system", pattern: d.pattern, font_scale: 1, appearance: { ...DEFAULT_APPEARANCE, big: false } });
+          }}>إرجاع المظهر الافتراضي</button></div>
         </section>
 
         <section className="card">

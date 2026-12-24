@@ -24,6 +24,7 @@ const P: Record<string, string> = {
   contacts: "M5 3h13v18H5zM3 7h2M3 12h2M3 17h2M11.5 11a2 2 0 100-4 2 2 0 000 4zM8 16a3.5 3.5 0 017 0",
   foi: "M6 3h9l4 4v14H6zM15 3v4h4M12 11v4l2.5 1.5M12 18a4 4 0 100-8",
   hint: "M9 18h6M10 21h4M12 3a6 6 0 00-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0012 3z",
+  search: "M11 18a7 7 0 100-14 7 7 0 000 14zM16 16l5 5",
 };
 
 export function Icon({ name, size = 18 }: { name: string; size?: number }) {
