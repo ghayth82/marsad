@@ -31,7 +31,7 @@ COUNTRY_TZ = {
     "الأردن": "Asia/Amman", "jo": "Asia/Amman", "jordan": "Asia/Amman",
     "السعودية": "Asia/Riyadh", "sa": "Asia/Riyadh", "قطر": "Asia/Qatar", "qa": "Asia/Qatar",
     "الكويت": "Asia/Kuwait", "البحرين": "Asia/Bahrain", "العراق": "Asia/Baghdad", "اليمن": "Asia/Aden",
-    "الإمارات": "Asia/Dubai", "ae": "Asia/Dubai", "عمان": "Asia/Muscat", "سلطنة عمان": "Asia/Muscat",
+    "الإمارات": "Asia/Dubai", "ae": "Asia/Dubai", "عمان": "Asia/Muscat", "سلطنة عمان": "Asia/Muscat", "سلطنة عُمان": "Asia/Muscat",
     "مصر": "Africa/Cairo", "eg": "Africa/Cairo", "لبنان": "Asia/Beirut", "lb": "Asia/Beirut",
     "سوريا": "Asia/Damascus", "فلسطين": "Asia/Hebron", "تركيا": "Europe/Istanbul",
     "المغرب": "Africa/Casablanca", "الجزائر": "Africa/Algiers", "تونس": "Africa/Tunis", "ليبيا": "Africa/Tripoli",
@@ -145,27 +145,26 @@ def _from_text(text: str, tz, now: datetime, title: str = "") -> datetime | None
     # الأقرب إلى العنوان أولًا (لا تاريخ الترويسة ولا أوقات أخبار أخرى)
     found.sort(key=lambda m: abs(m.start() - anchor))
     for m in found:
-        if True:
-            ymd = _year_month_day(m)
-            if not ymd:
+        ymd = _year_month_day(m)
+        if not ymd:
+            continue
+        # الساعة قريبة من التاريخ: بعده بأربعين حرفًا أو قبله بثلاثين («21:45 | 24 نوفمبر 2026»)
+        near = [(text[m.end():m.end() + 40], True), (text[max(0, m.start() - 30):m.start()], False)]
+        for chunk, after in near:
+            tms = list(_TIME_RE.finditer(chunk))
+            if not tms:
                 continue
-            # الساعة قريبة من التاريخ: بعده بأربعين حرفًا أو قبله بثلاثين («21:45 | 24 نوفمبر 2026»)
-            near = [(text[m.end():m.end() + 40], True), (text[max(0, m.start() - 30):m.start()], False)]
-            for chunk, after in near:
-                tms = list(_TIME_RE.finditer(chunk))
-                if not tms:
-                    continue
-                t = tms[0] if after else tms[-1]
-                h, mi, ap = int(t["h"]), int(t["mi"]), (t["ap"] or "").lower()
-                if ap.startswith(("م", "pm", "p.")) and h < 12:
-                    h += 12
-                if ap.startswith(("ص", "am", "a.")) and h == 12:
-                    h = 0
-                if h > 23 or mi > 59:
-                    continue
-                local = datetime(*ymd, h, mi, tzinfo=tz)
-                if local.astimezone(timezone.utc) <= now + timedelta(minutes=10):  # لا وقت في المستقبل
-                    return local.astimezone(timezone.utc)
+            t = tms[0] if after else tms[-1]
+            h, mi, ap = int(t["h"]), int(t["mi"]), (t["ap"] or "").lower()
+            if ap.startswith(("م", "pm", "p.")) and h < 12:
+                h += 12
+            if ap.startswith(("ص", "am", "a.")) and h == 12:
+                h = 0
+            if h > 23 or mi > 59:
+                continue
+            local = datetime(*ymd, h, mi, tzinfo=tz)
+            if local.astimezone(timezone.utc) <= now + timedelta(minutes=10):  # لا وقت في المستقبل
+                return local.astimezone(timezone.utc)
     return None
 
 

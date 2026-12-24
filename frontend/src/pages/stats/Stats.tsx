@@ -5,7 +5,7 @@ import { api } from "../../api";
 import { Bars, Heatmap, Kpi, Timeline, type Drill, type Metric } from "../../components/Charts";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
-import { countAr, durationAr, fmtDateTimeAr, W } from "../../lib/i18n";
+import { countAr, durationAr, fmtDateTimeAr, fmtTimeAr, W } from "../../lib/i18n";
 
 type Stat = { median: number | null; mean: number | null; count: number };
 type Spread = { claim_id: number; text?: string; bucket: string; verdict_at: string | null;
@@ -20,7 +20,7 @@ type Data = {
   spread: { claims: { claim_id: number; text: string; topic: string; platform: string; appearances: number; verdict: string | null; spread: Spread }[] };
   geography: { governorates: ({ key: string } & Metric)[]; heatmap: ({ day: number; hour: number } & Metric)[] };
   sources: { outlets: { outlet_id: number; name: string; items: Metric; edited: Metric; deleted: Metric; edited_pct: number;
-    deleted_pct: number; first: Metric; delay_minutes: Stat; uncredited: Metric }[]; note: string };
+    deleted_pct: number; first: Metric; delay_minutes: Stat; uncredited: Metric }[]; note: string; total?: number };
   impact: { verified: Metric; not_true: Metric; publisher_corrected: Metric & { pct: number | null; items: Metric };
     spread_measured: Metric; spread_dropped: Metric & { pct: number | null }; method: string };
   team?: { people: { user_id: number; name: string; created: Metric; proposed: Metric; approved: Metric; hours_to_verdict: Stat }[];
@@ -30,6 +30,21 @@ type Data = {
 type Row = { id: number; title: string; link: string; external: boolean; meta: string; at: string };
 
 const TABS = [["verification", "التحقق"], ["spread", "الانتشار"], ["sources", "المصادر"], ["team", "الفريق"], ["impact", "الأثر"]] as const;
+/** كل تبويب يطلب لوحاته فقط حين يُفتح (الحساب على الخادم، ويُحفظ هناك 5 دقائق ما لم تتغير البيانات). */
+const NEEDS: Record<string, string[]> = { verification: ["verification"], spread: ["spread", "geography"], sources: ["sources"],
+  team: ["team"], impact: ["impact"] };
+type PanelRes = { period: Data["period"]; can_team: boolean; computed_at: string; cached: boolean } & Record<string, unknown>;
+
+/** يضع اسم اللوحة في كل تفصيل، فيعرف النقر على رقم طويل القائمة من أين يطلبها. */
+export function tag(o: unknown, panel: string): void {
+  if (Array.isArray(o)) { o.forEach((x) => tag(x, panel)); return; }
+  if (o && typeof o === "object") {
+    for (const [k, v] of Object.entries(o as Record<string, unknown>)) {
+      if (k === "drill" && v && typeof v === "object") (v as Drill).panel = panel;
+      else tag(v, panel);
+    }
+  }
+}
 /** الوسيط بكلمات: «6 دقائق»، «3 ساعات»، لا «0.1 س». */
 const hrs = (s: Stat) => durationAr(s.median);
 const pct = (v: number | null | undefined) => (v == null ? "—" : `${v}٪`);
@@ -42,8 +57,9 @@ export function Stats() {
   const start = sp.get("start") || "", end = sp.get("end") || "";
   const topic = sp.get("topic") || "", platform = sp.get("platform") || "";
   const [opts, setOpts] = useState<{ topics: string[]; platforms: string[] } | null>(null);
-  const [d, setD] = useState<Data | null>(null);
+  const [got, setGot] = useState<Record<string, PanelRes>>({});
   const [err, setErr] = useState("");
+  const [srcLimit, setSrcLimit] = useState(100);
   const [drill, setDrill] = useState<{ title: string; d: Drill } | null>(null);
   const qs = useMemo(() => {
     const q = new URLSearchParams();
@@ -53,11 +69,29 @@ export function Stats() {
     return q.toString();
   }, [days, start, end, topic, platform]);
   useEffect(() => { api<typeof opts>("/api/stats/options").then(setOpts); }, []);
-  useEffect(() => { setErr(""); api<Data>(`/api/stats?${qs}`).then(setD).catch((e) => setErr(e.message)); }, [qs]);
+  const need = NEEDS[tab] || NEEDS.verification;
+  const key = (name: string) => `${qs}|${name}${name === "sources" ? `|${srcLimit}` : ""}`;
+  const load = (names: string[], fresh = false) => {
+    setErr("");
+    names.forEach((name) => {
+      const q = new URLSearchParams(qs);
+      if (fresh) q.set("fresh", "1");
+      if (name === "sources") q.set("limit", String(srcLimit));
+      api<PanelRes>(`/api/stats/panel/${name}?${q}`).then((r) => { tag(r[name], name); setGot((g) => ({ ...g, [key(name)]: r })); })
+        .catch((e) => setErr(e.message));
+    });
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(need.filter((n) => !got[key(n)])); }, [qs, tab, srcLimit]);
+  const ready = need.every((n) => got[key(n)]);
+  const first = got[key(need[0])];
+  const d = ready ? ({ period: first.period, can_team: first.can_team,
+    ...Object.fromEntries(need.map((n) => [n, got[key(n)][n]])) } as unknown as Data) : null;
+  const computedAt = ready ? need.map((n) => got[key(n)].computed_at).sort()[0] : null;
   const set = (k: string, v: string) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); if (k === "days") { n.delete("start"); n.delete("end"); } setSp(n, { replace: true }); };
   const pick = (title: string, dd: Drill) => setDrill({ title, d: dd });
   const open = (title: string, m: Metric) => (m.n ? () => pick(title, m.drill) : undefined);
-  const tabs = TABS.filter(([k]) => k !== "team" || d?.can_team);
+  const tabs = TABS.filter(([k]) => k !== "team" || can("stats.team"));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -84,16 +118,20 @@ export function Stats() {
           onClick={(e) => { e.preventDefault(); set("tab", k); }}>{ar}</a>)}
       </nav>
       {err && <div className="msg err">{err}</div>}
-      {!d ? <span className="mu">يُحسب…</span> : (
+      {!d ? <span className="mu" role="status">جارٍ الحساب… قد يستغرق ثواني مع بيانات كثيرة.</span> : (
         <>
+          <div className="mu" style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
+            {computedAt && <span>حُسبت الساعة {fmtTimeAr(computedAt)}، وتُحدَّث وحدها حين تصل أخبار أو أحكام جديدة.</span>}
+            <button type="button" className="btn sm" onClick={() => load(need, true)}>أعد الحساب الآن</button>
+          </div>
           {tab === "verification" && <Verification d={d} pick={pick} open={open} />}
           {tab === "spread" && <SpreadTab d={d} pick={pick} />}
-          {tab === "sources" && <Sources d={d} pick={pick} />}
+          {tab === "sources" && <Sources d={d} pick={pick} more={() => setSrcLimit((x) => x + 200)} />}
           {tab === "team" && d.team && <Team d={d} pick={pick} />}
           {tab === "impact" && <Impact d={d} open={open} qs={qs} canExport={can("data.export")} />}
         </>
       )}
-      {drill && <DrillModal title={drill.title} d={drill.d} onClose={() => setDrill(null)} />}
+      {drill && <DrillModal title={drill.title} d={drill.d} qs={qs} onClose={() => setDrill(null)} />}
     </div>
   );
 }
@@ -176,8 +214,9 @@ function Num({ m, title, pick, children }: { m: Metric; title: string; pick: P["
   return m.n ? <button type="button" className="btn sm" style={{ height: 26 }} onClick={() => pick(title, m.drill)}>{children ?? m.n}</button> : <span className="mu">{children ?? 0}</span>;
 }
 
-function Sources({ d, pick }: P) {
+function Sources({ d, pick, more }: P & { more: () => void }) {
   const rows = d.sources.outlets;
+  const total = d.sources.total ?? rows.length;
   return (
     <section className="card"><h2>المصادر</h2>
       <span className="mu">{d.sources.note} «النقل دون نسبة»: خبر في قصة نُشرت بعد الناشر الأول ولا تذكر اسمه ولا رابطه. «التأخر»: الوسيط عن الناشر الأول.</span>
@@ -195,6 +234,11 @@ function Sources({ d, pick }: P) {
               <td><Num m={r.uncredited} title={`نقل دون نسبة: ${r.name}`} pick={pick} /></td>
             </tr>))}</tbody>
         </table></div>)}
+      {total > rows.length && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span className="mu">تظهر {rows.length} من {total} جهة، الأكثر أخبارًا أولًا.</span>
+          <button type="button" className="btn sm" onClick={more}>عرض المزيد</button>
+        </div>)}
     </section>
   );
 }
@@ -247,19 +291,30 @@ function Impact({ d, open, qs, canExport }: { d: Data; open: (t: string, m: Metr
   );
 }
 
-function DrillModal({ title, d, onClose }: { title: string; d: Drill; onClose: () => void }) {
+/** رابط قائمة التفصيل: قصيرة بمعرّفاتها، وطويلة بمرجعها من اللوحة نفسها وبالفلاتر نفسها. */
+export function drillUrl(d: Drill, qs: string): string {
+  if (d.ids) return `/api/stats/rows?kind=${d.kind}&ids=${d.ids.join(",")}`;
+  return `/api/stats/rows?${new URLSearchParams({ ...Object.fromEntries(new URLSearchParams(qs)), kind: d.kind, panel: d.panel || "",
+    ref: String(d.ref ?? ""), n: String(d.n ?? "") })}`;
+}
+
+function DrillModal({ title, d, qs, onClose }: { title: string; d: Drill; qs: string; onClose: () => void }) {
   const [rows, setRows] = useState<Row[] | null>(null);
-  useEffect(() => { api<{ rows: Row[] }>(`/api/stats/rows?kind=${d.kind}&ids=${d.ids.join(",")}`).then((r) => setRows(r.rows)); }, [d]);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    // قائمة قصيرة: معرّفاتها معها. طويلة: تُطلب بمرجعها من اللوحة نفسها وبالفلاتر نفسها
+    api<{ rows: Row[] }>(drillUrl(d, qs)).then((r) => setRows(r.rows)).catch((e) => setErr(e.message));
+  }, [d, qs]);
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && onClose(); addEventListener("keydown", k); return () => removeEventListener("keydown", k); }, [onClose]);
   return (
     <div role="dialog" aria-modal="true" aria-label={title} onClick={onClose}
       style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,.35)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 40, padding: 16 }}>
       <section className="card" onClick={(e) => e.stopPropagation()} style={{ width: "min(720px,100%)", maxHeight: "80vh", overflowY: "auto" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <h2 style={{ flex: 1 }}>{title} ({d.ids.length})</h2>
+          <h2 style={{ flex: 1 }}>{title} ({d.n ?? d.ids?.length ?? 0})</h2>
           <button className="btn sm" onClick={onClose}>إغلاق</button>
         </div>
-        {!rows ? <span className="mu">يُحمَّل…</span> : rows.map((r) => (
+        {err ? <div className="msg err">{err}</div> : !rows ? <span className="mu">يُحمَّل…</span> : rows.map((r) => (
           <div key={r.id} className="row">
             <span className="f">{r.external ? <a href={r.link} target="_blank" rel="noreferrer">{r.title}</a> : <Link to={r.link} onClick={onClose}>{r.title}</Link>}
               <br /><span className="mu">{r.meta} · {fmtDateTimeAr(r.at)}</span></span>

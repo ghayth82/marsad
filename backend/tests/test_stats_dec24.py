@@ -221,3 +221,21 @@ def test_stats_budget_with_thousands_of_items(admin):
     t = time.time()
     assert admin.get("/api/rumors/radar").status_code == 200
     assert time.time() - t < 3
+
+
+def test_outlets_envelope_paging_and_ids(admin):
+    from marsad.db import get_db
+    from marsad.models.monitoring import Outlet
+
+    db = next(get_db())
+    db.add_all([Outlet(name=f"جهة {i:03d}") for i in range(25)])
+    db.commit()
+    p1 = admin.get("/api/outlets", params={"envelope": 1, "limit": 10, "offset": 0}).json()
+    p3 = admin.get("/api/outlets", params={"envelope": 1, "limit": 10, "offset": 20}).json()
+    assert p1["total"] == 25 and len(p1["outlets"]) == 10 and len(p3["outlets"]) == 5
+    assert "sources" in p1["outlets"][0] and "items" in p1["outlets"][0]
+    want = [p1["outlets"][2]["id"], p3["outlets"][0]["id"]]
+    one = admin.get("/api/outlets", params={"envelope": 1, "ids": ",".join(map(str, want))}).json()
+    assert sorted(o["id"] for o in one["outlets"]) == sorted(want) and one["total"] == 2
+    assert isinstance(admin.get("/api/outlets").json(), list)  # دون envelope: الشكل القديم
+    assert admin.get("/api/outlets", params={"ids": "x"}).status_code == 422

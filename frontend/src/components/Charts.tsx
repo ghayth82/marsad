@@ -3,7 +3,8 @@
 import { useState, type ReactNode } from "react";
 import { countAr, W as F, fmtDateAr, fmtDateTimeAr } from "../lib/i18n";
 
-export type Drill = { kind: "claims" | "items"; ids: number[] };
+/** ما حُسب منه الرقم: المعرّفات مباشرة، أو (للقوائم الطويلة في الإحصاءات) مرجع يُطلب عند النقر. */
+export type Drill = { kind: "claims" | "items"; ids?: number[]; n?: number; ref?: number; panel?: string };
 export type Metric = { n: number; drill: Drill };
 
 type Tip = { x: number; y: number; text: string } | null;

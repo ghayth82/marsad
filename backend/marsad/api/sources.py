@@ -102,25 +102,35 @@ def item_out(i: Item, full: bool = False) -> dict:
 # ---------- الجهات ----------
 
 @router.get("/outlets")
-def outlets(response: Response, limit: int | None = None, offset: int = 0, fields: str = "full", q: str = "",
-            _: User = Depends(view_sources), db: Session = Depends(get_db)):
+def outlets(response: Response, limit: int | None = None, offset: int = 0, fields: str = "full", q: str = "", ids: str = "",
+            envelope: bool = False, _: User = Depends(view_sources), db: Session = Depends(get_db)):
     """الجهات بالاسم. دون limit: كلها (كما كانت). limit/offset للصفحات (العدد الكلي في X-Total-Count)،
-    وfields=summary للأسماء فقط دون المصادر وعدد الأخبار (للقوائم المنسدلة). استعلامان فقط مهما كثرت الجهات."""
+    وfields=summary للأسماء فقط دون المصادر وعدد الأخبار (للقوائم المنسدلة). استعلامان فقط مهما كثرت الجهات.
+    ids=1,2 لجهات بعينها (تحديث ما يُفحص الآن دون إعادة القائمة كلها)؛ envelope=1 يعيد {"total", "outlets"}."""
     from sqlalchemy.orm import selectinload
 
     stmt = select(Outlet).order_by(Outlet.name, Outlet.id)
     if q.strip():
         stmt = stmt.where(Outlet.name.icontains(clean_input(q)[:100], autoescape=True))
-    response.headers["X-Total-Count"] = str(db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0)
+    if ids.strip():
+        try:
+            stmt = stmt.where(Outlet.id.in_([int(x) for x in ids.split(",") if x.strip()][:1000]))
+        except ValueError:
+            raise HTTPException(422, "قائمة غير صحيحة") from None
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+    response.headers["X-Total-Count"] = str(total)
     if limit is not None:
         stmt = stmt.limit(max(1, min(limit, 1000))).offset(max(0, offset))
     if fields == "summary":
-        return [{"id": o.id, "name": o.name, "kind": o.kind, "country": o.country, "website": o.website}
-                for o in db.scalars(stmt)]
-    rows = list(db.scalars(stmt.options(selectinload(Outlet.sources))))
-    ids = [o.id for o in rows]
-    counts = dict(db.execute(select(Item.outlet_id, func.count(Item.id)).where(Item.outlet_id.in_(ids)).group_by(Item.outlet_id)).all()) if ids else {}
-    return [outlet_out(db, o, counts.get(o.id, 0)) for o in rows]
+        out = [{"id": o.id, "name": o.name, "kind": o.kind, "country": o.country, "website": o.website}
+               for o in db.scalars(stmt)]
+    else:
+        rows = list(db.scalars(stmt.options(selectinload(Outlet.sources))))
+        oids = [o.id for o in rows]
+        counts = dict(db.execute(select(Item.outlet_id, func.count(Item.id)).where(Item.outlet_id.in_(oids))
+                                 .group_by(Item.outlet_id)).all()) if oids else {}
+        out = [outlet_out(db, o, counts.get(o.id, 0)) for o in rows]
+    return {"total": total, "outlets": out} if envelope else out
 
 
 OUTLET_KINDS = ("news", "official", "party", "public_figure", "institution", "channel", "other")

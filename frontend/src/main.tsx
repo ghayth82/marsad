@@ -10,44 +10,84 @@ import "@fontsource/ibm-plex-sans-arabic/400.css";
 import "@fontsource/ibm-plex-sans-arabic/600.css";
 import "@fontsource/ibm-plex-sans-arabic/700.css";
 import "./theme.css";
-import { StrictMode } from "react";
+import { StrictMode, Suspense, lazy, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { ItemPage } from "./components/Reader";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { Shell } from "./components/Shell";
 import { SECTIONS, visibleSections } from "./nav";
-import { Admin } from "./pages/admin/Admin";
-import { Engines } from "./pages/engines/Engines";
-import { Entities } from "./pages/analysis/Entities";
-import { Stories } from "./pages/analysis/Stories";
-import { Claims } from "./pages/claims/ClaimCard";
-import { Rumors } from "./pages/claims/Rumors";
-import { AudioLab } from "./pages/labs/AudioLab";
-import { Ratings } from "./pages/ratings/Ratings";
-import { Cases } from "./pages/cases/Cases";
-import { Help } from "./pages/Help";
-import { Reports } from "./pages/reports/Reports";
-import { Stats } from "./pages/stats/Stats";
-import { Tools } from "./pages/tools/Tools";
-import { Training } from "./pages/training/Training";
-import { Observatory } from "./pages/observatory/Observatory";
-import { Contacts } from "./pages/desk/Contacts";
-import { Foi } from "./pages/desk/Foi";
-import { StoryBuilder } from "./pages/cases/StoryBuilder";
-import { MediaLab } from "./pages/labs/MediaLab";
-import { Live } from "./pages/monitor/Live";
-import { Sources } from "./pages/monitor/Sources";
 import { AcceptInvite, Login, Setup } from "./pages/Auth";
 import { Dashboard, Placeholder } from "./pages/Dashboard";
-import { Preferences } from "./pages/Preferences";
-import { Search } from "./pages/Search";
-import { Campaigns } from "./pages/campaigns/Campaigns";
-import { Share } from "./pages/Share";
 import { registerServiceWorker } from "./pwa";
 import { SessionProvider, useSession } from "./session";
 import { Forbidden } from "./ui/Forbidden";
 import { PageNotFound } from "./ui/LoadState";
 import { SessionExpired } from "./components/SessionExpired";
+import { Help } from "./pages/Help";
+
+// الصفحات الثقيلة تُحمَّل حين تُفتح أول مرة (ملفات منفصلة)، فتفتح الواجهة أسرع. بعد هدوء الصفحة تُجلب كلها في الخلفية
+// ليحفظها عامل الخدمة فتعمل دون شبكة كما كانت.
+const PAGES = {
+  Admin: () => import("./pages/admin/Admin").then((m) => ({ default: m.Admin as ComponentType })),
+  Engines: () => import("./pages/engines/Engines").then((m) => ({ default: m.Engines as ComponentType })),
+  AudioLab: () => import("./pages/labs/AudioLab").then((m) => ({ default: m.AudioLab as ComponentType })),
+  Ratings: () => import("./pages/ratings/Ratings").then((m) => ({ default: m.Ratings as ComponentType })),
+  Cases: () => import("./pages/cases/Cases").then((m) => ({ default: m.Cases as ComponentType })),
+  Reports: () => import("./pages/reports/Reports").then((m) => ({ default: m.Reports as ComponentType })),
+  Stats: () => import("./pages/stats/Stats").then((m) => ({ default: m.Stats as ComponentType })),
+  Tools: () => import("./pages/tools/Tools").then((m) => ({ default: m.Tools as ComponentType })),
+  Training: () => import("./pages/training/Training").then((m) => ({ default: m.Training as ComponentType })),
+  Observatory: () => import("./pages/observatory/Observatory").then((m) => ({ default: m.Observatory as ComponentType })),
+  Contacts: () => import("./pages/desk/Contacts").then((m) => ({ default: m.Contacts as ComponentType })),
+  Foi: () => import("./pages/desk/Foi").then((m) => ({ default: m.Foi as ComponentType })),
+  StoryBuilder: () => import("./pages/cases/StoryBuilder").then((m) => ({ default: m.StoryBuilder as ComponentType })),
+  MediaLab: () => import("./pages/labs/MediaLab").then((m) => ({ default: m.MediaLab as ComponentType })),
+  Campaigns: () => import("./pages/campaigns/Campaigns").then((m) => ({ default: m.Campaigns as ComponentType })),
+  Entities: () => import("./pages/analysis/Entities").then((m) => ({ default: m.Entities as ComponentType })),
+  Stories: () => import("./pages/analysis/Stories").then((m) => ({ default: m.Stories as ComponentType })),
+  Claims: () => import("./pages/claims/ClaimCard").then((m) => ({ default: m.Claims as ComponentType })),
+  Rumors: () => import("./pages/claims/Rumors").then((m) => ({ default: m.Rumors as ComponentType })),
+  Live: () => import("./pages/monitor/Live").then((m) => ({ default: m.Live as ComponentType })),
+  Sources: () => import("./pages/monitor/Sources").then((m) => ({ default: m.Sources as ComponentType })),
+  Preferences: () => import("./pages/Preferences").then((m) => ({ default: m.Preferences as ComponentType })),
+  Search: () => import("./pages/Search").then((m) => ({ default: m.Search as ComponentType })),
+  Share: () => import("./pages/Share").then((m) => ({ default: m.Share as ComponentType })),
+};
+function page(name: keyof typeof PAGES) {
+  const C = lazy(PAGES[name]);
+  return function Page() {
+    return <Suspense fallback={<span className="mu" role="status">يُحمَّل…</span>}><C /></Suspense>;
+  };
+}
+const Admin = page("Admin");
+const Engines = page("Engines");
+const AudioLab = page("AudioLab");
+const Ratings = page("Ratings");
+const Cases = page("Cases");
+const Reports = page("Reports");
+const Stats = page("Stats");
+const Tools = page("Tools");
+const Training = page("Training");
+const Observatory = page("Observatory");
+const Contacts = page("Contacts");
+const Foi = page("Foi");
+const StoryBuilder = page("StoryBuilder");
+const MediaLab = page("MediaLab");
+const Campaigns = page("Campaigns");
+const Entities = page("Entities");
+const Stories = page("Stories");
+const Claims = page("Claims");
+const Rumors = page("Rumors");
+const Live = page("Live");
+const Sources = page("Sources");
+const Preferences = page("Preferences");
+const Search = page("Search");
+const Share = page("Share");
+function prefetchPages() {
+  const go = () => Object.values(PAGES).forEach((load) => { load().catch(() => {}); });
+  const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
+  setTimeout(() => (idle ? idle(go) : go()), 4000);
+}
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
 const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share", "/observatory", "/contacts", "/foi"]);
@@ -105,6 +145,7 @@ function Routed() {
 }
 
 registerServiceWorker();
+prefetchPages();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
