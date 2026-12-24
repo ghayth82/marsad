@@ -16,12 +16,28 @@ const APPEAR = { one: "ظهور", two: "ظهوران", few: "ظهورات", many
 const TIMES = { one: "مرة", two: "مرتين", few: "مرات", many: "مرة", fem: true };
 
 export type ClaimRow = { id: number; text: string; status: string; origin: string; first_seen_at: string | null; appearances: number; returns: number;
-  verdict: { label: string; evidence_grade: string; status: string } | null };
+  verdict: { label: string; evidence_grade: string; status: string } | null; priority?: string; assignee?: string };
+/** فلاتر الفرز اليومي فوق القائمة. */
+export const CHIPS: { key: string; label: string; params: Record<string, string> }[] = [
+  { key: "mine", label: "مسندة إليّ", params: { mine: "true" } },
+  { key: "urgent", label: "عاجل", params: { priority: "urgent" } },
+  { key: "proposed", label: "بانتظار الاعتماد", params: { status: "proposed" } },
+  { key: "today", label: "معتمدة اليوم", params: { approved_today: "true" } },
+];
+/** الأحرف الأولى من الاسم: «سارة الخطيب» ← «س.خ». */
+export function initials(name: string): string {
+  return name.trim().split(/\s+/).slice(0, 2).map((w) => w.replace(/^ال/, "")[0] ?? "").filter(Boolean).join(".");
+}
+/** سطر الشائعة: «سُجّلت …» حين لا ظهور مرصود، و«أول ظهور …» حين ظهرت في الأخبار (لا «لم تظهر… · أول ظهور» معًا). */
+export function seenLine(c: Pick<ClaimRow, "appearances" | "first_seen_at">): string {
+  if (!c.first_seen_at) return "";
+  return c.appearances > 0 ? ` · أول ظهور ${fmtDateAr(c.first_seen_at)}` : ` · سُجّلت ${fmtDateAr(c.first_seen_at)}`;
+}
 type Radar = { term: string; label?: string; count: number; expected: number; score: number; samples: string[] };
 type Alert = { id: number; text: string; created_at: string; read: boolean };
 
 export const STATUS: Record<string, [string, string]> = {
-  new: ["p-warn", "جديد"], assigned: ["p-n", "مُسند"], investigating: ["p-ac", "قيد التحقق"], proposed: ["p-warn", "حكم مقترح"], verdict: ["p-ok", "حكم معتمد"], dismissed: ["p-n", "مرفوض"], archived: ["p-n", "مؤرشف"] };
+  new: ["p-warn", "جديد"], assigned: ["p-n", "مُسند"], investigating: ["p-ac", "قيد التحقق"], proposed: ["p-warn", "حكم مقترح"], verdict: ["p-ok", "حكم معتمد"], dismissed: ["p-n", "مرفوض"], archived: ["p-n", "مؤرشف"], triage: ["p-warn", "بانتظار الفرز"] };
 export const labelPill = (l?: string) => (l === "صحيح" ? "p-ok" : l === "مضلل" || l === "مفبرك" ? "p-bad" : l ? "p-warn" : "p-n");
 
 // البطاقة في لوحة بجانب القائمة تُحمَّل عند الحاجة (ClaimCard يستورد هذه الصفحة نفسها)
@@ -38,13 +54,15 @@ export function Rumors() {
   const [radar, setRadar] = useState<Radar[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [status, setStatus] = useState("");
+  const [chip, setChip] = useState("");
   const [q, setQ] = useState("");
   const first = useRef(true);
   const l = useLoad(async () => {
     if (!first.current) await wait(250);  // بحث أثناء الكتابة: طلب واحد بعد أن يتوقف المستخدم
     first.current = false;
-    return api<ClaimRow[]>(`/api/claims?${new URLSearchParams({ q, ...(status ? { status } : {}) })}`);
-  }, [q, status], { keep: true });
+    const extra = CHIPS.find((x) => x.key === chip)?.params ?? {};
+    return api<ClaimRow[]>(`/api/claims?${new URLSearchParams({ q, ...(status ? { status } : {}), ...extra })}`);
+  }, [q, status, chip], { keep: true });
   const claims = l.data ?? [];
   const [text, setText] = useState("");
   const [err, setErr] = useState("");
@@ -90,15 +108,22 @@ export function Rumors() {
               <option value="">كل الحالات</option>{Object.entries(STATUS).map(([k, [, l]]) => <option key={k} value={k}>{l}</option>)}
             </select>
           </div>
+          <div className="tabs" role="group" aria-label="فرز سريع">
+            {CHIPS.filter((x) => x.key !== "proposed" || can("verdicts.approve") || can("verdicts.propose")).map((x) => (
+              <button key={x.key} type="button" className={`btn sm${chip === x.key ? " pri" : ""}`} aria-pressed={chip === x.key}
+                onClick={() => setChip(chip === x.key ? "" : x.key)}>{x.label}</button>))}
+          </div>
           <LoadState l={l} what="الشائعات" />
-          {l.data && !claims.length && (q || status) && <span className="mu">لا شائعات تطابق البحث أو الحالة المختارة.</span>}
-          {l.data && !claims.length && !q && !status && <span className="mu">لا شائعات بعد. اكتب أول جملة تريد التحقق منها في بطاقة «شائعة جديدة». وتُسجَّل شائعات تلقائيًا من الأخبار المرصودة.</span>}
+          {l.data && !claims.length && (q || status || chip) && <span className="mu">لا شائعات تطابق البحث أو الفرز المختار.</span>}
+          {l.data && !claims.length && !q && !status && !chip && <span className="mu">لا شائعات بعد. اكتب أول جملة تريد التحقق منها في بطاقة «شائعة جديدة». وتُسجَّل شائعات تلقائيًا من الأخبار المرصودة.</span>}
           {claims.map((c) => (
             <div key={c.id} className={`row${open === String(c.id) ? " on" : ""}`} aria-current={open === String(c.id) ? "true" : undefined}>
               <span className="f"><Link to={openLink(c.id)}>{c.text}</Link><br />
-                <span className="mu">{countAr(c.appearances, { ...APPEAR, zero: "لم تظهر في الأخبار بعد" })}{c.returns ? ` · عادت ${countAr(c.returns, TIMES)}` : ""}{c.origin === "auto" ? " · رُصدت تلقائيًا" : ""}{c.first_seen_at ? ` · أول ظهور ${fmtDateAr(c.first_seen_at)}` : ""}</span></span>
+                <span className="mu">{countAr(c.appearances, { ...APPEAR, zero: "لم تظهر في الأخبار بعد" })}{c.returns ? ` · عادت ${countAr(c.returns, TIMES)}` : ""}{c.origin === "auto" ? " · رُصدت تلقائيًا" : ""}{seenLine(c)}</span></span>
+              {c.priority === "urgent" && <span className="pill p-bad">عاجل</span>}{c.priority === "high" && <span className="pill p-warn">مهم</span>}
+              {c.assignee && <span className="pill p-n" title={`مُسندة إلى ${c.assignee}`} aria-label={`مُسندة إلى ${c.assignee}`}>{initials(c.assignee)}</span>}
               {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{c.verdict.label}</span>}
-              <span className={`pill ${STATUS[c.status]?.[0] ?? "p-n"}`}>{STATUS[c.status]?.[1] ?? c.status}</span>
+              <span className="pill pill-wf">{STATUS[c.status]?.[1] ?? c.status}</span>
             </div>
           ))}
         </section>

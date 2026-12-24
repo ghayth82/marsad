@@ -13,7 +13,7 @@ type Row = { id: number; title: string; status: "draft" | "approved"; auto: bool
   created_at: string; approved_at: string | null; updated_at: string | null };
 type Flag = { section: string; section_title: string; text: string; why: string; suggestion: string };
 type Full = Row & { sections: Section[]; approved_by: string; updated_by: string; warning?: string;
-  privacy?: Flag[]; tip_channel?: string; views?: number; shares?: number; pinned?: number | null;
+  privacy?: Flag[]; tip_channel?: string; views?: number; shares?: number; pinned?: number | null; pin_options?: Record<string, string>;
   data?: { unverified_spread?: { id: number; text: string; n: number }[]; verdicts?: number[] } };
 type ListT = { bulletins: Row[]; schedule: { enabled: boolean; weekday: number; time: string }; days: string[]; public: boolean;
   can_edit: boolean; can_approve: boolean; can_manage: boolean };
@@ -228,6 +228,8 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
   const b = l.data;
   // نسخة الخادم تحل محل النص المحلي فقط حين لا تعديلات غير محفوظة (لا يُمحى ما كتبه المحرر عند تعارض)
   useEffect(() => { if (b && !dirty) { setTitle(b.title); setSecs(b.sections); setBase(b.updated_at ?? ""); } }, [b]); // eslint-disable-line react-hooks/exhaustive-deps
+  // أي تعديل أو تثبيت بعد علامة «راجعتُ الخصوصية» يطلبها من جديد: قد يعيد قسم جديد اسمًا (s6 #13)
+  useEffect(() => { setChecked(false); }, [b?.updated_at, b?.pinned]);
   // النشرة المعتمدة تُفتح «معاينة» لا «تحرير»
   useEffect(() => { if (b && preview === null) setPreview(b.status === "approved"); }, [b]); // eslint-disable-line react-hooks/exhaustive-deps
   if (l.notFound) return <section className="card"><span className="mu">هذه النشرة غير موجودة (ربما حُذفت).</span></section>;
@@ -337,7 +339,7 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
         <label className="fld">«أهم شائعة» أول النشرة (اختياري)
           <select className="inp" value={b.pinned ?? ""} disabled={busy || dirty} onChange={(e) => pin(e.target.value ? Number(e.target.value) : null)}>
             <option value="">دون تثبيت</option>
-            {b.data!.verdicts!.map((v) => <option key={v} value={v}>الشائعة رقم {v}</option>)}
+            {b.data!.verdicts!.map((v) => <option key={v} value={v}>#{v}: {b.pin_options?.[String(v)] ?? "شائعة"}</option>)}
           </select></label>
       )}
       {approved && (b.views || b.shares) ? <span className="mu">الصفحة العامة: {countAr(b.views ?? 0, { one: "مشاهدة", two: "مشاهدتان", few: "مشاهدات", many: "مشاهدة", fem: true, zero: "لا مشاهدات" })} · {countAr(b.shares ?? 0, { one: "مشاركة", two: "مشاركتان", few: "مشاركات", many: "مشاركة", fem: true, zero: "لا مشاركات" })} (عدّاد بسيط دون ملفات تعريف).</span> : null}

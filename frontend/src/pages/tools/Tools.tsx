@@ -3,6 +3,7 @@ import { askConfirm } from "../../ui/confirm";
 import { DateField } from "../../ui/DateField";
 import { SnapshotEvidence, useStamps } from "../../components/SnapshotEvidence";
 import { TipMatches } from "../../components/TipMatches";
+import { TipReplies } from "../../components/TipReplies";
 import { type Job, withJob } from "../../lib/jobs";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
@@ -111,7 +112,7 @@ function Tips() {
               {open === t.id && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
                   <label className="fld">نص الشائعة<textarea className="inp" rows={2} value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} /></label>
-                  <label className="chk"><input type="checkbox" checked={form.reply} disabled={!t.can_reply} onChange={(e) => setForm({ ...form, reply: e.target.checked })} />أرسل النتيجة لصاحب البلاغ حين يُعتمد الحكم</label>
+                  <label className="chk"><input type="checkbox" checked={form.reply} disabled={!t.can_reply} onChange={(e) => setForm({ ...form, reply: e.target.checked })} />جهّز ردًا لصاحب البلاغ حين يُعتمد الحكم (يظهر في «ردود جاهزة للإرسال»)</label>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     <button className="btn sm pri" onClick={async () => { try { const r = await api<{ claim_id: number }>(`/api/tips/${t.id}/claim`, { method: "POST", body: { text: form.text, reply: form.reply } }); nav(`/claims/${r.claim_id}`); } catch (e) { setM({ k: "err", t: (e as Error).message }); } }}>حوّله إلى شائعة</button>
                   </div>
@@ -126,13 +127,16 @@ function Tips() {
           </div>
         ))}
       </section>
-      <section className="card side">
+      <div className="side" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+      <TipReplies onChange={load} />
+      <section className="card">
         <h2>كيف يعمل</h2>
         {d.bot.configured
           ? <span>يرسل الجمهور إلى البوت <b dir="ltr">@{d.bot.username}</b> نصًا أو رابطًا أو صورة أو تسجيلًا، فيصلهم رقم متابعة. شارك رابط البوت <a dir="ltr" href={`https://t.me/${d.bot.username}`} target="_blank" rel="noreferrer">t.me/{d.bot.username}</a>.</span>
           : <div className="msg warn">لم يُضف بوت تيليغرام بعد. يضيفه المدير من الإدارة ← التخزين والإعدادات.</div>}
         <span className="mu">لا نحفظ عن المُبلِّغ إلا ما يلزم لإرسال النتيجة إليه، ويُمحى بعد 90 يومًا. تصل البلاغات الجديدة كل دقيقة.</span>
       </section>
+      </div>
     </div>
   );
 }
@@ -148,7 +152,7 @@ function Figures() {
   const [f, setF] = useState({ indicator: "", value: "", unit: "", as_of: "", agency: "", url: "", keywords: "" });
   const [m, setM] = useState<{ k: string; t: string } | null>(null);
   const [test, setTest] = useState("");
-  const [hits, setHits] = useState<{ indicator: string; claimed: number; official: number; diff_pct: number | null; same: boolean }[] | null>(null);
+  const [hits, setHits] = useState<{ indicator: string; claimed: number; official: number; diff_pct: number | null; same: boolean; text?: string; diff_text?: string }[] | null>(null);
   const load = () => api<{ figures: Fig[] }>("/api/figures").then((r) => setRows(r.figures));
   useEffect(() => { load(); }, []);
   const manage = can("figures.manage");
@@ -201,7 +205,7 @@ function Figures() {
           <h2>جرّب نصًا</h2>
           <textarea className="inp" rows={3} value={test} onChange={(e) => setTest(e.target.value)} placeholder="ارتفعت نسبة البطالة إلى 30٪" aria-label="نص للتجربة" />
           <button className="btn sm" onClick={async () => setHits((await api<{ matches: NonNullable<typeof hits> }>("/api/figures/match", { method: "POST", body: { text: test } })).matches)}>قارن</button>
-          {hits && (hits.length ? hits.map((h, i) => <div key={i} className="row"><span className="f">{h.indicator}: {h.claimed} مقابل {h.official}</span><span className={`pill ${h.same ? "p-ok" : "p-warn"}`}>{h.same ? "مطابق" : `فرق ${h.diff_pct}٪`}</span></div>) : <span className="mu">لم نجد في النص رقمًا قرب اسم مؤشر في الجدول.</span>)}
+          {hits && (hits.length ? hits.map((h, i) => <div key={i} className="row"><span className="f">{h.indicator}: {h.text ?? `${h.claimed} مقابل ${h.official}`}</span><span className={`pill ${h.same ? "p-ok" : "p-warn"}`}>{h.diff_text ?? (h.same ? "مطابق" : `فرق ${h.diff_pct}٪`)}</span></div>) : <span className="mu">لم نجد في النص رقمًا قرب اسم مؤشر في الجدول.</span>)}
         </section>
       </div>
     </div>

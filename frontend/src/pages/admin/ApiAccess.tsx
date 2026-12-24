@@ -5,7 +5,8 @@ import { api } from "../../api";
 import { useSubmit } from "../../ui/LoadState";
 import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 
-type Token = { id: number; name: string; prefix: string; scopes: string[]; expires_at: string | null; revoked: boolean; expired: boolean; last_used_at: string | null; uses: number };
+type Token = { id: number; name: string; prefix: string; scopes: string[]; expires_at: string | null; revoked: boolean; expired: boolean; last_used_at: string | null; uses: number;
+  daily_limit?: number; used_today?: number };
 type Hook = { id: number; url: string; events: string[]; active: boolean; deliveries: { id: number; event: string; status: string; attempts: number; last_code: number; last_error: string; created_at: string }[] };
 type Data = { tokens: Token[]; webhooks: Hook[]; scopes: Record<string, string>; events: Record<string, string> };
 type Spec = { paths: Record<string, Record<string, { summary?: string }>> };
@@ -15,7 +16,7 @@ const fmt = (iso: string | null) => fmtDateAr(iso);
 export function ApiAccess() {
   const [d, setD] = useState<Data | null>(null);
   const [spec, setSpec] = useState<Spec | null>(null);
-  const [tk, setTk] = useState({ name: "", scopes: ["verdicts.read"] as string[], expires_days: 365 });
+  const [tk, setTk] = useState({ name: "", scopes: ["verdicts.read"] as string[], expires_days: 365, daily_limit: 200 });
   const [hk, setHk] = useState({ url: "", events: ["verdict.approved", "verdict.corrected"] as string[] });
   const [shown, setShown] = useState<{ title: string; value: string } | null>(null);
   const [err, setErr] = useState("");
@@ -46,7 +47,8 @@ export function ApiAccess() {
           {d.tokens.map((t) => (
             <div key={t.id} className="row">
               <span className="f"><b>{t.name}</b> <span className="mu" dir="ltr">{t.prefix}…</span><br />
-                <span className="mu">{t.scopes.map((s) => d.scopes[s] ?? (s === "share.send" ? "أرسل إلى المرصد (رمز شخصي)" : s)).join("، ")} · ينتهي {fmt(t.expires_at)} · آخر استعمال {fmt(t.last_used_at)} ({t.uses})</span></span>
+                <span className="mu">{t.scopes.map((s) => d.scopes[s] ?? (s === "share.send" ? "أرسل إلى المرصد (رمز شخصي)" : s)).join("، ")} · ينتهي {fmt(t.expires_at)} · آخر استعمال {fmt(t.last_used_at)} ({t.uses}){t.scopes.includes("claims.write") ? ` · اليوم ${t.used_today ?? 0} من ${t.daily_limit ?? 200} شائعة` : ""}</span></span>
+              {!t.revoked && t.scopes.includes("claims.write") && <TokenLimit t={t} onDone={load} onErr={setErr} />}
               <span className={`pill ${t.revoked || t.expired ? "p-n" : "p-ok"}`}>{t.revoked ? "مسحوب" : t.expired ? "منتهٍ" : "فعّال"}</span>
               {!t.revoked && <button className="btn sm danger" onClick={async () => { if (await askConfirm({ message: `سحب الرمز «${t.name}»؟ يتوقف النظام الذي يستعمله فورًا.`, ok: "اسحب الرمز", danger: true })) { await api(`/api/api-access/tokens/${t.id}`, { method: "DELETE" }); load(); } }}>سحب</button>}
             </div>
@@ -73,6 +75,7 @@ export function ApiAccess() {
             </div>
           ))}
         </section>
+        <PartnerPreview />
         <section className="card">
           <h2>التوثيق</h2>
           <span className="mu">كل طلب يحمل <code dir="ltr">Authorization: Bearer &lt;الرمز&gt;</code>. الأحكام دون أسماء الصحفيين. <a href="/api/api-access/openapi.json" target="_blank" rel="noreferrer">مواصفة OpenAPI</a></span>
@@ -92,6 +95,8 @@ export function ApiAccess() {
             <label className="fld">الاسم<input className="inp" required value={tk.name} onChange={(e) => setTk({ ...tk, name: e.target.value })} placeholder="نظام النشر" /></label>
             {Object.entries(d.scopes).map(([k, ar]) => <label key={k} className="chk"><input type="checkbox" checked={tk.scopes.includes(k)} onChange={() => setTk({ ...tk, scopes: toggle(tk.scopes, k) })} />{ar}</label>)}
             <label className="fld">ينتهي بعد (يوم)<input className="inp" type="number" min={1} max={3650} value={tk.expires_days} onChange={(e) => setTk({ ...tk, expires_days: Number(e.target.value) })} /></label>
+            {tk.scopes.includes("claims.write") && <label className="fld">حد يومي للشائعات المرسلة<input className="inp" type="number" min={1} max={5000} value={tk.daily_limit} onChange={(e) => setTk({ ...tk, daily_limit: Number(e.target.value) })} />
+              <span className="mu" style={{ fontSize: 12 }}>ما يرسله الشريك يصل «بانتظار الفرز»، ولا يدخل قائمة الصحفيين قبل أن يقبله محرّر.</span></label>}
             <button className="btn sm pri" disabled={busy}>إنشاء</button>
           </form>
         </section>
@@ -109,5 +114,48 @@ export function ApiAccess() {
         </section>
       </div>
     </div>
+  );
+}
+
+
+type PRow = { claim_id: number; internal: string; label: string; withheld: string; api: boolean; webhooks: boolean; federation: boolean;
+  federation_why: string; payload: Record<string, unknown> | null };
+
+/** «ما يخرج إلى الشركاء»: الأحكام الأخيرة كما تراها الواجهة البرمجية وWebhook وموجز الشركاء الآن، وسبب حجب ما لا يخرج. */
+function PartnerPreview() {
+  const [d, setD] = useState<{ rows: PRow[]; note: string } | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  useEffect(() => { api<{ rows: PRow[]; note: string }>("/api/api-access/preview").then(setD).catch(() => setD(null)); }, []);
+  if (!d) return null;
+  const yes = (b: boolean) => <span className={`pill ${b ? "p-ok" : "p-n"}`}>{b ? "يخرج" : "لا"}</span>;
+  return (
+    <section className="card" aria-labelledby="pp-h" data-partner-preview>
+      <h2 id="pp-h">ما يخرج إلى الشركاء</h2>
+      <span className="mu">{d.note}</span>
+      {!d.rows.length && <span className="mu">لا أحكام معتمدة بعد.</span>}
+      {d.rows.map((r) => (
+        <div key={r.claim_id} className="row" style={{ flexWrap: "wrap", alignItems: "flex-start" }}>
+          <span className="f"><a href={`/claims/${r.claim_id}`}>#{r.claim_id}</a> {r.label} · <span className="mu">{r.internal}</span>
+            {r.withheld && <><br /><span className="msg warn" style={{ display: "inline-block", padding: "2px 8px" }}>محجوب: {r.withheld}</span></>}
+            {!r.withheld && r.federation_why && <><br /><span className="mu">الموجز: {r.federation_why}</span></>}</span>
+          <span className="mu">الواجهة {yes(r.api)} · Webhook {yes(r.webhooks)} · الموجز {yes(r.federation)}</span>
+          {r.payload && <button className="btn sm" aria-expanded={open === r.claim_id} onClick={() => setOpen(open === r.claim_id ? null : r.claim_id)}>{open === r.claim_id ? "أخفِ" : "ما يراه الشريك"}</button>}
+          {open === r.claim_id && r.payload && <pre dir="auto" style={{ width: "100%", whiteSpace: "pre-wrap", fontSize: 12 }}>{JSON.stringify(r.payload, null, 1)}</pre>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function TokenLimit({ t, onDone, onErr }: { t: Token; onDone: () => void; onErr: (e: string) => void }) {
+  const [v, setV] = useState(String(t.daily_limit ?? 200));
+  return (
+    <form style={{ display: "flex", gap: 4, alignItems: "center" }} onSubmit={async (e) => {
+      e.preventDefault();
+      try { await api(`/api/api-access/tokens/${t.id}/limit`, { method: "PUT", body: { daily_limit: Number(v) } }); onDone(); } catch (x) { onErr((x as Error).message); }
+    }}>
+      <input className="inp" type="number" min={1} max={5000} style={{ width: 90 }} aria-label={`الحد اليومي لرمز ${t.name}`} value={v} onChange={(e) => setV(e.target.value)} />
+      <button className="btn sm">احفظ الحد</button>
+    </form>
   );
 }

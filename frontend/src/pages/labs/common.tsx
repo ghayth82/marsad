@@ -13,7 +13,7 @@ export type Check = { id: number; check: string; label: string; grade: string; s
 export type Media = {
   id: number; kind: string; mime: string; filename: string; size: number; sha256: string; phash: string; width: number; height: number;
   duration: number; origin: string; url: string; seen_at: string; overall: { grade: string; because: { check: string; summary: string }[] };
-  checks: Check[]; reverse_links: { name: string; url: string }[]; reused?: boolean;
+  checks: Check[]; reverse_links: { name: string; url: string }[]; reused?: boolean; case_id?: number | null; confidential_seen?: string;
   seen_before?: SeenMatch[]; found_earlier?: { url: string; date: string; engine: string; note: string }[];
 };
 /** الأدوات الاختيارية كما يراها الصحفي (يفعّلها المدير). */
@@ -48,7 +48,8 @@ export function useClaimPrefill(claimId: number | undefined, set: (c: PickedClai
 const sizeMb = (b: number) => sizeAr(b); // أسلوب واحد للأحجام في كل الشاشات
 
 /** نموذج الرفع: اسحب الملف أو الصقه أو اختره (يبدأ الفحص فورًا)، أو ضع رابطًا، مع التاريخ المدّعى (يُقارن به الأرشيف). */
-export function UploadForm({ accept, onDone, label, sample, claimId }: { accept: string; onDone: (m: Media) => void; label: string; sample?: boolean; claimId?: number }) {
+export function UploadForm({ accept, onDone, label, sample, claimId, caseId }: { accept: string; onDone: (m: Media) => void; label: string; sample?: boolean; claimId?: number;
+  caseId?: number }) {
   const [file, setFile] = useState<File | null>(null);
   const [url, setUrl] = useState("");
   const [claimed, setClaimed] = useState("");
@@ -62,6 +63,7 @@ export function UploadForm({ accept, onDone, label, sample, claimId }: { accept:
     if (f) fd.append("file", f); else fd.append("url", url.trim());
     if (claimed) fd.append("claimed_at", new Date(claimed).toISOString());
     if (claimId) fd.append("claim_id", String(claimId));
+    if (caseId) fd.append("case_id", String(caseId));  // مادة لتحقيق سري: لفريقه وحده
     try { onDone(await apiForm<Media>("/api/labs/media", fd)); setFile(null); setUrl(""); }
     catch (x) { setErr((x as Error).message); }
     finally { setBusy(false); }

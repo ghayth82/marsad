@@ -415,6 +415,16 @@ def count(db: Session, b: Bulletin, what: str) -> None:
     db.execute(sa_update(Bulletin).where(Bulletin.id == b.id).values({col: func.coalesce(col, 0) + 1}))
 
 
+def _pin_options(db: Session, b: Bulletin) -> dict[str, str]:
+    """نص مختصر لكل شائعة يمكن تثبيتها (s6 #4)، بعد الحذف الآلي والاستبدالات، ليعرف المحرر ما يثبّت."""
+    out = {}
+    for cid in ((b.data or {}).get("verdicts") or [])[:50]:
+        c = db.get(Claim, cid)
+        if c is not None:
+            out[str(cid)] = apply_replacements(b, _q(c.text, 70, claim=c)).strip("«»")
+    return out
+
+
 def view(db: Session, b: Bulletin, full: bool = True) -> dict:
     out = {"id": b.id, "title": b.title, "status": b.status, "auto": b.auto, "period_start": b.period_start.isoformat(),
            "period_end": b.period_end.isoformat(), "created_at": b.created_at.isoformat(),
@@ -424,7 +434,8 @@ def view(db: Session, b: Bulletin, full: bool = True) -> dict:
         users = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_([x for x in (b.approved_by, b.updated_by) if x])))}
         out.update({"sections": b.sections or [], "data": b.data or {}, "approved_by": users.get(b.approved_by, ""),
                     "updated_by": users.get(b.updated_by, ""), "privacy": privacy_flags(db, b), "tip_channel": tip_channel(db),
-                    "views": b.views or 0, "shares": b.shares or 0, "pinned": (b.data or {}).get("pinned")})
+                    "views": b.views or 0, "shares": b.shares or 0, "pinned": (b.data or {}).get("pinned"),
+                    "pin_options": _pin_options(db, b)})
     return out
 
 

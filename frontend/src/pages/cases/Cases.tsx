@@ -293,6 +293,7 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
   const list = (
       <section className="card grow">
         <h2>الوثائق ({o.documents.length.toLocaleString("en-US")})</h2>
+        <Link className="btn sm" style={{ alignSelf: "flex-start" }} to={`/media-lab?case=${o.id}`} data-case-lab>افحص صورة أو فيديو لهذا التحقيق (تبقى لفريقه)</Link>
         {o.documents.map((d) => (
           <div key={d.id} className="row" data-doc={d.number}>
             <span className="f"><Link to={`/cases/${o.id}/docs/${d.number}`}><b>وثيقة {d.number}: {d.filename}</b></Link><br />

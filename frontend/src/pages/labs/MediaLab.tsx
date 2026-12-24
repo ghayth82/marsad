@@ -85,6 +85,8 @@ function Origin({ m, claimId, tools, onChange }: { m: Media; claimId?: number; t
     <section className="card" aria-label="من أين جاءت الصورة" data-origin>
       <h2>{image ? "من أين جاءت الصورة؟" : "من أين جاء الفيديو؟"}</h2>
       <SeenBefore matches={m.seen_before} />
+      {m.confidential_seen && <span className="mu" data-confidential-seen>{m.confidential_seen}</span>}
+      {m.case_id && <span className="pill p-warn" style={{ alignSelf: "flex-start" }}>مادة تحقيق سري: لفريقه وحده</span>}
       {!m.seen_before?.length && <span className="mu" style={{ fontSize: 13 }}>لم نجد هذا الملف ولا صورة شبيهة جدًا به دليلًا في شائعة سابقة.</span>}
       {image && <>
         <span className="mu">ابحث عنها في محركات البحث العامة: إن ظهرت منشورة قبل التاريخ المدّعى فهي أقدم مما يُقال.</span>
@@ -132,6 +134,7 @@ export function MediaLab() {
   const loc = useLocation();
   const [sp] = useSearchParams();
   const claimId = Number(sp.get("claim")) || undefined;
+  const caseId = Number(sp.get("case")) || undefined;  // من صفحة تحقيق: المادة لفريق التحقيق وحده
   const reused = !!(loc.state as { reused?: boolean } | null)?.reused;
   const [m, setM] = useState<Media | null>(null);
   const [recent, setRecent] = useState<Recent[]>([]);
@@ -159,7 +162,8 @@ export function MediaLab() {
   return (
     <div className="cols">
       <div className="grow">
-        {!m && <UploadForm accept="image/*,video/*,audio/*" label="افحص صورة أو فيديو أو تسجيلًا" sample onDone={done} />}
+        {!m && caseId && <div className="msg" role="note" data-case-upload>ما ترفعه هنا لتحقيق سري: يراه فريق التحقيق وحده، ولا يظهر في «آخر الفحوص» لغيرهم.</div>}
+        {!m && <UploadForm accept="image/*,video/*,audio/*" label="افحص صورة أو فيديو أو تسجيلًا" sample={!caseId} caseId={caseId} onDone={done} />}
         {m && (
           <>
             <section className="card">

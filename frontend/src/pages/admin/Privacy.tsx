@@ -6,6 +6,7 @@ import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
 import { W, agoCount, countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
+import { SendersAdmin } from "./PrivacyOut";
 
 type Req = { id: number; code: string; kind: string; kind_ar: string; subject_name: string; subject_contact: string; identifiers: string[];
   received_at: string; due_at: string; status: string; status_ar: string; log: { at: string; text: string }[]; days_left: number; late: boolean };
@@ -26,6 +27,7 @@ export function Privacy() {
       <div className="msg warn" role="note">{d?.disclaimer ?? "أدوات تنظيمية لا رأي قانوني؛ تحتاج مراجعة محامٍ."}</div>
       <LoadState l={l} what="حماية البيانات" />
       {d && <>
+        <SendersAdmin />
         <Requests d={d} reload={l.reload} />
         <Retention rows={d.retention} reload={l.reload} />
         <Breaches rows={d.breaches} reload={l.reload} />

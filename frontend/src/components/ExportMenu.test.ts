@@ -19,11 +19,17 @@ describe("لون الحكم بمعناه", () => {
     for (const l of ["صحيح جزئيًا", "غير مثبت", "غير مؤكد"]) expect(verdictColor(l).tone).toBe("mid");
     expect(verdictColor("مفبرك").bg).not.toBe(verdictColor("صحيح").bg);
   });
-  it("نص واتساب يبدأ بالحكم ويحمل التاريخ", () => {
-    const t = shareText({ claim: "رفع سعر الخبز", label: "مفبرك", grade: "قاطع", explanation: "نفي رسمي.", date: "2026-12-08", org: "مرصد التحقق" }, "");
-    expect(t.split("\n")[0]).toContain("نتيجة التحقق: مفبرك");
-    expect(t).toContain("«رفع سعر الخبز»");
+  it("نص المشاركة: الحكم والحقيقة أولًا، ثم «يُتداول:»، والتاريخ (احتياطي إن لم يصل نص الخادم)", () => {
+    const t = shareText({ claim: "رفع سعر الخبز", truth: "نفي رسمي.", label: "مفبرك", grade: "قاطع", explanation: "نفي رسمي.", date: "2026-12-08", org: "فريق التحقق" }, "");
+    expect(t.split("\n")[0]).toBe("🔴 *مفبرك*: نفي رسمي.");
+    expect(t.split("\n")[1]).toBe("يُتداول: «رفع سعر الخبز»");
     expect(t).toContain("2026-12-08");
+    expect(t).not.toContain("درجة الدليل");
+  });
+  it("نص الخادم الجاهز يُستعمل كما هو، والرابط يُضاف مرة واحدة", () => {
+    const d = { claim: "س", label: "مفبرك", grade: "قاطع", explanation: "", date: "", org: "", share: "🔴 *مفبرك*: لا أصل.\nيُتداول: «س»" };
+    expect(shareText(d, "")).toBe(d.share);
+    expect(shareText(d, "https://x.example/a").endsWith("\nhttps://x.example/a")).toBe(true);
   });
 });
 

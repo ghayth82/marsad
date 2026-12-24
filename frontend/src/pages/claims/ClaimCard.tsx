@@ -16,6 +16,7 @@ import { RumorReturn } from "../../components/RumorReturn";
 import { SeenBefore, type SeenMatch } from "../../components/SeenBefore";
 import { CopyToTraining } from "../training/Sandbox";
 import { ReplyTemplates } from "../../components/ReplyTemplates";
+import { ReachPanel, SendersPanel, TriageBar } from "../../components/PublicOut";
 import { DeskPublishPanels, DeskWorkPanels } from "../deskx/ClaimPanels";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, cardImages, type FactCheck } from "./ClaimTools";
 import { BundleButton, ClaimReviewPanel, CorrectionNotice, IfcnPanel, ProgressStrip, StatementPanel, labelFull, loadGlossary, steps, sublabelsFor,
@@ -159,6 +160,8 @@ function Card({ id: idProp }: { id?: string } = {}) {
             {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{labelFull(c.verdict as V)} · {c.verdict.evidence_grade}{c.verdict.status === "proposed" ? " (مقترح)" : ""}</span>}
             <span className="pill p-n">{countAr(c.appearances, { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا", zero: "لا ظهور مرصود" })}</span>{c.returns > 0 && <span className="pill p-bad">عاد {countAr(c.returns, TIMES)}</span>}
           </div>
+          {worker && <SendersPanel cid={c.id} />}
+          {c.status === "triage" && <TriageBar cid={c.id} canDecide={can("verdicts.approve")} onDone={load} />}
           {c.first_item && <span className="mu">أول ظهور: <a href={c.first_item.url} target="_blank" rel="noreferrer noopener">{c.first_item.outlet}</a>{c.first_seen_at && ` · ${fmt(c.first_seen_at)}`}</span>}
           <ActionMsg msg={msg} at="title" />
           {reopened && <div className="msg warn" role="status" data-reopened>{reopened}</div>}
@@ -282,7 +285,8 @@ function Card({ id: idProp }: { id?: string } = {}) {
             {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
           </> },
           { key: "publish", label: "النشر", body: <>
-            {approved && worker ? <ResultCard cid={c.id} extra={(d, link) => <BundleButton cid={c.id} render={async () => ({ ...(await cardImages(d, link)), link })} />} />
+            {c.has_approved && worker && <ReachPanel cid={c.id} canSend={can("verdicts.approve")} />}
+            {approved && worker ? <ResultCard cid={c.id} extra={(d, link, el) => <BundleButton cid={c.id} render={async () => ({ ...(await cardImages(d, link, el)), link })} />} />
               : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
             {approved && worker && <ReplyTemplates cid={c.id} />}
             {approved && <ClaimReviewPanel cid={c.id} status={c.claimreview_status} cr={c.claimreview} can={worker} onDone={load} />}

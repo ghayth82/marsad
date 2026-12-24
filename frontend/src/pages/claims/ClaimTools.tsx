@@ -1,5 +1,6 @@
 // البند 13 على بطاقة الادّعاء: التحقق السابق، الأرقام الرسمية، الأرشفة الفورية، وبطاقة النتيجة للنشر.
 import { useEffect, useRef, useState } from "react";
+import { OutHints, PrivacyGate, noteCopied, type PublicPrivacy } from "../../components/PublicOut";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
@@ -42,7 +43,7 @@ export function FactCheckPanel({ cid, fc, can, onDone }: { cid: number; fc: Fact
 }
 
 type Match = { figure_id: number; indicator: string; official: number; unit: string; as_of: string; agency: string; url: string;
-  claimed: number; diff_pct: number | null; snippet: string; same: boolean };
+  claimed: number; diff_pct: number | null; snippet: string; same: boolean; text?: string; diff_text?: string };
 
 export function FiguresPanel({ cid }: { cid: number }) {
   const [m, setM] = useState<Match[] | null>(null);
@@ -54,9 +55,9 @@ export function FiguresPanel({ cid }: { cid: number }) {
       <span className="mu">مقارنة آلية بآخر قيمة في جدول الأرقام الرسمية. دليل يقرّه الصحفي، لا حكم.</span>
       {m.map((x) => (
         <div key={x.figure_id} className="row">
-          <span className="f"><b>{x.indicator}</b>: في الادّعاء <b>{x.claimed}</b>، والرسمي <b>{x.official}{x.unit ? ` ${x.unit}` : ""}</b> ({x.as_of})<br />
+          <span className="f"><b>{x.indicator}</b>: {x.text ?? <>في الشائعة <b>{x.claimed}</b>، والرسمي <b>{x.official}{x.unit ? ` ${x.unit}` : ""}</b> ({x.as_of})</>}<br />
             <span className="mu">{x.agency}{x.url && <> · <a href={x.url} target="_blank" rel="noreferrer noopener">المصدر</a></>}</span></span>
-          <span className={`pill ${x.same ? "p-ok" : "p-warn"}`}>{x.same ? "مطابق" : x.diff_pct == null ? "—" : `فرق ${x.diff_pct > 0 ? "+" : ""}${x.diff_pct}٪`}</span>
+          <span className={`pill ${x.same ? "p-ok" : "p-warn"}`}>{x.diff_text ?? (x.same ? "مطابق" : x.diff_pct == null ? "—" : `فرق ${x.diff_pct > 0 ? "+" : ""}${x.diff_pct}٪`)}</span>
         </div>
       ))}
     </section>
@@ -88,8 +89,9 @@ export function ArchivePanel({ cid, onDone }: { cid: number; onDone: () => void 
   );
 }
 
-export type CardData = { claim: string; label: string; grade: string; explanation: string; date: string; org: string; files?: { square: string; story: string }; how?: string;
-  sublabel?: string; label_full?: string; correction?: string };
+export type CardData = { claim: string; claim_short?: string; truth?: string; label: string; grade: string; explanation: string; date: string; org: string;
+  files?: { square: string; story: string }; how?: string; sublabel?: string; label_full?: string; correction?: string; link?: string; link_hint?: string;
+  org_setup?: string; share?: string; privacy?: PublicPrivacy };
 
 /** لون الحكم بمعناه، ثابت في كل الأنماط: الكاذب أحمر، الصحيح أخضر، وما بينهما كهرماني. */
 export function verdictColor(label: string): { bg: string; fg: string; tone: "bad" | "ok" | "mid" } {
@@ -100,15 +102,12 @@ export function verdictColor(label: string): { bg: string; fg: string; tone: "ba
   return { bg: "#475569", fg: "#FFFFFF", tone: "mid" };
 }
 
-/** نص قصير جاهز لواتساب: الحكم أولًا، ثم الادّعاء والشرح والتاريخ. */
+/** نص المشاركة: من القالب الواحد في الخادم (الحقيقة أولًا، ثم «يُتداول:»، ثم التصحيح والجهة والرابط). */
 export function shareText(d: CardData, link: string): string {
+  if (d.share) return link && !d.share.includes(link) ? `${d.share}\n${link}` : d.share;
   const mark = { bad: "🔴", ok: "🟢", mid: "🟠" }[verdictColor(d.label).tone];
-  const lines = [`${mark} *نتيجة التحقق: ${d.label_full || d.label}*`, `«${d.claim.length > 240 ? `${d.claim.slice(0, 237)}…` : d.claim}»`];
+  const lines = [`${mark} *${d.label_full || d.label}*${d.truth ? `: ${d.truth}` : ""}`, `يُتداول: «${d.claim_short || d.claim}»`];
   if (d.correction) lines.push(d.correction);
-  if (d.explanation) lines.push(d.explanation);
-  if (d.how) lines.push(`كيف تحققنا: ${d.how}`);
-  // «بدليل قاطع» في «كيف تحققنا» يكفي: لا «درجة الدليل» مكررة بعده
-  if (!(d.how && d.how.includes(d.grade))) lines.push(`درجة الدليل: ${d.grade}`);
   lines.push(`${d.org} · ${d.date}`);
   if (link) lines.push(link);
   return lines.join("\n");
@@ -125,11 +124,20 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number): string[
   return out;
 }
 
+function clip(lines: string[], n: number): string[] {
+  if (lines.length <= n) return lines;
+  const out = lines.slice(0, n);
+  out[n - 1] = `${out[n - 1].replace(/\s+\S*$/, "")}…`;
+  return out;
+}
+
+/** البطاقة بترتيب «الحقيقة أولًا» (شطيرة الحقيقة): الحكم وسطر الحقيقة بأكبر خط، ثم «يُتداول:» بخط أصغر باهت ومشطوب،
+ * ثم «كيف تحققنا» (في العمودية)، ثم التصحيح، ثم اسم الجهة ورابط المقال. styleEl: أحد الأنماط الثلاثة. */
 export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean, styleEl?: Element) {
   const W = 1080, H = tall ? 1920 : 1080;
   cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d")!;
-  const css = getComputedStyle(styleEl || document.querySelector(".app") || document.body);  // styleEl: بطاقة بأحد الأنماط الثلاثة
+  const css = getComputedStyle(styleEl || document.querySelector(".app") || document.body);
   const v = (k: string, f: string) => css.getPropertyValue(k).trim() || f;
   const bg = v("--sf", "#ffffff"), tx = v("--tx", "#18202a"), mu = v("--mu", "#5b6673");
   const font = (w: number, s: number) => `${w} ${s}px "Noto Sans Arabic", "IBM Plex Sans Arabic", sans-serif`;
@@ -137,94 +145,106 @@ export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boo
   const vc = verdictColor(d.label);
   ctx.fillStyle = vc.bg; ctx.fillRect(0, 0, W, 18);
   ctx.direction = "rtl"; ctx.textAlign = "right";
-  const R = W - 80;
-  let y = tall ? 260 : 150;
-  ctx.fillStyle = mu; ctx.font = font(600, 40); ctx.fillText("نتيجة التحقق", R, y);
-  y += 70;
-  ctx.fillStyle = tx; ctx.font = font(700, tall ? 64 : 56);
-  const lines = wrap(ctx, `«${d.claim}»`, W - 160).slice(0, tall ? 9 : 6);
-  for (const l of lines) { y += tall ? 92 : 80; ctx.fillText(l, R, y); }
-  y += tall ? 190 : 150;
+  const R = W - 80, max = W - 160;
+  let y = tall ? 220 : 120;
+  ctx.fillStyle = mu; ctx.font = font(600, 38); ctx.fillText("نتيجة التحقق", R, y);
+  y += 120;
   ctx.font = font(700, 76);
   const lw = ctx.measureText(d.label).width + 90;
   ctx.fillStyle = vc.bg;
   ctx.beginPath(); ctx.roundRect(R - lw, y - 82, lw, 116, 58); ctx.fill();
   ctx.fillStyle = vc.fg; ctx.fillText(d.label, R - 45, y + 4);
-  if (d.sublabel) {
-    ctx.textAlign = "right"; ctx.fillStyle = tx; ctx.font = font(600, 40);
-    ctx.fillText(d.sublabel, R - lw - 24, y - 4);
+  if (d.sublabel) { ctx.fillStyle = tx; ctx.font = font(600, 38); ctx.fillText(d.sublabel, R - lw - 24, y - 4); }
+  const truth = d.truth || d.explanation;
+  if (truth) {
+    y += 70; ctx.fillStyle = tx; ctx.font = font(700, tall ? 58 : 50);
+    for (const l of clip(wrap(ctx, truth, max), tall ? 6 : 4)) { y += tall ? 82 : 70; ctx.fillText(l, R, y); }
   }
-  if (d.explanation) {
-    y += 120; ctx.fillStyle = mu; ctx.font = font(400, 38);
-    for (const l of wrap(ctx, d.explanation, W - 160).slice(0, tall ? 5 : 3)) { y += 56; ctx.fillText(l, R, y); }
+  // ما يُتداول: أصغر وباهت ومشطوب، بعد الحقيقة
+  y += tall ? 110 : 80;
+  ctx.fillStyle = mu; ctx.font = font(700, 32); ctx.fillText("يُتداول:", R, y);
+  ctx.font = font(400, tall ? 38 : 34);
+  for (const l of clip(wrap(ctx, `«${d.claim_short || d.claim}»`, max), tall ? 3 : 2)) {
+    y += tall ? 56 : 50; ctx.fillStyle = mu; ctx.fillText(l, R, y);
+    const w = ctx.measureText(l).width; ctx.fillStyle = mu; ctx.fillRect(R - w, y - 12, w, 3);
   }
-  // «كيف تحققنا» المعتمد: فقرة في البطاقة العمودية (تملأ نصفها السفلي)، وسطر قصير في المربعة إن بقي مكان
-  const bottom = H - 190;
-  if (d.how) {
-    if (tall) {
-      y += 100;
-      ctx.fillStyle = vc.bg; ctx.fillRect(R - 8, y - 34, 8, 44);
-      ctx.fillStyle = tx; ctx.font = font(700, 42); ctx.fillText("كيف تحققنا", R - 24, y);
-      ctx.fillStyle = tx; ctx.font = font(400, 38);
-      const room = Math.max(0, Math.floor((bottom - y) / 58));
-      const hl = wrap(ctx, d.how, W - 180);
-      const shown = hl.slice(0, room);
-      if (hl.length > room && shown.length) shown[shown.length - 1] = `${shown[shown.length - 1].replace(/\s+\S*$/, "")}…`;
-      for (const l of shown) { y += 58; ctx.fillText(l, R - 24, y); }
-    } else if (y + 70 < bottom) {
-      y += 70; ctx.fillStyle = tx; ctx.font = font(600, 32);
-      const one = wrap(ctx, `كيف تحققنا: ${d.how}`, W - 160);
-      ctx.fillText(one.length > 1 ? `${one[0].replace(/\s+\S*$/, "").replace(/[.،,؛:]+$/, "")}…` : one[0], R, y);
-    }
+  const bottom = H - 200;
+  if (d.how && tall && y + 160 < bottom) {
+    y += 110;
+    ctx.fillStyle = vc.bg; ctx.fillRect(R - 8, y - 34, 8, 44);
+    ctx.fillStyle = tx; ctx.font = font(700, 42); ctx.fillText("كيف تحققنا", R - 24, y);
+    ctx.font = font(400, 36);
+    const room = Math.max(0, Math.floor((bottom - y) / 54));
+    for (const l of clip(wrap(ctx, d.how, W - 180), room)) { y += 54; ctx.fillText(l, R - 24, y); }
   }
   if (d.correction) {
-    ctx.textAlign = "right"; ctx.direction = "rtl"; ctx.fillStyle = "#B45309"; ctx.font = font(600, 30);
-    ctx.fillText(wrap(ctx, d.correction, W - 160)[0], R, H - 160);
+    ctx.fillStyle = "#B45309"; ctx.font = font(600, 30);
+    ctx.fillText(clip(wrap(ctx, d.correction, max), 1)[0], R, H - 160);
   }
-  ctx.textAlign = "right"; ctx.direction = "rtl";
   ctx.fillStyle = mu; ctx.font = font(600, 34);
-  ctx.fillText(`${d.org} · ${d.date}`, R, H - 110);
-  if (link) { ctx.textAlign = "left"; ctx.direction = "ltr"; ctx.fillText(link, 80, H - 110); }
+  ctx.fillText(`${d.org} · ${d.date}`, R, H - 100);
+  const url = link || d.link || "";
+  if (url) { ctx.textAlign = "left"; ctx.direction = "ltr"; ctx.font = font(600, 28); ctx.fillText(url.replace(/^https?:\/\//, ""), 80, H - 100); }
 }
 
-/** البطاقتان المربعة والعمودية صورتين (للحزمة الجاهزة للنشر). */
-export async function cardImages(d: CardData, link: string): Promise<{ square: Blob | null; story: Blob | null }> {
+/** البطاقتان المربعة والعمودية صورتين (للحزمة الجاهزة للنشر)، بالنمط المختار. */
+export async function cardImages(d: CardData, link: string, styleEl?: Element): Promise<{ square: Blob | null; story: Blob | null }> {
   await document.fonts.ready;
-  const one = (tall: boolean) => new Promise<Blob | null>((res) => { const cv = document.createElement("canvas"); draw(cv, d, link, tall); cv.toBlob(res, "image/png"); });
+  const one = (tall: boolean) => new Promise<Blob | null>((res) => { const cv = document.createElement("canvas"); draw(cv, d, link, tall, styleEl); cv.toBlob(res, "image/png"); });
   return { square: await one(false), story: await one(true) };
 }
 
-export function ResultCard({ cid, extra }: { cid: number; extra?: (d: CardData, link: string) => React.ReactNode }) {
+const STYLES = [{ k: "c", ar: "التحقيق" }, { k: "b", ar: "التحريري" }, { k: "a", ar: "الليلي" }] as const;
+
+export function ResultCard({ cid, extra }: { cid: number; extra?: (d: CardData, link: string, styleEl?: Element) => React.ReactNode }) {
   const [d, setD] = useState<CardData | null>(null);
   const [tall, setTall] = useState(false);
   const [link, setLink] = useState("");
+  const [style, setStyle] = useState<"a" | "b" | "c">("c");
   const [copied, setCopied] = useState<"" | "ok" | "manual">("");
   const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => { api<CardData>(`/api/claims/${cid}/card`).then(setD).catch(() => setD(null)); }, [cid]);
+  const probe = useRef<HTMLDivElement>(null);
+  const load = () => api<CardData>(`/api/claims/${cid}/card`).then(setD).catch(() => setD(null));
+  useEffect(() => { load(); }, [cid]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!d || !ref.current) return;
-    const cv = ref.current;
-    document.fonts.ready.then(() => draw(cv, d, link, tall));
-  }, [d, tall, link]);
+    const cv = ref.current, el = probe.current ?? undefined;
+    document.fonts.ready.then(() => draw(cv, d, link, tall, el));
+  }, [d, tall, link, style]);
   if (!d) return null;
+  const blocked = !!d.privacy?.needs_review;
   return (
-    <section className="card">
+    <section className="card" data-result-card>
       <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
         <h2 style={{ flex: 1 }}>بطاقة النتيجة للنشر</h2>
       </div>
-      <div className="seg" role="group" aria-label="المقاس">
-        <button className={!tall ? "on" : ""} onClick={() => setTall(false)}>مربعة</button>
-        <button className={tall ? "on" : ""} onClick={() => setTall(true)}>عمودية</button>
+      <span className="mu">الحكم والحقيقة أولًا بأكبر خط، ثم ما يُتداول صغيرًا ومشطوبًا، فلا تُقرأ البطاقة إن قُصّت كأنها الشائعة نفسها.</span>
+      {d.privacy && <PrivacyGate cid={cid} p={d.privacy} onChange={() => load()} />}
+      <OutHints orgSetup={d.org_setup} linkHint={d.link ? "" : d.link_hint} />
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="seg" role="group" aria-label="المقاس">
+          <button className={!tall ? "on" : ""} aria-pressed={!tall} onClick={() => setTall(false)}>مربعة</button>
+          <button className={tall ? "on" : ""} aria-pressed={tall} onClick={() => setTall(true)}>عمودية</button>
+        </div>
+        <div className="seg" role="group" aria-label="نمط البطاقة">
+          {STYLES.map((s) => <button key={s.k} className={style === s.k ? "on" : ""} aria-pressed={style === s.k} onClick={() => setStyle(s.k)}>{s.ar}</button>)}
+        </div>
       </div>
-      <input className="inp" dir="ltr" placeholder="رابط مختصر لما نشرته (اختياري)" value={link} onChange={(e) => setLink(e.target.value.slice(0, 40))} aria-label="الرابط على البطاقة" />
-      <canvas ref={ref} role="img" aria-label={`بطاقة: ${d.label_full || d.label}`} style={{ width: "100%", maxWidth: tall ? 240 : 360, border: "1px solid var(--bd)", borderRadius: 8, alignSelf: "center" }} />
-      <button className="btn sm pri" onClick={() => { const a = document.createElement("a"); a.download = (tall ? d.files?.story : d.files?.square) ?? `بطاقة نتيجة ${tall ? "عمودية" : "مربعة"} - ادعاء ${cid}.png`; a.href = ref.current!.toDataURL("image/png"); a.click(); }}>تنزيل الصورة</button>
-      <button className="btn sm" onClick={async () => {
+      <div ref={probe} className="app" data-pattern={style} data-dark={style === "a" ? "1" : "0"} aria-hidden="true" style={{ display: "none" }} />
+      {!d.link && <input className="inp" dir="ltr" placeholder="رابط مختصر لما نشرته (اختياري)" value={link} onChange={(e) => setLink(e.target.value.slice(0, 60))} aria-label="الرابط على البطاقة" />}
+      <canvas ref={ref} role="img" aria-label={`بطاقة: ${d.label_full || d.label}. ${d.truth ?? ""}`} style={{ width: "100%", maxWidth: tall ? 240 : 360, border: "1px solid var(--bd)", borderRadius: 8, alignSelf: "center" }} />
+      <button className="btn sm pri" disabled={blocked} onClick={() => {
+        const a = document.createElement("a"); a.download = (tall ? d.files?.story : d.files?.square) ?? `بطاقة نتيجة ${tall ? "عمودية" : "مربعة"} - ادعاء ${cid}.png`;
+        a.href = ref.current!.toDataURL("image/png"); a.click(); noteCopied(cid, tall ? "story" : "square");
+      }}>نزّل البطاقة ({tall ? "عمودية" : "مربعة"}، النمط {STYLES.find((s) => s.k === style)?.ar})</button>
+      <button className="btn sm" disabled={blocked} onClick={async () => {
         try { await navigator.clipboard.writeText(shareText(d, link)); setCopied("ok"); } catch { setCopied("manual"); }
+        noteCopied(cid, "share");
       }}>انسخ النص للمشاركة</button>
+      {blocked && <span className="mu" data-copy-blocked>النسخ والتنزيل بعد «راجعتُ الخصوصية».</span>}
       {copied === "ok" && <div className="msg ok" role="status">نُسخ النص. الصقه في واتساب أو أي محادثة.</div>}
       {copied === "manual" && <div className="share-text" aria-label="نص المشاركة">{shareText(d, link)}</div>}
-      {extra?.(d, link)}
+      {!blocked && extra?.(d, link, probe.current ?? undefined)}
       <span className="mu">لون الحكم بمعناه: الأحمر للمفبرك والمضلل، الأخضر للصحيح، والكهرماني لما بينهما. لأحكام الشائعات المعتمدة فقط.</span>
     </section>
   );
@@ -283,7 +303,7 @@ export function WorkflowPanel({ c, onDone }: { c: { id: number; status: string; 
       {editor && open && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <input className="inp" style={{ flex: "1 1 140px" }} placeholder="لماذا لا تستحق التحقق؟" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="لماذا لا تستحق الشائعة التحقق" />
-          <button className="btn sm danger" style={{ whiteSpace: "nowrap" }} disabled={reason.trim().length < 3} onClick={() => act(() => api(`/api/claims/${c.id}/workflow/dismiss`, { method: "POST", body: { reason } }), "أُغلقت الشائعة: لا تستحق التحقق.")}>أغلق الشائعة: لا يستحق التحقق</button>
+          <button className="btn sm danger" style={{ whiteSpace: "nowrap" }} disabled={reason.trim().length < 3} onClick={() => act(() => api(`/api/claims/${c.id}/workflow/dismiss`, { method: "POST", body: { reason } }), "أُغلقت الشائعة: لا تستحق التحقق.")}>أغلق الشائعة: لا تستحق التحقق</button>
         </div>
       )}
       {msg && <div className={`msg ${msg.k}`}>{msg.t}</div>}

@@ -21,13 +21,13 @@ describe("معايير النشر على بطاقة الادّعاء", () => {
     expect(sublabelsFor(g, "صحيح")).toEqual([]);
     expect(labelFull({ label: "مضلل", sublabel: "ساخر" })).toBe("مضلل (ساخر)");
   });
-  it("نص المشاركة: إشعار التصحيح، ولا «درجة الدليل» مكررة بعد «بدليل قاطع»", () => {
+  it("نص المشاركة: إشعار التصحيح، ولا «درجة الدليل» في النص العام (القالب الواحد)", () => {
     const d = { claim: "س", label: "مفبرك", grade: "قاطع", explanation: "", date: "1/1/2026", org: "مرصد",
       how: "تحققنا بدليل قاطع من الأرشيف.", correction: "تصحيح بتاريخ 2/1/2026: كان الحكم «صحيح» وصار «مفبرك»." };
     const t = shareText(d, "");
     expect(t).toContain("تصحيح بتاريخ");
     expect(t).not.toContain("درجة الدليل");
-    expect(shareText({ ...d, how: "" }, "")).toContain("درجة الدليل: قاطع");
+    expect(shareText({ ...d, how: "" }, "")).not.toContain("درجة الدليل");
   });
   it("قبل النشر: البنود ذات التنبيهات أولًا", () => {
     const items = [{ key: "a", hints: [] }, { key: "b", hints: [1] }, { key: "c", hints: [] }];
