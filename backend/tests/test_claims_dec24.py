@@ -146,6 +146,15 @@ def test_correction_notice_in_report_and_card(admin, make_client):
     assert line in admin.get(f"/api/export/claim/{cid}?fmt=text").text
     assert admin.get(f"/api/claims/{cid}/card").json()["correction"] == line
     assert line in admin.get(f"/api/claims/{cid}/share-text").text
+    from datetime import timedelta
+
+    from marsad.db import get_db, utcnow
+    from marsad.observatory import bulletin
+
+    db = next(get_db())
+    secs, _ = bulletin.build(db, utcnow() - timedelta(days=7), utcnow() + timedelta(hours=1))
+    db.close()
+    assert line in next(x["body"] for x in secs if x["key"] == "verdicts")
 
 
 # ---------- 3، 4، 16: تقرير Word ----------
@@ -232,3 +241,9 @@ def test_naive_dt_helpers():
 
     assert hours_text(None) == "—" and "ساعات" in hours_text(5) and "أيام" in hours_text(24 * 5)
     assert datetime.now(timezone.utc)
+
+
+def test_link_evidence_grade_validated(admin):
+    cid = admin.post("/api/claims", json={"text": "رفع رسوم المدارس الخاصة للعام القادم"}).json()["id"]
+    r = admin.post("/api/snapshots", json={"url": "https://example.org/x", "claim_id": cid, "grade": "أكيد", "note": "بيان"})
+    assert r.status_code == 422 and "درجة" in r.json()["detail"]

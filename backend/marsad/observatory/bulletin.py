@@ -174,13 +174,18 @@ def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict
         lines.append(f"**{label}**")
         for c, v, corrected in groups[label]:
             truth = truth_of(db, c, v)
-            fix = " · صُحّح بعد اعتماده" if corrected else ""
+            fix = ""
+            if corrected:  # إشعار التصحيح بتاريخه وما كان وما صار (معايير النشر)
+                from marsad.claims.standards import correction_line
+
+                fix = " · " + (correction_line(db, c, tz) or "صُحّح بعد اعتماده")
+            label_txt = f"{v.label} ({v.sublabel})" if getattr(v, "sublabel", "") else v.label
             if truth:  # الحقيقة أولًا، ثم ما يتداوله الناس، ثم الحكم
                 lines.append(f"- الحقيقة: {truth}")
                 lines.append(f"  المتداول: {_q(c.text, claim=c)}")
-                lines.append(f"  الحكم: **{v.label}**{fix}")
+                lines.append(f"  الحكم: **{label_txt}**{fix}")
             else:
-                lines.append(f"- {_q(c.text, claim=c)} — الحكم: **{v.label}**{fix}")
+                lines.append(f"- {_q(c.text, claim=c)} — الحكم: **{label_txt}**{fix}")
     if len(verdicts) > TOP_PUBLIC:
         lines.append("")
         lines.append(_more(len(verdicts) - TOP_PUBLIC))
