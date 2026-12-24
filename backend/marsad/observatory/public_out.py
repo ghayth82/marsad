@@ -309,3 +309,69 @@ def confirm(db: Session, user, c) -> dict:
 
 def partner_text(db: Session, c, text: str, public=None) -> str:
     return clean(db, c, text, auto=True, public=public)
+
+
+# ---------- من وصله الحكم السابق (r1 I8) ----------
+
+def reach(db: Session, c) -> dict:
+    """حين يُصحَّح حكم: كل من وصله الحكم السابق، ولكل صف إجراء بضغطة. لا يُرسل شيء دون ضغطة."""
+    from datetime import timezone
+
+    from marsad.claims.standards import correction_info
+    from marsad.core.arabic import date_ar
+    from marsad.core.exports import context
+    from marsad.models.accounts import AuditLog
+    from marsad.models.observatory import Bulletin
+    from marsad.models.org import WebhookDelivery
+    from marsad.models.tools import Tip
+
+    k = correction_info(db, c)
+    if k is None:
+        return {"corrected": False, "rows": []}
+    tz = context(db).tz
+    at = k["at"] if k["at"].tzinfo else k["at"].replace(tzinfo=timezone.utc)
+
+    def aware(d):
+        return d if d is None or d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+    rows: list[dict] = []
+    for t in db.scalars(select(Tip).where(Tip.claim_id == c.id)):
+        st = t.reply_state or {}
+        if not st.get("sent") and not t.replied_at:
+            continue
+        if st.get("kind") == "correction" and st.get("status") == "sent":
+            rows.append({"kind": "tip", "label": f"صاحب البلاغ {t.code}", "status": "وصله التصحيح", "done": True, "action": ""})
+        elif st.get("kind") == "correction" and st.get("status") in ("pending", "held"):
+            rows.append({"kind": "tip", "label": f"صاحب البلاغ {t.code}", "status": "رد التصحيح جاهز", "done": False,
+                         "action": "send_tip", "tip_id": t.id, "text": st.get("text", "")})
+        else:
+            rows.append({"kind": "tip", "label": f"صاحب البلاغ {t.code}", "status": "وصله الحكم السابق؛ يُجهَّز التصحيح خلال دقيقة",
+                         "done": False, "action": ""})
+    for b in db.scalars(select(Bulletin).where(Bulletin.status == "approved").order_by(Bulletin.id.desc()).limit(300)):
+        if c.id in ((b.data or {}).get("verdicts") or []) and b.approved_at and aware(b.approved_at) < at:
+            rows.append({"kind": "bulletin", "label": f"النشرة «{b.title[:60]}»", "status": f"اعتُمدت {date_ar(aware(b.approved_at).astimezone(tz))}",
+                         "done": False, "action": "bulletin", "link": f"/observatory/bulletins?open={b.id}",
+                         "hint": "أعد إصدار النشرة مع تصحيح، أو اذكر التصحيح في النشرة القادمة."})
+    sent = [d for d in db.scalars(select(WebhookDelivery).where(WebhookDelivery.event == "verdict.corrected").order_by(WebhookDelivery.id.desc()).limit(500))
+            if (d.payload or {}).get("data", {}).get("claim_id") == c.id]
+    if sent:
+        rows.append({"kind": "partners", "label": "الشركاء (Webhook)", "status": "أُرسل إشعار التصحيح" if any(d.status == "sent" for d in sent)
+                     else "إشعار التصحيح في الطريق", "done": True, "action": ""})
+    rows.append({"kind": "feed", "label": "موجز الشركاء وواجهتهم البرمجية", "status": "يحمل التصحيح تلقائيًا", "done": True, "action": ""})
+    outs = db.scalars(select(AuditLog).where(AuditLog.target_type == "claim", AuditLog.target_id == str(c.id),
+                                             AuditLog.action.in_(("claim.bundle", "public.copy"))).order_by(AuditLog.at)).all()
+    old = [a for a in outs if aware(a.at) < at]
+    if old:
+        rows.append({"kind": "bundles", "label": "حزم وبطاقات نُزّلت قبل التصحيح",
+                     "status": "، ".join(sorted({date_ar(aware(a.at).astimezone(tz)) for a in old})), "done": False, "action": "",
+                     "hint": "انشر البطاقة الجديدة حيث نُشرت القديمة."})
+    from marsad.claims.core import current_verdict
+    from marsad.models.claims import Verdict
+
+    prev_urls = {v.published_url for v in db.scalars(select(Verdict).where(Verdict.claim_id == c.id)) if (v.published_url or "").startswith("http")}
+    cur = current_verdict(c, approved_only=True)
+    for u in sorted(prev_urls):
+        rows.append({"kind": "article", "label": "المقال المنشور", "status": u, "done": False, "action": "article", "link": u,
+                     "hint": "حدّث المقال المنشور: اكتب التصحيح في أعلاه."})
+    return {"corrected": True, "line": f"تصحيح بتاريخ {date_ar(at.astimezone(tz))}: كان الحكم «{k['before']}» وصار «{k['after']}».",
+            "rows": rows, "verdict_id": cur.id if cur else None}

@@ -359,3 +359,33 @@ def test_lab_media_uploaded_for_case_visible_only_to_case_team(admin, make_clien
     # الملف نفسه يرفعه غير عضو: لا تفاصيل، فقط أنه في مادة سرية
     r = j.post("/api/labs/media", files={"file": ("نفسه.jpg", _jpg(), "image/jpeg")})
     assert r.status_code == 422 and "مادة سرية" in r.json()["detail"]
+
+
+def test_reach_after_correction_lists_tips_bundles_article(admin, fake):  # noqa: F811
+    assert admin.put("/api/alerts/telegram/bot", json={"token": "123:good"}).status_code == 200
+    msg(950, "سمعت أن الكهرباء ستنقطع غدًا عن كل المحافظات")
+    admin.post("/api/tips/poll")
+    tip = admin.get("/api/tips").json()["tips"][0]
+    cid = admin.post(f"/api/tips/{tip['id']}/claim", json={"text": "الكهرباء ستنقطع غدًا عن كل المحافظات", "reply": True}).json()["claim_id"]
+    approve(admin, cid, label="مفبرك", expl="شركة الكهرباء نفت أي انقطاع مبرمج.")
+    admin.put(f"/api/claims/{cid}/published-url", json={"url": "https://fact.example.org/power"})
+    assert admin.get(f"/api/claims/{cid}/reach").json() == {"corrected": False, "rows": []}
+    from marsad.tools import tips
+
+    db = db_session()
+    tips.answer_verdicts(db)
+    db.commit()
+    admin.post(f"/api/tips/{tip['id']}/reply/send", json={})
+    admin.post(f"/api/claims/{cid}/copied?what=whatsapp")
+    _correct(admin, cid)
+    db.expire_all()
+    tips.answer_verdicts(db)
+    db.commit()
+    db.close()
+    r = admin.get(f"/api/claims/{cid}/reach").json()
+    kinds = {x["kind"]: x for x in r["rows"]}
+    assert r["corrected"] and "صار «صحيح جزئيًا»" in r["line"]
+    assert kinds["tip"]["action"] == "send_tip" and kinds["tip"]["text"].startswith("تصحيح لنتيجة بلاغك")
+    assert kinds["bundles"] and kinds["article"]["link"] == "https://fact.example.org/power"
+    assert admin.post(f"/api/tips/{tip['id']}/reply/send", json={}).status_code == 200
+    assert admin.get(f"/api/claims/{cid}/reach").json()["rows"][0]["done"] is True

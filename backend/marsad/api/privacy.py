@@ -120,3 +120,22 @@ def del_grant(gid: int, user: User = Depends(admin), db: Session = Depends(get_d
         raise HTTPException(404, str(e)) from None
     db.commit()
     return senders.admin_view(db)
+
+
+@router.get("/claims/{cid}/reach")
+def claim_reach(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """«من وصله الحكم السابق» بعد التصحيح، بإجراء لكل صف (r1 I8)."""
+    from marsad.observatory import public_out
+
+    return public_out.reach(db, _claim(db, cid, user))
+
+
+@router.post("/claims/{cid}/copied")
+def claim_copied(cid: int, what: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """نُسخ نص عام أو نُزّلت بطاقة: يُسجَّل ليعرف «من وصله الحكم السابق» أين خرج إن صُحّح."""
+    from marsad.audit import record
+
+    c = _claim(db, cid, user)
+    record(db, user, "public.copy", "claim", str(c.id), None, {"what": what[:20]})
+    db.commit()
+    return {"ok": True}
