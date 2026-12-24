@@ -112,9 +112,11 @@ def main() -> int:
         expect(admin.get_by_role("tooltip")).to_have_count(0)
         admin.reload()
         expect(admin.locator(".page-intro")).to_have_count(0)  # الاختيار محفوظ
-        admin.wait_for_load_state("networkidle")  # تفضيلات الحساب وصلت قبل الضغط، فلا تعيده قيمتها القديمة
-        admin.get_by_role("button", name="التلميحات").click()
-        expect(admin.locator(".page-intro")).to_be_visible()
+        bulb = admin.get_by_role("button", name="التلميحات").first
+        expect(bulb).to_have_attribute("aria-pressed", "false")  # التفضيلات المحفوظة وصلت قبل الضغط
+        bulb.click()
+        expect(bulb).to_have_attribute("aria-pressed", "true")
+        expect(admin.locator(".page-intro")).to_be_visible(timeout=15000)
         # زر «؟» يفتح شرح هذه الشاشة، والرئيسية فيها «ابدأ من هنا» و«ماذا تريد أن تفعل؟»
         admin.get_by_role("button", name="شرح هذه الشاشة").click()
         # الشرح يفتح في لوحة جانبية فوق الشاشة، ومنها «افتح الدليل كاملًا»
