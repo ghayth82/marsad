@@ -1009,7 +1009,7 @@ def copy_to_training(cid: int, user: User = Depends(require("training.copy")), d
 
     c = db.get(Claim, cid)
     if c is None:
-        raise HTTPException(404, "الادّعاء غير موجود")
+        raise HTTPException(404, "الشائعة غير موجودة")
     try:
         e = core.copy_claim(db, user, c)
     except core.ClassError as x:
@@ -1277,7 +1277,7 @@ class SunTrainIn(BaseModel):
 
 @router.post("/classroom/tools/sun")
 def training_sun(body: SunTrainIn, _: User = Depends(participant)):
-    """حاسبة الشمس والظل نفسها التي يستعملها الصحفيون، للتدريب: لا ادّعاء ولا دليل ولا ملف يُحفظ."""
+    """حاسبة الشمس والظل نفسها التي يستعملها الصحفيون، للتدريب: لا شائعة ولا دليل ولا ملف يُحفظ."""
     from marsad.api.labs import _parse_when
     from marsad.labs import sun
 

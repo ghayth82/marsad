@@ -10,7 +10,7 @@ PERMISSIONS: dict[str, dict[str, str]] = {
     "sources.view": {"ar": "عرض المصادر", "group": "المصادر والرصد"},
     "sources.manage": {"ar": "إضافة المصادر وتعديلها وحذفها", "group": "المصادر والرصد"},
     "monitor.view": {"ar": "الرصد والبحث", "group": "المصادر والرصد"},
-    "claims.create": {"ar": "إنشاء ادّعاء", "group": "التحقق"},
+    "claims.create": {"ar": "إنشاء شائعة", "group": "التحقق"},
     "verdicts.propose": {"ar": "اقتراح حكم", "group": "التحقق"},
     "verdicts.approve": {"ar": "اعتماد حكم", "group": "التحقق"},
     "labs.use": {"ar": "استخدام مختبرات الصور والفيديو والصوت", "group": "التحقق"},

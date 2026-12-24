@@ -24,7 +24,7 @@ from marsad.db import utcnow
 from marsad.models import User
 from marsad.models.org import ApiToken, Webhook, WebhookDelivery
 
-SCOPES = {"verdicts.read": "قراءة الأحكام المعتمدة", "claims.read": "قراءة الادّعاءات", "claims.write": "إنشاء ادّعاء"}
+SCOPES = {"verdicts.read": "قراءة الأحكام المعتمدة", "claims.read": "قراءة الشائعات", "claims.write": "إنشاء شائعة"}
 EVENTS = {"verdict.approved": "اعتماد حكم", "verdict.corrected": "تصحيح حكم معتمد"}
 BACKOFF_MIN = [0, 1, 5, 30, 120, 720]  # دقائق بين المحاولات
 PREFIX = "mrs_"
@@ -187,11 +187,11 @@ def webhook_view(db: Session, w: Webhook) -> dict:
 
 # ---------- ما لا يخرج إلى الشركاء ----------
 
-CONFIDENTIAL_FLAGS = ("confidential", "private_people")  # في meta الادّعاء
+CONFIDENTIAL_FLAGS = ("confidential", "private_people")  # في meta الشائعة
 
 
 def withheld(db: Session, claims: list) -> set[int]:
-    """ادّعاءات لا تظهر في الواجهة العامة (/api/v1/claims): المرتبطة بتحقيق (دليل أو صفحة محفوظة من تحقيق)،
+    """شائعات لا تظهر في الواجهة العامة (/api/v1/claims): المرتبطة بتحقيق (دليل أو صفحة محفوظة من تحقيق)،
     والمعلّمة سرية أو «تذكر أشخاصًا عاديين». تبقى كما هي داخل البرنامج."""
     from sqlalchemy import select
 

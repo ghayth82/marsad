@@ -1,4 +1,4 @@
-"""سير العمل التحريري: إسناد الادّعاء وأولويته ومهلته، ومراجع ثانٍ إلزامي، وتنبيه حين تقترب المهلة أو تتجاوزها.
+"""سير العمل التحريري: إسناد الشائعة وأولويته ومهلته، ومراجع ثانٍ إلزامي، وتنبيه حين تقترب المهلة أو تتجاوزها.
 
 الحالات: جديد ← مُسند ← قيد التحقق ← بانتظار المراجعة (حكم مقترح) ← معتمد، أو مرفوض (لا يستحق التحقق).
 """
@@ -48,16 +48,16 @@ def set_sla(db: Session, actor: User, hours: dict) -> dict:
 
 
 def in_workflow(c: Claim) -> bool:
-    """ادّعاء دخل سير العمل (أُسند لصحفي): مراجعه الثاني إلزامي."""
+    """شائعة دخل سير العمل (أُسند لصحفي): مراجعه الثاني إلزامي."""
     return c.assignee_id is not None
 
 
 def assign(db: Session, actor: User, c: Claim, assignee: User | None, priority: str | None = None,
            due_at: datetime | None = None) -> Claim:
     if c.status in ("verdict", "dismissed", "archived"):
-        raise WorkflowError("الادّعاء محسوم؛ لا يُسند")
+        raise WorkflowError("الشائعة محسومة؛ لا تُسند")
     if assignee is not None and not ({"claims.create", "verdicts.propose"} & effective_permissions(assignee)):
-        raise WorkflowError("لا يملك هذا المستخدم صلاحية العمل على الادّعاءات")
+        raise WorkflowError("لا يملك هذا المستخدم صلاحية العمل على الشائعات")
     if priority is not None and priority not in PRIORITIES:
         raise WorkflowError("الأولوية غير معروفة")
     before = {"assignee_id": c.assignee_id, "priority": c.priority, "due_at": c.due_at.isoformat() if c.due_at else None}
@@ -68,14 +68,14 @@ def assign(db: Session, actor: User, c: Claim, assignee: User | None, priority: 
     if priority and priority != old_priority and c.assignee_id and (assignee is None or assignee.id == c.assignee_id) \
             and c.assignee_id != actor.id:  # المُسند إليه يعرف الأولوية الحالية لا القديمة
         db.add(Notification(user_id=c.assignee_id, kind="workflow.priority",
-                            text=f"📌 تغيّرت أولوية ادّعاء مُسند إليك من «{PRIORITIES.get(old_priority, old_priority)}» "
+                            text=f"📌 تغيّرت أولوية شائعة مُسندة إليك من «{PRIORITIES.get(old_priority, old_priority)}» "
                                  f"إلى «{PRIORITIES[c.priority]}»: «{c.text[:140]}»\n/claims/{c.id}"))
     if assignee is not None and assignee.id != c.assignee_id:
         c.assignee_id, c.assigned_at = assignee.id, now
         if c.status == "new":
             c.status = "assigned"
         db.add(Notification(user_id=assignee.id, kind="workflow.assigned",
-                            text=f"📌 أُسند إليك ادّعاء ({PRIORITIES[c.priority]}): «{c.text[:140]}»\n/claims/{c.id}"))
+                            text=f"📌 أُسندت إليك شائعة ({PRIORITIES[c.priority]}): «{c.text[:140]}»\n/claims/{c.id}"))
     c.due_at = due_at or ((c.assigned_at or now) + timedelta(hours=sla(db)[c.priority]) if c.assignee_id else None)
     c.meta = {**(c.meta or {}), "sla_alerts": []}
     record(db, actor, "workflow.assign", "claim", str(c.id), before,
@@ -95,7 +95,7 @@ def start(db: Session, actor: User, c: Claim) -> Claim:
 
 def dismiss(db: Session, actor: User, c: Claim, reason: str) -> Claim:
     if c.status not in OPEN:
-        raise WorkflowError("لا يُرفض ادّعاء محسوم")
+        raise WorkflowError("لا تُرفض شائعة محسومة")
     if len(reason.strip()) < 3:
         raise WorkflowError("اكتب سبب الرفض")
     before = c.status
@@ -123,12 +123,12 @@ def sla_alerts(db: Session, now: datetime | None = None) -> int:
             who = {c.assignee_id} | {u.id for u in _editors(db)}
             for uid in who - {None}:
                 db.add(Notification(user_id=uid, kind="workflow.overdue",
-                                    text=f"⏱ تجاوز ادّعاء مهلته ({PRIORITIES[c.priority]}): «{c.text[:140]}»\n/claims/{c.id}"))
+                                    text=f"⏱ تجاوزت شائعة مهلتها ({PRIORITIES[c.priority]}): «{c.text[:140]}»\n/claims/{c.id}"))
             new += ["overdue", "soon"]
         elif now < due and now >= due - max(span * SOON_FRACTION, SOON_MIN) and "soon" not in sent and c.assignee_id:
             left = int((due - now).total_seconds() // 60)
             db.add(Notification(user_id=c.assignee_id, kind="workflow.soon",
-                                text=f"⏳ تبقى {count_ar(left, 'minute')} على مهلة ادّعاء: «{c.text[:140]}»\n/claims/{c.id}"))
+                                text=f"⏳ تبقى {count_ar(left, 'minute')} على مهلة شائعة: «{c.text[:140]}»\n/claims/{c.id}"))
             new.append("soon")
         if new:
             c.meta = {**(c.meta or {}), "sla_alerts": sorted(sent | set(new))}

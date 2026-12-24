@@ -1,4 +1,4 @@
-"""قائمة «قبل النشر» على الادّعاء (قبل اعتماد الحكم) وعلى مسودة القصة (قبل التصدير)."""
+"""قائمة «قبل النشر» على الشائعة (قبل اعتماد الحكم) وعلى مسودة القصة (قبل التصدير)."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ def settings_editor(user: User = Depends(current_user)) -> User:
 
 
 def _may_override(db: Session, user: User, kind: str, tid: int) -> None:
-    """تجاوز القائمة بسبب: لصاحب الادّعاء أو المُسند إليه أو المحرّر (من يعتمد)، ولصاحب المسودة أو معتمد القصص.
+    """تجاوز القائمة بسبب: لصاحب الشائعة أو المُسند إليه أو المحرّر (من يعتمد)، ولصاحب المسودة أو معتمد القصص.
     الزميل الآخر يستطيع تعليم البنود، ولا يتجاوز القائمة على عمل غيره."""
     perms = effective_permissions(user)
     if kind == "claim":
@@ -55,7 +55,7 @@ def _may_override(db: Session, user: User, kind: str, tid: int) -> None:
         c = db.get(Claim, tid)
         if "verdicts.approve" in perms or (c is not None and user.id in (c.created_by, c.assignee_id)):
             return
-        raise HTTPException(403, "تجاوز القائمة لصاحب الادّعاء أو المُسند إليه أو المحرّر. علّم البنود التي راجعتها، أو اطلب من المحرّر.")
+        raise HTTPException(403, "تجاوز القائمة لصاحب الشائعة أو المُسند إليه أو المحرّر. علّم البنود التي راجعتها، أو اطلب من المحرّر.")
     from marsad.models.cases import Draft
 
     d = db.get(Draft, tid)

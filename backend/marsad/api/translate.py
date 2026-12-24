@@ -53,7 +53,7 @@ def status_for(db: Session, user: User) -> dict:
         engines.resolve_engines(db, "translate", None, None, None)
     except engines.EngineError:
         return {"ready": False, "can_run": True,
-                "message": "المساعد الذكي غير مُعدّ بعد، فلا ترجمة. يُعدّه مدير البرنامج من «الإعدادات ← المساعد الذكي» في دقيقة."}
+                "message": "المساعد الذكي غير جاهز: لم تُختر خدمة بعد، فلا ترجمة. يُعدّه مدير البرنامج من «الإعدادات ← المساعد الذكي» في دقيقة."}
     return {"ready": True, "can_run": True, "message": "", "mode": st.get("mode", "single")}
 
 

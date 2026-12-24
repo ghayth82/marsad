@@ -257,7 +257,7 @@ def test_personal_token_scope_is_share_only(admin, make_client):
 def test_no_share_token_without_claim_permission(admin, make_client):
     v, _ = invite_user(admin, make_client, "v@example.com", ["researcher"])
     r = v.post("/api/me/share-tokens", json={"name": "هاتفي", "expires_days": 30})
-    assert r.status_code == 403 and "إنشاء ادّعاء" in r.json()["detail"]
+    assert r.status_code == 403 and "إنشاء شائعة" in r.json()["detail"]
 
 
 def test_receive_selection_page_and_file(admin, make_client, monkeypatch):

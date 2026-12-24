@@ -27,7 +27,7 @@ def test_assignment_alert_reaches_only_the_assignee(admin, make_client):
     mine = sara.get("/api/me/notifications").json()
     assert mine["unread"] == 1
     n = mine["items"][0]
-    assert n["link"] == f"/claims/{cid}" and f"/claims/{cid}" not in n["text"] and "أُسند إليك" in n["text"]
+    assert n["link"] == f"/claims/{cid}" and f"/claims/{cid}" not in n["text"] and "أُسندت إليك" in n["text"]
     # زميلها والمدير لا يريان تنبيه الإسناد
     assert omar.get("/api/me/notifications").json()["items"] == []
     assert all(x["kind"] != "workflow.assigned" for x in admin.get("/api/me/notifications").json()["items"])

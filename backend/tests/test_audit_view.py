@@ -27,7 +27,7 @@ def test_audit_readable_and_filtered(admin, make_client):
     admin.put("/api/admin/settings/four-eyes", json={"enabled": False})
     rows = admin.get("/api/admin/audit").json()
     v = next(r for r in rows if r["action"] == "verdict.propose")
-    assert v["action_ar"] == "اقتراح حكم" and v["actor"] == "j" and v["target"].startswith("ادّعاء «صورة لطوابير")
+    assert v["action_ar"] == "اقتراح حكم" and v["actor"] == "j" and v["target"].startswith("شائعة «صورة لطوابير")
     assert any(d["label"] == "الحكم" and d["after"] == "مضلل" for d in v["details"])
     s = next(r for r in rows if r["action"] == "setting.change")
     assert s["target"] == "قاعدة «المراجعة الثنائية»" and any(d["after"] == "لا" for d in s["details"])

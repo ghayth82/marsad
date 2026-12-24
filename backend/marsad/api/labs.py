@@ -77,7 +77,7 @@ URL_MAX = 200 * 1024 * 1024  # ملف يُنزَّل من رابط لفحصه (�
 @router.post("/media")
 def upload(file: UploadFile | None = File(None), url: str = Form(""), claimed_at: str = Form(""), claim_id: int | None = Form(None),
                  note: str = Form(""), user: User = Depends(use), db: Session = Depends(get_db)):
-    """يفحص ملفًا. مع claim_id (من بطاقة الادّعاء): يُقارن بتاريخ ظهور الادّعاء ويُرفق دليلًا في الخطوة نفسها."""
+    """يفحص ملفًا. مع claim_id (من بطاقة الشائعة): يُقارن بتاريخ ظهور الشائعة ويُرفق دليلًا في الخطوة نفسها."""
     claimed = _parse_when(claimed_at)
     claim = None
     if claim_id is not None:
@@ -87,7 +87,7 @@ def upload(file: UploadFile | None = File(None), url: str = Form(""), claimed_at
             raise HTTPException(403, "لا تملك صلاحية إضافة الأدلة. اطلبها من المدير.")
         claim = db.get(Claim, claim_id)
         if claim is None:
-            raise HTTPException(404, "الادّعاء غير موجود")
+            raise HTTPException(404, "الشائعة غير موجودة")
         claimed = claimed or claim.first_seen_at
     tmp_path = None
     raw = b""
@@ -306,7 +306,7 @@ def _found_date(s: str) -> datetime:
 @router.post("/media/{mid}/found-earlier")
 def found_earlier(mid: int, body: FoundEarlierIn, user: User = Depends(use), db: Session = Depends(get_db)):
     """«وجدتُها منشورة قبل…»: بعد البحث العكسي يلصق الصحفي رابط المنشور الأقدم وتاريخه، فيُحفظ مع الصورة،
-    ومع claim_id يُرفق دليلًا بدرجته: أقدم من ظهور الادّعاء ← «مؤشر قوي» (يصبح ثابتًا بحفظ نسخة من الصفحة)."""
+    ومع claim_id يُرفق دليلًا بدرجته: أقدم من ظهور الشائعة ← «مؤشر قوي» (يصبح ثابتًا بحفظ نسخة من الصفحة)."""
     from marsad.monitor.discover import clean_url
 
     m = _get(db, mid)
@@ -328,7 +328,7 @@ def found_earlier(mid: int, body: FoundEarlierIn, user: User = Depends(use), db:
             raise HTTPException(403, "لا تملك صلاحية إضافة الأدلة. اطلبها من المدير.")
         c = db.get(Claim, body.claim_id)
         if c is None:
-            raise HTTPException(404, "الادّعاء غير موجود")
+            raise HTTPException(404, "الشائعة غير موجودة")
         claim_at = c.first_seen_at or c.created_at
         if claim_at is not None and claim_at.tzinfo is None:
             from datetime import timezone
@@ -337,7 +337,7 @@ def found_earlier(mid: int, body: FoundEarlierIn, user: User = Depends(use), db:
         older = claim_at is not None and when.date() < claim_at.date()
         grade = "مؤشر قوي" if older else "مؤشر"
         d_ar = f"{when.day}/{when.month}/{when.year}"
-        text = (f"الصورة منشورة في {d_ar} قبل ظهور الادّعاء" if older else f"الصورة منشورة في {d_ar}، وليس قبل ظهور الادّعاء")
+        text = (f"الصورة منشورة في {d_ar} قبل ظهور الشائعة" if older else f"الصورة منشورة في {d_ar}، وليس قبل ظهور الشائعة")
         e = Evidence(claim_id=c.id, kind="check", title=f"وُجدت منشورة من قبل ({body.engine.strip() or 'بحث عكسي'}): {text}"[:400],
                      url=u, sha256=m.sha256, grade=grade, added_by=user.id, is_conclusive=False,
                      note=body.note.strip() or "احفظ نسخة من الصفحة («احفظ الصفحة الآن») لتبقى دليلًا ثابتًا إن حُذفت.",
@@ -385,7 +385,7 @@ def _attach(db: Session, user: User, m: MediaFile, c: Claim, note: str = "") -> 
     cmp = lab.capture_vs(m, when) if m.kind == "image" else None
     gps = next(((k.result or {}).get("gps") for k in m.checks if k.check == "exif"), None) or None
     dup = db.scalars(select(Evidence).where(Evidence.claim_id == c.id, Evidence.sha256 == m.sha256, Evidence.kind == "check")).first()
-    if dup is not None:  # الملف نفسه مرفق بالادّعاء من قبل
+    if dup is not None:  # الملف نفسه مرفق بالشائعة من قبل
         return {"evidence_id": dup.id, "grade": dup.grade, "grade_text": GRADE_SHOWN.get(dup.grade, dup.grade), "summary": because,
                 "date_check": cmp, "gps": gps, "media_id": m.id, "already": True}
     e = Evidence(claim_id=c.id, kind="check", title=f"فحص {m.filename or lab.KIND_LABEL.get(m.kind, m.kind)}: {because or 'لا نتيجة حاسمة'}"[:400],
@@ -402,11 +402,11 @@ def _attach(db: Session, user: User, m: MediaFile, c: Claim, note: str = "") -> 
 
 @router.post("/media/{mid}/attach")
 def attach(mid: int, body: AttachIn, user: User = Depends(require("labs.use", "claims.create")), db: Session = Depends(get_db)):
-    """يضيف نتيجة المختبر دليلًا في بطاقة الادّعاء، بدرجتها كما هي."""
+    """يضيف نتيجة المختبر دليلًا في بطاقة الشائعة، بدرجتها كما هي."""
     m = _get(db, mid)
     c = db.get(Claim, body.claim_id)
     if c is None:
-        raise HTTPException(404, "الادّعاء غير موجود")
+        raise HTTPException(404, "الشائعة غير موجودة")
     out = _attach(db, user, m, c, body.note)
     db.commit()
     return out

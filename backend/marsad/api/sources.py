@@ -35,7 +35,7 @@ view_sources = require("sources.view")
 manage_sources = require("sources.manage")
 view_items = require("monitor.view")
 SEED = Path(__file__).resolve().parents[1] / "monitor" / "seed_sources.json"
-KINDS_AR = {"rss": "خلاصة RSS", "sitemap": "خريطة الموقع", "page": "متابعة صفحة الموقع", "telegram": "قناة تيليغرام",
+KINDS_AR = {"rss": "خلاصة الأخبار", "sitemap": "خريطة الموقع", "page": "متابعة صفحة الموقع", "telegram": "قناة تيليغرام",
             "youtube": "قناة يوتيوب", "gdelt": "أخبار العالم (GDELT)", "social": "منصة تواصل", "manual": "يدوي"}
 
 

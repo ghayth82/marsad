@@ -13,7 +13,7 @@ def test_count_ar_all_ranges():
     assert c(1500) == "1,500 مصدر"
     assert count_ar(1, "item") == "خبر واحد" and count_ar(5, "item") == "5 أخبار" and count_ar(0, "item") == "لا أخبار"
     assert count_ar(7, "day") == "7 أيام" and count_ar(30, "day") == "30 يومًا"
-    assert count_ar(3, "claim") == "3 ادّعاءات" and count_ar(1, "verdict") == "حكم واحد"
+    assert count_ar(3, "claim") == "3 شائعات" and count_ar(1, "verdict") == "حكم واحد"
     assert count_ar(0, "post", zero="لم يُنشر شيء") == "لم يُنشر شيء"
     assert count_ar(None, "item") == ""
 

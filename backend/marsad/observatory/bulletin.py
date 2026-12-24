@@ -1,7 +1,7 @@
 """نشرة الشائعات الأسبوعية: مسودة تلقائية (في موعد أسبوعي يحدده المدير) أو بضغطة «أنشئ الآن».
 
 ما تحويه: أحكام الأسبوع المعتمدة (ومعها «كيف تحققنا» إن اعتُمد)، والأكثر انتشارًا (بعدد المواد والمنشورات التي ظهر فيها
-الادّعاء خلال الأسبوع)، وما عاد من شائعات محكومة، والموضوعات. لا تقييم مواقع فيها إطلاقًا، ولا أسماء جهات النشر، ولا أسماء
+الشائعة خلال الأسبوع)، وما عاد من شائعات محكومة، والموضوعات. لا تقييم مواقع فيها إطلاقًا، ولا أسماء جهات النشر، ولا أسماء
 الصحفيين. المحرر يحررها ويعتمدها؛ لا تُنشر وحدها أبدًا، والصفحة العامة (إن فعّلها المدير) تعرض المعتمد فقط.
 """
 
@@ -81,8 +81,8 @@ def set_tip_channel(db: Session, user: User, text: str) -> str:
 
 
 def _q(text: str, n: int = 160, claim: Claim | None = None) -> str:
-    """نص ادّعاء للجمهور: دون روابط ورموز تعبيرية ومحارف اتجاه، ودون هواتف وأرقام هوية وحسابات أبدًا،
-    ودون أسماء الأشخاص العاديين إن عُلّم الادّعاء «يذكر أشخاصًا عاديين»."""
+    """نص شائعة للجمهور: دون روابط ورموز تعبيرية ومحارف اتجاه، ودون هواتف وأرقام هوية وحسابات أبدًا،
+    ودون أسماء الأشخاص العاديين إن عُلّم الشائعة «يذكر أشخاصًا عاديين»."""
     from marsad.observatory import privacy
     from marsad.text import public_text
 
@@ -115,7 +115,7 @@ def _more(n: int) -> str:
 
 def returns_in(db: Session, start: datetime, end: datetime) -> Counter:
     """الشائعات المحكومة التي عادت في الفترة: ظهورها في الرصد بعد 30 يومًا من حكمها (ClaimItem.kind == "return")،
-    وادّعاءات جديدة سُجّلت في الفترة تشبه ادّعاءً حُكم عليه قبل 30 يومًا أو أكثر (meta.rumor_return): تُحسب للادّعاء القديم."""
+    وشائعات جديدة سُجّلت في الفترة تشبه شائعة حُكم عليه قبل 30 يومًا أو أكثر (meta.rumor_return): تُحسب للشائعة القديم."""
     n: Counter = Counter(cid for (cid,) in db.execute(select(ClaimItem.claim_id).where(
         ClaimItem.added_at >= start, ClaimItem.added_at < end, ClaimItem.kind == "return")).all())
     for c in db.scalars(select(Claim).where(Claim.created_at >= start, Claim.created_at < end)):
@@ -128,7 +128,7 @@ def returns_in(db: Session, start: datetime, end: datetime) -> Counter:
 def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict]:
     """أقسام المسودة وما بُنيت منه. الفترة [start, end).
 
-    ما يُنشر للجمهور ادّعاءات لها حكم معتمد فقط: ما انتشر دون حكم يُذكر للمحرر في البيانات ولا يدخل النص.
+    ما يُنشر للجمهور شائعات لها حكم معتمد فقط: ما انتشر دون حكم يُذكر للمحرر في البيانات ولا يدخل النص.
     كل قائمة بحد أعلى (TOP_PUBLIC) ثم «و N غيرها»، فلا تصير النشرة بآلاف الأسطر."""
     from marsad.reports.core import _latest_verdicts
 
@@ -158,7 +158,7 @@ def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict
     last_day = (_aware(end).astimezone(tz) - timedelta(seconds=1)).date()
     period = f"من {date_ar(_aware(start).astimezone(tz).date())} إلى {date_ar(last_day)}"
     secs: list[dict] = []
-    got = f"سجّلنا {count_ar(new_count, 'claim')} للتحقق" if new_count else "لم نسجّل ادّعاءات جديدة"
+    got = f"سجّلنا {count_ar(new_count, 'claim')} للتحقق" if new_count else "لم نسجّل شائعات جديدة"
     done = f"اعتمدنا {count_ar(len(verdicts), 'verdict')} بعد التحقق" if verdicts else "لم نعتمد أحكامًا"
     secs.append({"key": "intro", "title": "ملخص الأسبوع", "body": f"خلال الأسبوع {period}: {got}، و{done}."})
     # الأحكام بترتيب اعتمادها؛ وإن زادت على الحد فالأكثر انتشارًا أولًا ثم الأحدث
@@ -192,13 +192,13 @@ def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict
     secs.append({"key": "verdicts", "title": "أحكام الأسبوع", "body": "\n".join(lines) or "لم تُعتمد أحكام هذا الأسبوع."})
     sp = [f"- {_q(c.text, claim=c)} — ظهر {count_ar(n, 'time')} في ما رصدناه من أخبار ومنشورات · {_label(c)}" for c, n in spread[:TOP]]
     secs.append({"key": "spread", "title": "الأكثر انتشارًا",
-                 "body": "\n".join(sp) or "لم يتكرر ظهور ادّعاء محكوم عليه هذا الأسبوع."})
+                 "body": "\n".join(sp) or "لم يتكرر ظهور شائعة محكوم عليها هذا الأسبوع."})
     rt = [f"- {_q(c.text, claim=c)} — عادت {count_ar(n, 'time')} بعد التحقق منها · {_label(c)}" for c, n in returned[:TOP]]
     if len(returned) > TOP:
         rt.append(_more(len(returned) - TOP))
     secs.append({"key": "returns", "title": "شائعات عادت", "body": "\n".join(rt) or "لم تعد شائعة سبق التحقق منها هذا الأسبوع."})
     secs.append({"key": "topics", "title": "الموضوعات",
-                 "body": "\n".join(f"- {t}: {count_ar(n, 'claim')}" for t, n in topics.most_common()) or "لا ادّعاءات هذا الأسبوع."})
+                 "body": "\n".join(f"- {t}: {count_ar(n, 'claim')}" for t, n in topics.most_common()) or "لا شائعات هذا الأسبوع."})
     tip = tip_channel(db)
     closing = ("إن وصلتك صورة أو رسالة أو مقطع لست متأكدًا منه، لا تشاركه قبل أن تتحقق، وأرسله إلينا لنفحصه: " + tip + "." if tip
                else "إن وصلتك صورة أو رسالة أو مقطع لست متأكدًا منه، لا تشاركه قبل أن تتحقق منه.")
@@ -374,18 +374,18 @@ def approve(db: Session, user: User, b: Bulletin, ok: bool = True, privacy_check
 
 
 def pin(db: Session, user: User, b: Bulletin, claim_id: int | None) -> Bulletin:
-    """«أهم شائعة»: ادّعاء واحد من أحكام النشرة يظهر أولًا في قسم خاص بشطيرة الحقيقة. None يزيل التثبيت."""
+    """«أهم شائعة»: شائعة واحدة من أحكام النشرة يظهر أولًا في قسم خاص بشطيرة الحقيقة. None يزيل التثبيت."""
     secs = [x for x in (b.sections or []) if x.get("key") != "pinned"]
     data = dict(b.data or {})
     if claim_id is None:
         data.pop("pinned", None)
     else:
         if claim_id not in (data.get("verdicts") or []):
-            raise BulletinError("ثبّت ادّعاءً من أحكام هذه النشرة")
+            raise BulletinError("ثبّت شائعة من أحكام هذه النشرة")
         c = db.get(Claim, claim_id)
         v = howwe.current(c) if c else None
         if c is None or v is None:
-            raise BulletinError("لهذا الادّعاء حكم غير معتمد")
+            raise BulletinError("لهذه الشائعة حكم غير معتمد")
         truth = truth_of(db, c, v)
         body = (f"الحقيقة: {truth}\n\nالمتداول: {_q(c.text, claim=c)}\n\nالحكم: **{v.label}**" if truth
                 else f"المتداول: {_q(c.text, claim=c)}\n\nالحكم: **{v.label}**")

@@ -35,7 +35,7 @@ def test_verify_item_already_linked_opens_existing_claim(admin, feed):  # noqa: 
     iid = feed("موقع", "انقطاع المياه عن عمان ثلاثة أيام", "خبر")
     a = admin.post("/api/claims", json={"text": "انقطاع المياه عن عمان ثلاثة أيام", "item_id": iid}).json()
     b = admin.post("/api/claims", json={"text": "انقطاع المياه عن عمان ثلاثة أيام", "item_id": iid}).json()
-    assert b["id"] == a["id"] and b["existing"] is True and "مسجّل من قبل" in b["message"]
+    assert b["id"] == a["id"] and b["existing"] is True and "مسجّلة من قبل" in b["message"]
 
 
 # ---------- 10: لا تكرار من ضغطة مزدوجة ----------
@@ -179,7 +179,7 @@ def test_claim_report_docx_alignment_widths_and_accountability(admin, make_clien
     widths = [int(g.get(qn("w:w"))) for g in t._tbl.tblGrid.findall(qn("w:gridCol"))]
     assert widths[heads.index("الدليل")] > 3 * widths[heads.index("#")]
     text = "\n".join(p.text for p in d.paragraphs)
-    for s in ("المساءلة", "اقترح الحكم", "اعتمد الحكم", "لماذا اخترنا هذا الادّعاء", "انتشر في عشرين صفحة", "لم يردّ", "أزمنة الاستجابة"):
+    for s in ("المساءلة", "اقترح الحكم", "اعتمد الحكم", "لماذا اخترنا هذه الشائعة", "انتشر في عشرين صفحة", "لم يردّ", "أزمنة الاستجابة"):
         assert s in text, s
     html = admin.get(f"/api/export/claim/{cid}?fmt=print").text
     assert 'class="fixed"' in html and "<colgroup>" in html

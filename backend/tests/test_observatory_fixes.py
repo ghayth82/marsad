@@ -358,7 +358,7 @@ def test_share_duplicate_warning_type_validation_and_file_limit(admin, make_clie
     body = {"kind": "selection", "text": "الحكومة ترفع سعر الخبز إلى دينار للرغيف ابتداءً من الغد في كل المحافظات"}
     first = ext.post("/api/share/receive", headers=hdr, json=body).json()
     second = ext.post("/api/share/receive", headers=hdr, json=body).json()
-    assert second["similar"] and second["similar"][0]["id"] == first["id"] and "ادّعاء مشابه موجود" in second["message"]
+    assert second["similar"] and second["similar"][0]["id"] == first["id"] and "شائعة مشابهة موجودة" in second["message"]
     assert first["similar"] == []
     r = ext.post("/api/share/receive", headers=hdr, json={"kind": "selection", "text": {"x": "نص"}})
     assert r.status_code == 422 and "نصًا" in r.json()["detail"]

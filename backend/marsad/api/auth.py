@@ -289,6 +289,29 @@ class AcceptIn(BaseModel):
     totp: str | None = Field(None, max_length=12)
 
 
+class InviteInfoIn(BaseModel):
+    token: str = Field(max_length=128)
+
+
+@router.post("/invite/info")
+def invite_info(body: InviteInfoIn, db: Session = Depends(get_db)):
+    """هل الدعوة لمتدرّب (تدريب فقط)؟ صفحة القبول تقول له إن اسمه يظهر في الشهادة وقوائم الصف، ولغيره لا.
+    لا يكشف شيئًا آخر عن الحساب، والرابط غير الصالح يُعامل كدعوة عادية."""
+    from marsad.auth.service import _hash_token
+    from marsad.db import utcnow
+    from marsad.models import Invite
+    from marsad.rbac.service import effective_permissions
+
+    inv = db.scalar(select(Invite).where(Invite.token_hash == _hash_token(body.token)))
+    user = db.get(User, inv.user_id) if inv is not None and inv.used_at is None and inv.expires_at > utcnow() else None
+    if user is None:
+        return {"learner": False}
+    perms = effective_permissions(user)
+    newsroom = {"monitor.view", "sources.view", "claims.create", "verdicts.propose", "verdicts.approve", "labs.use", "cases.create",
+                "users.manage", "stats.view", "ratings.view"}
+    return {"learner": bool(perms & {"training.participate", "classes.teach"}) and not (perms & newsroom)}
+
+
 @router.post("/invite/accept")
 def accept_invite(body: AcceptIn, request: Request, response: Response, db: Session = Depends(get_db)):
     try:

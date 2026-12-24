@@ -1,7 +1,7 @@
 """قائمة «تصدير» الموحّدة: كل جدول في البرنامج بصيغ Excel وWord وPDF (عرض طباعة) وCSV وJSON ونص للنسخ.
 
 GET /api/export/{dataset}?fmt=xlsx|csv|docx|json|print|text&from=&to=&q=&status=&cols=
-GET /api/export/claim/{id}            تقرير ادّعاء واحد
+GET /api/export/claim/{id}            تقرير شائعة واحدة
 GET /api/export/case/{id}             ملف التحقيق (لأعضائه فقط)
 GET /api/export/case/{id}/money       تدفقات المال
 GET /api/export/case/{id}/timeline    الخط الزمني
@@ -35,7 +35,7 @@ CLAIM_VIEW = {"monitor.view", "claims.create", "verdicts.approve"}
 CASE_VIEW = {"cases.create", "stories.write", "stories.approve"}
 ITEM_STATUS = {"live": "منشور", "edited": "عُدّل بعد النشر", "deleted": "حُذف"}
 SOURCE_STATUS = {"ok": "يعمل", "error": "متوقف", "new": "بانتظار أول فحص", "paused": "موقوف يدويًا"}
-SOURCE_KIND = {"rss": "خلاصة RSS", "sitemap": "خريطة الموقع", "page": "صفحة", "telegram": "تيليغرام", "youtube": "يوتيوب",
+SOURCE_KIND = {"rss": "خلاصة الأخبار", "sitemap": "خريطة الموقع", "page": "صفحة", "telegram": "تيليغرام", "youtube": "يوتيوب",
                "gdelt": "تغطية إعلامية عالمية", "social": "منصة اجتماعية", "manual": "يدوي"}
 OUTLET_KIND = {"news": "موقع إخباري", "official": "جهة رسمية", "party": "حزب", "public_figure": "شخصية عامة",
                "institution": "مؤسسة", "channel": "قناة أو حساب على منصة", "other": "أخرى"}
@@ -46,7 +46,7 @@ RECORD_STATUS = {"confirmed": "مؤكد", "suggested": "مقترح", "rejected":
 
 # مجموعة البيانات ← (العنوان، الصلاحيات المطلوبة كلها، أي واحدة من هذه، الصيغ، يقبل الفترة، حالات التصفية)
 DATASETS: dict[str, dict] = {
-    "claims": {"title": "الادعاءات والأحكام", "all": {"data.export"}, "any": CLAIM_VIEW, "period": True,
+    "claims": {"title": "الشائعات والأحكام", "all": {"data.export"}, "any": CLAIM_VIEW, "period": True,
                "statuses": {"new": "جديد", "assigned": "مُسند", "investigating": "قيد التحقق", "proposed": "بانتظار المراجعة",
                             "verdict": "معتمد", "dismissed": "مرفوض", "archived": "مؤرشف"}, "key": "claims"},
     "items": {"title": "الأخبار المرصودة", "all": {"monitor.view", "data.export"}, "period": True, "statuses": ITEM_STATUS, "key": "monitor"},
@@ -172,13 +172,13 @@ def _claims(db: Session, request: Request, s, e, q: str, status: str | None) -> 
                      "governorate": places[c.id].governorate if c.id in places else "",
                      "topic": places[c.id].topic if c.id in places else "",
                      "approver": names.get(v.approved_by, "") if v else "", "published_url": v.published_url if v else ""})
-    cols = [("id", "الرقم"), ("text", "الادّعاء"), ("speaker", "القائل"), ("first_seen", "أول ظهور"), ("appearances", "مرات الظهور"),
+    cols = [("id", "الرقم"), ("text", "نص الشائعة"), ("speaker", "القائل"), ("first_seen", "أول ظهور"), ("appearances", "مرات الظهور"),
             ("returns", "مرات العودة"), ("status", "الحالة"), ("verdict", "الحكم المعتمد"), ("grade", "درجة الدليل"),
             ("sublabel", "وصف الحكم"), ("explanation", "الشرح"), ("how", "كيف تحققنا"), ("approved_at", "تاريخ الاعتماد"),
             ("approver", "اعتمده"), ("corrected", "صُحّح حكمه"), ("evidence", "عدد الأدلة"), ("governorate", "المحافظة"),
             ("topic", "الموضوع"), ("first_url", "رابط أول ظهور", "url"), ("published_url", "رابط المقال المنشور", "url"),
             ("link", "الرابط في البرنامج", "url")]
-    return Table("الادعاءات والأحكام", cols, rows)
+    return Table("الشائعات والأحكام", cols, rows)
 
 
 def _items(db: Session, request: Request, s, e, q: str, status: str | None) -> Table:
@@ -321,7 +321,7 @@ def _cases(db: Session, request: Request, s, e, q: str, status: str | None) -> T
 
 
 def _response(db: Session, request: Request, s, e, q: str, status: str | None) -> Table:
-    """لكل ادّعاء: أول ظهور ← أول بيان أو نفي رسمي ← اعتماد الحكم، والمدد بينها (للتواصل الحكومي وتقارير الأداء)."""
+    """لكل شائعة: أول ظهور ← أول بيان أو نفي رسمي ← اعتماد الحكم، والمدد بينها (للتواصل الحكومي وتقارير الأداء)."""
     from marsad.claims import standards as st
     from marsad.models.claims import Claim
 
@@ -348,7 +348,7 @@ def _response(db: Session, request: Request, s, e, q: str, status: str | None) -
 
     note = (f"الوسيط من الظهور إلى البيان الرسمي: {st.hours_text(median(to_off))}؛ "
             f"ومن الظهور إلى الحكم: {st.hours_text(median(to_ver))}.")
-    return Table("أزمنة الاستجابة", [("id", "الرقم"), ("text", "الادّعاء"), ("first_seen", "أول ظهور"), ("official", "أول بيان رسمي"),
+    return Table("أزمنة الاستجابة", [("id", "الرقم"), ("text", "نص الشائعة"), ("first_seen", "أول ظهور"), ("official", "أول بيان رسمي"),
                                      ("verdict", "اعتماد الحكم"), ("to_official", "ساعات حتى البيان الرسمي"),
                                      ("to_verdict", "ساعات حتى الحكم"), ("between", "ساعات من البيان إلى الحكم")], rows,
                  {"note": note, "widths": {"id": 6, "text": 34}})
@@ -367,7 +367,7 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
 
     c = db.get(Claim, cid)
     if c is None:
-        raise HTTPException(404, "الادّعاء غير موجود")
+        raise HTTPException(404, "الشائعة غير موجودة")
     v = core.current_verdict(c, approved_only=True)
     pending = next((x for x in reversed(c.verdicts) if x.status == "proposed"), None)
     first = db.get(Item, c.first_item_id) if c.first_item_id else None
@@ -425,7 +425,7 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
                                     "url": items[a.item_id].url if a.item_id in items else ""} for a in apps],
                                   {"widths": {"at": 16, "kind": 13, "outlet": 16, "title": 35, "url": 20}})))
     blocks += _accountability_blocks(db, c, v, pending)
-    return Doc("تقرير الادّعاء", blocks, {"name": c.text[:60]})
+    return Doc("تقرير الشائعة", blocks, {"name": c.text[:60]})
 
 
 def _names(db: Session, ids) -> dict[int, str]:
@@ -434,15 +434,15 @@ def _names(db: Session, ids) -> dict[int, str]:
 
 
 def _standards_blocks(db: Session, c, v, tz) -> list[tuple]:
-    """لماذا اخترنا الادّعاء، والتواصل مع صاحبه، وأزمنة الاستجابة."""
+    """لماذا اخترنا الشائعة، والتواصل مع صاحبه، وأزمنة الاستجابة."""
     from marsad.claims import standards as st
 
     out: list[tuple] = []
     why = (c.meta or {}).get("why_chosen") or {}
     contact = (c.meta or {}).get("claimant_contact") or {}
-    out.append(("h", "لماذا اخترنا هذا الادّعاء"))
+    out.append(("h", "لماذا اخترنا هذه الشائعة"))
     out.append(("p", why.get("text") or st.why_prefill(db, c)))
-    out.append(("h", "التواصل مع صاحب الادّعاء"))
+    out.append(("h", "التواصل مع صاحب الشائعة"))
     if contact.get("result") or contact.get("date"):
         out.append(("kv", [("التاريخ", contact.get("date", "") and datetime.fromisoformat(contact["date"]).date()),
                            ("الوسيلة", st.CONTACT_CHANNELS.get(contact.get("channel", ""), "")),
@@ -451,7 +451,7 @@ def _standards_blocks(db: Session, c, v, tz) -> list[tuple]:
     elif contact.get("skip"):
         out.append(("p", f"لم نتواصل معه: {contact['skip']}"))
     else:
-        out.append(("p", "لم يُسجَّل تواصل مع صاحب الادّعاء."))
+        out.append(("p", "لم يُسجَّل تواصل مع صاحب الشائعة."))
     rt = st.response_times(db, c)
     out.append(("h", "أزمنة الاستجابة"))
     out.append(("kv", [("أول ظهور", rt["first_seen"] or ""), ("أول نفي أو بيان رسمي", rt["official"] or "لم يُسجَّل"),
@@ -469,7 +469,7 @@ def _accountability_blocks(db: Session, c, v, pending) -> list[tuple]:
     target = v or pending
     names = _names(db, {c.created_by, target.author_id if target else None, v.approved_by if v else None,
                         p.decided_by if p else None})
-    kv: list[tuple] = [("سجّل الادّعاء", f"{names.get(c.created_by, 'آليًا من الرصد' if c.origin == 'auto' else '—')}"),
+    kv: list[tuple] = [("سجّل الشائعة", f"{names.get(c.created_by, 'آليًا من الرصد' if c.origin == 'auto' else '—')}"),
                        ("وقت التسجيل", c.created_at)]
     if target:
         kv += [("اقترح الحكم", names.get(target.author_id, "—")), ("وقت الاقتراح", target.created_at)]

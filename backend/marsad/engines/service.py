@@ -135,7 +135,7 @@ def resolve_engines(db: Session, task: str, mode: str | None, engine_ids: list[i
         one = st["task_engines"].get(task) or st["default_engine_id"]
         ids = [one] if one else []
     if not ids:
-        raise EngineError("المساعد الذكي غير مُعدّ بعد. يُعدّه مدير البرنامج من «الإعدادات ← المساعد الذكي» في دقيقة.")
+        raise EngineError("المساعد الذكي غير جاهز: لم تُختر خدمة بعد. يُعدّه مدير البرنامج من «الإعدادات ← المساعد الذكي» في دقيقة.")
     if mode == "single":
         ids = ids[:1]
     merge = (merge_engine_id or st["merge_engine_id"]) if mode == "multi" else None

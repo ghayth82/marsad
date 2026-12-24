@@ -1,4 +1,4 @@
-"""معايير النشر على الادّعاءات: المسرد، مكتب الاعتماد، رابط المقال المنشور وClaimReview، حقول IFCN،
+"""معايير النشر على الشائعات: المسرد، مكتب الاعتماد، رابط المقال المنشور وClaimReview، حقول IFCN،
 البيان التوضيحي، الحزمة الجاهزة للنشر، وصفحة الشفافية.
 
 لا شيء هنا يُنشر وحده: كل ملف يُنزَّل للصحفي أو المحرّر، وما يُرسل إلى المساعد الذكي اقتراح يقرّه الصحفي.
@@ -41,7 +41,7 @@ def _need(user: User, perms: set[str], msg: str = "لا تملك صلاحية ل
 def _claim(db: Session, cid: int) -> Claim:
     c = db.get(Claim, cid)
     if c is None:
-        raise HTTPException(404, "الادّعاء غير موجود")
+        raise HTTPException(404, "الشائعة غير موجودة")
     return c
 
 
@@ -60,7 +60,7 @@ class StandardsIn(BaseModel):
     contact_channel: str | None = None
     contact_result: str | None = None
     contact_note: str | None = Field(None, max_length=2000)
-    contact_skip: str | None = Field(None, max_length=500)  # لماذا لم نتواصل (صاحب الادّعاء مجهول مثلًا)
+    contact_skip: str | None = Field(None, max_length=500)  # لماذا لم نتواصل (صاحب الشائعة مجهول مثلًا)
 
 
 class StatementIn(BaseModel):
@@ -81,7 +81,7 @@ TRANSPARENCY_KEY = "transparency.page"
 TRANSPARENCY_FIELDS = [
     ("about", "من نحن"),
     ("methodology", "منهجية التحقق"),
-    ("selection", "كيف نختار الادّعاءات"),
+    ("selection", "كيف نختار الشائعات"),
     ("corrections", "سياسة التصحيح"),
     ("complaints", "الشكاوى والاعتراضات"),
     ("nonpartisan", "عدم الانحياز"),
@@ -90,14 +90,14 @@ TRANSPARENCY_FIELDS = [
     ("contact", "التواصل معنا"),
 ]
 TRANSPARENCY_DEFAULTS = {
-    "methodology": "نبدأ من الادّعاء كما انتشر، ونبحث عن أصله وأول ظهور له، ونراجع المصادر الأولية والوثائق والبيانات الرسمية، "
-                   "ونفحص الصور والمقاطع بأدوات التحقق، ونتواصل مع صاحب الادّعاء حين نستطيع. يكتب الصحفي الحكم ودرجة الدليل، "
+    "methodology": "نبدأ من الشائعة كما انتشرت، ونبحث عن أصلها وأول ظهور لها، ونراجع المصادر الأولية والوثائق والبيانات الرسمية، "
+                   "ونفحص الصور والمقاطع بأدوات التحقق، ونتواصل مع صاحب الشائعة حين نستطيع. يكتب الصحفي الحكم ودرجة الدليل، "
                    "ويعتمده محرّر ثانٍ قبل النشر.",
     "selection": "نختار ما ينتشر ويمسّ الشأن العام: عدد مرات ظهوره، وعدد المصادر التي نقلته، والمنصات التي انتشر عليها، "
                  "وأثره المحتمل على الناس.",
     "corrections": "حين تظهر أدلة جديدة نصحّح الحكم علنًا، ونكتب في أعلى المادة: تاريخ التصحيح، وما كان الحكم، وما صار، ولماذا.",
     "complaints": "يستطيع أي شخص الاعتراض على حكم أو طلب تصحيح عبر وسيلة التواصل أدناه، ونرد خلال مدة معلنة.",
-    "nonpartisan": "لا ننحاز لحزب أو جهة، ونطبّق المنهجية نفسها على كل الادّعاءات أيًّا كان قائلها. لا نسمّي أفرادًا نشروا الادّعاء.",
+    "nonpartisan": "لا ننحاز لحزب أو جهة، ونطبّق المنهجية نفسها على كل الشائعات أيًّا كان قائلها. لا نسمّي أفرادًا نشروا الشائعة.",
     "funding": "",
     "ownership": "",
     "contact": "",
@@ -106,7 +106,7 @@ TRANSPARENCY_DEFAULTS = {
 
 
 def register(router: APIRouter) -> None:
-    """يضيف المسارات إلى موجّه الادّعاءات قبل /claims/{cid}."""
+    """يضيف المسارات إلى موجّه الشائعات قبل /claims/{cid}."""
 
     @router.get("/claims/glossary")
     def glossary(_: User = Depends(current_user)):
@@ -266,7 +266,7 @@ def register(router: APIRouter) -> None:
 
     @router.put("/claims/{cid}/standards")
     def put_standards(cid: int, body: StandardsIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-        """«لماذا اخترنا هذا الادّعاء» و«التواصل مع صاحب الادّعاء» (تاريخه، وسيلته، ردّ أو لم يردّ)."""
+        """«لماذا اخترنا هذه الشائعة» و«التواصل مع صاحب الشائعة» (تاريخه، وسيلته، ردّ أو لم يردّ)."""
         _need(user, WORK)
         c = _claim(db, cid)
         meta = dict(c.meta or {})
@@ -382,7 +382,7 @@ def register(router: APIRouter) -> None:
         c = _claim(db, cid)
         v = core.current_verdict(c, approved_only=True)
         if v is None:
-            raise HTTPException(422, "الحزمة لأحكام الادّعاءات المعتمدة فقط.")
+            raise HTTPException(422, "الحزمة لأحكام الشائعات المعتمدة فقط.")
         from marsad.api.exports import claim_doc
         from marsad.core import exports as ex
         from marsad.core import naming
@@ -434,7 +434,7 @@ def card_data(db: Session, c: Claim) -> dict:
 
     v = next((v for v in reversed(c.verdicts) if v.status == "approved"), None)
     if v is None:
-        raise HTTPException(422, "البطاقة لأحكام الادّعاءات المعتمدة فقط")
+        raise HTTPException(422, "البطاقة لأحكام الشائعات المعتمدة فقط")
     tz = context(db).tz
     when = date_ar(v.approved_at.astimezone(tz)) if v.approved_at else ""
     sha = hashlib.sha256(f"{c.id}|{v.id}|{v.label}|{v.explanation or ''}".encode()).hexdigest()

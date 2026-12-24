@@ -1,8 +1,8 @@
 """«أرسل إلى المرصد»: رموز وصول شخصية للإضافة ولمشاركة الهاتف، واستقبال ما يُرسل.
 
-الرمز الشخصي يُنشئه المستخدم من «تفضيلاتي»، وصلاحيته الوحيدة «إرسال إلى المرصد» (إنشاء ادّعاء باسمه).
+الرمز الشخصي يُنشئه المستخدم من «تفضيلاتي»، وصلاحيته الوحيدة «إرسال إلى المرصد» (إنشاء شائعة باسمه).
 يُعرض مرة واحدة ويُحفظ مُجزّأً (SHA-256) في جدول رموز الواجهة البرمجية نفسه، وله تاريخ انتهاء، ويُلغى في أي وقت.
-ما يُرسل يصير ادّعاءً جديدًا (مسودة بحالة «جديد») والأصل محفوظ معه كما وصل: النص والرابط والصورة والملفات.
+ما يُرسل يصير شائعة جديدة (مسودة بحالة «جديد») والأصل محفوظ معه كما وصل: النص والرابط والصورة والملفات.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from marsad.org import public_api
 from marsad.rbac.service import has_permission
 
 SCOPE = "share.send"
-SCOPE_AR = "إرسال إلى المرصد (إنشاء ادّعاء باسمك فقط)"
+SCOPE_AR = "إرسال إلى المرصد (إنشاء شائعة باسمك فقط)"
 MAX_ACTIVE = 10
 EXPIRY_DAYS = (7, 30, 90, 180, 365)
 FILES_MAX = 5
@@ -67,7 +67,7 @@ def view(t: ApiToken) -> dict:
 
 def create(db: Session, user: User, name: str, expires_days: int) -> tuple[ApiToken, str]:
     if not has_permission(user, "claims.create"):
-        raise ShareForbidden("الإرسال إلى المرصد يحتاج صلاحية «إنشاء ادّعاء». اطلبها من المدير.")
+        raise ShareForbidden("الإرسال إلى المرصد يحتاج صلاحية «إنشاء شائعة». اطلبها من المدير.")
     from marsad.text import clean_input
 
     name = clean_input(name)[:120]  # دون محارف التحكم وقلب الاتجاه
@@ -98,13 +98,13 @@ def revoke(db: Session, user: User, tid: int) -> ApiToken:
 
 
 def authenticate(db: Session, header: str | None) -> tuple[ApiToken, User]:
-    """الرمز صالح، شخصي، وصاحبه ما زال فعّالًا ويملك «إنشاء ادّعاء». الخطأ: PermissionError("رمز|رسالة")."""
+    """الرمز صالح، شخصي، وصاحبه ما زال فعّالًا ويملك «إنشاء شائعة». الخطأ: PermissionError("رمز|رسالة")."""
     t = public_api.authenticate(db, header, SCOPE)
     owner = db.get(User, t.created_by) if t.created_by else None
     if owner is None or not owner.is_active:
         raise PermissionError("401|صاحب الرمز غير فعّال")
     if not has_permission(owner, "claims.create"):
-        raise PermissionError("403|صاحب الرمز لم يعد يملك صلاحية «إنشاء ادّعاء»")
+        raise PermissionError("403|صاحب الرمز لم يعد يملك صلاحية «إنشاء شائعة»")
     return t, owner
 
 
@@ -170,7 +170,7 @@ def _fetch_image(url: str) -> bytes | None:
 def receive(db: Session, token: ApiToken | None, user: User, *, kind: str = "page", title: str = "", text: str = "", url: str = "",
             link: str = "", image_url: str = "", files: list[tuple[str, bytes]] | None = None, via: str = "extension",
             fetch_image: bool = True) -> tuple[Claim, list[dict]]:
-    """ينشئ ادّعاءً جديدًا مما وصل، ويحفظ الأصل كما هو. يعيد (الادّعاء، تشابهه مع أحكام قديمة)."""
+    """ينشئ شائعة جديدة مما وصل، ويحفظ الأصل كما هو. يعيد (الشائعة، تشابهه مع أحكام قديمة)."""
     from marsad.campaigns import check_claim
     from marsad.claims.core import ClaimError, create_claim
     from marsad.text import clean_input
@@ -197,7 +197,7 @@ def receive(db: Session, token: ApiToken | None, user: User, *, kind: str = "pag
             raise ShareError("لم يصل شيء يمكن التحقق منه: أرسل نصًا أو رابطًا أو صورة")
         body = f"{what} أُرسلت للتحقق: {what_it}".strip()
     if len(body) < 10:
-        body = f"{body} — تحتاج كتابة نص الادّعاء"
+        body = f"{body} — تحتاج كتابة نص الشائعة"
     from marsad.claims.core import similar_claims
 
     similar = [x for x in similar_claims(db, body[:4000], limit=3, threshold=0.75) if x["status"] not in ("dismissed", "archived")]
@@ -227,7 +227,7 @@ def receive(db: Session, token: ApiToken | None, user: User, *, kind: str = "pag
     hits = check_claim(db, c)
     record(db, user, "share.receive", "claim", str(c.id), None, {"kind": kind, "via": via, "token": token.name if token else "",
                                                                  "files": len(files), "url": url})
-    if similar:  # أُرسل من قبل: يُحفظ الجديد (لا يضيع شيء) ويُقال للمرسل إن ادّعاءً مشابهًا موجود
+    if similar:  # أُرسل من قبل: يُحفظ الجديد (لا يضيع شيء) ويُقال للمرسل إن شائعة مشابهة موجودة
         c.meta = {**(c.meta or {}), "similar_on_receive": [{"id": x["id"], "text": x["text"][:200], "link": x["link"]} for x in similar]}
     db.flush()
     return c, hits

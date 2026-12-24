@@ -31,7 +31,7 @@ BODY_MAX = 10 * 1024 * 1024  # طلب JSON أكبر من هذا يُرفض (ال
 
 ACTIONS = {
     "follow": ("تابع هذا الموقع", "يُضاف إلى المصادر ويبدأ رصده الآن", ("sources.manage",)),
-    "claim": ("تحقق من هذا الخبر", "يُفتح ادّعاء جديد فيه الرابط", ("claims.create",)),
+    "claim": ("تحقق من هذا الخبر", "تُفتح شائعة جديدة فيها الرابط", ("claims.create",)),
     "snapshot": ("احفظ الصفحة الآن", "نسخة مؤرشفة ببصمة قبل أن تُحذف أو تُعدَّل", ("monitor.view", "claims.create", "cases.create")),
     "add_all": ("أضفها كلها مصادر", "كل رابط يُضاف مصدرًا، ويظهر لكل رابط ما جرى له", ("sources.manage",)),
     "media_lab": ("افحصه في مختبر الصور والفيديو", "بيانات الملف، العلامات، البحث العكسي", ("labs.use",)),
@@ -309,7 +309,7 @@ def _detect_text(user: User, text: str, db: Session | None = None) -> dict:
             out["seen_before"] = []
     if len(" ".join(p["clean"].split())) < 10:
         out["actions"] = []
-        out["details"].append("النص قصير جدًا ليُسجَّل ادّعاءً: اكتب جملة كاملة (10 أحرف على الأقل).")
+        out["details"].append("النص قصير جدًا لتُسجَّل شائعة: اكتب جملة كاملة (10 أحرف على الأقل).")
     return out
 
 
@@ -358,7 +358,7 @@ async def detect(request: Request, user: User = Depends(current_user), db: Sessi
 
 @router.get("/title")
 def page_title(url: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """عنوان الخبر في الرابط لاقتراح نص الادّعاء: من الرصد إن كان الخبر مرصودًا، وإلا من الصفحة نفسها (og:title أو <title>).
+    """عنوان الخبر في الرابط لاقتراح نص الشائعة: من الرصد إن كان الخبر مرصودًا، وإلا من الصفحة نفسها (og:title أو <title>).
     لا يحفظ شيئًا؛ إن تعذّر الوصول يُرجع عنوانًا فارغًا ويكتب الصحفي الجملة بنفسه."""
     from sqlalchemy import select
 

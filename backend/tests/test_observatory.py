@@ -81,7 +81,7 @@ def test_claim_place_auto_then_journalist_choice(admin, make_client):
     back = j.put(f"/api/claims/{cid}/place", json={"reset": True}).json()
     assert back["governorate"] == "إربد" and not back["manual"]
     rows = admin.get("/api/admin/audit", params={"action": "claim.place"}).json()
-    assert rows and rows[0]["action_ar"] == "تحديد محافظة الادّعاء وموضوعه"
+    assert rows and rows[0]["action_ar"] == "تحديد محافظة الشائعة وموضوعها"
 
 
 def test_map_counts_by_governorate_topic_and_period(admin):

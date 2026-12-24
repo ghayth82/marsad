@@ -1,5 +1,5 @@
 """حساب اللوحات. كل مؤشر يُعاد بالشكل {"n": العدد, "drill": {"kind": ..., "ids": [...]}}
-فيفتح الصحفي المواد أو الادّعاءات التي حُسب منها. الحساب في Python على مواد الفترة فقط،
+فيفتح الصحفي المواد أو الشائعات التي حُسب منها. الحساب في Python على مواد الفترة فقط،
 فيعمل بالشكل نفسه على PostgreSQL وSQLite.
 
 الأداء: الاستعلامات تختار الأعمدة اللازمة فقط (لا نص الخبر كاملًا ولا نسخه)، والمحافظات تُقرأ من الحساب
@@ -100,7 +100,7 @@ def _kind_label(kind: str | None, meta: dict | None) -> str:
 
 
 def _fill_platforms(db: Session, item_ids, cache: dict) -> None:
-    """منصة أول ظهور لعدة ادّعاءات باستعلام واحد لكل دفعة، بدل جلب كل خبر وحده."""
+    """منصة أول ظهور لعدة شائعات باستعلام واحد لكل دفعة، بدل جلب كل خبر وحده."""
     need = [i for i in set(item_ids) if i and i not in cache]
     for ch in chunks(need):
         for iid, kind, meta in db.execute(select(Item.id, Source.kind, Source.meta)
@@ -135,7 +135,7 @@ def _claims_q():
 
 def claims_in(db: Session, start: datetime, end: datetime, topic: str | None = None,
               platform: str | None = None) -> list[tuple[Claim, str, str]]:
-    """ادّعاءات ظهرت أول مرة في الفترة، مع موضوعها ومنصتها. تُحفظ في الجلسة فلا تُحسب مرتين لطلب واحد."""
+    """شائعات ظهرت أول مرة في الفترة، مع موضوعها ومنصتها. تُحفظ في الجلسة فلا تُحسب مرتين لطلب واحد."""
     memo = db.info.setdefault("stats_claims_in", {})
     key = (start, end, topic, platform)
     if key in memo:
@@ -226,7 +226,7 @@ _ITEM_TIME_COLS = (Item.id, Item.source_id, Item.outlet_id, Item.published_at, I
 # ---------- لوحة الانتشار ----------
 
 def spread(db: Session, c: Claim) -> dict:
-    """منحنى انتشار ادّعاء: مواد ومصادر في كل ساعة (أو يوم إن طال)، وعلامة الحكم، وأثر التصحيح."""
+    """منحنى انتشار شائعة: مواد ومصادر في كل ساعة (أو يوم إن طال)، وعلامة الحكم، وأثر التصحيح."""
     rows = db.execute(select(*_ITEM_TIME_COLS).join(ClaimItem, ClaimItem.item_id == Item.id).where(ClaimItem.claim_id == c.id)).all()
     pts = sorted(((item_time(it), it) for it in rows), key=lambda x: (x[0], x[1].id))
     v = first_approval(c)
@@ -522,7 +522,7 @@ def impact(db: Session, start: datetime, end: datetime) -> dict:
                                 "pct": round(100 * len(corrected) / n, 1) if n else None},
         "spread_measured": m(measured, "claims"),
         "spread_dropped": {**m(dropped, "claims"), "pct": round(100 * len(dropped) / len(measured), 1) if measured else None},
-        "method": ("«صحّحه ناشره»: خبر ظهر فيه الادّعاء عُدّل أو حُذف بعد اعتماد الحكم. "
+        "method": ("«صحّحه ناشره»: خبر ظهرت فيه الشائعة عُدّل أو حُذف بعد اعتماد الحكم. "
                    f"«هبط انتشارها»: عدد الأخبار في {count_ar(EFFECT_HOURS, 'hour')} بعد الحكم أقل منه في {count_ar(EFFECT_HOURS, 'hour')} قبله."),
     }
 
@@ -576,7 +576,7 @@ def panel(db: Session, name: str, start: datetime, end: datetime, topic: str | N
 
 
 def data_version(db: Session) -> tuple:
-    """بصمة البيانات التي تُبنى عليها الإحصاءات: أي خبر أو نسخة أو ادّعاء أو حكم أو اعتماد جديد يغيّرها."""
+    """بصمة البيانات التي تُبنى عليها الإحصاءات: أي خبر أو نسخة أو شائعة أو حكم أو اعتماد جديد يغيّرها."""
     from marsad.analytics import cache
 
     mx = lambda c: select(func.max(c)).scalar_subquery()  # noqa: E731

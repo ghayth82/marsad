@@ -135,11 +135,11 @@ def _receive(db: Session, t, owner: User, s: dict, files: list) -> dict:
         raise HTTPException(413 if "أكبر" in str(e) else 422, str(e)) from None
     db.commit()
     similar = (c.meta or {}).get("similar_on_receive") or []
-    msg = "وصل إلى المرصد، وصار ادّعاءً جديدًا ينتظر التحقق."
+    msg = "وصل إلى المرصد، وصار شائعة جديدة تنتظر التحقق."
     if hits:
-        msg += " يشبه ادّعاءً حُكم عليه من قبل؛ افتحه لترى الحكم."
+        msg += " يشبه شائعة حُكم عليها من قبل؛ افتحها لترى الحكم."
     elif similar:
-        msg += " ادّعاء مشابه موجود في المرصد من قبل؛ افتحه قبل أن تبدأ."
+        msg += " شائعة مشابهة موجودة في المرصد من قبل؛ افتحها قبل أن تبدأ."
     return {"id": c.id, "text": c.text, "link": f"/claims/{c.id}", "rumor_return": hits, "similar": similar, "message": msg}
 
 

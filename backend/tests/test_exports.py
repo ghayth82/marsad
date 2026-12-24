@@ -105,7 +105,7 @@ def test_claims_export_latest_approved_verdict_and_files(admin, make_client):
     r = admin.get("/api/export/claims", params={"fmt": "xlsx"})
     assert r.status_code == 200 and r.headers["content-type"].startswith("application/vnd.openxmlformats")
     name = unquote(r.headers["content-disposition"].split("''")[1])
-    assert name.startswith("تصدير - الادعاءات والأحكام - ") and name.endswith(".xlsx")
+    assert name.startswith("تصدير - الشائعات والأحكام - ") and name.endswith(".xlsx")
     ws = _xlsx(r.content).active
     head = [c.value for c in ws[3]]
     assert "الحكم المعتمد" in head and "الحالة" in head and "عدد الأدلة" in head
@@ -115,7 +115,7 @@ def test_claims_export_latest_approved_verdict_and_files(admin, make_client):
     assert row["الحكم المعتمد"] == "صحيح جزئيًا" and row["الحالة"] == "معتمد" and row["صُحّح حكمه"] == "نعم" and row["عدد الأدلة"] == 1
     assert (ensure_storage().claims / name).read_bytes() == r.content  # نسخة في مجلد وظيفته
     csv = admin.get("/api/export/claims", params={"fmt": "csv", "status": "verdict"}).text
-    assert csv.startswith("﻿الرقم,الادّعاء") and "مفبرك" not in csv
+    assert csv.startswith("﻿الرقم,نص الشائعة") and "مفبرك" not in csv
     assert admin.get("/api/export/claims", params={"fmt": "csv", "status": "nope"}).status_code == 422
     assert admin.get("/api/export/claims", params={"fmt": "pdf"}).status_code == 422
     future = (datetime.now(AMMAN) + timedelta(days=3)).date().isoformat()

@@ -1,5 +1,5 @@
 """«جلسة مباشرة»: الصحفي يتابع مؤتمرًا أو بثًا، والكلام يُفرَّغ قطعًا، وكل جملة بدرجة «جدارة التحقق» وأسبابها،
-ومعها «سجّله ادّعاءً» بتوقيتها.
+ومعها «سجّلها شائعة» بتوقيتها.
 
 المصادر: الميكروفون في المتصفح (قطع MediaRecorder كل بضع ثوانٍ)، أو تسجيل في مختبر الصوت (مرفوع أو مجلوب برابط
 مسموح هناك)، أو نص يكتبه الصحفي أو يلصقه حين لا يتوفر التفريغ.
@@ -204,7 +204,7 @@ def to_claim(db: Session, user: User, s: LiveSession, seg: LiveSegment, text: st
     from marsad.models.claims import Evidence
 
     if seg.claim_id:
-        raise LiveError("سُجّلت هذه الجملة ادّعاءً من قبل")
+        raise LiveError("سُجّلت هذه الجملة شائعة من قبل")
     c = create_claim(db, user, text or seg.text, speaker=speaker, origin="manual")
     c.meta = {**(c.meta or {}), "live": {"session_id": s.id, "segment": seg.id, "start": seg.start}}
     db.add(Evidence(claim_id=c.id, kind="check", title=f"الجلسة المباشرة «{s.title}» عند {_ts(seg.start)}",

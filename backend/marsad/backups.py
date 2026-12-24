@@ -61,7 +61,7 @@ DB_GROUPS: dict[str, dict] = {
                 "tables": ["outlets", "sources", "items", "item_versions", "item_facets"]},  # item_facets: حساب مسبق يُعاد بناؤه
     "stories": {"label": "القصص والكيانات", "hint": "تجميع القصص، والأشخاص والجهات وتصريحاتهم ووعودهم",
                 "tables": ["stories", "entities", "entity_mentions", "statements", "promises"]},
-    "claims": {"label": "الشائعات والادعاءات", "hint": "الادّعاءات وأدلتها وأحكامها والتصحيحات",
+    "claims": {"label": "الشائعات والادعاءات", "hint": "الشائعات وأدلتها وأحكامها والتصحيحات",
                "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections", "campaigns",
                           "claim_places", "verification_notes",
                           "text_vectors", "partner_feeds", "partner_verdicts"]},  # متجهات المعنى وأحكام المراصد الشريكة
@@ -92,7 +92,7 @@ FILE_GROUPS: dict[str, dict] = {
     "media": {"label": SUBDIRS["media"], "hint": "الصور والفيديو التي فُحصت", "dirs": [SUBDIRS["media"], "archive/media"]},
     "audio": {"label": SUBDIRS["audio"], "hint": "التسجيلات", "dirs": [SUBDIRS["audio"]]},
     "cases": {"label": SUBDIRS["cases"], "hint": "وثائق التحقيقات", "dirs": [SUBDIRS["cases"], "archive/cases"]},
-    "claims": {"label": SUBDIRS["claims"], "hint": "ما صُدّر من الادّعاءات", "dirs": [SUBDIRS["claims"]]},
+    "claims": {"label": SUBDIRS["claims"], "hint": "ما صُدّر من الشائعات", "dirs": [SUBDIRS["claims"]]},
     "stories": {"label": SUBDIRS["stories"], "hint": "مسودات Word", "dirs": [SUBDIRS["stories"]]},
     "reports": {"label": SUBDIRS["reports"], "hint": "الموجز والتقارير المحفوظة", "dirs": [SUBDIRS["reports"]]},
     "tools": {"label": SUBDIRS["tools"], "hint": "الصفحات المحفوظة ولقطاتها", "dirs": [SUBDIRS["tools"], "archive/snapshots"]},
@@ -124,7 +124,7 @@ def table_group() -> dict[str, str]:
 
 
 def db_closure(groups: set[str]) -> set[str]:
-    """الأقسام المختارة ومعها ما تعتمد عليه (الادّعاء يحتاج الخبر الذي يشير إليه، وكل شيء يحتاج الحسابات)."""
+    """الأقسام المختارة ومعها ما تعتمد عليه (الشائعة يحتاج الخبر الذي يشير إليه، وكل شيء يحتاج الحسابات)."""
     tg, tables = table_group(), _tables()
     out, todo = set(), list(groups)
     while todo:

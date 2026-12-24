@@ -1,6 +1,6 @@
 """البحث العام من الشريط العلوي: كل الأنواع في طلب واحد، وكل نوع حسب صلاحية المستخدم.
 
-الأخبار والادّعاءات والأشخاص والقصص من Meilisearch إن كان يعمل، وإلا من القاعدة بالنص الموحّد.
+الأخبار والشائعات والأشخاص والقصص من Meilisearch إن كان يعمل، وإلا من القاعدة بالنص الموحّد.
 التحقيقات بعناوينها فقط، ولا يظهر منها إلا ما يحق للمستخدم فتحه (عضو في فريقها).
 """
 
@@ -154,7 +154,7 @@ def search_all(q: str = "", limit: int = PER_TYPE, user: User = Depends(current_
         rows, total = _items(db, q, limit)
         add("items", "أخبار", rows, f"/live?q={quote(q)}", total)
     if {"monitor.view", "claims.create", "verdicts.approve"} & perms:
-        add("claims", "شائعات وادّعاءات", _claims(db, q, nq, limit), f"/rumors?q={quote(q)}")
+        add("claims", "الشائعات", _claims(db, q, nq, limit), f"/rumors?q={quote(q)}")
     add("cases", "تحقيقات", _cases(db, user, nq, limit), "/cases")  # فرق التحقيق: لكل مستخدم ما هو عضو فيه
     if "monitor.view" in perms:
         add("entities", "أشخاص وجهات", _entities(db, q, nq, limit), f"/entities?q={quote(q)}")

@@ -288,7 +288,7 @@ def test_translate_off_not_configured_single_and_multi_engine(admin, make_client
     iid = _item()
     st = admin.get(f"/api/translate/item/{iid}").json()
     assert st["source_lang"] == "en" and st["needs"] and st["translation"] is None
-    assert not st["assistant"]["ready"] and "غير مُعدّ" in st["assistant"]["message"]
+    assert not st["assistant"]["ready"] and "غير جاهز: لم تُختر خدمة بعد" in st["assistant"]["message"]
     r = admin.post(f"/api/translate/item/{iid}", json={})
     assert r.status_code == 422 and "تعذّرت الترجمة" in r.json()["detail"]
     # محرك واحد: تُحفظ مباشرة

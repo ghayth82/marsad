@@ -29,7 +29,7 @@ from marsad.models.ratings import Methodology, ReviewLabel, Reply, Score
 from marsad.text import normalize_ar
 
 INDICATORS: dict[str, dict] = {
-    "accuracy": {"ar": "الدقة", "how": "نسبة الأخبار التي لم يثبت خطؤها، من أخبارها التي فُحصت في سجل الادّعاءات بحكم معتمد"},
+    "accuracy": {"ar": "الدقة", "how": "نسبة الأخبار التي لم يثبت خطؤها، من أخبارها التي فُحصت في سجل الشائعات بحكم معتمد"},
     "corrections": {"ar": "التصحيح", "how": "نسبة التعديلات المعلنة (بإشارة «تصحيح» أو «تحديث») من كل تعديلات أخبارها؛ التعديل الصامت يخفض المؤشر"},
     "attribution": {"ar": "الإسناد", "how": "نسبة الأخبار التي تذكر مصدرها بوضوح؛ والمصادر المجهولة تُعرض منفصلة"},
     "originality": {"ar": "الأصالة", "how": "في القصص التي غطتها أكثر من جهة: نسبة أخبارها التي ليست نسخًا دون نسبة"},
@@ -200,7 +200,7 @@ def compute(db: Session, outlet: Outlet, end: datetime | None = None, meth: Meth
             if v.label in WRONG and DENIAL.search(normalize_ar(f"{i.title} {i.text[:3000]}")):
                 continue  # مادة تنفي الشائعة لا تنشرها
             seen.add(item_id)
-            (bad if v.label in WRONG else good).append(_row(i, f"الادّعاء #{cid}: {v.label}"))
+            (bad if v.label in WRONG else good).append(_row(i, f"الشائعة #{cid}: {v.label}"))
     out["accuracy"] = _indicator("accuracy", good, bad, ms, cap=cap)
 
     # التصحيح: كل تعديل أو حذف، معلن أم صامت

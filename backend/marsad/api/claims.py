@@ -1,4 +1,4 @@
-"""الشائعات (الشاشة 5) وبطاقة الادّعاء (الشاشة 6)."""
+"""الشائعات (الشاشة 5) وبطاقة الشائعة (الشاشة 6)."""
 
 from __future__ import annotations
 
@@ -82,7 +82,7 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = De
                 stmt = stmt.where(or_(Claim.norm.contains(t, autoescape=True), Claim.search_norm.contains(t, autoescape=True)))
         return list(db.scalars(stmt.limit(limit)))
 
-    if hit is not None:  # Meilisearch: سريع مع أي عدد من الادّعاءات
+    if hit is not None:  # Meilisearch: سريع مع أي عدد من الشائعات
         found = {c.id: c for c in db.scalars(select(Claim).where(Claim.id.in_(hit[0])))}
         rows = [found[i] for i in hit[0] if i in found]
         # ما سُجّل للتو قد لا يكون فُهرس بعد (طابور الفهرسة مشغول): يُضاف من القاعدة في أول القائمة
@@ -120,7 +120,7 @@ def create_claim(body: ClaimIn, user: User = Depends(create), db: Session = Depe
     if item is not None and (old := core.claim_for_item(db, item.id)) is not None:
         # «تحقق من هذا الخبر» على خبر مرتبط بادّعاء: يُفتح الادّعاء الموجود بدل تسجيل ثانٍ
         return {**claim_row(old), "existing": True,
-                "message": "هذا الخبر مرتبط بادّعاء مسجّل من قبل؛ فتحنا بطاقته بدل تسجيل ادّعاء ثانٍ."}
+                "message": "هذا الخبر مرتبط بشائعة مسجّلة من قبل؛ فتحنا بطاقتها بدل تسجيل شائعة ثانية."}
     try:
         c = core.create_claim(db, user, body.text, item, body.speaker, "manual", body.tags)
     except core.ClaimError as e:
@@ -134,7 +134,7 @@ def create_claim(body: ClaimIn, user: User = Depends(create), db: Session = Depe
 
 @router.get("/claims/similar")
 def similar_claims(text: str = "", _: User = Depends(viewer), db: Session = Depends(get_db)):
-    """قبل التسجيل: النص كما سيُحفظ، وما فُهم منه (روابط، أرقام، تواريخ، ترويسة واتساب)، وادّعاءات مشابهة موجودة."""
+    """قبل التسجيل: النص كما سيُحفظ، وما فُهم منه (روابط، أرقام، تواريخ، ترويسة واتساب)، وشائعات مشابهة موجودة."""
     from marsad.claims.parse import parse
 
     info = parse(text[:20000])
@@ -378,7 +378,7 @@ class EngineAsk(BaseModel):
 @router.post("/claims/{cid}/engines")
 def ask_engines(cid: int, body: EngineAsk, bg: BackgroundTasks, user: User = Depends(require("engines.use", "claims.create")),
                 db: Session = Depends(get_db)):
-    """يرسل الادّعاء وأدلته إلى بوابة المحركات (اقتراح حكم)، والقرار يبقى للصحفي."""
+    """يرسل الشائعة وأدلته إلى بوابة المحركات (اقتراح حكم)، والقرار يبقى للصحفي."""
     c = db.get(Claim, cid) or _404()
     first = db.get(Item, c.first_item_id) if c.first_item_id else None
     notes = "\n".join(f"- دليل ({e.kind}، {e.grade or 'دون درجة'}): {e.title} {e.note}".strip() for e in c.evidence)

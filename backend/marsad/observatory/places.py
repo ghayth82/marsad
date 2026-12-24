@@ -1,4 +1,4 @@
-"""محافظة الادّعاء وموضوعه: اقتراح من النص بقائمة أسماء المحافظات والمدن والبلدات وكلمات الموضوعات.
+"""محافظة الشائعة وموضوعه: اقتراح من النص بقائمة أسماء المحافظات والمدن والبلدات وكلمات الموضوعات.
 
 المطابقة على النص الموحّد (normalize_ar: الهمزات والتاء المربوطة والألف المقصورة والتشكيل)، فتطابق «إربد» و«اربد»
 و«بإربد» و«لإربد». الاقتراح يُعرض على الصحفي ويستطيع تغييره؛ اختياره هو المعتمد في الخريطة والنشرة.
@@ -232,7 +232,7 @@ def _source_kind(db: Session, c: Claim) -> str:
 
 
 def ensure(db: Session, c: Claim) -> ClaimPlace:
-    """سجل المكان للادّعاء: يُنشأ بالاقتراح الآلي أول مرة، ويُحدَّث الاقتراح إن تغيّر النص ما لم يحدده الصحفي."""
+    """سجل المكان للشائعة: يُنشأ بالاقتراح الآلي أول مرة، ويُحدَّث الاقتراح إن تغيّر النص ما لم يحدده الصحفي."""
     p = db.get(ClaimPlace, c.id)
     s = suggest(c.text)
     if p is None:
@@ -257,7 +257,7 @@ def ensure(db: Session, c: Claim) -> ClaimPlace:
 
 
 def all_governorates(p: ClaimPlace) -> list[str]:
-    """المحافظات التي يُحسب فيها الادّعاء: كل ما ذكره (أو ما حدده الصحفي)، وأولها المحافظة الرئيسية."""
+    """المحافظات التي يُحسب فيها الشائعة: كل ما ذكره (أو ما حدده الصحفي)، وأولها المحافظة الرئيسية."""
     out = [g for g in (p.governorates or []) if g in GOVERNORATES]
     if p.governorate and p.governorate not in out:
         out.insert(0, p.governorate)
@@ -268,7 +268,7 @@ def all_governorates(p: ClaimPlace) -> list[str]:
 
 
 def backfill(db: Session, limit: int = 5000) -> int:
-    """يقترح مكانًا وموضوعًا لكل ادّعاء لم يُصنَّف بعد (الأحدث أولًا)."""
+    """يقترح مكانًا وموضوعًا لكل شائعة لم يُصنَّف بعد (الأحدث أولًا)."""
     from sqlalchemy import select
 
     done = set(db.scalars(select(ClaimPlace.claim_id)))
@@ -313,11 +313,11 @@ def view(p: ClaimPlace) -> dict:
 
 
 FALSE_VERDICTS = ("مفبرك", "مضلل")
-VERDICT_FILTERS = {"false": "الكاذبة والمضللة", "judged": "كل ما صدر حكمه", "all": "كل الادّعاءات"}
+VERDICT_FILTERS = {"false": "الكاذبة والمضللة", "judged": "كل ما صدر حكمه", "all": "كل الشائعات"}
 
 
 def _latest_labels(db: Session, ids: list[int]) -> dict[int, str]:
-    """الحكم المعتمد الأحدث لكل ادّعاء، باستعلام واحد."""
+    """الحكم المعتمد الأحدث لكل شائعة، باستعلام واحد."""
     from sqlalchemy import select
 
     from marsad.models.claims import Verdict
@@ -391,9 +391,9 @@ def _count(db: Session, rows, topic: str, verdicts: str):
 
 
 def aggregate(db: Session, start=None, end=None, topic: str = "", verdicts: str = "false") -> dict:
-    """عدد الادّعاءات في كل محافظة (بتاريخ أول ظهور، أو تاريخ التسجيل) وفي كل موضوع، مع أرقامها للنقر.
-    verdicts: false (الافتراضي: ما حُكم بأنه مفبرك أو مضلل) | judged (كل ما صدر حكمه) | all (كل الادّعاءات).
-    الادّعاء الذي يذكر أكثر من محافظة يُحسب في كل واحدة منها. ومع فترة محددة: عدد الفترة السابقة بالطول نفسه للمقارنة."""
+    """عدد الشائعات في كل محافظة (بتاريخ أول ظهور، أو تاريخ التسجيل) وفي كل موضوع، مع أرقامها للنقر.
+    verdicts: false (الافتراضي: ما حُكم بأنه مفبرك أو مضلل) | judged (كل ما صدر حكمه) | all (كل الشائعات).
+    الشائعة التي يذكر أكثر من محافظة يُحسب في كل واحدة منها. ومع فترة محددة: عدد الفترة السابقة بالطول نفسه للمقارنة."""
     if verdicts not in VERDICT_FILTERS:
         verdicts = "false"
     rows = _rows(db, start, end)
@@ -419,7 +419,7 @@ def aggregate(db: Session, start=None, end=None, topic: str = "", verdicts: str 
 
 
 def monthly(db: Session, start, end) -> dict:
-    """التصنيف الشهري المقارن: عدد الادّعاءات في الفترة حسب الموضوع العام ونوع المصدر والمنشأ، والتقاطع بينها."""
+    """التصنيف الشهري المقارن: عدد الشائعات في الفترة حسب الموضوع العام ونوع المصدر والمنشأ، والتقاطع بينها."""
     from collections import Counter
 
     from sqlalchemy import select

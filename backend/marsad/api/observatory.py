@@ -5,9 +5,9 @@ POST /api/observatory/bulletins                  «أنشئ الآن» (الأي
 GET/PUT /api/observatory/bulletins/{id}          قراءة وتحرير (التحرير يعيدها مسودة)
 POST /api/observatory/bulletins/{id}/approve     اعتماد المحرر أو إعادتها مسودة
 GET  /api/observatory/bulletins/{id}/export      Word / طباعة PDF / نص للمشاركة
-GET  /api/observatory/map                        عدد الادّعاءات لكل محافظة وموضوع (فترة وموضوع)
+GET  /api/observatory/map                        عدد الشائعات لكل محافظة وموضوع (فترة وموضوع)
 GET  /api/observatory/map/export                 الجدول نفسه للتصدير
-GET/PUT /api/claims/{id}/place                   محافظة الادّعاء وموضوعه (اقتراح آلي يغيّره الصحفي)
+GET/PUT /api/claims/{id}/place                   محافظة الشائعة وموضوعها (اقتراح آلي يغيّره الصحفي)
 GET  /api/observatory/seasons                    القواعد · POST/PUT/DELETE للمحرر
 GET  /api/observatory/seasons/expected           «متوقع هذا الأسبوع»
 GET/PUT /api/claims/{id}/howwe                   «كيف تحققنا» · /approve · /assistant
@@ -61,7 +61,7 @@ editor = require("verdicts.approve")
 def _claim(db: Session, cid: int) -> Claim:
     c = db.get(Claim, cid)
     if c is None:
-        raise HTTPException(404, "الادّعاء غير موجود")
+        raise HTTPException(404, "الشائعة غير موجودة")
     return c
 
 
@@ -247,7 +247,7 @@ def get_claim_privacy(cid: int, _: User = Depends(viewer), db: Session = Depends
 
 @router.put("/claims/{cid}/privacy")
 def put_claim_privacy(cid: int, body: PrivacyFlagIn, user: User = Depends(writer), db: Session = Depends(get_db)):
-    """«يذكر أشخاصًا عاديين»: تُحذف أسماؤهم تلقائيًا من كل ما يُنشر عن الادّعاء (النشرة والصفحة العامة)."""
+    """«يذكر أشخاصًا عاديين»: تُحذف أسماؤهم تلقائيًا من كل ما يُنشر عن الشائعة (النشرة والصفحة العامة)."""
     from marsad.observatory import privacy
 
     c = _claim(db, cid)
@@ -399,10 +399,10 @@ def monthly_export(fmt: str = "xlsx", month: str | None = None, auto: bool = Fal
         raise HTTPException(403, "تنزيل الملفات يحتاج صلاحية «تصدير البيانات». يمكنك الطباعة أو نسخ النص.")
     first, s, e = _month(db, month)
     out = places.monthly(db, s, e)
-    t = ex.Table(f"التصنيف الشهري للادّعاءات {first.month}/{first.year}",
-                 [("topic", "الموضوع العام"), ("source", "نوع المصدر"), ("origin", "المنشأ"), ("n", "عدد الادّعاءات")], out["rows"],
+    t = ex.Table(f"التصنيف الشهري للشائعات {first.month}/{first.year}",
+                 [("topic", "الموضوع العام"), ("source", "نوع المصدر"), ("origin", "المنشأ"), ("n", "عدد الشائعات")], out["rows"],
                  {"period": (s, e - timedelta(seconds=1)), "subtitle": f"المجموع: {out['total']}",
-                  "note": "اقتراح آلي من النص ونوع المصدر، يغيّره الصحفي في بطاقة الادّعاء. الموضوعات: " + "، ".join(places.DIM_TOPICS)})
+                  "note": "اقتراح آلي من النص ونوع المصدر، يغيّره الصحفي في بطاقة الشائعة. الموضوعات: " + "، ".join(places.DIM_TOPICS)})
     return ex.respond(t, fmt, ex.context(db), key="reports", label="التصنيف الشهري", title=first.strftime("%Y-%m"), autoprint=auto)
 
 @router.get("/observatory/map")
@@ -434,13 +434,13 @@ def export_map(fmt: str = "xlsx", start: str | None = Query(None, alias="from"),
     out = places.aggregate(db, s, e, topic, verdicts)
     rows = [{"name": g["name"], "n": g["n"], "percent": g["percent"], **({"prev": g["prev"], "change": g["change"]} if out["has_prev"] else {})}
             for g in out["governorates"]] + [{"name": "غير محددة", "n": out["unknown"]["n"], "percent": out["unknown"]["percent"]}]
-    cols = [("name", "المحافظة"), ("n", "عدد الادّعاءات"), ("percent", "النسبة ٪")]
+    cols = [("name", "المحافظة"), ("n", "عدد الشائعات"), ("percent", "النسبة ٪")]
     if out["has_prev"]:
         cols += [("prev", "الفترة السابقة"), ("change", "التغيّر")]
     t = ex.Table("خريطة الشائعات حسب المحافظة", cols, rows,
                  {"period": (s, e - timedelta(seconds=1) if e else None) if (s or e) else None,
                   "subtitle": " · ".join([f"الموضوع: {topic}" if topic else "كل الموضوعات", places.VERDICT_FILTERS[verdicts]]),
-                  "note": "الادّعاء الذي يذكر أكثر من محافظة يُحسب في كل واحدة منها."})
+                  "note": "الشائعة التي تذكر أكثر من محافظة تُحسب في كل واحدة منها."})
     return ex.respond(t, fmt, ex.context(db), key="reports", label="خريطة الشائعات", title=topic or "كل الموضوعات", autoprint=auto)
 
 
@@ -454,7 +454,7 @@ def get_place(cid: int, _: User = Depends(viewer), db: Session = Depends(get_db)
 class PlaceIn(BaseModel):
     governorate: str | None = None
     topic: str | None = None
-    places: list[str] | None = None  # كل المحافظات التي يذكرها الادّعاء (أولها الرئيسية)
+    places: list[str] | None = None  # كل المحافظات التي تذكرها الشائعة (أولها الرئيسية)
     dims: dict | None = None  # {"topic", "source", "origin"} للتصنيف الشهري المقارن
     reset: bool = False  # العودة إلى الاقتراح الآلي
 

@@ -77,7 +77,7 @@ def engine_accuracy(db: Session, by: str = "task") -> dict:
 # ---------- «ماذا فعلتُ اليوم» ----------
 
 GROUPS = [
-    ("claims", "ادّعاءات عملتَ عليها", ("claim.", "tip.claim", "tip.reply_match", "live.")),
+    ("claims", "شائعات عملتَ عليها", ("claim.", "tip.claim", "tip.reply_match", "live.")),
     ("evidence", "أدلة أضفتها", ("evidence.", "snapshot.", "labs.", "media.")),
     ("verdicts", "أحكام اقترحتها أو اعتمدتها", ("verdict.", "howwe.")),
     ("other", "أعمال أخرى", ()),
@@ -116,7 +116,7 @@ def day_doc(db: Session, user, log: dict):
 
     d = datetime.fromisoformat(log["date"])
     blocks: list[tuple] = [("kv", [("الصحفي", user.full_name or user.email), ("اليوم", date_ar(d)),
-                                   ("عدد الأعمال", str(log["total"])), ("ادّعاءات", str(log["claims"]))])]
+                                   ("عدد الأعمال", str(log["total"])), ("شائعات", str(log["claims"]))])]
     for g in log["groups"]:
         blocks.append(("h", f"{g['label']} ({len(g['items'])})"))
         blocks.append(("list", [f"{x['at']} — {x['label']}" + (f" ({x['target']})" if x["target"] else "") for x in g["items"]]))
@@ -143,7 +143,7 @@ def reply_templates(db: Session, c) -> dict:
 
     v = current_verdict(c, approved_only=True)
     if v is None:
-        raise ValueError("الردود الجاهزة لأحكام الادّعاءات المعتمدة فقط")
+        raise ValueError("الردود الجاهزة لأحكام الشائعات المعتمدة فقط")
     label = v.sublabel or v.label
     how = (approved_text(db, c, v) or "").strip()
     reason = _cut(how or (v.explanation or ""), 220)

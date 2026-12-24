@@ -55,10 +55,10 @@ def place_time(body: PlaceTimeIn, _: User = Depends(use)):
 
 @router.post("/place-time/attach")
 def place_time_attach(body: PlaceTimeAttachIn, user: User = Depends(attach_perm), db: Session = Depends(get_db)):
-    """يُرفق الحساب كاملًا دليلًا في الادّعاء بدرجة «مؤشر». يُعاد الحساب هنا فلا يُرفق إلا ما يحسبه البرنامج."""
+    """يُرفق الحساب كاملًا دليلًا في الشائعة بدرجة «مؤشر». يُعاد الحساب هنا فلا يُرفق إلا ما يحسبه البرنامج."""
     c = db.get(Claim, body.claim_id)
     if c is None:
-        raise HTTPException(404, "الادّعاء غير موجود")
+        raise HTTPException(404, "الشائعة غير موجودة")
     r = _compute(body)
     m = db.get(MediaFile, body.media_id) if body.media_id else None
     comp = "؛ ".join(x["text"] for x in r["comparisons"])
@@ -112,13 +112,13 @@ def _mmss(t: float) -> str:
 
 @router.post("/keyframes/{kid}/attach")
 def keyframe_attach(kid: int, body: KeyframeAttachIn, user: User = Depends(attach_perm), db: Session = Depends(get_db)):
-    """يُرفق لقطة من فيديو دليلًا في الادّعاء (صورة يُبحث عن أصلها)، دون درجة: الحكم بعد البحث للصحفي."""
+    """يُرفق لقطة من فيديو دليلًا في الشائعة (صورة يُبحث عن أصلها)، دون درجة: الحكم بعد البحث للصحفي."""
     k = db.get(MediaFile, kid)
     if k is None or k.kind != "keyframe":
         raise HTTPException(404, "اللقطة غير موجودة")
     c = db.get(Claim, body.claim_id)
     if c is None:
-        raise HTTPException(404, "الادّعاء غير موجود")
+        raise HTTPException(404, "الشائعة غير موجودة")
     parent = db.get(MediaFile, k.parent_id) if k.parent_id else None
     t = float((k.data or {}).get("t") or 0)
     dup = db.scalars(select(Evidence).where(Evidence.claim_id == c.id, Evidence.sha256 == k.sha256, Evidence.kind == "file")).first()

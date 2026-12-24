@@ -154,7 +154,7 @@ def rows(kind: str, ids: str = Query(""), panel: str | None = None, ref: int | N
 def impact_table(db: Session, s, e, imp: dict | None = None, ver: dict | None = None) -> Table:
     imp, ver = imp or core.impact(db, s, e), ver or core.verification(db, s, e)
     ids = lambda m: " ".join(map(str, m["drill"]["ids"]))  # noqa: E731
-    rows = [("ادّعاءات ظهرت", ver["claims"]["n"], ids(ver["claims"])),
+    rows = [("شائعات ظهرت", ver["claims"]["n"], ids(ver["claims"])),
             ("تحققات معتمدة", imp["verified"]["n"], ids(imp["verified"])),
             ("أحكام غير «صحيح»", imp["not_true"]["n"], ids(imp["not_true"])),
             ("صحّحه ناشره بعد التحقق", imp["publisher_corrected"]["n"], ids(imp["publisher_corrected"])),
@@ -175,7 +175,7 @@ def impact_doc(db: Session, s, e, imp: dict | None = None, ver: dict | None = No
         ("stats", [(imp["verified"]["n"], "تحققات معتمدة"),
                    (pct(imp["publisher_corrected"]["pct"]), f"صحّحه ناشره بعد التحقق ({imp['publisher_corrected']['n']})"),
                    (imp["spread_dropped"]["n"], f"شائعات هبط انتشارها بعد التصحيح (من {imp['spread_measured']['n']} قيس انتشارها)"),
-                   (ver["claims"]["n"], "ادّعاءات ظهرت في الفترة"), (duration_ar(t["median"]), "وسيط زمن التحقق"),
+                   (ver["claims"]["n"], "شائعات ظهرت في الفترة"), (duration_ar(t["median"]), "وسيط زمن التحقق"),
                    (imp["not_true"]["n"], "أحكام غير «صحيح»")]),
         ("h", "توزيع الأحكام"),
         ("table", Table("توزيع الأحكام", [("label", "الحكم"), ("n", "العدد")], [{"label": x["label"], "n": x["n"]} for x in ver["labels"]])),
@@ -217,7 +217,7 @@ def impact_export(fmt: str = "xlsx", days: int = 30, start: str | None = None, e
 
 def stats_doc(db: Session, user: User, s, e, topic: str | None, platform: str | None, P: dict | None = None,
               ver_all: dict | None = None) -> Doc:
-    """الإحصاءات نفسها (لا قائمة الادّعاءات): ملخص ثم جدول لكل لوحة. كلفة المحركات لمن يديرها فقط.
+    """الإحصاءات نفسها (لا قائمة الشائعات): ملخص ثم جدول لكل لوحة. كلفة المحركات لمن يديرها فقط.
     P: اللوحات محسوبة مسبقًا (من الذاكرة القصيرة)؛ ver_all: لوحة التحقق دون فلاتر لجدول الأثر."""
     P = P or {}
     ver = P.get("verification") or core.verification(db, s, e, topic, platform)
@@ -228,20 +228,20 @@ def stats_doc(db: Session, user: User, s, e, topic: str | None, platform: str | 
     t = ver["time_to_verdict_hours"]
     filters = "، ".join(x for x in (f"الموضوع: {topic}" if topic else "", f"المنصة: {platform}" if platform else "") if x)
     blocks: list[tuple] = [
-        ("stats", [(ver["claims"]["n"], "ادّعاءات ظهرت في الفترة"), (ver["decided"]["n"], "حُسمت بحكم معتمد"),
+        ("stats", [(ver["claims"]["n"], "شائعات ظهرت في الفترة"), (ver["decided"]["n"], "حُسمت بحكم معتمد"),
                    (ver["pending"]["n"], "بلا حكم بعد"), (duration_ar(t["median"]), "وسيط زمن التحقق"),
                    (ver["returns"]["n"], "شائعات عادت")]),
         ("h", "توزيع الأحكام"),
         ("table", Table("توزيع الأحكام", [("k", "الحكم"), ("n", "العدد")], [{"k": x["label"], "n": x["n"]} for x in ver["labels"]])),
         ("h", "حسب المنصة"),
-        ("table", Table("حسب المنصة", [("k", "المنصة"), ("n", "عدد الادّعاءات")], [{"k": x["key"], "n": x["n"]} for x in ver["by_platform"]])),
+        ("table", Table("حسب المنصة", [("k", "المنصة"), ("n", "عدد الشائعات")], [{"k": x["key"], "n": x["n"]} for x in ver["by_platform"]])),
         ("h", "حسب الموضوع"),
-        ("table", Table("حسب الموضوع", [("k", "الموضوع"), ("n", "عدد الادّعاءات")], [{"k": x["key"], "n": x["n"]} for x in ver["by_topic"]])),
+        ("table", Table("حسب الموضوع", [("k", "الموضوع"), ("n", "عدد الشائعات")], [{"k": x["key"], "n": x["n"]} for x in ver["by_topic"]])),
         ("h", "الشائعات العائدة"),
-        ("table", Table("الشائعات العائدة", [("text", "الادّعاء"), ("times", "مرات العودة")],
+        ("table", Table("الشائعات العائدة", [("text", "نص الشائعة"), ("times", "مرات العودة")],
                         [{"text": x["text"], "times": x["times"]} for x in ver["returns"]["top"]])),
         ("h", "الأكثر انتشارًا"),
-        ("table", Table("الأكثر انتشارًا", [("text", "الادّعاء"), ("topic", "الموضوع"), ("platform", "المنصة"), ("n", "عدد الظهورات"),
+        ("table", Table("الأكثر انتشارًا", [("text", "نص الشائعة"), ("topic", "الموضوع"), ("platform", "المنصة"), ("n", "عدد الظهورات"),
                                             ("verdict", "الحكم")],
                         [{"text": c["text"], "topic": c["topic"], "platform": c["platform"], "n": c["appearances"], "verdict": c["verdict"] or ""}
                          for c in spr["claims"]])),
@@ -260,7 +260,7 @@ def stats_doc(db: Session, user: User, s, e, topic: str | None, platform: str | 
     if has_permission(user, "stats.team"):
         tm = P.get("team") or core.team(db, s, e)
         blocks += [("h", "الفريق"), ("p", tm["note"]),
-                   ("table", Table("حجم العمل", [("name", "المستخدم"), ("created", "ادّعاءات سجّلها"), ("proposed", "أحكام اقترحها"),
+                   ("table", Table("حجم العمل", [("name", "المستخدم"), ("created", "شائعات سجّلها"), ("proposed", "أحكام اقترحها"),
                                                  ("approved", "أحكام اعتمدها"), ("hours", "وسيط الزمن حتى اعتماد أحكامه")],
                                    [{"name": p["name"], "created": p["created"]["n"], "proposed": p["proposed"]["n"], "approved": p["approved"]["n"],
                                      "hours": duration_ar(p["hours_to_verdict"]["median"])} for p in tm["people"]]))]

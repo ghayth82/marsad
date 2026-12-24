@@ -259,7 +259,7 @@ def test_stats_export_is_the_statistics_and_durations_plain(admin, make_client):
     names = wb.sheetnames
     assert names[0] == "ملخص" and "توزيع الأحكام" in names and "المصادر" in names and "تقرير الأثر" in names
     summary = " ".join(str(c.value) for row in wb["ملخص"].iter_rows() for c in row if c.value)
-    assert "ادّعاءات ظهرت في الفترة" in summary and "دولار" in summary  # المدير يدير المحركات
+    assert "شائعات ظهرت في الفترة" in summary and "دولار" in summary  # المدير يدير المحركات
     j, _ = invite_user(admin, make_client, "jst@example.com", ["journalist"])
     assert j.get("/api/stats/export", params={"fmt": "xlsx"}).status_code in (403,)
     ed, _ = invite_user(admin, make_client, "eds@example.com", ["editor"])

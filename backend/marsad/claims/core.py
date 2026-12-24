@@ -1,4 +1,4 @@
-"""الشائعات: سجل الادّعاءات والأحكام، عودة شائعة مكشوفة، الرادار، شجرة الانتشار، ClaimReview."""
+"""الشائعات: سجل الشائعات والأحكام، عودة شائعة مكشوفة، الرادار، شجرة الانتشار، ClaimReview."""
 
 from __future__ import annotations
 
@@ -57,9 +57,9 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
     raw = " ".join((text or "").split())
     text = " ".join(info["clean"].split()) if info and info["clean"] else raw
     if len(text) < 10:
-        raise ClaimError("نص الادّعاء قصير جدًا: اكتب جملة كاملة (10 أحرف على الأقل)")
+        raise ClaimError("نص الشائعة قصير جدًا: اكتب جملة كاملة (10 أحرف على الأقل)")
     if user is not None and (dup := recent_duplicate(db, user, text)) is not None:
-        return dup  # ضغطتان متتاليتان أو طلبان متوازيان بالنص نفسه: ادّعاء واحد
+        return dup  # ضغطتان متتاليتان أو طلبان متوازيان بالنص نفسه: شائعة واحدة
     seen = (item.published_at or item.captured_at) if item else (info and info["first_seen"]) or utcnow()
     meta = {}
     if info and (text != raw or info["links"] or info["phones"] or info["dates"] or info["whatsapp"]):
@@ -81,14 +81,14 @@ DUPLICATE_WINDOW = timedelta(seconds=10)
 
 
 def recent_duplicate(db: Session, user: User, text: str) -> Claim | None:
-    """ادّعاء سجّله المستخدم نفسه بالنص نفسه خلال آخر عشر ثوانٍ (إرسال مكرر لا ادّعاء جديد)."""
+    """شائعة سجّله المستخدم نفسه بالنص نفسه خلال آخر عشر ثوانٍ (إرسال مكرر لا شائعة جديدة)."""
     n = normalize_ar(" ".join((text or "").split()))
     return db.scalar(select(Claim).where(Claim.created_by == user.id, Claim.norm == n,
                                          Claim.created_at >= utcnow() - DUPLICATE_WINDOW).order_by(Claim.id).limit(1))
 
 
 def claim_for_item(db: Session, item_id: int) -> Claim | None:
-    """أول ادّعاء مرتبط بهذا الخبر (ظهر فيه أو سُجّل منه)، فلا يُسجَّل الخبر نفسه ادّعاءً ثانيًا."""
+    """أول شائعة مرتبط بهذا الخبر (ظهر فيه أو سُجّل منه)، فلا يُسجَّل الخبر نفسه شائعة ثانيًا."""
     return db.scalar(select(Claim).join(ClaimItem, ClaimItem.claim_id == Claim.id)
                      .where(ClaimItem.item_id == item_id, Claim.status != "archived").order_by(Claim.id).limit(1))
 
@@ -106,7 +106,7 @@ def search_blob(c: Claim) -> str:
 
 
 def refresh_search(db: Session, c: Claim) -> None:
-    """يُستدعى بعد إضافة دليل أو حكم: يحدّث نص البحث فيُعاد فهرسة الادّعاء (Meilisearch) ويصل إليه البحث في القاعدة."""
+    """يُستدعى بعد إضافة دليل أو حكم: يحدّث نص البحث فيُعاد فهرسة الشائعة (Meilisearch) ويصل إليه البحث في القاعدة."""
     db.flush()
     db.expire(c, ["evidence", "verdicts"])
     blob = search_blob(c)
@@ -115,7 +115,7 @@ def refresh_search(db: Session, c: Claim) -> None:
 
 
 def similar_claims(db: Session, text: str, limit: int = 3, threshold: float = 0.55, scan: int = 3000) -> list[dict]:
-    """ادّعاءات قريبة من النص (قبل تسجيله): تشابه الحروف بعد التوحيد، أو تطابق الكلمات."""
+    """شائعات قريبة من النص (قبل تسجيله): تشابه الحروف بعد التوحيد، أو تطابق الكلمات."""
     from marsad.claims.parse import clean_text
 
     t = normalize_ar(clean_text(text)[0])
@@ -173,7 +173,7 @@ def add_appearance(db: Session, c: Claim, item: Item, score: float, kind: str = 
 # نفي أو تصحيح أو تحقق: مادة تنقض الشائعة لا تعيد نشرها، فلا تُعدّ «عودة»
 DENIAL = re.compile(r"(نفي|تنفي|ينفي|نفت|نفى|غير صحيح|عار(ي)? عن الصح|لا صح[هة]|لا اساس|شائع[هة]|اشاع[هة]|حقيق[هة]|توضيح|"
                     r"تحذر من|يحذر من|مضلل|مفبرك|زائف|كاذب|تكذيب|تصحيح)")
-RETURN_ALERT_GAP = timedelta(days=7)  # تنبيه واحد لكل ادّعاء في الأسبوع مهما تكرر ظهوره
+RETURN_ALERT_GAP = timedelta(days=7)  # تنبيه واحد لكل شائعة في الأسبوع مهما تكرر ظهورها
 
 
 def first_approved_at(c: Claim) -> datetime | None:
@@ -207,8 +207,8 @@ def is_return(c: Claim, v: Verdict | None, item: Item, now: datetime | None = No
 
 
 def match_item(db: Session, item: Item) -> list[dict]:
-    """يقارن مادة جديدة بالادّعاءات المسجّلة. عودة شائعة مكشوفة (بعد 30 يومًا من حكمها، ولا تنفيها المادة) = تنبيه
-    واحد للادّعاء برابط التحقق السابق؛ ما عدا ذلك يُسجَّل ظهورًا عاديًا."""
+    """يقارن مادة جديدة بالشائعات المسجّلة. عودة شائعة مكشوفة (بعد 30 يومًا من حكمها، ولا تنفيها المادة) = تنبيه
+    واحد للشائعة برابط التحقق السابق؛ ما عدا ذلك يُسجَّل ظهورًا عاديًا."""
     sig = signature(item.title, item.text)
     out = []
     now = utcnow()
@@ -246,15 +246,15 @@ def match_item(db: Session, item: Item) -> list[dict]:
 
 
 def auto_extract(db: Session, item: Item) -> list[Claim]:
-    """ادّعاءات تلقائية من مواد مواقع التواصل والمواد التي تحمل علامات الشائعة (متداول، شاهد...).
-    الاستخراج الكامل لأي مادة يتم بالمحركات من بطاقة الادّعاء أو شاشة المحركات."""
-    if match_item(db, item):  # كل مادة تُقارن بالسجل: ظهور ادّعاء معروف أو عودة شائعة مكشوفة
+    """شائعات تلقائية من مواد مواقع التواصل والمواد التي تحمل علامات الشائعة (متداول، شاهد...).
+    الاستخراج الكامل لأي مادة يتم بالمحركات من بطاقة الشائعة أو شاشة المحركات."""
+    if match_item(db, item):  # كل مادة تُقارن بالسجل: ظهور شائعة معروفة أو عودة شائعة مكشوفة
         return []
     src_kind = item.source.kind if item.source else ""
     text = f"{item.title}. {item.text}"
     if src_kind not in ("telegram", "social") and not RUMOR_MARKERS.search(normalize_ar(text[:600])):
         return []
-    if is_denial(item):  # نفي رسمي أو تصحيح («الحكومة تنفي…»، جهة رسمية): يُعرض بيانًا رسميًا لا ادّعاءً جديدًا
+    if is_denial(item):  # نفي رسمي أو تصحيح («الحكومة تنفي…»، جهة رسمية): يُعرض بيانًا رسميًا لا شائعة جديدة
         return []
     first = re.split(r"(?<=[.!؟?])\s+|\n", (item.title or item.text).strip())[0][:400]
     if len(first) < 15 or not (re.search(r"\d", first) or re.search(r"(صوره|فيديو|قرار|اعلن|تعلن|وفاه|مقتل|اغلاق|تعطيل|رفع|خفض)", normalize_ar(first))):
@@ -320,7 +320,7 @@ def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, e
         raise ClaimError(str(e)) from None
     before = current_verdict(c)
     if current_verdict(c, approved_only=True) is not None and len(correction_reason.strip()) < 5:
-        raise ClaimError("لهذا الادّعاء حكم معتمد؛ تعديله تصحيح يُسجَّل علنًا، فاكتب سبب التصحيح")
+        raise ClaimError("لهذه الشائعة حكم معتمد؛ تعديل حكمها تصحيح يُسجَّل علنًا، فاكتب سبب التصحيح")
     v = Verdict(claim_id=c.id, label=label, evidence_grade=grade, explanation=explanation.strip(),
                 author_id=user.id, engine_batch_id=engine_batch_id, sublabel=sublabel, meta={})
     if correction_reason.strip():
@@ -375,12 +375,12 @@ def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, not
 
         if workflow.in_workflow(c) and v.author_id is not None and v.author_id == user.id:
             if not sole_approver(db, user, "verdicts.approve"):
-                raise PermissionError_("هذا الادّعاء في سير العمل التحريري: يعتمده مراجع ثانٍ غير كاتب الحكم")
+                raise PermissionError_("هذه الشائعة في سير العمل التحريري: يعتمد حكمها مراجع ثانٍ غير كاتب الحكم")
             warning = warning or SOLE_APPROVER_WARNING
         others = [x for x in pending if x.id != v.id]
         differ = [x for x in others if (x.label, x.evidence_grade) != (v.label, v.evidence_grade)]
         if differ and not resolve_others:
-            raise ChoiceNeeded("تنتظر اقتراحات مختلفة لهذا الادّعاء. اختر واحدًا صراحة، فتصير البقية «مستبدَلة» ويبقى أثرها في السجل.",
+            raise ChoiceNeeded("تنتظر اقتراحات مختلفة لهذه الشائعة. اختر واحدًا صراحة، فتصير البقية «مستبدَلة» ويبقى أثرها في السجل.",
                                [verdict_view(x) for x in pending])
     else:
         if not has_permission(user, "verdicts.approve"):
@@ -433,7 +433,7 @@ def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, not
 
 
 def material_change(old: str, new: str) -> bool:
-    """هل تغيّر معنى نص الادّعاء؟ المسافات والتشكيل والهمزات لا تُعدّ، أما الأرقام أو أكثر من تصويب طفيف فتُعدّ."""
+    """هل تغيّر معنى نص الشائعة؟ المسافات والتشكيل والهمزات لا تُعدّ، أما الأرقام أو أكثر من تصويب طفيف فتُعدّ."""
     import difflib
 
     a, b = normalize_ar(old or ""), normalize_ar(new or "")
@@ -445,17 +445,17 @@ def material_change(old: str, new: str) -> bool:
     return difflib.SequenceMatcher(None, a, b).ratio() < 0.97
 
 
-REOPEN_MESSAGE = ("تغيّر نص الادّعاء بعد اعتماد حكمه، فأُعيد الحكم إلى «بانتظار المراجعة» ليُراجَع على النص الجديد. "
+REOPEN_MESSAGE = ("تغيّر نص الشائعة بعد اعتماد حكمها، فأُعيد الحكم إلى «بانتظار المراجعة» ليُراجَع على النص الجديد. "
                   "الحكم السابق محفوظ في السجل، وأُبلغ من اعتمده.")
 
 
 def reopen_after_edit(db: Session, user: User, c: Claim, old_text: str) -> bool:
-    """تعديل جوهري لنص ادّعاء محكوم: لا يبقى الحكم المعتمد ملتصقًا بصمت بنص لم يُحكم عليه."""
+    """تعديل جوهري لنص شائعة محكوم: لا يبقى الحكم المعتمد ملتصقًا بصمت بنص لم يُحكم عليه."""
     v = current_verdict(c, approved_only=True)
     if v is None or not material_change(old_text, c.text):
         return False
     v.status = "reopened"
-    _note(c, v, note="أُعيد فتحه لأن نص الادّعاء تغيّر بعد الاعتماد", by=user.id, old_text=old_text[:2000])
+    _note(c, v, note="أُعيد فتحه لأن نص الشائعة تغيّر بعد الاعتماد", by=user.id, old_text=old_text[:2000])
     again = Verdict(claim_id=c.id, label=v.label, evidence_grade=v.evidence_grade, explanation=v.explanation,
                     author_id=v.author_id, engine_batch_id=v.engine_batch_id, sublabel=v.sublabel or "",
                     published_url=v.published_url or "", meta={})
@@ -467,7 +467,7 @@ def reopen_after_edit(db: Session, user: User, c: Claim, old_text: str) -> bool:
     record(db, user, "verdict.reopen", "claim", str(c.id), {"status": "approved", "verdict_id": v.id, "text": old_text[:2000]},
            {"status": "proposed", "verdict_id": again.id, "text": c.text[:2000]})
     _notify(db, [v.approved_by, v.author_id], "verdict.reopened",
-            f"↺ عدّل {user.full_name or 'زميل'} نص ادّعاء معتمد، فعاد حكمه «{v.label}» إلى المراجعة: «{_short(c)}»", c, skip=user.id)
+            f"↺ عدّل {user.full_name or 'زميل'} نص شائعة معتمدة، فعاد حكمها «{v.label}» إلى المراجعة: «{_short(c)}»", c, skip=user.id)
     return True
 
 
@@ -530,7 +530,7 @@ def coordination(nodes: list[dict], window_min: int = 30, min_sources: int = 3) 
 
 def radar(db: Session, hours: int = 3, baseline_days: int = 7, top: int = 15, now: datetime | None = None) -> list[dict]:
     """المواضيع التي تتصاعد فجأة: تكرار الكلمة في آخر ساعات مقارنة بمعدلها في الأيام السابقة.
-    يُحفظ دقيقتين ما لم يُرصد خبر جديد، فزيارة «الادّعاءات» و«الشائعات» لا تعيد الحساب كل مرة."""
+    يُحفظ دقيقتين ما لم يُرصد خبر جديد، فزيارة «الشائعات» و«الشائعات» لا تعيد الحساب كل مرة."""
     if now is not None:
         return _radar(db, hours, baseline_days, top, now)
     from sqlalchemy import func
@@ -601,7 +601,7 @@ def claimreview(db: Session, c: Claim, *_old) -> dict | None:
 
 
 def official_suggestions(db: Session, c: Claim, limit: int = 5) -> list[dict]:
-    """بيانات رسمية محتملة تنفي الادّعاء أو تؤكده: مواد من جهات رسمية أو مؤسسات، قريبة من النص."""
+    """بيانات رسمية محتملة تنفي الشائعة أو تؤكده: مواد من جهات رسمية أو مؤسسات، قريبة من النص."""
     sig = claim_sig(c)
     out = []
     q = select(Item, Outlet).join(Outlet, Outlet.id == Item.outlet_id).where(Outlet.kind.in_(["official", "institution"]))

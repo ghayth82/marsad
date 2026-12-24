@@ -8,7 +8,7 @@
    هكذا يكفي مرور واحد على 100 ألف مادة بدل مقارنة كل مادتين.
 4. الأزواج المتشابهة (≥ الحد) ضمن النافذة تُربط، والمجموعات المترابطة تُقسَّم بالنافذة الزمنية، ويُبقى ما فيه حسابات كافية.
 
-عودة شائعة: ادّعاء جديد (أو نص مُدخل) يشبه ادّعاءً اعتُمد حكمه قبل أكثر من 30 يومًا → شريط في البطاقة وتنبيه.
+عودة شائعة: شائعة جديدة (أو نص مُدخل) يشبه شائعة اعتُمد حكمها قبل أكثر من 30 يومًا → شريط في البطاقة وتنبيه.
 """
 
 from __future__ import annotations
@@ -100,8 +100,29 @@ def near_words(text: str) -> set[str]:
     return out
 
 
-def near_groups(posts: list[Post], window: timedelta) -> list[list[int]]:
-    """مكوّنات المواد المتقاربة في المفردات (بمؤشرات في posts)، من كل المواد: يُلحق بها شبه النسخ بمجموعات النسخ أو يكوّن مجموعة."""
+SEMANTIC_MAX = 600  # أحدث المواد التي تُقارن بالمعنى في كل فحص (النموذج المحلي على الجهاز، فلا نثقل الفحص الدوري)
+
+
+def semantic_pairs(db, posts: list[Post]) -> list[tuple[int, int]]:
+    """أزواج متقاربة بالمعنى (مؤشرات في posts) من «المطابقة بالمعنى» إن فعّلها المدير؛ فارغة إن كانت مطفأة أو غير جاهزة.
+    تلتقط الفكرة نفسها بصياغة مختلفة كليًا، وتمر بشروط «شبه النسخ» نفسها (حسابات مختلفة، داخل النافذة)."""
+    if db is None or len(posts) < 2:
+        return []
+    from marsad import semantic
+
+    idx = [i for i in range(len(posts)) if len(near_words(posts[i].text)) >= NEAR_MIN_WORDS][-SEMANTIC_MAX:]
+    if len(idx) < 2:
+        return []
+    try:
+        pairs = semantic.near_duplicate_pairs(db, [posts[i].text for i in idx])
+    except Exception:  # noqa: BLE001 — الطبقة اختيارية: الحملات تعمل بالنسخ وشبه النسخ وحدهما
+        return []
+    return [(idx[a], idx[b]) for a, b, _ in pairs]
+
+
+def near_groups(posts: list[Post], window: timedelta, extra: list[tuple[int, int]] | None = None) -> list[list[int]]:
+    """مكوّنات المواد المتقاربة في المفردات (بمؤشرات في posts)، من كل المواد: يُلحق بها شبه النسخ بمجموعات النسخ أو يكوّن مجموعة.
+    extra: أزواج متقاربة بالمعنى (semantic_pairs) تُضم بالشروط نفسها."""
     ws = {i: near_words(posts[i].text) for i in range(len(posts))}
     idx = [i for i in ws if len(ws[i]) >= NEAR_MIN_WORDS]
     inv: dict[str, list[int]] = defaultdict(list)
@@ -120,6 +141,10 @@ def near_groups(posts: list[Post], window: timedelta) -> list[list[int]]:
         if shared < 3 or posts[a].account == posts[b].account or abs(posts[a].when - posts[b].when) > window:
             continue
         if shared / min(len(ws[a]), len(ws[b])) >= NEAR_MIN:
+            dsu.union(a, b)
+    ok = set(idx)
+    for a, b in extra or []:
+        if a in ok and b in ok and posts[a].account != posts[b].account and abs(posts[a].when - posts[b].when) <= window:
             dsu.union(a, b)
     groups: dict[int, list[int]] = defaultdict(list)
     for i in idx:
@@ -215,8 +240,9 @@ class _DSU:
             self.p[max(ra, rb)] = min(ra, rb)
 
 
-def detect(posts: list[Post], window_hours: float = 6, min_accounts: int = 3, similarity: float = 0.6) -> list[dict]:
-    """المجموعات المرشّحة، الأكبر حسابات أولًا. لا تلمس القاعدة."""
+def detect(posts: list[Post], window_hours: float = 6, min_accounts: int = 3, similarity: float = 0.6, db=None) -> list[dict]:
+    """المجموعات المرشّحة، الأكبر حسابات أولًا. لا تكتب في القاعدة؛ db اختيارية لطبقة «المطابقة بالمعنى» وحدها
+    (دونها تبقى الدالة صافية: النسخ وشبه النسخ الحرفي)."""
     window = timedelta(hours=window_hours)
     posts = sorted(posts, key=lambda p: (p.when, p.id))
     keep: list[int] = []
@@ -290,7 +316,7 @@ def detect(posts: list[Post], window_hours: float = 6, min_accounts: int = 3, si
     # أو تكوّن مجموعة وحدها إن بلغت حساباتها الحد
     pos = {p.id: i for i, p in enumerate(posts)}
     owner = {pos[i]: k for k, c in enumerate(out) for i in c["item_ids"] if i in pos}
-    for g in near_groups(posts, window):
+    for g in near_groups(posts, window, semantic_pairs(db, posts)):
         anchors = {owner[i] for i in g if i in owner}
         rest = sorted((i for i in g if i not in owner), key=lambda i: (posts[i].when, posts[i].id))
         if not rest:
@@ -357,7 +383,7 @@ def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
     s = settings(db)
     since = now - timedelta(hours=s["lookback_hours"])
     posts = load_posts(db, since)
-    found = detect(posts, s["window_hours"], s["min_accounts"], s["similarity"])
+    found = detect(posts, s["window_hours"], s["min_accounts"], s["similarity"], db=db)
     existing = list(db.scalars(select(Campaign).where(Campaign.detected_at >= since - timedelta(days=7))))
     by_item: dict[int, Campaign] = {}
     for c in existing:
@@ -407,7 +433,7 @@ RETURN_JACCARD = 0.5
 
 
 def judged_before(c: Claim, cutoff: datetime) -> Verdict | None:
-    """الحكم المعتمد الحالي، إن كان أول اعتماد للادّعاء قبل الحدّ."""
+    """الحكم المعتمد الحالي، إن كان أول اعتماد للشائعة قبل الحدّ."""
     approved = [v for v in c.verdicts if v.status == "approved" and v.approved_at is not None]
     if not approved:
         return None
@@ -456,7 +482,7 @@ def rumor_returns(db: Session, text: str, exclude: int | None = None, now: datet
 
 
 def check_claim(db: Session, c: Claim, now: datetime | None = None, notify: bool = True) -> list[dict]:
-    """يفحص ادّعاءً واحدًا مرة واحدة: إن شابه ادّعاءً محكومًا قديمًا يُحفظ ذلك فيه ويصل تنبيه لمن يعنيه."""
+    """يفحص شائعة واحدةًا مرة واحدة: إن شابه شائعة محكومًا قديمًا يُحفظ ذلك فيه ويصل تنبيه لمن يعنيه."""
     now = now or utcnow()
     meta = c.meta or {}
     hits = rumor_returns(db, c.text, exclude=c.id, now=now, limit=3)
@@ -466,13 +492,13 @@ def check_claim(db: Session, c: Claim, now: datetime | None = None, notify: bool
         h = hits[0]
         if notify:
             db.add(Notification(kind="rumor.return", text=f"عادت شائعة حُكم عليها قبل {count_ar(h['age_days'], 'day')} ({h['label']}): "
-                                                          f"«{' '.join(c.text.split())[:120]}» يشبه ادّعاءً سابقًا. افتح الجديد: /claims/{c.id}"))
+                                                          f"«{' '.join(c.text.split())[:120]}» يشبه شائعة سابقة. افتح الجديد: /claims/{c.id}"))
     c.meta = meta
     return hits
 
 
 def scan_returns(db: Session, now: datetime | None = None, hours: int = 48) -> int:
-    """الادّعاءات الجديدة التي لم تُفحص بعد (كل ادّعاء مرة واحدة)."""
+    """الشائعات الجديدة التي لم تُفحص بعد (كل شائعة مرة واحدة)."""
     now = now or utcnow()
     made = 0
     for c in db.scalars(select(Claim).where(Claim.created_at >= now - timedelta(hours=hours)).order_by(Claim.id)):

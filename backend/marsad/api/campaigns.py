@@ -112,7 +112,7 @@ def export(request: Request, fmt: str = "xlsx", days: int = 7, status: str = "",
                  columns=[("id", "الرقم"), ("status", "الحالة"), ("text", "النص المشترك", "text"), ("first_account", "أول من نشر"),
                           ("accounts_count", "عدد الحسابات"), ("size", "عدد المنشورات"), ("first_at", "أول نشر"), ("span", "خلال"),
                           ("similarity", "أدنى تشابه"), ("accounts", "الحسابات", "text"),
-                          ("note", "ملاحظة الصحفي", "text"), ("claim", "الادّعاء", "text"), ("claim_link", "رابط الادّعاء")])
+                          ("note", "ملاحظة الصحفي", "text"), ("claim", "الشائعة", "text"), ("claim_link", "رابط الشائعة")])
     return ex.respond(t, fmt, ex.context(db), key="claims", label="تصدير", title="الحملات المنسّقة", folders=("الحملات المنسّقة",))
 
 
@@ -197,7 +197,7 @@ class ClaimIn(BaseModel):
 
 @router.post("/{cid}/claim")
 def to_claim(cid: int, body: ClaimIn, user: User = Depends(require("claims.create")), db: Session = Depends(get_db)):
-    """يفتح ادّعاءً من النص المشترك، ويربطه بكل مواد المجموعة (أولها «أول ظهور»)."""
+    """يفتح شائعة من النص المشترك، ويربطه بكل مواد المجموعة (أولها «أول ظهور»)."""
     from marsad.claims.core import ClaimError, add_appearance, create_claim
 
     c = db.get(Campaign, cid)
@@ -241,4 +241,4 @@ def rumor_return(body: ReturnIn, user: User = Depends(current_user), db: Session
             raise HTTPException(404, "غير موجود")
         text, exclude = c.text, c.id
     return {"matches": core.rumor_returns(db, text, exclude=exclude), "days": core.RETURN_DAYS,
-            "note": "تشابه في النص لا يعني أنه الادّعاء نفسه: قارن التفاصيل (التاريخ، المكان، الأرقام) قبل إعادة استعمال الحكم."}
+            "note": "تشابه في النص لا يعني أنه الشائعة نفسها: قارن التفاصيل (التاريخ، المكان، الأرقام) قبل إعادة استعمال الحكم."}

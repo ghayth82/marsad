@@ -1,6 +1,6 @@
 """دفتر المصادر البشرية: خاص بكل مستخدم، مشفّر، ويُشارك مع زملاء بالاسم فقط.
 
-صاحب المصدر وحده يعدّله ويحذفه ويشاركه. من شوركه معه يراه ويسجّل تواصله ويربطه بادّعاء.
+صاحب المصدر وحده يعدّله ويحذفه ويشاركه. من شوركه معه يراه ويسجّل تواصله ويربطه بشائعة.
 لا يظهر في البحث العام، ولا في أي تصدير عام، ولا للمدير.
 """
 
@@ -295,11 +295,11 @@ def add_link(cid: int, body: LinkIn, user: User = Depends(use), db: Session = De
         from marsad.models.claims import Claim
 
         if not {"monitor.view", "claims.create", "verdicts.approve"} & perms:
-            raise HTTPException(403, "لا تملك صلاحية الادّعاءات.")
+            raise HTTPException(403, "لا تملك صلاحية الشائعات.")
         if db.get(Claim, body.target_id) is None:
-            raise HTTPException(404, "هذا الادّعاء غير موجود.")
+            raise HTTPException(404, "هذه الشائعة غير موجودة.")
     else:
-        raise HTTPException(422, "اربط المصدر بشخص أو جهة، أو بادّعاء.")
+        raise HTTPException(422, "اربط المصدر بشخص أو جهة، أو بشائعة.")
     exists = db.scalar(select(ContactLink).where(ContactLink.contact_id == c.id, ContactLink.kind == body.kind,
                                                  ContactLink.target_id == body.target_id))
     if exists is None:
@@ -339,7 +339,7 @@ def _linked(db: Session, user: User, kind: str, tid: int, ring: vault.Keyring | 
 
 @router.get("/claims/{cid}/contacts")
 def claim_contacts(cid: int, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    """المصادر التي استُشيرت في هذا الادّعاء، مما تراه أنت فقط (مصادر زملائك الخاصة لا تظهر)."""
+    """المصادر التي استُشيرت في هذه الشائعة، مما تراه أنت فقط (مصادر زملائك الخاصة لا تظهر)."""
     return _linked(db, user, "claim", cid, _ring(request, user, db))
 
 
@@ -354,7 +354,7 @@ VISIBILITY = {
     "private": "الاسم والصفة والجهة والمجال وطرق التواصل والموثوقية وسببها والملاحظات، وملاحظات التواصل والروابط: "
                "مشفّرة بمفتاح لا يفتحه إلا أنت ومن شاركت المصدر معه. لا يقرؤها المدير، ولا من يملك النسخ الاحتياطية أو قاعدة البيانات.",
     "metadata": "ما يظهر لمن يدير الخادم أو يملك النسخ: عدد مصادرك، تواريخ الإضافة والتعديل والتواصل، وسيلة كل تواصل "
-                "(مكالمة، لقاء…)، مع من شاركت كل مصدر، وأي ادّعاء أو شخص أو جهة رُبط به.",
+                "(مكالمة، لقاء…)، مع من شاركت كل مصدر، وأي شائعة أو شخص أو جهة رُبط به.",
     "warning": "إن نسيت كلمة مرورك وأعاد المدير تعيينها، تفتح دفترك برمز الاسترداد. إن فقدت كلمة المرور ورمز الاسترداد معًا "
                "ضاعت مصادرك المشفّرة، ولا يستطيع أحد استرجاعها، ولا المدير.",
 }

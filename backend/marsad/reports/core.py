@@ -42,7 +42,7 @@ def _rising(db: Session, since: datetime, limit: int = 8) -> list[dict]:
 
 
 def _latest_verdicts(db: Session, since: datetime, until: datetime | None = None) -> list[tuple[Claim, Verdict, bool]]:
-    """آخر حكم معتمد لكل ادّعاء اعتُمد في الفترة. التصحيح يحل محل الحكم السابق، فلا يظهر الادّعاء مرتين بحكمين متعاكسين.
+    """آخر حكم معتمد لكل شائعة اعتُمد في الفترة. التصحيح يحل محل الحكم السابق، فلا يظهر الشائعة مرتين بحكمين متعاكسين.
     الثالث: هل صُحّح حكم سبق اعتماده."""
     stmt = select(Verdict.claim_id).where(Verdict.approved_at >= since, Verdict.status == "approved")
     if until is not None:
@@ -72,7 +72,7 @@ def _claims(db: Session, since: datetime, until: datetime | None = None) -> dict
 
 
 def _counts(db: Session, since: datetime, until: datetime) -> dict:
-    """أرقام المقارنة بين فترتين: ادّعاءات جديدة، أحكام معتمدة، شائعات عادت."""
+    """أرقام المقارنة بين فترتين: شائعات جديدة، أحكام معتمدة، شائعات عادت."""
     return {"new_claims": db.scalar(select(func.count()).select_from(Claim).where(Claim.created_at >= since, Claim.created_at < until)) or 0,
             "verdicts": len(_latest_verdicts(db, since, until)),
             "returns": db.scalar(select(func.count()).select_from(ClaimItem).where(
@@ -129,7 +129,7 @@ def build(db: Session, kind: str, now: datetime | None = None, since: datetime |
 def summary_text(c: dict) -> str:
     title = TITLES.get(c.get("kind"), "التقرير")
     lines = [f"{title} — مرصد التحقق",
-             f"الأخبار الجديدة: {c['items']:,} · الادّعاءات الجديدة: {c['claims']['new_count']:,} · الأحكام المعتمدة: {len(c['claims']['verdicts']):,}."]
+             f"الأخبار الجديدة: {c['items']:,} · الشائعات الجديدة: {c['claims']['new_count']:,} · الأحكام المعتمدة: {len(c['claims']['verdicts']):,}."]
     if c["claims"]["returns"]:
         lines.append(f"شائعات مكشوفة عادت: {len(c['claims']['returns']):,}.")
     for s in c["rising_stories"][:3]:
@@ -211,20 +211,20 @@ def report_doc(db: Session | None, r: Report, user: User | None = None):
     if cmp_:
         n, b = cmp_["now"], cmp_["before"]
         blocks += [("h", "ملخص للمدير: هذه الفترة مقارنة بالسابقة"),
-                   ("kv", [("ادّعاءات جديدة", f"{n['new_claims']} — {_arrow(n['new_claims'], b['new_claims'], r.kind)}"),
+                   ("kv", [("شائعات جديدة", f"{n['new_claims']} — {_arrow(n['new_claims'], b['new_claims'], r.kind)}"),
                            ("أحكام معتمدة", f"{n['verdicts']} — {_arrow(n['verdicts'], b['verdicts'], r.kind)}"),
                            ("شائعات عادت", f"{n['returns']} — {_arrow(n['returns'], b['returns'], r.kind)}")])]
     pend = live_pending(db, user) if db is not None and user is not None else c.get("pending")
     if pend:
         blocks += [("h", f"يحتاج قرارك ({len(pend)})"),
                    ("list", [f"«{p['text']}» — حكم مقترح: {p['label']} ({p['grade']})" for p in pend])]
-    blocks.append(("stats", [(c["items"], "أخبار جديدة"), (cl["new_count"], "ادّعاءات جديدة"), (len(cl["verdicts"]), "أحكام معتمدة"),
+    blocks.append(("stats", [(c["items"], "أخبار جديدة"), (cl["new_count"], "شائعات جديدة"), (len(cl["verdicts"]), "أحكام معتمدة"),
                              (c["edited_or_deleted"], "أخبار عُدّلت أو حُذفت")]))
     blocks += [("h", "القصص الصاعدة"), ("list", [f"{s['title']} — {count_ar(s['outlets'], 'source')}" for s in c["rising_stories"]])]
     blocks += [("h", "شائعات عادت"), ("list", [f"{x['text']} (عادت {count_ar(x['times'], 'time')})" for x in cl["returns"]])]
     blocks += [("h", "أحكام معتمدة"),
                ("list", [f"{v['label']} ({v['grade']}){' — حكم مصحَّح' if v.get('corrected') else ''}: {v['text']}" for v in cl["verdicts"]])]
-    blocks += [("h", "ادّعاءات جديدة"), ("list", [x["text"] for x in cl["new"]])]
+    blocks += [("h", "شائعات جديدة"), ("list", [x["text"] for x in cl["new"]])]
     if c["top_outlets"]:
         blocks += [("h", "أكثر الجهات نشرًا"), ("table", Table("أكثر الجهات نشرًا", [("name", "الجهة"), ("items", "عدد الأخبار")], c["top_outlets"]))]
     blocks += [("h", "المصادر"), ("p", sources_line(src))]
