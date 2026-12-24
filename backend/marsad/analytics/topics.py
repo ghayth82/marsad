@@ -39,11 +39,20 @@ GOVERNORATES: dict[str, list[str]] = {
 
 _N_TOPICS = {k: [normalize_ar(w) for w in ws] for k, ws in TOPICS.items()}
 _N_GOV = {k: [normalize_ar(w) for w in ws] for k, ws in GOVERNORATES.items()}
+_PRE = r"(?:^|\s)(?:و|ب|ل|ف)?(?:ال)?"
+_RX: dict[str, re.Pattern] = {}
+
+
+def _rx(word: str) -> re.Pattern:
+    p = _RX.get(word)
+    if p is None:
+        p = _RX[word] = re.compile(rf"{_PRE}{re.escape(word)}(?:\s|$)")
+    return p
 
 
 def _has(norm: str, word: str) -> bool:
-    # كلمة كاملة مع السوابق الشائعة (و، ب، ل، ال)
-    return re.search(rf"(?:^|\s)(?:و|ب|ل|ف)?(?:ال)?{re.escape(word)}(?:\s|$)", norm) is not None
+    # كلمة كاملة مع السوابق الشائعة (و، ب، ل، ال). فحص الوجود أولًا يتجنب التعبير النمطي لأغلب الكلمات الغائبة
+    return word in norm and _rx(word).search(norm) is not None
 
 
 def topic_of(text: str, tags: list[str] | None = None) -> str:

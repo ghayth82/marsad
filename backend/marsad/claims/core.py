@@ -454,15 +454,27 @@ def coordination(nodes: list[dict], window_min: int = 30, min_sources: int = 3) 
 # ---------- الرادار ----------
 
 def radar(db: Session, hours: int = 3, baseline_days: int = 7, top: int = 15, now: datetime | None = None) -> list[dict]:
-    """المواضيع التي تتصاعد فجأة: تكرار الكلمة في آخر ساعات مقارنة بمعدلها في الأيام السابقة."""
-    now = now or utcnow()
+    """المواضيع التي تتصاعد فجأة: تكرار الكلمة في آخر ساعات مقارنة بمعدلها في الأيام السابقة.
+    يُحفظ دقيقتين ما لم يُرصد خبر جديد، فزيارة «الادّعاءات» و«الشائعات» لا تعيد الحساب كل مرة."""
+    if now is not None:
+        return _radar(db, hours, baseline_days, top, now)
+    from sqlalchemy import func
+
+    from marsad.analytics import cache
+
+    ver = cache.fingerprint(db, select(func.max(Item.id)).scalar_subquery())
+    return cache.get(db, ("radar", hours, baseline_days, top, ver), lambda: _radar(db, hours, baseline_days, top, utcnow()),
+                     ttl=120)[0]
+
+
+def _radar(db: Session, hours: int, baseline_days: int, top: int, now: datetime) -> list[dict]:
     recent_from, base_from = now - timedelta(hours=hours), now - timedelta(days=baseline_days)
     recent, base = Counter(), Counter()
     samples: dict[str, list[int]] = {}
     surface: dict[str, Counter] = {}  # الجذع ← الكلمات كما كُتبت، فيُعرض «تربية دوام» لا «ترب دوام»
     from marsad.analysis.core import STOP
 
-    for it in db.scalars(select(Item).where(Item.captured_at >= base_from)):
+    for it in db.execute(select(Item.id, Item.title, Item.captured_at).where(Item.captured_at >= base_from)):  # العناوين فقط
         raw = re.findall(r"[\w\u0600-\u06FF]+", it.title or "")
         kept = [(w, normalize_ar(w)) for w in raw]
         kept = [(w, n) for w, n in kept if n not in STOP and len(n) > 1]

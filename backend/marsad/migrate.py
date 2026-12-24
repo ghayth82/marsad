@@ -42,10 +42,19 @@ def pending_diff(engine: Engine) -> list:
         return compare_metadata(mc, Base.metadata)
 
 
+# فهارس تُنشئها الترحيلات ولا تُعرَّف في النماذج: الفهرس التعبيري لوقت الخبر (0020)
+UNMODELED_INDEXES = {"ix_items_when"}
+
+
 def _ours(obj, name, type_, reflected, compare_to):
-    if type_ == "index" and reflected and compare_to is None and (name.endswith("_trgm") or name == "ix_items_when"):
+    """المرشّح الوحيد لما تديره ترحيلاتنا: يستعمله الفحص هنا وmigrations/env.py (التوليد التلقائي) معًا،
+    فلا يقترح التوليد حذف فهرس يحفظه الفحص."""
+    if type_ == "index" and reflected and compare_to is None and (name.endswith("_trgm") or name in UNMODELED_INDEXES):
         return False  # فهارس الثلاثيات (0012، خاصة بـ PostgreSQL) والفهرس التعبيري لوقت الخبر (0020) لا تُعرَّف في النماذج
     return not (type_ == "table" and reflected and compare_to is None and name.startswith("procrastinate"))
+
+
+include_object = _ours
 
 
 if __name__ == "__main__":

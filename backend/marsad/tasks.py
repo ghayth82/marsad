@@ -295,3 +295,19 @@ def observatory_tick(timestamp: int) -> dict:
         return {"bulletin": b.id if b else None, "season_alerts": n}
     finally:
         db.close()
+
+
+@bp.periodic(cron="*/5 * * * *", periodic_id="stats-facets")
+@bp.task(name="stats.facets", queue="system")
+def stats_facets(timestamp: int) -> int:
+    """كل خمس دقائق: الحساب المسبق للإحصاءات (المحافظات في الأخبار الجديدة أو المعدّلة)."""
+    from marsad.analytics.core import refresh_facets
+    from marsad.db import get_db
+
+    db = next(get_db())
+    try:
+        n = refresh_facets(db)
+        db.commit()
+        return n
+    finally:
+        db.close()

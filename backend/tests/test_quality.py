@@ -43,6 +43,7 @@ def make_day(feed, n=1000, outlets=20, seed=7):  # noqa: F811
         feed(f"موقع {k % outlets}", title, text, published=when, captured=when + timedelta(minutes=2), url=f"https://o{k % outlets}.example/n/{k}")
 
 
+@pytest.mark.perf
 @pytest.mark.timeout(900) if hasattr(pytest.mark, "timeout") else (lambda f: f)
 def test_case37_thousand_items_a_day(admin, feed, capsys):  # noqa: F811
     t = time.perf_counter()
@@ -64,8 +65,9 @@ def test_case37_thousand_items_a_day(admin, feed, capsys):  # noqa: F811
     radar_t, _ = timed("/api/rumors/radar")
     stories_t, _ = timed("/api/stories")
     with capsys.disabled():
-        print(f"\n[أداء] إدخال 1000 مادة مع التحليل: {ingest:.1f} ث ({ingest / 1000:.3f} ث لكل مادة، والمتاح 86 ث) | بحث {search_t:.2f}/{search2_t:.2f} ث | "
-              f"الرصد {live_t:.2f} ث | الرئيسية {dash_t:.2f} ث | الرادار {radar_t:.2f} ث | القصص {stories_t:.2f} ث")
+        # الحدود المطبوعة هي نفسها المفحوصة أدناه، فلا يوحي السطر بتجاوز لا يُفشل الاختبار
+        print(f"\n[أداء] إدخال 1000 مادة مع التحليل: {ingest:.1f} ث ({ingest / 1000:.3f} ث لكل مادة، الحد 2 ث) | بحث {search_t:.2f}/{search2_t:.2f} ث (الحد 2) | "
+              f"الرصد {live_t:.2f}/1.5 ث | الرئيسية {dash_t:.2f}/2 ث | الرادار {radar_t:.2f}/3 ث | القصص {stories_t:.2f}/2 ث")
     assert search_t < 2 and search2_t < 2  # البحث أقل من ثانيتين
     assert live_t < 1.5 and dash_t < 2 and radar_t < 3 and stories_t < 2
     assert ingest / 1000 < 2  # كل مادة تُحلَّل في أقل من ثانيتين، والمعدل المطلوب مادة كل 86 ثانية

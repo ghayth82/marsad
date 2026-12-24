@@ -31,16 +31,93 @@ def options(_: User = Depends(view)):
     return core.options()
 
 
+INLINE = 50  # قوائم التفصيل الأطول لا تُرسل مع الأرقام؛ تُطلب عند النقر (/api/stats/rows?panel=&ref=)
+
+
+def _panels(db: Session, user: User, names, days, start, end, topic, platform, fresh: bool = False) -> dict:
+    _period(days, start, end)  # فحص صيغة التاريخ أولًا
+    if "team" in names and not has_permission(user, "stats.team"):
+        raise HTTPException(403, "لوحة الفريق لمن يملك صلاحيتها")
+    try:
+        out = core.cached_panels(db, names, days, start, end, topic or None, platform or None, fresh)
+    except ValueError:
+        raise HTTPException(422, "التاريخ بصيغة 2026-11-01") from None
+    if "team" in out["panels"] and not has_permission(user, "engines.manage"):
+        t = dict(out["panels"]["team"])
+        t.pop("engine_cost_usd", None)  # كلفة المحركات بالدولار لمن يديرها فقط
+        t.pop("cost_per_verdict_usd", None)
+        out["panels"]["team"] = t
+    return out
+
+
+def _light(obj, reg: list | None = None):
+    """نسخة خفيفة: كل تفصيل أطول من INLINE يصير رقمًا مرجعيًا بترتيب ثابت يعيد /rows حسابه."""
+    reg = [] if reg is None else reg
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            if k == "drill" and isinstance(v, dict) and "ids" in v:
+                ids = v["ids"]
+                if len(ids) > INLINE:
+                    reg.append(ids)
+                    out[k] = {"kind": v["kind"], "n": len(ids), "ref": len(reg) - 1}
+                else:
+                    out[k] = {**v, "n": len(ids)}
+            else:
+                out[k] = _light(v, reg)
+        return out
+    if isinstance(obj, list):
+        return [_light(x, reg) for x in obj]
+    return obj
+
+
+_LIGHT: dict[int, tuple] = {}  # id(النتيجة المحفوظة) ← (النتيجة، الخفيفة، المراجع)
+
+
+def _light_cached(data: dict) -> tuple[dict, list]:
+    """الخفيفة وسجل مراجعها مرة واحدة لكل نتيجة محفوظة في الذاكرة القصيرة."""
+    hit = _LIGHT.get(id(data))
+    if hit is not None and hit[0] is data:
+        return hit[1], hit[2]
+    reg: list = []
+    light = _light(data, reg)
+    _LIGHT[id(data)] = (data, light, reg)  # النتيجة محفوظة معها فلا يُعاد استخدام معرّفها
+    while len(_LIGHT) > 64:
+        _LIGHT.pop(next(iter(_LIGHT)))
+    return light, reg
+
+
+def _refs(obj) -> list:
+    return _light_cached(obj)[1]
+
+
 @router.get("")
 def dashboards(days: int = 30, start: str | None = None, end: str | None = None, topic: str | None = None,
                platform: str | None = None, user: User = Depends(view), db: Session = Depends(get_db)):
-    s, e = _period(days, start, end)
-    out = core.all_dashboards(db, s, e, topic or None, platform or None, has_permission(user, "stats.team"))
-    out["can_team"] = has_permission(user, "stats.team")
-    if "team" in out and not has_permission(user, "engines.manage"):
-        out["team"].pop("engine_cost_usd", None)  # كلفة المحركات بالدولار لمن يديرها فقط
-        out["team"].pop("cost_per_verdict_usd", None)
-    return out
+    """كل اللوحات مع قوائم التفصيل كاملة (للتوافق وللتصدير). الواجهة تطلب كل لوحة وحدها من /panel/{name}."""
+    can_team = has_permission(user, "stats.team")
+    names = [n for n in core.PANELS if n != "team" or can_team]
+    p = _panels(db, user, names, days, start, end, topic, platform)
+    return {"period": {"start": p["start"].isoformat(), "end": p["end"].isoformat()}, **p["panels"], "can_team": can_team}
+
+
+@router.get("/panel/{name}")
+def panel(name: str, days: int = 30, start: str | None = None, end: str | None = None, topic: str | None = None,
+          platform: str | None = None, fresh: bool = False, limit: int = 100, user: User = Depends(view),
+          db: Session = Depends(get_db)):
+    """لوحة واحدة تُحسب عند فتح تبويبها، وتبقى في الذاكرة 5 دقائق ما لم تتغير البيانات («تحديث» يعيد حسابها)."""
+    if name not in core.PANELS:
+        raise HTTPException(404, "لوحة غير معروفة")
+    p = _panels(db, user, [name], days, start, end, topic, platform, fresh)
+    from datetime import datetime, timezone
+
+    light = dict(_light_cached(p["panels"][name])[0])
+    if name == "sources":  # آلاف الجهات: الأكثر أخبارًا أولًا، والباقي بـ «عرض المزيد»
+        light["total"] = len(light["outlets"])
+        light["outlets"] = light["outlets"][:max(1, min(limit, 10000))]
+    return {"period": {"start": p["start"].isoformat(), "end": p["end"].isoformat()}, "can_team": has_permission(user, "stats.team"),
+            "computed_at": datetime.fromtimestamp(p["computed_at"], timezone.utc).isoformat(), "cached": p["cached"],
+            name: light}
 
 
 @router.get("/spread/{cid}")
@@ -52,7 +129,21 @@ def spread(cid: int, _: User = Depends(view), db: Session = Depends(get_db)):
 
 
 @router.get("/rows")
-def rows(kind: str, ids: str = Query(""), _: User = Depends(view), db: Session = Depends(get_db)):
+def rows(kind: str, ids: str = Query(""), panel: str | None = None, ref: int | None = None, n: int | None = None,
+         days: int = 30, start: str | None = None, end: str | None = None, topic: str | None = None, platform: str | None = None,
+         user: User = Depends(view), db: Session = Depends(get_db)):
+    """ما حُسب منه رقم: بالمعرّفات مباشرة، أو بمرجع من /panel (اللوحة والفلاتر نفسها) فلا تُرسل القوائم الطويلة مسبقًا."""
+    if panel is not None and ref is not None:
+        if panel not in core.PANELS:
+            raise HTTPException(404, "لوحة غير معروفة")
+        p = _panels(db, user, [panel], days, start, end, topic, platform)
+        reg = _refs(p["panels"][panel])
+        if not 0 <= ref < len(reg) or (n is not None and len(reg[ref]) != n):
+            raise HTTPException(409, "تغيّرت الأرقام منذ فتح الصفحة. حدّث الصفحة ثم افتح الرقم من جديد.")
+        try:
+            return {"rows": core.rows(db, kind, reg[ref]), "n": len(reg[ref])}
+        except ValueError:
+            raise HTTPException(422, "قائمة غير صحيحة") from None
     try:
         id_list = [int(x) for x in ids.split(",") if x.strip()]
         return {"rows": core.rows(db, kind, id_list)}
@@ -60,13 +151,8 @@ def rows(kind: str, ids: str = Query(""), _: User = Depends(view), db: Session =
         raise HTTPException(422, "قائمة غير صحيحة") from None
 
 
-def _impact(days, start, end, db):
-    s, e = _period(days, start, end)
-    return s, e, core.impact(db, s, e), core.verification(db, s, e)
-
-
-def impact_table(db: Session, s, e) -> Table:
-    imp, ver = core.impact(db, s, e), core.verification(db, s, e)
+def impact_table(db: Session, s, e, imp: dict | None = None, ver: dict | None = None) -> Table:
+    imp, ver = imp or core.impact(db, s, e), ver or core.verification(db, s, e)
     ids = lambda m: " ".join(map(str, m["drill"]["ids"]))  # noqa: E731
     rows = [("ادّعاءات ظهرت", ver["claims"]["n"], ids(ver["claims"])),
             ("تحققات معتمدة", imp["verified"]["n"], ids(imp["verified"])),
@@ -81,8 +167,8 @@ def impact_table(db: Session, s, e) -> Table:
                  [{"k": k, "v": v, "ids": i} for k, v, i in rows], {"period": (s, e), "subtitle": imp["method"]})
 
 
-def impact_doc(db: Session, s, e) -> Doc:
-    imp, ver = core.impact(db, s, e), core.verification(db, s, e)
+def impact_doc(db: Session, s, e, imp: dict | None = None, ver: dict | None = None) -> Doc:
+    imp, ver = imp or core.impact(db, s, e), ver or core.verification(db, s, e)
     pct = lambda v: "—" if v is None else f"{v}٪"  # noqa: E731
     t = ver["time_to_verdict_hours"]
     return Doc("تقرير الأثر", [
@@ -94,7 +180,7 @@ def impact_doc(db: Session, s, e) -> Doc:
         ("h", "توزيع الأحكام"),
         ("table", Table("توزيع الأحكام", [("label", "الحكم"), ("n", "العدد")], [{"label": x["label"], "n": x["n"]} for x in ver["labels"]])),
         ("h", "الطريقة"), ("p", f"{imp['method']} كل رقم يُتتبع إلى أخباره من صفحة «الإحصاءات» في البرنامج."),
-        ("table", impact_table(db, s, e))], {"period": (s, e)})
+        ("table", impact_table(db, s, e, imp, ver))], {"period": (s, e)})
 
 
 @router.get("/impact.csv")
@@ -122,19 +208,23 @@ def impact_export(fmt: str = "xlsx", days: int = 30, start: str | None = None, e
         raise HTTPException(422, "صيغة غير معروفة")
     if fmt not in ("print", "text") and not has_permission(user, "data.export"):
         raise HTTPException(403, "لا تملك صلاحية التصدير. اطلبها من المدير.")
-    s, e = _period(days, start, end)
-    obj = impact_table(db, s, e) if fmt == "csv" else impact_doc(db, s, e)
+    p = _panels(db, user, ["impact", "verification"], days, start, end, None, None)
+    s, e, imp, ver = p["start"], p["end"], p["panels"]["impact"], p["panels"]["verification"]
+    obj = impact_table(db, s, e, imp, ver) if fmt == "csv" else impact_doc(db, s, e, imp, ver)
     return exports.respond(obj, fmt, exports.context(db), key="reports", label="تقرير", title="الأثر", autoprint=auto,
                            save=fmt not in ("print", "text") or has_permission(user, "data.export"))
 
 
-def stats_doc(db: Session, user: User, s, e, topic: str | None, platform: str | None) -> Doc:
-    """الإحصاءات نفسها (لا قائمة الادّعاءات): ملخص ثم جدول لكل لوحة. كلفة المحركات لمن يديرها فقط."""
-    ver = core.verification(db, s, e, topic, platform)
-    imp = core.impact(db, s, e)
-    src = core.sources(db, s, e)
-    spr = core.spread_overview(db, s, e, topic, platform)
-    geo = core.geography(db, s, e)
+def stats_doc(db: Session, user: User, s, e, topic: str | None, platform: str | None, P: dict | None = None,
+              ver_all: dict | None = None) -> Doc:
+    """الإحصاءات نفسها (لا قائمة الادّعاءات): ملخص ثم جدول لكل لوحة. كلفة المحركات لمن يديرها فقط.
+    P: اللوحات محسوبة مسبقًا (من الذاكرة القصيرة)؛ ver_all: لوحة التحقق دون فلاتر لجدول الأثر."""
+    P = P or {}
+    ver = P.get("verification") or core.verification(db, s, e, topic, platform)
+    imp = P.get("impact") or core.impact(db, s, e)
+    src = P.get("sources") or core.sources(db, s, e)
+    spr = P.get("spread") or core.spread_overview(db, s, e, topic, platform)
+    geo = P.get("geography") or core.geography(db, s, e)
     t = ver["time_to_verdict_hours"]
     filters = "، ".join(x for x in (f"الموضوع: {topic}" if topic else "", f"المنصة: {platform}" if platform else "") if x)
     blocks: list[tuple] = [
@@ -164,10 +254,11 @@ def stats_doc(db: Session, user: User, s, e, topic: str | None, platform: str | 
                           "first": r["first"]["n"], "delay": duration_ar(None if r["delay_minutes"]["median"] is None
                                                                          else r["delay_minutes"]["median"] / 60),
                           "uncredited": r["uncredited"]["n"]} for r in src["outlets"]])),
-        ("h", "الأثر"), ("table", impact_table(db, s, e)), ("p", imp["method"]),
+        ("h", "الأثر"), ("table", impact_table(db, s, e, imp, ver_all if ver_all is not None else (None if topic or platform else ver))),
+        ("p", imp["method"]),
     ]
     if has_permission(user, "stats.team"):
-        tm = core.team(db, s, e)
+        tm = P.get("team") or core.team(db, s, e)
         blocks += [("h", "الفريق"), ("p", tm["note"]),
                    ("table", Table("حجم العمل", [("name", "المستخدم"), ("created", "ادّعاءات سجّلها"), ("proposed", "أحكام اقترحها"),
                                                  ("approved", "أحكام اعتمدها"), ("hours", "وسيط الزمن حتى اعتماد أحكامه")],
@@ -186,7 +277,10 @@ def stats_export(fmt: str = "xlsx", days: int = 30, start: str | None = None, en
         raise HTTPException(422, "صيغة غير معروفة")
     if fmt not in ("print", "text") and not has_permission(user, "data.export"):
         raise HTTPException(403, "لا تملك صلاحية التصدير. اطلبها من المدير.")
-    s, e = _period(days, start, end)
-    return exports.respond(stats_doc(db, user, s, e, topic or None, platform or None), fmt, exports.context(db), key="reports",
+    names = [n for n in core.PANELS if n != "team" or has_permission(user, "stats.team")]
+    p = _panels(db, user, names, days, start, end, topic, platform)
+    ver_all = _panels(db, user, ["verification"], days, start, end, None, None)["panels"]["verification"] if topic or platform else None
+    doc = stats_doc(db, user, p["start"], p["end"], topic or None, platform or None, p["panels"], ver_all)
+    return exports.respond(doc, fmt, exports.context(db), key="reports",
                            label="إحصاءات", title="الإحصاءات", autoprint=auto,
                            save=fmt not in ("print", "text") or has_permission(user, "data.export"))

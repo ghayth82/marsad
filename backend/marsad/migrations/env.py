@@ -4,16 +4,10 @@ from alembic import context
 
 import marsad.models  # noqa: F401  تسجيل كل الجداول
 from marsad.db import Base
+from marsad.migrate import include_object  # المرشّح نفسه الذي يستعمله فحص الترحيلات (pending_diff)
 
 config = context.config
 target_metadata = Base.metadata
-
-
-def include_object(obj, name, type_, reflected, compare_to):
-    """جداول الطابور تديرها مكتبته، لا ترحيلاتنا."""
-    if type_ == "index" and reflected and compare_to is None and name.endswith("_trgm"):
-        return False  # فهارس الثلاثيات للبحث (ترحيل 0012) خاصة بـ PostgreSQL ولا تُعرَّف في النماذج
-    return not (type_ == "table" and reflected and compare_to is None and name.startswith("procrastinate"))
 
 
 def run() -> None:

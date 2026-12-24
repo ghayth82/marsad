@@ -1,6 +1,9 @@
 """حساب اللوحات. كل مؤشر يُعاد بالشكل {"n": العدد, "drill": {"kind": ..., "ids": [...]}}
 فيفتح الصحفي المواد أو الادّعاءات التي حُسب منها. الحساب في Python على مواد الفترة فقط،
-فيعمل بالشكل نفسه على PostgreSQL وSQLite."""
+فيعمل بالشكل نفسه على PostgreSQL وSQLite.
+
+الأداء: الاستعلامات تختار الأعمدة اللازمة فقط (لا نص الخبر كاملًا ولا نسخه)، والمحافظات تُقرأ من الحساب
+المسبق (item_facets) وما لم يُحسب بعد يُحسب في وقته، والنتيجة تُحفظ في الذاكرة دقائق (analytics.cache)."""
 
 from __future__ import annotations
 
@@ -11,13 +14,14 @@ from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, lazyload
 
 from marsad.analytics.topics import OTHER, TOPICS, governorates_in, topic_of
 from marsad.db import utcnow
 from marsad.engines.prompts import VERDICT_LABELS
 from marsad.models import User
 from marsad.models.analysis import Story
+from marsad.models.analytics import ItemFacet
 from marsad.models.claims import Claim, ClaimItem, Verdict
 from marsad.models.engines import EngineRun
 from marsad.models.monitoring import Item, ItemVersion, Outlet, Source
@@ -26,6 +30,8 @@ from marsad.core.arabic import count_ar
 
 TZ = "Asia/Amman"
 DRILL_CAP = 1000
+CHUNK = 2000  # حد قائمة IN في استعلام واحد
+FACETS_VERSION = "1"  # يُرفع حين تتغير قواعد المحافظات فيُعاد الحساب المسبق
 EFFECT_HOURS = 6
 
 PLATFORMS = {"rss": "مواقع", "sitemap": "مواقع", "page": "مواقع", "telegram": "تيليغرام", "youtube": "يوتيوب",
@@ -80,35 +86,64 @@ def final_verdict(c: Claim) -> Verdict | None:
     return ok[-1] if ok else None
 
 
+def chunks(ids, n: int = CHUNK):
+    ids = list(ids)
+    for i in range(0, len(ids), n):
+        yield ids[i:i + n]
+
+
+def _kind_label(kind: str | None, meta: dict | None) -> str:
+    kind = kind or "manual"
+    if kind == "social":
+        return (meta or {}).get("platform") or PLATFORMS["social"]
+    return PLATFORMS.get(kind, kind)
+
+
+def _fill_platforms(db: Session, item_ids, cache: dict) -> None:
+    """منصة أول ظهور لعدة ادّعاءات باستعلام واحد لكل دفعة، بدل جلب كل خبر وحده."""
+    need = [i for i in set(item_ids) if i and i not in cache]
+    for ch in chunks(need):
+        for iid, kind, meta in db.execute(select(Item.id, Source.kind, Source.meta)
+                                          .join(Source, Source.id == Item.source_id).where(Item.id.in_(ch))):
+            cache[iid] = _kind_label(kind, meta)
+    for i in need:
+        cache.setdefault(i, PLATFORMS["manual"])  # خبر حُذف: كما كان يُعامل
+
+
 def platform_of(db: Session, c: Claim, cache: dict) -> str:
     if c.origin == "tip":
         return TIP
     if not c.first_item_id:
         return NO_ITEM
     if c.first_item_id not in cache:
-        it = db.get(Item, c.first_item_id)
-        kind = it.source.kind if it and it.source else "manual"
-        if kind == "social" and it is not None:
-            kind_label = (it.source.meta or {}).get("platform") or PLATFORMS["social"]
-        else:
-            kind_label = PLATFORMS.get(kind, kind)
-        cache[c.first_item_id] = kind_label
+        _fill_platforms(db, [c.first_item_id], cache)
     return cache[c.first_item_id]
+
+
+def _claims_q():
+    # الأحكام تُحمَّل دفعة واحدة؛ الظهورات والأدلة لا تلزم الإحصاءات فلا تُحمَّل إلا عند طلبها
+    return select(Claim).options(lazyload(Claim.appearances), lazyload(Claim.evidence))
 
 
 def claims_in(db: Session, start: datetime, end: datetime, topic: str | None = None,
               platform: str | None = None) -> list[tuple[Claim, str, str]]:
-    """ادّعاءات ظهرت أول مرة في الفترة، مع موضوعها ومنصتها."""
-    rows = db.scalars(select(Claim).where(func.coalesce(Claim.first_seen_at, Claim.created_at) >= start,
-                                          func.coalesce(Claim.first_seen_at, Claim.created_at) < end)
+    """ادّعاءات ظهرت أول مرة في الفترة، مع موضوعها ومنصتها. تُحفظ في الجلسة فلا تُحسب مرتين لطلب واحد."""
+    memo = db.info.setdefault("stats_claims_in", {})
+    key = (start, end, topic, platform)
+    if key in memo:
+        return memo[key]
+    rows = db.scalars(_claims_q().where(func.coalesce(Claim.first_seen_at, Claim.created_at) >= start,
+                                        func.coalesce(Claim.first_seen_at, Claim.created_at) < end)
                       .order_by(Claim.id)).all()
-    cache: dict = {}
+    cache: dict = db.info.setdefault("stats_platforms", {})
+    _fill_platforms(db, [c.first_item_id for c in rows if c.origin != "tip"], cache)
     out = []
     for c in rows:
         t, p = topic_of(c.text, c.tags), platform_of(db, c, cache)
         if topic and t != topic or platform and p != platform:
             continue
         out.append((c, t, p))
+    memo[key] = out
     return out
 
 
@@ -141,33 +176,51 @@ def verification(db: Session, start: datetime, end: datetime, topic: str | None 
     ret_rows = db.execute(select(ClaimItem.claim_id, func.count()).where(ClaimItem.kind == "return",
                                                                          ClaimItem.added_at >= start, ClaimItem.added_at < end)
                           .group_by(ClaimItem.claim_id)).all()
-    allowed = None if not (topic or platform) else set(ids) | {
-        cid for cid, _ in ret_rows if _keep(db, cid, topic, platform)}
+    allowed = None if not (topic or platform) else set(ids) | _keep_many(db, [cid for cid, _ in ret_rows], topic, platform)
     returns = sorted(((cid, n) for cid, n in ret_rows if allowed is None or cid in allowed), key=lambda x: -x[1])
+    decided_set = set(decided)
+    top_text = dict(db.execute(select(Claim.id, Claim.text).where(Claim.id.in_([cid for cid, _ in returns[:10]] or [0]))).all())
     return {
         "claims": m(ids, "claims"),
         "decided": m(decided, "claims"),
-        "pending": m([i for i in ids if i not in set(decided)], "claims"),
+        "pending": m([i for i in ids if i not in decided_set], "claims"),
         "labels": [{"label": lb, **m(labels.get(lb, []), "claims")} for lb in VERDICT_LABELS],
         "time_to_verdict_hours": _stat(ttv),
         "by_topic": sorted(({"key": k, **m(v, "claims")} for k, v in by_topic.items()), key=lambda x: -x["n"]),
         "by_platform": sorted(({"key": k, **m(v, "claims")} for k, v in by_platform.items()), key=lambda x: -x["n"]),
         "returns": {**m([cid for cid, _ in returns], "claims"),
-                    "top": [{"claim_id": cid, "times": n, "text": db.get(Claim, cid).text[:140]} for cid, n in returns[:10]]},
+                    "top": [{"claim_id": cid, "times": n, "text": (top_text.get(cid) or "")[:140]} for cid, n in returns[:10]]},
     }
 
 
+def _keep_many(db: Session, cids: list[int], topic: str | None, platform: str | None) -> set[int]:
+    out: set[int] = set()
+    cache: dict = db.info.setdefault("stats_platforms", {})
+    for ch in chunks(cids):
+        rows = db.execute(select(Claim.id, Claim.text, Claim.tags, Claim.origin, Claim.first_item_id).where(Claim.id.in_(ch))).all()
+        _fill_platforms(db, [r.first_item_id for r in rows if r.origin != "tip"], cache)
+        for r in rows:
+            if topic and topic_of(r.text, r.tags) != topic:
+                continue
+            if platform and platform_of(db, r, cache) != platform:
+                continue
+            out.add(r.id)
+    return out
+
+
 def _keep(db: Session, cid: int, topic: str | None, platform: str | None) -> bool:
-    c = db.get(Claim, cid)
-    return bool(c) and (not topic or topic_of(c.text, c.tags) == topic) and (not platform or platform_of(db, c, {}) == platform)
+    return cid in _keep_many(db, [cid], topic, platform)
+
+
+_ITEM_TIME_COLS = (Item.id, Item.source_id, Item.outlet_id, Item.published_at, Item.captured_at)
 
 
 # ---------- لوحة الانتشار ----------
 
 def spread(db: Session, c: Claim) -> dict:
     """منحنى انتشار ادّعاء: مواد ومصادر في كل ساعة (أو يوم إن طال)، وعلامة الحكم، وأثر التصحيح."""
-    rows = db.execute(select(Item).join(ClaimItem, ClaimItem.item_id == Item.id).where(ClaimItem.claim_id == c.id)).scalars().all()
-    pts = sorted((item_time(it), it) for it in rows)
+    rows = db.execute(select(*_ITEM_TIME_COLS).join(ClaimItem, ClaimItem.item_id == Item.id).where(ClaimItem.claim_id == c.id)).all()
+    pts = sorted(((item_time(it), it) for it in rows), key=lambda x: (x[0], x[1].id))
     v = first_approval(c)
     vt = _aware(v.approved_at) if v else None
     if not pts:
@@ -176,7 +229,7 @@ def spread(db: Session, c: Claim) -> dict:
     hourly = _hours(t0, t1) <= 24 * 14
     step = timedelta(hours=1) if hourly else timedelta(days=1)
     base = t0.replace(minute=0, second=0, microsecond=0) if hourly else t0.replace(hour=0, minute=0, second=0, microsecond=0)
-    buckets: dict[int, list[Item]] = defaultdict(list)
+    buckets: dict[int, list] = defaultdict(list)
     for t, it in pts:
         buckets[int((t - base) / step)].append(it)
     n = int((t1 - base) / step) + 1
@@ -187,7 +240,7 @@ def spread(db: Session, c: Claim) -> dict:
             "verdict_at": vt.isoformat() if vt else None, "effect": effect(pts, vt)}
 
 
-def effect(pts: list[tuple[datetime, Item]], vt: datetime | None, hours: int = EFFECT_HOURS) -> dict | None:
+def effect(pts: list[tuple[datetime, object]], vt: datetime | None, hours: int = EFFECT_HOURS) -> dict | None:
     """معدّل الانتشار في الساعات الست قبل الحكم مقابل الست بعده."""
     if vt is None:
         return None
@@ -209,20 +262,66 @@ def spread_overview(db: Session, start: datetime, end: datetime, topic: str | No
                        for c, t, p in ranked]}
 
 
-def items_in(db: Session, start: datetime, end: datetime) -> list[Item]:
-    return db.scalars(select(Item).where(func.coalesce(Item.published_at, Item.captured_at) >= start,
-                                         func.coalesce(Item.published_at, Item.captured_at) < end)).all()
+def _in_window(start: datetime, end: datetime):
+    w = func.coalesce(Item.published_at, Item.captured_at)  # يطابق الفهرس ix_items_when
+    return (w >= start, w < end)
+
+
+def items_in(db: Session, start: datetime, end: datetime, *cols):
+    """أخبار الفترة: بالأعمدة المطلوبة فقط إن حُددت (أسرع بكثير من الصفوف الكاملة مع نسخها)."""
+    if cols:
+        return db.execute(select(*cols).where(*_in_window(start, end))).all()
+    return db.scalars(select(Item).where(*_in_window(start, end))).all()
+
+
+def facet_sig(content_hash: str | None) -> str:
+    return f"{FACETS_VERSION}:{content_hash or ''}"
+
+
+def govs_of(norm: str | None, title: str | None, text: str | None) -> list[str]:
+    return governorates_in(norm or normalize_ar(f"{title or ''} {text or ''}"))
+
+
+def refresh_facets(db: Session, limit: int = 5000) -> int:
+    """الحساب المسبق: يملأ item_facets لأحدث الأخبار التي لم تُحسب أو تغيّر نصها. يعيد عدد ما حُسب."""
+    rows = db.execute(select(Item.id, Item.content_hash, Item.norm, Item.title, Item.text)
+                      .outerjoin(ItemFacet, ItemFacet.item_id == Item.id)
+                      .where((ItemFacet.item_id.is_(None)) | (ItemFacet.sig != (FACETS_VERSION + ":") + Item.content_hash))
+                      .order_by(Item.id.desc()).limit(limit)).all()
+    if not rows:
+        return 0
+    have = set()
+    for ch in chunks([r.id for r in rows]):
+        have |= set(db.scalars(select(ItemFacet.item_id).where(ItemFacet.item_id.in_(ch))))
+    now = utcnow()
+    for r in rows:
+        govs = "|".join(govs_of(r.norm, r.title, r.text))
+        if r.id in have:
+            f = db.get(ItemFacet, r.id)
+            f.sig, f.govs, f.computed_at = facet_sig(r.content_hash), govs, now
+        else:
+            db.add(ItemFacet(item_id=r.id, sig=facet_sig(r.content_hash), govs=govs, computed_at=now))
+    db.flush()
+    return len(rows)
 
 
 def geography(db: Session, start: datetime, end: datetime) -> dict:
     gov = defaultdict(list)
     heat = defaultdict(list)  # (يوم، ساعة) بتوقيت عمّان
     tz = ZoneInfo(TZ)
-    for it in items_in(db, start, end):
-        for g in governorates_in(it.norm or normalize_ar(f"{it.title} {it.text}")):
-            gov[g].append(it.id)
-        lt = item_time(it).astimezone(tz)
-        heat[(lt.weekday(), lt.hour)].append(it.id)
+    rows = db.execute(select(Item.id, Item.published_at, Item.captured_at, Item.content_hash, ItemFacet.sig, ItemFacet.govs)
+                      .outerjoin(ItemFacet, ItemFacet.item_id == Item.id).where(*_in_window(start, end))).all()
+    stale = [r.id for r in rows if r.sig != facet_sig(r.content_hash)]
+    fresh: dict[int, list[str]] = {}
+    for ch in chunks(stale, 500):  # ما لم يُحسب مسبقًا بعد: يُحسب الآن دون كتابة (الطلب للقراءة فقط)
+        for r in db.execute(select(Item.id, Item.norm, Item.title, Item.text).where(Item.id.in_(ch))):
+            fresh[r.id] = govs_of(r.norm, r.title, r.text)
+    for r in rows:
+        gs = fresh[r.id] if r.id in fresh else ([g for g in r.govs.split("|") if g] if r.govs else [])
+        for g in gs:
+            gov[g].append(r.id)
+        lt = item_time(r).astimezone(tz)
+        heat[(lt.weekday(), lt.hour)].append(r.id)
     from marsad.analytics.topics import GOVERNORATES
     return {"governorates": [{"key": g, **m(gov.get(g, []), "items")} for g in GOVERNORATES],
             "heatmap": [{"day": d, "hour": h, **m(heat.get((d, h), []), "items")} for d in range(7) for h in range(24)]}
@@ -235,7 +334,7 @@ def _domain(url: str) -> str:
     return h[4:] if h.startswith("www.") else h
 
 
-def credits(item: Item, first: Item, first_outlet: Outlet | None) -> bool:
+def credits(item, first, first_outlet: Outlet | None) -> bool:
     """هل تذكر المادة الناشر الأول باسمه أو بنطاق موقعه؟"""
     body = item.norm or normalize_ar(f"{item.title} {item.text}")
     raw = f"{item.title} {item.text}".lower()
@@ -244,22 +343,35 @@ def credits(item: Item, first: Item, first_outlet: Outlet | None) -> bool:
     return bool(name and name in body) or bool(dom and dom in raw) or bool(first.url and first.url in raw)
 
 
+_SRC_COLS = (Item.id, Item.outlet_id, Item.status, Item.story_id, Item.url, Item.published_at, Item.captured_at)
+
+
 def sources(db: Session, start: datetime, end: datetime) -> dict:
-    items = items_in(db, start, end)
-    by_outlet: dict[int, list[Item]] = defaultdict(list)
+    items = items_in(db, start, end, *_SRC_COLS)
+    by_outlet: dict[int, list] = defaultdict(list)
     for it in items:
         by_outlet[it.outlet_id].append(it)
-    # التعديل والحذف من سجل النسخ (المادة قد تُعدَّل ثم تعود)
-    edited = set(db.scalars(select(ItemVersion.item_id).where(ItemVersion.change == "edit",
-                                                              ItemVersion.item_id.in_([i.id for i in items]))).all()) if items else set()
+    # التعديل والحذف من سجل النسخ (المادة قد تُعدَّل ثم تعود). على الأخبار مباشرة لا قائمة معرّفات طويلة
+    edited = set(db.scalars(select(ItemVersion.item_id).join(Item, Item.id == ItemVersion.item_id)
+                            .where(ItemVersion.change == "edit", *_in_window(start, end)).distinct()).all()) if items else set()
     deleted = {i.id for i in items if i.status == "deleted"}
     story_ids = {i.story_id for i in items if i.story_id}
-    first_of = {}
-    for s in db.scalars(select(Story).where(Story.id.in_(story_ids))).all() if story_ids else []:
-        if s.first_item_id:
-            first_of[s.id] = db.get(Item, s.first_item_id)
+    first_ids: dict[int, int] = {}
+    for ch in chunks(story_ids):
+        first_ids.update({sid: fid for sid, fid in db.execute(select(Story.id, Story.first_item_id).where(Story.id.in_(ch))) if fid})
+    first_rows = {}
+    for ch in chunks(set(first_ids.values())):
+        first_rows.update({r.id: r for r in db.execute(select(*_SRC_COLS).where(Item.id.in_(ch)))})
+    first_of = {sid: first_rows[fid] for sid, fid in first_ids.items() if fid in first_rows}
+    # النص يلزم فقط لفحص النسبة: أخبار في قصة نشرها غير ناشرها الأول
+    need_text = [it.id for it in items if (f := first_of.get(it.story_id)) and f.id != it.id and f.outlet_id != it.outlet_id]
+    texts: dict[int, tuple] = {}
+    for ch in chunks(need_text, 500):
+        texts.update({r.id: r for r in db.execute(select(Item.id, Item.title, Item.text, Item.norm).where(Item.id.in_(ch)))})
     delays, firsts, uncredited = defaultdict(list), defaultdict(list), defaultdict(list)
-    outlets = {o.id: o for o in db.scalars(select(Outlet).where(Outlet.id.in_(list(by_outlet) or [0]))).all()}
+    outlets = {}
+    for ch in chunks(set(by_outlet) | {f.outlet_id for f in first_rows.values()}):
+        outlets.update({o.id: o for o in db.scalars(select(Outlet).where(Outlet.id.in_(ch))).all()})
     for it in items:
         f = first_of.get(it.story_id)
         if not f:
@@ -271,7 +383,7 @@ def sources(db: Session, start: datetime, end: datetime) -> dict:
             continue
         delays[it.outlet_id].append(max(0.0, (item_time(it) - item_time(f)).total_seconds() / 60))
         fo = outlets.get(f.outlet_id) or db.get(Outlet, f.outlet_id)
-        if not credits(it, f, fo):
+        if not credits(texts.get(it.id) or it, f, fo):
             uncredited[it.outlet_id].append(it.id)
     rows = []
     for oid, its in by_outlet.items():
@@ -304,27 +416,32 @@ def kappa_multi(pairs: list[tuple[str, str]]) -> float | None:
 def team(db: Session, start: datetime, end: datetime) -> dict:
     users = {u.id: u for u in db.scalars(select(User)).all()}
     per: dict[int, dict] = defaultdict(lambda: {"created": [], "proposed": [], "approved": [], "hours": []})
-    for c in db.scalars(select(Claim).where(Claim.created_at >= start, Claim.created_at < end)).all():
-        if c.created_by:
-            per[c.created_by]["created"].append(c.id)
+    for cid, by in db.execute(select(Claim.id, Claim.created_by).where(Claim.created_at >= start, Claim.created_at < end)
+                              .order_by(Claim.id)).all():
+        if by:
+            per[by]["created"].append(cid)
     vs = db.scalars(select(Verdict).where(Verdict.created_at >= start, Verdict.created_at < end)).all()
     reviewed = [v for v in vs if v.status in ("approved", "rejected") and v.author_id]
     for v in vs:
         if v.author_id:
             per[v.author_id]["proposed"].append(v.claim_id)
-    for v in db.scalars(select(Verdict).where(Verdict.approved_at >= start, Verdict.approved_at < end,
-                                              Verdict.status == "approved")).all():
+    approved = db.scalars(select(Verdict).where(Verdict.approved_at >= start, Verdict.approved_at < end,
+                                                Verdict.status == "approved")).all()
+    seen = {}
+    for ch in chunks({v.claim_id for v in approved if v.author_id}):
+        seen.update({r.id: claim_seen(r) for r in db.execute(select(Claim.id, Claim.first_seen_at, Claim.created_at)
+                                                                  .where(Claim.id.in_(ch)))})
+    for v in approved:
         if v.approved_by:
             per[v.approved_by]["approved"].append(v.claim_id)
-        if v.author_id:
-            c = db.get(Claim, v.claim_id)
-            per[v.author_id]["hours"].append(max(0.0, _hours(claim_seen(c), _aware(v.approved_at))))
+        if v.author_id and v.claim_id in seen:
+            per[v.author_id]["hours"].append(max(0.0, _hours(seen[v.claim_id], _aware(v.approved_at))))
     # اتفاق المحرك مع الحكم النهائي: كل ادّعاء له اقتراح من المحركات وحكم معتمد
     pairs = []
     # المعرّفات أولًا: DISTINCT على صفوف فيها JSON لا يعمل في PostgreSQL
     eng_ids = db.scalars(select(Verdict.claim_id).where(Verdict.engine_batch_id.is_not(None), Verdict.created_at >= start,
                                                        Verdict.created_at < end).distinct()).all()
-    for c in db.scalars(select(Claim).where(Claim.id.in_(eng_ids))).all() if eng_ids else []:
+    for c in (c for ch in chunks(eng_ids) for c in db.scalars(_claims_q().where(Claim.id.in_(ch)).order_by(Claim.id)).all()):
         eng = next((v for v in c.verdicts if v.engine_batch_id), None)
         fin = final_verdict(c)
         if eng and fin:
@@ -354,26 +471,36 @@ def team(db: Session, start: datetime, end: datetime) -> dict:
 def impact(db: Session, start: datetime, end: datetime) -> dict:
     vs = db.scalars(select(Verdict).where(Verdict.status == "approved", Verdict.approved_at >= start,
                                           Verdict.approved_at < end)).all()
+    loaded = {}
+    for ch in chunks({v.claim_id for v in vs}):
+        loaded.update({c.id: c for c in db.scalars(_claims_q().where(Claim.id.in_(ch))).all()})
     claims = {}
     for v in vs:
-        c = db.get(Claim, v.claim_id)
-        fa = first_approval(c)
+        c = loaded.get(v.claim_id)
+        fa = first_approval(c) if c else None
         if fa and fa.id == v.id:  # أول اعتماد فقط، فلا يُعدّ التصحيح تحققًا جديدًا
             claims[c.id] = (c, _aware(v.approved_at))
+    apps: dict[int, list[int]] = defaultdict(list)
+    for ch in chunks(claims):
+        for cid, iid in db.execute(select(ClaimItem.claim_id, ClaimItem.item_id).where(ClaimItem.claim_id.in_(ch))
+                                   .order_by(ClaimItem.id)):
+            apps[cid].append(iid)
     corrected, corrected_items, dropped, measured, misleading = [], [], [], [], []
     for cid, (c, vt) in claims.items():
         fin = final_verdict(c)
         if fin and fin.label != "صحيح":
             misleading.append(cid)
-        item_ids = [ci.item_id for ci in c.appearances]
-        if item_ids:
-            changed = db.scalars(select(ItemVersion.item_id).where(ItemVersion.item_id.in_(item_ids),
+        item_ids = apps.get(cid, [])
+        rows_ = []
+        for ch in chunks(item_ids):
+            changed = db.scalars(select(ItemVersion.item_id).where(ItemVersion.item_id.in_(ch),
                                                                   ItemVersion.change.in_(("edit", "delete")),
                                                                   ItemVersion.captured_at > vt)).all()
-            if changed:
+            if changed and cid not in corrected:
                 corrected.append(cid)
-                corrected_items.extend(changed)
-        pts = sorted((item_time(it), it) for it in db.scalars(select(Item).where(Item.id.in_(item_ids or [0]))).all())
+            corrected_items.extend(changed)
+            rows_ += db.execute(select(*_ITEM_TIME_COLS).where(Item.id.in_(ch))).all()
+        pts = sorted(((item_time(it), it) for it in rows_), key=lambda x: (x[0], x[1].id))
         e = effect(pts, vt)
         if e and e["before"]["n"]:
             measured.append(cid)
@@ -402,7 +529,7 @@ def options() -> dict:
 def rows(db: Session, kind: str, ids: list[int]) -> list[dict]:
     ids = ids[:DRILL_CAP]
     if kind == "claims":
-        found = {c.id: c for c in db.scalars(select(Claim).where(Claim.id.in_(ids))).all()}
+        found = {c.id: c for c in db.scalars(_claims_q().where(Claim.id.in_(ids))).all()}
         out = []
         for i in ids:
             if i in found:
@@ -412,12 +539,63 @@ def rows(db: Session, kind: str, ids: list[int]) -> list[dict]:
                             "meta": fv.label if fv else "دون حكم", "at": claim_seen(c).isoformat()})
         return out
     if kind == "items":
-        found = {it.id: it for it in db.scalars(select(Item).where(Item.id.in_(ids))).all()}
-        outlets = {o.id: o.name for o in db.scalars(select(Outlet)).all()}
+        found = {it.id: it for it in db.execute(select(Item.id, Item.title, Item.url, Item.outlet_id, Item.published_at,
+                                                         Item.captured_at).where(Item.id.in_(ids))).all()}
+        outlets = dict(db.execute(select(Outlet.id, Outlet.name).where(Outlet.id.in_({it.outlet_id for it in found.values()} or {0}))).all())
         return [{"id": i, "title": found[i].title or found[i].url, "link": found[i].url, "external": True,
                  "meta": outlets.get(found[i].outlet_id, ""), "at": item_time(found[i]).isoformat()}
                 for i in ids if i in found]
     raise ValueError("نوع غير معروف")
+
+
+PANELS = ("verification", "spread", "geography", "sources", "impact", "team")
+
+
+def panel(db: Session, name: str, start: datetime, end: datetime, topic: str | None = None, platform: str | None = None) -> dict:
+    if name == "verification":
+        return verification(db, start, end, topic, platform)
+    if name == "spread":
+        return spread_overview(db, start, end, topic, platform)
+    if name == "geography":
+        return geography(db, start, end)
+    if name == "sources":
+        return sources(db, start, end)
+    if name == "impact":
+        return impact(db, start, end)
+    if name == "team":
+        return team(db, start, end)
+    raise ValueError("لوحة غير معروفة")
+
+
+def data_version(db: Session) -> tuple:
+    """بصمة البيانات التي تُبنى عليها الإحصاءات: أي خبر أو نسخة أو ادّعاء أو حكم أو اعتماد جديد يغيّرها."""
+    from marsad.analytics import cache
+
+    mx = lambda c: select(func.max(c)).scalar_subquery()  # noqa: E731
+    return cache.fingerprint(db, mx(Item.id), mx(ItemVersion.id), mx(Claim.id), mx(ClaimItem.id), mx(Verdict.id),
+                             mx(Verdict.approved_at), mx(Story.id), mx(EngineRun.id),
+                             select(func.count()).select_from(Verdict).where(Verdict.status == "approved").scalar_subquery())
+
+
+def cached_panels(db: Session, names, days: int | None = 30, start: str | None = None, end: str | None = None,
+                  topic: str | None = None, platform: str | None = None, fresh: bool = False) -> dict:
+    """اللوحات المطلوبة من الذاكرة القصيرة إن لم تتغير البيانات، وإلا تُحسب. الفترة تُحسب مرة لكل نتيجة محفوظة."""
+    from marsad.analytics import cache
+
+    span = ("range", start, end) if start else ("days", int(days or 30))
+    ver = data_version(db)
+    out: dict = {"panels": {}, "computed_at": None, "cached": True}
+    for name in names:
+        def compute(name=name):
+            s, e = period(days, start, end)
+            return {"start": s, "end": e, "data": panel(db, name, s, e, topic, platform)}
+        val, at, hit = cache.get(db, ("stats", name, span, topic, platform, ver), compute, fresh=fresh)
+        out["panels"][name] = val["data"]
+        out.setdefault("start", val["start"])
+        out.setdefault("end", val["end"])
+        out["computed_at"] = min(out["computed_at"] or at, at)
+        out["cached"] = out["cached"] and hit
+    return out
 
 
 def all_dashboards(db: Session, start: datetime, end: datetime, topic: str | None, platform: str | None,
@@ -431,4 +609,3 @@ def all_dashboards(db: Session, start: datetime, end: datetime, topic: str | Non
     if with_team:
         out["team"] = team(db, start, end)
     return out
-
