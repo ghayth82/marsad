@@ -106,7 +106,8 @@ def main() -> int:
         admin.get_by_role("heading", name="حالة الرصد").hover()
         expect(admin.get_by_role("tooltip")).to_contain_text("عدد المصادر حسب حالتها")
         admin.screenshot(path=SHOTS / "01b-hints.png")
-        admin.get_by_role("button", name="التلميحات").click()
+        with admin.expect_response(lambda r: "/api/me/preferences" in r.url and r.request.method == "PATCH"):
+            admin.get_by_role("button", name="التلميحات").click()  # ننتظر حفظ الاختيار قبل إعادة التحميل
         expect(admin.locator(".page-intro")).to_have_count(0)
         admin.get_by_role("heading", name="حالة الرصد").hover()
         expect(admin.get_by_role("tooltip")).to_have_count(0)
