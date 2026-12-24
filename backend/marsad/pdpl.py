@@ -233,7 +233,11 @@ def _candidates(db: Session, key: str, days: int, now=None):
 
     cut = (now or utcnow()) - timedelta(days=days)
     if key == "tips":
-        return [select(Tip).where(Tip.received_at < cut, Tip.status != "new")]
+        from marsad.deskx.legal import held_claim_ids
+
+        held = held_claim_ids(db)  # «حفظ قانوني» مفتوح: بلاغات الشائعة لا تُمحى
+        q = select(Tip).where(Tip.received_at < cut, Tip.status != "new")
+        return [q.where(Tip.claim_id.is_(None) | Tip.claim_id.not_in(held)) if held else q]
     if key == "contacts":
         return [select(Contact).where(func.coalesce(Contact.last_contacted_at, Contact.updated_at) < cut)]
     if key == "foi":

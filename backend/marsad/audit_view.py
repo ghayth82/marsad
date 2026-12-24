@@ -109,6 +109,16 @@ ACTIONS: dict[str, str] = {
     "verdict.propose": "اقتراح حكم", "verdict.approve": "اعتماد حكم", "verdict.reject": "رفض حكم مقترح",
     "verdict.reopen": "إعادة حكم إلى المراجعة بعد تعديل النص", "verdict.supersede": "استبدال اقتراح حكم",
     "workflow.assign": "إسناد شائعة", "workflow.start": "بدء التحقق", "workflow.dismiss": "رفض شائعة لا تستحق التحقق",
+    # أدوات المكتب (J5)
+    "link.check": "فحص رابط وإرفاقه دليلًا", "weather.check": "إرفاق طقس ذلك اليوم دليلًا", "weather.config": "تغيير مصدر الطقس",
+    "election.profile": "تعديل صفة متحدث ودائرته", "election.link": "ربط صاحب الادّعاء بمتحدث", "election.unlink": "فك ربط المتحدث",
+    "election.iec": "إضافة الهيئة المستقلة للانتخاب إلى المصادر", "election.season": "ضبط الموسم الانتخابي",
+    "field.capture": "لقطة من الميدان", "legal.add": "تسجيل خطر قانوني", "legal.update": "تعديل خطر قانوني أو الحفظ القانوني",
+    "legal.file": "فتح وثيقة قانونية", "crisis.create": "فتح حدث جارٍ", "crisis.status": "تغيير حالة حدث جارٍ",
+    "crisis.link": "ربط مادة بحدث جارٍ", "crisis.unlink": "فك ربط مادة من حدث جارٍ", "crisis.entry_approve": "اعتماد سطر للصفحة المتجددة",
+    "crisis.entry_withdraw": "سحب سطر من الصفحة المتجددة", "crisis.public": "تشغيل أو إيقاف الصفحة المتجددة",
+    "verdict_page.publish": "نشر صفحة «كيف تحققنا»", "verdict_page.revoke": "سحب صفحة «كيف تحققنا»",
+    "public_pages.config": "تغيير الصفحات العامة", "tip.web": "بلاغ من النموذج العام",
 }
 GROUPS = {"login": "الدخول", "user": "المستخدمون", "role": "الأدوار", "verdict": "الأحكام", "claim": "الشائعات",
           "engine": "المحركات", "engines": "المحركات", "backup": "النسخ الاحتياطي", "source": "المصادر", "outlet": "المصادر",
@@ -118,7 +128,9 @@ GROUPS = {"login": "الدخول", "user": "المستخدمون", "role": "ال
           "password": "الدخول", "transfer": "التخزين", "snapshot": "الأرشفة", "entity": "الأشخاص والجهات",
           "contacts": "جهات الاتصال", "foi": "طلبات المعلومات", "prepublish": "قبل النشر", "translate": "الترجمة",
           "share": "أرسل إلى المرصد", "class": "التدريب", "assignment": "التدريب", "training": "التدريب",
-          "bulletin": "المرصد العام", "season": "المرصد العام", "howwe": "المرصد العام", "campaign": "الحملات المنسّقة"}
+          "bulletin": "المرصد العام", "season": "المرصد العام", "howwe": "المرصد العام", "campaign": "الحملات المنسّقة",
+          "link": "أدوات المكتب", "weather": "المختبرات", "election": "مكتب الانتخابات", "field": "من الميدان", "legal": "المخاطر القانونية",
+          "crisis": "الحدث الجاري", "verdict_page": "الصفحات العامة", "public_pages": "الصفحات العامة"}
 
 TARGET = {"live_session": "جلسة مباشرة", "dsr": "طلب صاحب بيانات", "breach": "حادثة تسرّب", "partner_feed": "مرصد شريك",
           "retention": "مدة احتفاظ", "claim": "شائعة", "user": "مستخدم", "role": "دور", "setting": "إعداد", "case": "تحقيق", "source": "مصدر",
@@ -127,7 +139,8 @@ TARGET = {"live_session": "جلسة مباشرة", "dsr": "طلب صاحب بي�
           "figure": "رقم مرجعي", "promise": "وعد", "tip": "بلاغ", "draft": "مسودة", "sanctions": "قائمة عقوبات",
           "contact": "مصدر بشري", "foi": "طلب معلومات", "item": "مادة مرصودة", "evidence": "دليل",
           "api_token": "رمز وصول", "ip": "جهاز", "class": "صف دراسي", "assignment": "واجب", "submission": "إجابة طالب",
-          "bulletin": "نشرة", "season": "قاعدة موسمية", "campaign": "حملة منسّقة", "media": "ملف وسائط"}
+          "bulletin": "نشرة", "season": "قاعدة موسمية", "campaign": "حملة منسّقة", "media": "ملف وسائط",
+          "legal_risk": "خطر قانوني", "crisis": "حدث جارٍ"}
 
 SETTINGS = {"four_eyes": "قاعدة «المراجعة الثنائية»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
             "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي",

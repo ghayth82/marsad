@@ -186,6 +186,9 @@ def reject(db: Session, user: User, tip: Tip, note: str = "", reply_text: str = 
 
 
 def _send(db: Session, tip: Tip, text: str) -> bool:
+    if tip.channel == "web":  # بلاغ من النموذج العام: الرد يظهر في صفحة المتابعة، لا يُرسل إلى أي جهة
+        tip.reply_text, tip.replied_at = text, utcnow()
+        return True
     token = alerts.tg_token(db)
     if not token or not tip.chat_ref:
         return False
@@ -229,5 +232,5 @@ def purge(db: Session, now=None) -> int:
 def view(t: Tip) -> dict:
     return {"id": t.id, "code": t.code, "text": t.text, "urls": t.urls, "media_id": t.media_id, "media_kind": t.media_kind,
             "status": t.status, "claim_id": t.claim_id, "reply_on_verdict": t.reply_on_verdict, "replied_at": t.replied_at.isoformat() if t.replied_at else None,
-            "reply_text": t.reply_text, "note": t.note, "can_reply": t.chat_ref is not None, "received_at": t.received_at.isoformat(),
+            "reply_text": t.reply_text, "note": t.note, "can_reply": t.chat_ref is not None or t.channel == "web", "received_at": t.received_at.isoformat(),
             "matches": len([m for m in (t.matches or []) if m.get("kind") == "ours"])}

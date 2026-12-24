@@ -451,6 +451,9 @@ def view(db: Session, kind: str, tid: int, m: dict) -> dict:
     ids.discard(None)
     names = {u.id: u.full_name or u.email.split("@")[0] for u in db.scalars(select(User).where(User.id.in_(ids or {-1})))}
     hs = hints(db, kind, m)
+    from marsad.deskx.reply_right import prepublish_hints
+
+    hs += prepublish_hints(db, kind, tid)  # حق الرد، والحدث الجاري، والحفظ القانوني
     keys = {i["key"] for i in st["items"]}
     items = []
     for i in st["items"]:

@@ -205,7 +205,11 @@ def to_claim(db: Session, user: User, s: LiveSession, seg: LiveSegment, text: st
 
     if seg.claim_id:
         raise LiveError("سُجّلت هذه الجملة شائعة من قبل")
+    speaker = speaker or (s.meta or {}).get("speaker", "")  # قالب «مناظرة/مؤتمر»: المتحدث مسجّل في الجلسة
     c = create_claim(db, user, text or seg.text, speaker=speaker, origin="manual")
+    from marsad.deskx.election import after_live_claim
+
+    after_live_claim(db, user, s, c)
     c.meta = {**(c.meta or {}), "live": {"session_id": s.id, "segment": seg.id, "start": seg.start}}
     db.add(Evidence(claim_id=c.id, kind="check", title=f"الجلسة المباشرة «{s.title}» عند {_ts(seg.start)}",
                     note=f"«{seg.text}»", added_by=user.id,
