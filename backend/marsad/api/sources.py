@@ -581,7 +581,8 @@ def _import_rows(db: Session, actor: User, rows: list[dict], do_discover: bool =
 
 
 @router.post("/sources/import")
-def import_sources(body: ImportIn, bg: BackgroundTasks, actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
+def import_sources(body: ImportIn, bg: BackgroundTasks, background: bool = False, actor: User = Depends(manage_sources),
+                   db: Session = Depends(get_db)):
     if body.rows is not None:
         rows = body.rows
     else:
@@ -589,10 +590,37 @@ def import_sources(body: ImportIn, bg: BackgroundTasks, actor: User = Depends(ma
             rows = _records_from_text(body.csv or "")
         except source_import.ImportProblem as e:
             raise HTTPException(422, str(e)) from None
+    if background and len(rows) > IMPORT_INLINE:  # قائمة طويلة من الواجهة: في الخلفية مع نسبة التقدّم
+        return _import_job(actor, rows, body.discover)
     out = _import_rows(db, actor, rows, body.discover)
     _discover_soon(bg, out.pop("ids"))
     db.commit()
     return out
+
+
+def _import_job(actor: User, recs: list, discover: bool = False) -> dict:
+    from marsad.core import jobs
+
+    def run(jdb, progress, *_a) -> dict:
+        u = jdb.get(User, actor.id)
+        total = {"added": 0, "skipped": 0, "errors": [], "results": [], "ids": []}
+        for k in range(0, len(recs), 100):  # دفعات: التقدّم يظهر، وما أُضيف يُحفظ أولًا بأول
+            part = _import_rows(jdb, u, recs[k:k + 100], discover)
+            jdb.commit()
+            for key in ("added", "skipped"):
+                total[key] += part[key]
+            for key in ("errors", "results", "ids"):
+                total[key] += part[key]
+            progress(min(k + 100, len(recs)), len(recs))
+        ids = total.pop("ids")
+        for sid in ids[:DISCOVER_NOW]:
+            if _claim(sid):
+                check_now_bg(sid, claimed=True)
+        total["errors"] = total["errors"][:500]
+        total["results"] = [r for r in total["results"] if r["status"] == "error"][:500]
+        return total
+
+    return jobs.start("sources.import", actor.id, run, title="استيراد قائمة المصادر")
 
 
 DISCOVER_NOW = 30  # أول ثلاثين مصدرًا تُكتشف طريقة قراءتها فورًا في الخلفية، والباقي في دورة الرصد التالية
@@ -647,40 +675,18 @@ def import_preview(file: UploadFile | None = File(None), text: str = Form(""), _
 
 
 @router.post("/sources/import/file")
-def import_file(bg: BackgroundTasks, file: UploadFile | None = File(None), text: str = Form(""),
+def import_file(bg: BackgroundTasks, file: UploadFile | None = File(None), text: str = Form(""), background: bool = False,
                       actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
     recs, _ = _upload_records(file, text)
-    if len(recs) <= IMPORT_INLINE:
+    if not background or len(recs) <= IMPORT_INLINE:
         out = _import_rows(db, actor, recs)
         _discover_soon(bg, out.pop("ids"))
         db.commit()
         return out
-    from marsad.core import jobs
-
-    def run(jdb, progress, *_a) -> dict:
-        u = jdb.get(User, actor.id)
-        total = {"added": 0, "skipped": 0, "errors": [], "results": [], "ids": []}
-        for k in range(0, len(recs), 100):  # دفعات: التقدّم يظهر، وما أُضيف يُحفظ أولًا بأول
-            part = _import_rows(jdb, u, recs[k:k + 100])
-            jdb.commit()
-            total["added"] += part["added"]
-            total["skipped"] += part["skipped"]
-            total["errors"] += part["errors"]
-            total["results"] += part["results"]
-            total["ids"] += part["ids"]
-            progress(min(k + 100, len(recs)), len(recs))
-        ids = total.pop("ids")
-        for sid in ids[:DISCOVER_NOW]:
-            if _claim(sid):
-                check_now_bg(sid, claimed=True)
-        total["errors"] = total["errors"][:500]
-        total["results"] = [r for r in total["results"] if r["status"] == "error"][:500]
-        return total
-
-    return jobs.start("sources.import", actor.id, run, title="استيراد قائمة المصادر")
+    return _import_job(actor, recs)
 
 
-IMPORT_INLINE = 300  # قائمة أطول تُستورد في الخلفية مع نسبة التقدّم
+IMPORT_INLINE = 300  # قائمة أطول تُستورد في الخلفية مع نسبة التقدّم (حين تطلب الواجهة ?background=1)
 
 
 @router.post("/sources/seed")

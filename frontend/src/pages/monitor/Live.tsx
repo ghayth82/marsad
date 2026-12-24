@@ -5,6 +5,7 @@ import { countAr, dayStart, fmtDateTimeAr, W } from "../../lib/i18n";
 import { DockedReader, useDockedReader, useReader } from "../../components/Reader";
 import { SplitPane } from "../../ui/SplitPane";
 import { ExportMenu } from "../../components/ExportMenu";
+import { useOnReconnect } from "../../ui/LoadState";
 import { api } from "../../api";
 import { useCan } from "../../session";
 
@@ -50,6 +51,7 @@ export function Live() {
     api<Status>("/api/monitor/status").then(setSt).catch(() => {});
   }, [params]);
   useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
+  useOnReconnect(() => { if (err) load(); });  // عادت الشبكة: الأخبار تُحمَّل فورًا لا بعد 20 ثانية
 
   /** يغيّر مرشّحًا ويُبقي الباقي (والقارئ المفتوح) كما هو. */
   const setParam = (k: string, v: string) => {

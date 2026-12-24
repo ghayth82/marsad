@@ -306,6 +306,27 @@ def get(url: str, *, etag: str = "", last_modified: str = "", check_robots: bool
     return r
 
 
+def post(url: str, *, content: bytes | None = None, files: dict | None = None, data: dict | None = None,
+         headers: dict | None = None, max_bytes: int = 2 * 1024 * 1024) -> httpx.Response:
+    """POST بقواعد الحماية نفسها (لا عناوين داخلية، الاتصال بالعنوان المفحوص، دون تتبع إعادة التوجيه)، بحد لحجم الرد.
+    لموصلات يضيفها المدير (ختم زمني RFC 3161، كاشف توليد الصور)."""
+    check_address(url)
+    try:
+        with _client() as c:
+            with c.stream("POST", url, content=content, files=files, data=data, headers=headers) as r:
+                buf = bytearray()
+                for chunk in r.iter_bytes():
+                    buf += chunk
+                    if len(buf) > max_bytes:
+                        raise FetchError.of("too_large", f"> {max_bytes} بايت")
+                r._content = bytes(buf)
+    except httpx.HTTPError as e:
+        raise classify(e) from None
+    if r.status_code >= 400:
+        raise FetchError.of(_code_for_status(r.status_code), f"HTTP {r.status_code} {r.reason_phrase}", r.status_code)
+    return r
+
+
 def require_html(r: httpx.Response) -> httpx.Response:
     """لمن يتوقع صفحة ويب: يرفض الملفات والصور برسالة مفهومة."""
     ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()

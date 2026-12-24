@@ -240,18 +240,21 @@ def test_sanctions_bulk_and_background_job(admin, monkeypatch):
     assert r.status_code == 200 and r.json()["entries"] == 1, r.text
     big = "id,name,aliases,countries\n" + "".join(f"{i},Person Number {i},Alias {i},xx\n" for i in range(60000))
     assert len(big) > 2 * 1024 * 1024
-    r = admin.post("/api/sanctions/import", data={"list_name": "كبيرة"}, files={"file": ("big.csv", big.encode())})
+    r = admin.post("/api/sanctions/import?background=1", data={"list_name": "كبيرة"}, files={"file": ("big.csv", big.encode())})
     assert r.status_code == 200, r.text
     job = r.json()["job"]
     s = admin.get(f"/api/jobs/{job}").json()
     assert s["status"] == "done" and s["result"]["entries"] == 60000 and s["percent"] == 100
     # الاستيراد ثانيةً يستبدل القائمة (لا يضاعفها)
-    r = admin.post("/api/sanctions/import", data={"list_name": "كبيرة"}, files={"file": ("big.csv", big.encode())})
+    r = admin.post("/api/sanctions/import?background=1", data={"list_name": "كبيرة"}, files={"file": ("big.csv", big.encode())})
     assert admin.get(f"/api/jobs/{r.json()['job']}").json()["result"]["entries"] == 60000
     lists = {x["name"]: x["entries"] for x in admin.get("/api/sanctions").json().get("lists", [])} if admin.get("/api/sanctions").status_code == 200 else {}
     if lists:
         assert lists["كبيرة"] == 60000
     assert admin.get("/api/jobs/doesnotexist").status_code == 404
+    # دون ?background=1 (برامج وسكربتات): الرد بالنتيجة مباشرة كما كان
+    r = admin.post("/api/sanctions/import", data={"list_name": "كبيرة"}, files={"file": ("big.csv", big.encode())})
+    assert r.json()["entries"] == 60000
 
 
 # ---------- 12 و13. الفيض والبحث ----------
@@ -284,3 +287,153 @@ def test_ingest_from_path(tmp_path, admin):
         db.rollback()
     finally:
         db.close()
+
+
+# ---------- 19–23. الأدوات الاختيارية ----------
+
+def test_c2pa_default_trust_list_and_admin_edits(admin):
+    t = admin.get("/api/labs/c2pa/trust").json()
+    assert t["active"] >= 20 and all(a["source"] == "default" for a in t["anchors"])
+    fp = t["anchors"][0]["fingerprint"]
+    t2 = admin.delete(f"/api/labs/c2pa/trust/{fp}").json()
+    assert t2["active"] == t["active"] - 1
+    assert admin.post(f"/api/labs/c2pa/trust/{fp}/restore").json()["active"] == t["active"]
+    from tests.test_labs import _c2pa_chain
+
+    _, _, ca = _c2pa_chain()
+    t3 = admin.post("/api/labs/c2pa/trust", json={"pem": ca}).json()
+    assert t3["active"] == t["active"] + 1 and any(a["source"] == "admin" for a in t3["anchors"])
+    assert admin.post("/api/labs/c2pa/trust", json={"pem": "ليست شهادة على الإطلاق هنا"}).status_code == 422
+
+
+def test_admin_signed_ca_makes_c2pa_conclusive(admin):
+    from tests.test_labs import _c2pa_chain, c2pa_sign, check, upload
+
+    chain, key, ca = _c2pa_chain()
+    r = upload(admin, c2pa_sign(jpeg(scene(41)), chain, key), "cam.jpg").json()
+    assert check(r, "c2pa")["grade"] == "مؤشر قوي"
+    admin.post("/api/labs/c2pa/trust", json={"pem": ca})
+    r = admin.post(f"/api/labs/media/{r['id']}/recheck").json()
+    assert check(r, "c2pa")["grade"] == "قاطع" and check(r, "c2pa")["label"] == "شهادة المصدر داخل الملف"
+
+
+def test_optional_tools_off_by_default(admin):
+    t = admin.get("/api/labs/tools").json()
+    assert t["ytdlp"] is False and t["tsa"] is False and t["detectors"] == []
+    r = admin.post("/api/labs/media/fetch", json={"url": "https://www.youtube.com/watch?v=abc"})
+    assert r.status_code == 422 and "غير مفعّل" in r.json()["detail"]
+    m = admin.post("/api/labs/media", files={"file": ("a.jpg", jpeg(scene(43)))}).json()
+    r = admin.post("/api/labs/stamp", json={"kind": "media", "id": m["id"]})
+    assert r.status_code == 422 and "غير مفعّل" in r.json()["detail"]
+    r = admin.post(f"/api/labs/media/{m['id']}/ai-detect")
+    assert r.status_code == 422 and "لا كاشف" in r.json()["detail"]
+    # المفاتيح لا تُعاد للواجهة
+    t = admin.put("/api/labs/tools", json={"detector": {"name": "كاشف تجريبي", "url": "https://detector.example/api", "key": "secret-123"}}).json()
+    assert t["detectors"][0]["has_key"] is True and "secret-123" not in str(t)
+    t = admin.put("/api/labs/tools", json={"ytdlp": True}).json()
+    assert t["ytdlp"] is True
+    r = admin.post("/api/labs/media/fetch", json={"url": "http://127.0.0.1:9/x"})
+    assert r.status_code == 422
+
+
+def test_tsa_request_and_parse_roundtrip():
+    """طلب RFC 3161 صحيح البنية، وقراءة وقت الختم من رد مصنوع بالبنية نفسها."""
+    import hashlib
+
+    from marsad.labs import extras
+
+    d = hashlib.sha256(b"x").digest()
+    req = extras.tsa_request(d, 12345)
+    assert req[0] == 0x30 and d in req and extras.SHA256_OID in req
+    tst = extras._der(0x30, extras._int(1) + extras._der(0x06, b"\x2a\x03") + extras._der(0x30, extras._der(0x30, extras.SHA256_OID + b"\x05\x00")
+                      + extras._der(0x04, d)) + extras._int(7) + extras._der(0x18, b"20261224101500Z"))
+    token = extras._der(0x30, extras.TSTINFO_OID + extras._der(0x04, tst))
+    resp = extras._der(0x30, extras._der(0x30, extras._int(0)) + token)
+    when, tok = extras.tsa_parse(resp, d)
+    assert when.isoformat() == "2026-12-24T10:15:00+00:00" and tok == token
+    with pytest.raises(extras.ExtraError):
+        extras.tsa_parse(resp, hashlib.sha256(b"y").digest())
+
+
+def test_tsa_stamp_via_local_server_and_wacz(admin, monkeypatch):
+    import hashlib
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from marsad.labs import extras
+
+    class H(BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            body = self.rfile.read(int(self.headers["Content-Length"]))
+            k = body.find(b"\x04\x20")
+            d = body[k + 2:k + 34]
+            tst = extras._der(0x30, extras._int(1) + extras._der(0x30, extras._der(0x30, extras.SHA256_OID + b"\x05\x00") + extras._der(0x04, d))
+                              + extras._der(0x18, b"20261224080000Z"))
+            resp = extras._der(0x30, extras._der(0x30, extras._int(0)) + extras._der(0x30, extras.TSTINFO_OID + extras._der(0x04, tst)))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/timestamp-reply")
+            self.send_header("Content-Length", str(len(resp)))
+            self.end_headers()
+            self.wfile.write(resp)
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        admin.put("/api/labs/tools", json={"tsa_url": f"http://127.0.0.1:{srv.server_port}/tsr"})
+        m = admin.post("/api/labs/media", files={"file": ("a.jpg", jpeg(scene(45)))}).json()
+        r = admin.post("/api/labs/stamp", json={"kind": "media", "id": m["id"]})
+        assert r.status_code == 200, r.text
+        assert r.json()["text"].startswith("مختوم زمنيًا بتاريخ 24/12/2026")
+        got = admin.get(f"/api/labs/stamps?kind=media&ids={m['id']}").json()["stamps"]
+        assert got and admin.get(got[0]["download"]).status_code == 200
+    finally:
+        srv.shutdown()
+    # WACZ من نسخة صفحة
+    from marsad.db import get_db
+    from marsad.core import naming
+    from marsad.models.tools import Snapshot
+
+    db = next(get_db())
+    try:
+        html = "<html><title>صفحة</title><body>نص</body></html>".encode()
+        rel = naming.save("tools", "صفحات محفوظة", name="اختبار.html", raw=html)
+        s = Snapshot(url="https://example.com/a", title="صفحة", html_path=rel, sha256=hashlib.sha256(html).hexdigest())
+        db.add(s)
+        db.commit()
+        sid = s.id
+    finally:
+        db.close()
+    r = admin.get(f"/api/labs/snapshots/{sid}/wacz")
+    assert r.status_code == 200
+    import zipfile
+
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    assert {"archive/data.warc.gz", "datapackage.json", "pages/pages.jsonl", "indexes/index.cdx"} <= set(z.namelist())
+    import gzip as _gz
+
+    assert html in _gz.decompress(z.read("archive/data.warc.gz"))
+
+
+def test_ai_detector_disagreement_shown(admin, monkeypatch):
+    from marsad.labs import extras
+
+    admin.put("/api/labs/tools", json={"detector": {"name": "أ", "url": "https://a.example/api", "key": "k1"}})
+    admin.put("/api/labs/tools", json={"detector": {"name": "ب", "url": "https://b.example/api", "key": "k2"}})
+    scores = iter([0.9, 0.1])
+
+    class R:
+        def __init__(self, v):
+            self.v = v
+
+        def json(self):
+            return {"result": {"ai_probability": self.v}}
+
+    monkeypatch.setattr("marsad.monitor.fetch.post", lambda *a, **k: R(next(scores)))
+    m = admin.post("/api/labs/media", files={"file": ("a.jpg", jpeg(scene(47)))}).json()
+    r = admin.post(f"/api/labs/media/{m['id']}/ai-detect").json()
+    c = next(x for x in r["checks"] if x["check"] == "ai_detect")
+    assert c["grade"] == "مؤشر" and c["result"]["disagree"] is True and "مختلفة" in c["summary"]
+    assert extras._score({"x": {"score": 87}}) == 0.87

@@ -5,9 +5,18 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, apiForm } from "../api";
 import { countAr, sizeAr, W } from "../lib/i18n";
 import { dataChanged } from "../lib/events";
+import { type Job, withJob } from "../lib/jobs";
 import { tooBig } from "./DropZone";
 import "../styles/intake.css";
 import { RumorReturn } from "./RumorReturn";
+import { SeenBefore, type SeenMatch } from "./SeenBefore";
+
+/** بصمة SHA-256 لملف كبير يُرسل منه جزء للتعرّف فقط: «شوهدت من قبل» تحتاج بصمة الملف كله. */
+async function sha256Hex(f: File): Promise<string> {
+  if (!globalThis.crypto?.subtle || f.size > 64 * 1024 * 1024) return "";
+  const d = await crypto.subtle.digest("SHA-256", await f.arrayBuffer());
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 // ---------- حدود النص الملصوق ----------
 
@@ -79,6 +88,7 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<ImportResult | null>(null);
+  const [progress, setProgress] = useState("");
   useEffect(() => {
     setP(null); setErr(null); setRes(null);
     if (!file && !text?.trim()) return;
@@ -92,8 +102,8 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
     try {
       // النوع يُرسل إن كتبه المستخدم في الملف فقط؛ وإلا يكتشفه البرنامج عند الإضافة (RSS قبل الصفحة)
       const rows = p.rows.filter((r) => !r.error && !r.duplicate).map((r) => ({ line: r.line, outlet: r.outlet, url: r.url, kind: r.kind_given ? r.kind : "", kind_given: !!r.kind_given, tags: r.tags, country: r.country }));
-      const r = await api<ImportResult>("/api/sources/import", { method: "POST", body: { rows } });
-      setRes(r); onDone(r); if (r.added) dataChanged();
+      const r = await withJob(await api<ImportResult | Job<ImportResult>>("/api/sources/import?background=1", { method: "POST", body: { rows } }), setProgress);
+      setProgress(""); setRes(r); onDone(r); if (r.added) dataChanged();
     } catch (x) { setErr(x); } finally { setBusy(false); }
   };
   if (err) return <ErrorBox err={err} />;
@@ -123,7 +133,7 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
       {res ? <ResultList r={res} /> : (
         <div className="dialog-actions" style={{ justifyContent: "flex-start" }}>
           <button type="button" className="btn pri" disabled={!p.new || busy} onClick={add}>
-            {busy ? "تجري الإضافة…" : p.new === 1 ? "أضف المصدر الجديد" : p.new ? `أضف المصادر الجديدة (${p.new})` : "لا مصادر جديدة للإضافة"}</button>
+            {busy ? (progress || "تجري الإضافة…") : p.new === 1 ? "أضف المصدر الجديد" : p.new ? `أضف المصادر الجديدة (${p.new})` : "لا مصادر جديدة للإضافة"}</button>
           {onCancel && <button type="button" className="btn" onClick={onCancel}>إلغاء</button>}
         </div>
       )}
@@ -155,7 +165,7 @@ export function ResultList({ r }: { r: ImportResult }) {
 type Action = { id: string; label: string; hint: string };
 type Parsed = { clean: string; links: string[]; phones: string[]; dates: string[]; whatsapp: { sender: string; time: string | null; messages: number } | null; removed: string[]; first_seen: string | null };
 type Detect = { kind: string; label: string; details: string[]; actions: Action[]; hidden: string[]; url?: string; urls?: string[]; text?: string; parsed?: Parsed;
-  filename?: string; size?: number; table?: { links: number } };
+  filename?: string; size?: number; table?: { links: number }; seen_before?: SeenMatch[] };
 type Similar = { id: number; text: string; score: number; verdict: string | null; link: string };
 type Case = { id: number; title: string; access: string };
 
@@ -177,7 +187,7 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
   const [force, setForce] = useState<(() => void) | null>(null);
   const [done, setDone] = useState<React.ReactNode>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
-  const [panel, setPanel] = useState<"" | "import" | "case" | "similar" | "claim">("");
+  const [panel, setPanel] = useState<"" | "import" | "case" | "similar" | "claim" | "rumor_media">("");
   const [claimText, setClaimText] = useState("");
   const [claimItem, setClaimItem] = useState<number | null>(null);
   const [titleBusy, setTitleBusy] = useState(false);
@@ -213,6 +223,7 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
           const f = new FormData();
           f.append("file", file.size > SAMPLE ? new File([file.slice(0, 1024 * 1024)], file.name) : file);
           f.append("size", String(file.size));
+          if (file.size > SAMPLE && /^(image|video)\//.test(file.type)) f.append("sha256", await sha256Hex(file).catch(() => ""));
           d = await apiForm<Detect>("/api/intake/detect", f);
         } else d = await api<Detect>("/api/intake/detect", { method: "POST", body: { text } });
         if (n === seq.current) { setDet(d); setDetFor(file ?? text); }
@@ -290,7 +301,9 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
         else throw new DetailError("لم نستطع حفظ الصفحة الآن. تأكد من الرابط ومن اتصال الإنترنت، ثم حاول ثانية.", 422, { details: s.error });
       });
       case "add_all": return run(a.id, async () => {
-        const r = await api<ImportResult>("/api/sources/import", { method: "POST", body: { rows: (det.urls ?? []).map((u, i) => ({ url: u, line: i + 1 })) } });
+        const r = await withJob(await api<ImportResult | Job<ImportResult>>("/api/sources/import?background=1", { method: "POST", body: { rows: (det.urls ?? []).map((u, i) => ({ url: u, line: i + 1 })) } }),
+          (t) => setDone(<span role="status">{t}</span>));
+        setDone(null);
         setResult(r);
         if (r.added) dataChanged();
       });
@@ -301,11 +314,27 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
         await toLab(a.id === "audio_lab" ? "audio" : "media", f);
       });
       case "media_url": return run(a.id, async () => { const f = new FormData(); f.append("url", url); await toLab("media", f); });
+      case "media_fetch": return run(a.id, async () => {
+        const m = await api<{ id: number }>("/api/labs/media/fetch", { method: "POST", body: { url } });
+        dataChanged(); nav(`/media-lab/${m.id}`);
+      });
+      case "rumor_media": setPanel("rumor_media"); setClaimText(""); return;
       case "import_sources": setPanel("import"); return;
       case "case": case "case_keep": setPanel("case"); if (!cases) api<Case[]>("/api/cases").then((c) => { const w = c.filter((x) => x.access !== "view"); setCases(w); setCaseId(w[0] ? String(w[0].id) : ""); }).catch(setErr); return;
       case "rumor": return run(a.id, () => createClaim(det.text ?? text));
     }
   };
+
+  /** «سجّلها شائعة وأرفقها»: جملة الادّعاء ← ادّعاء جديد، ثم يُفحص الملف ويُرفق به دليلًا في الخطوة نفسها. */
+  const rumorWithMedia = (sentence: string) => run("rumor_media", async () => {
+    const big = tooBig(file as File, "lab");
+    if (big) throw new DetailError(big, 413);
+    const c = await api<{ id: number }>("/api/claims", { method: "POST", body: { text: sentence } });
+    const f = new FormData(); f.append("file", file as File); f.append("claim_id", String(c.id));
+    await apiForm("/api/labs/media", f);
+    dataChanged();
+    nav(`/claims/${c.id}`);
+  });
 
   const toCase = (target?: string) => run("case", async () => {
     const big = tooBig(file as File, "case");
@@ -369,6 +398,7 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
           )}
           {det.details.length > 0 && <ul>{det.details.map((d, i) => <li key={i}>{d}</li>)}</ul>}
           {det.kind === "text" && <RumorReturn text={det.parsed?.clean || text} />}
+          <SeenBefore matches={det.seen_before} />
           {det.actions.length > 0 ? (
             <div className="smart-actions">
               {det.actions.map((a, i) => (
@@ -406,6 +436,22 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
             {claimText && !titleBusy ? " اقترحنا عنوان الخبر؛ عدّله ليكون الادّعاء نفسه." : ""}</span>
           <div className="smart-actions">
             <button type="submit" className="btn pri" disabled={!!busy || titleBusy}>{busy === "claim" ? "لحظة…" : "سجّل الادّعاء"}</button>
+            <button type="button" className="btn" onClick={() => setPanel("")}>إلغاء</button>
+          </div>
+        </form>
+      )}
+      {panel === "rumor_media" && file && (
+        <form className="smart-claim" aria-label="جملة الشائعة" onSubmit={(e) => {
+          e.preventDefault();
+          const t = claimText.trim();
+          if (t.length < 10) { setErr(new DetailError("اكتب الادّعاء جملة كاملة (10 أحرف على الأقل)، مثل: «صورة لانهيار جسر في عمّان أمس».", 422)); return; }
+          rumorWithMedia(t);
+        }}>
+          <label className="fld">ما الذي يُقال عن هذا الملف؟ اكتبه جملة واحدة كما ورد.
+            <textarea className="inp" rows={2} value={claimText} onChange={(e) => setClaimText(e.target.value)} dir="auto" placeholder="مثال: صورة لانهيار جسر في عمّان أمس" autoFocus /></label>
+          <span className="mu">تُسجَّل الشائعة، ويُفحص الملف في المختبر ويُرفق بها دليلًا بدرجته.</span>
+          <div className="smart-actions">
+            <button type="submit" className="btn pri" disabled={!!busy}>{busy === "rumor_media" ? "لحظة…" : "سجّل الشائعة وأرفق الملف"}</button>
             <button type="button" className="btn" onClick={() => setPanel("")}>إلغاء</button>
           </div>
         </form>

@@ -1,3 +1,5 @@
+import { C2paTrust, LabToolsAdmin } from "./LabTools";
+import { type Job, withJob } from "../../lib/jobs";
 import { useEffect, useState } from "react";
 import { api, apiForm } from "../../api";
 import { W, countAr, fmtDateTimeAr, sizeAr } from "../../lib/i18n";
@@ -22,7 +24,7 @@ export function Settings() {
     <div className="cols">
       <div className="grow">{can("system.manage") && <><StorageCard /><FilesCard /></>}</div>
       <div className="side">{can("users.manage") && <FourEyes />}{can("system.manage") && <><Transfer /><TelegramBot /><FactCheckKey /><ReportSchedule /><Sanctions /></>}</div>
-      {can("system.manage") && <div className="grow"><SocialProviders /></div>}
+      {can("system.manage") && <div className="grow"><SocialProviders /><C2paTrust /><LabToolsAdmin /></div>}
     </div>
   );
 }
@@ -161,7 +163,10 @@ function Sanctions() {
   const go = async (e: React.FormEvent) => {
     e.preventDefault(); setMsg("");
     const f = new FormData(); f.append("list_name", name); f.append("file", file!);
-    try { const r = await apiForm<{ entries: number }>("/api/sanctions/import", f); setMsg(`استُوردت ${r.entries} جهة وشخصًا.`); }
+    try {
+      const r = await withJob(await apiForm<{ entries: number } | Job<{ entries: number }>>("/api/sanctions/import?background=1", f), setMsg);
+      setMsg(`استُوردت ${r.entries.toLocaleString("en-US")} جهة وشخصًا.`);
+    }
     catch (x) { setMsg((x as Error).message); }
   };
   return (
@@ -169,7 +174,7 @@ function Sanctions() {
       <h2>قوائم العقوبات</h2>
       <span className="mu" style={{ fontSize: 12 }}>ملف OpenSanctions «targets.simple.csv» (مجاني للاستخدام غير التجاري) أو CSV بعمود name. استيراد قائمة بالاسم نفسه يستبدلها.</span>
       <input className="inp" value={name} onChange={(e) => setName(e.target.value)} aria-label="اسم القائمة" />
-      <input type="file" accept=".csv" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label="ملف القائمة" />
+      <input type="file" accept=".csv,.tsv,.txt,.xlsx" onChange={(e) => setFile(e.target.files?.[0] ?? null)} aria-label="ملف القائمة" />
       <button className="btn" disabled={!file || !name.trim()}>استيراد</button>
       {msg && <div className="msg" role="status">{msg}</div>}
     </form>

@@ -2,7 +2,7 @@
 // الخطأ لا يظهر أبدًا كقائمة فارغة. وحماية أزرار الإنشاء من النقر المزدوج (useSubmit).
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ApiError } from "../api";
+import { ApiError, ONLINE_EVT } from "../api";
 
 export type Phase = "loading" | "error" | "notfound" | "ready";
 
@@ -49,7 +49,28 @@ export function useLoad<T>(fn: () => Promise<T>, deps: readonly unknown[], opts:
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   // keep: قائمة بمرشّحات تبقى ظاهرة أثناء تحميل نتيجة المرشّح الجديد، فلا تومض «جارٍ التحميل»
   useEffect(() => { if (!opts.keep) setData(null); setNotFound(false); reload(); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  // عادت الشبكة أو أجاب الخادم بعد انقطاع: ما فشل تحميله يُعاد وحده فورًا، فلا يبقى «تعذّر التحميل» بعد زوال الشريط
+  const errRef = useRef(error);
+  errRef.current = error;
+  useEffect(() => {
+    const again = () => { if (errRef.current) void reload(); };
+    addEventListener("online", again);
+    addEventListener(ONLINE_EVT, again);
+    return () => { removeEventListener("online", again); removeEventListener(ONLINE_EVT, again); };
+  }, [reload]);
   return { data, error, loading, notFound, reload, setData };
+}
+
+/** يعيد fn عند عودة الشبكة أو إجابة الخادم بعد انقطاع (لصفحات تحمّل بنفسها دون useLoad). */
+export function useOnReconnect(fn: () => unknown) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    const again = () => { void ref.current(); };
+    addEventListener("online", again);
+    addEventListener(ONLINE_EVT, again);
+    return () => { removeEventListener("online", again); removeEventListener(ONLINE_EVT, again); };
+  }, []);
 }
 
 /** «جارٍ التحميل…» قبل أن تجهز البيانات، أو الخطأ وزر «أعد المحاولة». لا شيء حين تجهز بلا خطأ. */

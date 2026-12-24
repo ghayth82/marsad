@@ -16,7 +16,7 @@ from marsad.models.engines import (  # noqa: F401
 from marsad.models.monitoring import Item, ItemVersion, Outlet, Source  # noqa: F401
 from marsad.models.analysis import Entity, EntityMention, Statement, Story  # noqa: F401
 from marsad.models.claims import Claim, ClaimItem, Evidence, Verdict  # noqa: F401
-from marsad.models.labs import MediaCheck, MediaFile  # noqa: F401
+from marsad.models.labs import MediaCheck, MediaFile, TrustedStamp  # noqa: F401
 from marsad.models.ratings import Methodology, Reply, ReviewLabel, Score  # noqa: F401
 from marsad.models.cases import Case, CaseDocument, CaseMember, CaseRecord, CustodyLog, Draft, SanctionEntry  # noqa: F401
 from marsad.models.reports import AlertDelivery, Exercise, Report, Submission  # noqa: F401

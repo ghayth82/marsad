@@ -1,4 +1,6 @@
 // البند 13: «أدوات التحقق» — البلاغات، الأرقام الرسمية، الوعود، تفريغ التسجيلات، الأرشفة الفورية.
+import { SnapshotEvidence, useStamps } from "../../components/SnapshotEvidence";
+import { type Job, withJob } from "../../lib/jobs";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { api, apiForm } from "../../api";
@@ -171,10 +173,10 @@ function Figures() {
             </form>
             <Msg m={m} />
             <label className="fld">أو أضف جدولًا كاملًا (ملف CSV من Excel بأعمدة: المؤشر، القيمة، الوحدة، التاريخ، الجهة، الرابط، الكلمات)
-              <input type="file" accept=".csv,text/csv" onChange={async (e) => {
+              <input type="file" accept=".csv,.tsv,.txt,.xlsx,text/csv" onChange={async (e) => {
                 const file = e.target.files?.[0]; if (!file) return;
                 const fd = new FormData(); fd.append("file", file);
-                try { const r = await apiForm<{ added: number; errors: string[] }>("/api/figures/import", fd); setM({ k: r.errors.length ? "warn" : "ok", t: (r.added ? `أُضيف ${countAr(r.added, { one: "رقم", two: "رقمان", few: "أرقام", many: "رقمًا", zero: "لم يُضف أي رقم" })}. ${r.errors.join(" · ")}` : "لم يُضف أي رقم") }); load(); }
+                try { const r = await withJob(await apiForm<{ added: number; errors: string[] } | Job<{ added: number; errors: string[] }>>("/api/figures/import?background=1", fd), (t) => setM({ k: "", t })); setM({ k: r.errors.length ? "warn" : "ok", t: (r.added ? `أُضيف ${countAr(r.added, { one: "رقم", two: "رقمان", few: "أرقام", many: "رقمًا", zero: "لم يُضف أي رقم" })}. ${r.errors.join(" · ")}` : "لم يُضف أي رقم") }); load(); }
                 catch (x) { setM({ k: "err", t: (x as Error).message }); }
                 e.target.value = "";
               }} /></label>
@@ -331,6 +333,7 @@ function Archive() {
   const [m, setM] = useState<{ k: string; t: string } | null>(null);
   const load = () => api<{ snapshots: Snap[] }>("/api/snapshots").then((r) => setRows(r.snapshots));
   useEffect(() => { load(); }, []);
+  const [stamps, addStamp] = useStamps(rows.filter((s) => s.status === "ok").map((s) => s.id));
   return (
     <div className="cols">
       <section className="card grow">
@@ -345,6 +348,7 @@ function Archive() {
             {s.status === "ok" && <a className="btn sm" href={`/api/snapshots/${s.id}/html`}>النسخة</a>}
             {s.has_screenshot && <a className="btn sm" href={`/api/snapshots/${s.id}/screenshot`} target="_blank" rel="noreferrer">اللقطة</a>}
             {s.wayback_url && <a className="btn sm" href={s.wayback_url} target="_blank" rel="noreferrer noopener">في أرشيف الإنترنت</a>}
+            {s.status === "ok" && <SnapshotEvidence id={s.id} stamp={stamps[s.id]} onStamp={addStamp} write={write} />}
           </div>
         ))}
       </section>

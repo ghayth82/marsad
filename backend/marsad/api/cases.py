@@ -469,9 +469,10 @@ def sanctions(cid: int, user: User = Depends(current_user), db: Session = Depend
 
 
 @router.post("/sanctions/import")
-def import_sanctions(list_name: str = Form(...), file: UploadFile = File(...), user: User = Depends(require("system.manage")),
+def import_sanctions(list_name: str = Form(...), file: UploadFile = File(...), background: bool = False,
+                     user: User = Depends(require("system.manage")),
                      db: Session = Depends(get_db)):
-    """قائمة صغيرة (أقل من 2 ميغابايت) تُستورد فورًا. الأكبر تُستورد في الخلفية: يعود {"job"} وتسأل الواجهة
+    """قائمة صغيرة (أقل من 2 ميغابايت) تُستورد فورًا. الأكبر مع ?background=1 تُستورد في الخلفية: يعود {"job"} وتسأل الواجهة
     /api/jobs/{id} فتعرض «جارٍ الاستيراد: 40%»."""
     import os
 
@@ -480,7 +481,7 @@ def import_sanctions(list_name: str = Form(...), file: UploadFile = File(...), u
     name = (list_name.strip() or "قائمة")[:100]
     path, size = jobs.spool(file, 200 * 1024 * 1024, "الملف أكبر من 200 ميغابايت. قسّم القائمة أو استعمل نسخة «simple» منها.")
     fname = file.filename or ""
-    if size < 2 * 1024 * 1024:
+    if not background or size < 2 * 1024 * 1024:
         try:
             n = core.import_sanctions(db, name, path, fname)
         except core.CaseError as e:

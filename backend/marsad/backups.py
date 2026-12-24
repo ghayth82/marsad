@@ -64,7 +64,7 @@ DB_GROUPS: dict[str, dict] = {
                "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections", "campaigns",
                           "claim_places", "verification_notes"]},
     "labs": {"label": "فحوص الصور والفيديو والصوت", "hint": "سجل ما فُحص ونتائج كل فحص",
-             "tables": ["media_files", "media_checks"]},
+             "tables": ["media_files", "media_checks", "trusted_stamps"]},
     "tools": {"label": "أدوات التحقق", "hint": "الصفحات المحفوظة، البلاغات، الأرقام الرسمية",
               "tables": ["snapshots", "tips", "official_figures"]},
     "cases": {"label": "التحقيقات", "hint": "التحقيقات وأعضاؤها ووثائقها وسجلاتها ومسوداتها، وقوائم العقوبات",

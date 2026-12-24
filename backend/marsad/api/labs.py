@@ -442,3 +442,200 @@ table{{border-collapse:collapse;width:100%}}td,th{{border:1px solid #ccc;padding
 LABELS = {"exif": "البيانات الوصفية", "c2pa": "شهادة المصدر داخل الملف", "ela": "خريطة مواضع التعديل المحتملة (مؤشر فقط)", "ocr": "النص في الصورة",
           "archive": "البحث العكسي في الأرشيف", "probe": "بيانات الفيديو", "keyframes": "اللقطات المفتاحية", "splice": "علامات القص واللصق",
           "transcript": "تفريغ الكلام إلى نص", "synthetic": "مؤشر توليد الصوت"}
+
+
+# ---------- أدوات المختبر الاختيارية (مطفأة افتراضيًا، يفعّلها المدير) ----------
+
+from marsad.api.tools import any_of  # noqa: E402
+from marsad.labs import extras  # noqa: E402
+
+admin_only = require("system.manage")
+ARCHIVE = any_of("monitor.view", "claims.create", "cases.create")
+
+
+def _extra(fn, *a):
+    try:
+        return fn(*a)
+    except extras.ExtraError as e:
+        raise HTTPException(422, str(e)) from None
+
+
+@router.get("/tools")
+def tools_info(_: User = Depends(use), db: Session = Depends(get_db)):
+    """ما المفعّل من الأدوات الاختيارية (دون مفاتيح)."""
+    return extras.public_settings(db)
+
+
+@router.put("/tools")
+def tools_save(body: dict, user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    r = _extra(extras.save_settings, db, user, body)
+    record(db, user, "labs.tools", "settings", "labs.tools",
+           after={k: v for k, v in r.items() if k != "detectors"} | {"detectors": [d["name"] for d in r["detectors"]]})
+    db.commit()
+    return r
+
+
+@router.get("/c2pa/trust")
+def c2pa_trust(_: User = Depends(admin_only), db: Session = Depends(get_db)):
+    return extras.trust_list(db)
+
+
+class PemIn(BaseModel):
+    pem: str = Field(min_length=20, max_length=200_000)
+
+
+@router.post("/c2pa/trust")
+def c2pa_trust_add(body: PemIn, user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    r = _extra(extras.trust_add, db, user, body.pem)
+    record(db, user, "labs.c2pa_trust_add", "settings", "c2pa.trust")
+    db.commit()
+    return r
+
+
+@router.delete("/c2pa/trust/{fp}")
+def c2pa_trust_remove(fp: str, user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    r = extras.trust_remove(db, user, fp[:64])
+    record(db, user, "labs.c2pa_trust_remove", "settings", fp[:64])
+    db.commit()
+    return r
+
+
+@router.post("/c2pa/trust/{fp}/restore")
+def c2pa_trust_restore(fp: str, user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    r = extras.trust_restore(db, user, fp[:64])
+    db.commit()
+    return r
+
+
+@router.post("/c2pa/trust-update")
+def c2pa_trust_update(user: User = Depends(admin_only), db: Session = Depends(get_db)):
+    r = _extra(extras.trust_update, db, user)
+    record(db, user, "labs.c2pa_trust_update", "settings", "c2pa.trust", after={"active": r["active"]})
+    db.commit()
+    return r
+
+
+class FetchIn(BaseModel):
+    url: str = Field(min_length=8, max_length=1000)
+    claim_id: int | None = None
+
+
+@router.post("/media/fetch")
+def media_fetch(body: FetchIn, user: User = Depends(use), db: Session = Depends(get_db)):
+    """«اجلب الفيديو من الرابط»: منشور فيديو على منصة ← ملف في المختبر ولقطاته. مطفأ ما لم يفعّله المدير.
+    تنزيل محتوى المنصات قد تقيّده شروطها: للتحقق الصحفي فقط، ويبقى الملف في أرشيف المرصد."""
+    work = extras.tmpdir()
+    try:
+        path = _extra(extras.fetch_video, db, body.url.strip(), work)
+        claim = db.get(Claim, body.claim_id) if body.claim_id else None
+        try:
+            m = lab.ingest(db, path=path, filename=path.name, origin="url", url=body.url.strip()[:1000], user_id=user.id, run=False)
+            lab.analyze(db, m, claim.first_seen_at if claim else None)
+        except lab.LabError as e:
+            db.rollback()
+            raise HTTPException(422, str(e)) from None
+    finally:
+        import shutil
+
+        shutil.rmtree(work, ignore_errors=True)
+    record(db, user, "labs.fetch", "media", m.id, after={"url": body.url[:300], "sha256": m.sha256})
+    out = view(m)
+    if claim is not None:
+        from marsad.rbac.service import effective_permissions
+
+        if "claims.create" in effective_permissions(user):
+            out["attached"] = _attach(db, user, m, claim, "جُلب من رابط المنشور")
+    db.commit()
+    return out
+
+
+@router.post("/media/{mid}/ai-detect")
+def ai_detect(mid: int, user: User = Depends(use), db: Session = Depends(get_db)):
+    """يرسل الصورة إلى كواشف التوليد التي أضافها المدير، بضغطة من الصحفي. كل نتيجة «مؤشر»، والخلاف يُعرض."""
+    m = _get(db, mid)
+    if m.kind != "image":
+        raise HTTPException(422, "كاشف التوليد للصور فقط")
+    r = _extra(extras.run_detectors, db, lab.abs_path(m), m.mime)
+    for c in [c for c in m.checks if c.check == "ai_detect"]:
+        m.checks.remove(c)
+    names = "، ".join(f"{x['name']}: {round(x['score'] * 100)}%" for x in r["results"] if x["score"] is not None)
+    lab._add(db, m, "ai_detect", "مؤشر" if any(x["score"] is not None for x in r["results"]) else "—",
+             ("المحركات مختلفة: " if r["disagree"] else "احتمال التوليد حسب الكاشف: ") + (names or "لا نتيجة"), r)
+    record(db, user, "labs.ai_detect", "media", m.id, after={"engines": [x["name"] for x in r["results"]], "disagree": r["disagree"]})
+    db.commit()
+    return view(m)
+
+
+class StampIn(BaseModel):
+    kind: str = Field(pattern="^(snapshot|media)$")
+    id: int
+
+
+@router.post("/stamp")
+def stamp(body: StampIn, user: User = Depends(ARCHIVE), db: Session = Depends(get_db)):
+    """ختم زمني موثوق (RFC 3161) لبصمة نسخة صفحة أو ملف في المختبر، من الجهة التي وضعها المدير."""
+    from marsad.models.tools import Snapshot
+
+    if body.kind == "snapshot":
+        s = db.get(Snapshot, body.id)
+        if s is None or not s.sha256:
+            raise HTTPException(404, "غير موجود")
+        if s.case_id:
+            from marsad.api.cases import _case
+
+            _case(db, s.case_id, user)
+        sha = s.sha256
+    else:
+        sha = _get(db, body.id).sha256
+    st = _extra(extras.stamp, db, user, body.kind, body.id, sha)
+    record(db, user, "labs.stamp", body.kind, body.id, after={"sha256": sha, "tsa": st.tsa_url})
+    db.commit()
+    return extras.stamp_view(st)
+
+
+@router.get("/stamps")
+def stamps(kind: str, ids: str = "", _: User = Depends(ARCHIVE), db: Session = Depends(get_db)):
+    from marsad.models.labs import TrustedStamp
+
+    want = [int(x) for x in ids.split(",") if x.strip().isdigit()][:200]
+    if not want:
+        return {"stamps": []}
+    rows = db.scalars(select(TrustedStamp).where(TrustedStamp.kind == kind[:12], TrustedStamp.ref_id.in_(want))
+                      .order_by(TrustedStamp.id)).all()
+    return {"stamps": [extras.stamp_view(s) for s in rows]}
+
+
+@router.get("/stamps/{stid}/token")
+def stamp_token(stid: int, _: User = Depends(ARCHIVE), db: Session = Depends(get_db)):
+    from marsad.models.labs import TrustedStamp
+
+    s = db.get(TrustedStamp, stid)
+    if s is None or not s.token_path or not data_file(s.token_path).exists():
+        raise HTTPException(404, "غير موجود")
+    p = data_file(s.token_path)
+    return FileResponse(p, media_type="application/timestamp-reply", filename=p.name, content_disposition_type="attachment")
+
+
+@router.get("/snapshots/{sid}/wacz")
+def snapshot_wacz(sid: int, user: User = Depends(ARCHIVE), db: Session = Depends(get_db)):
+    """نسخة الصفحة المؤرشفة حزمة WACZ (تُفتح في ReplayWeb.page)، باسمها الموحَّد."""
+    from fastapi.responses import Response
+
+    from marsad.core import naming
+    from marsad.models.tools import Snapshot
+
+    s = db.get(Snapshot, sid)
+    if s is None or not s.html_path:
+        raise HTTPException(404, "غير موجود")
+    if s.case_id:
+        from marsad.api.cases import _case
+
+        _case(db, s.case_id, user)
+    p = data_file(s.html_path)
+    if not p.exists():
+        raise HTTPException(404, "غير موجود")
+    raw = extras.wacz(s, p.read_bytes(), s.title)
+    name = naming.file_name("نسخة صفحة WACZ", s.title or s.url, s.sha256, s.created_at, ".wacz")
+    record(db, user, "labs.wacz", "snapshot", s.id)
+    db.commit()
+    return Response(raw, media_type="application/wacz", headers=naming.attachment(name))

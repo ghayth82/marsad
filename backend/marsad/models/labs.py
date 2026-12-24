@@ -46,3 +46,20 @@ class MediaCheck(Base):
     summary: Mapped[str] = mapped_column(Text, default="")
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class TrustedStamp(Base):
+    """ختم زمني موثوق (RFC 3161) لبصمة ملف: نسخة صفحة مؤرشفة أو ملف في المختبر. الرمز نفسه محفوظ ملفًا (.tsr)
+    يمكن لأي أحد التحقق منه لاحقًا (openssl ts -verify)، والوقت الذي أعلنته الجهة في gen_time."""
+
+    __tablename__ = "trusted_stamps"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(12))  # snapshot | media
+    ref_id: Mapped[int] = mapped_column(Integer, index=True)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    tsa_url: Mapped[str] = mapped_column(String(500), default="")
+    token_path: Mapped[str] = mapped_column(String(500), default="")  # نسبةً إلى جذر البيانات
+    gen_time: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

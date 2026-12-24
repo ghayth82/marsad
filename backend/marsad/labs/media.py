@@ -354,9 +354,10 @@ def capture_vs(m: MediaFile, when: datetime | None) -> dict | None:
 
 
 def c2pa_trust_anchors(db: Session) -> str:
-    from marsad.rbac.service import get_setting
+    """الجهات الموثوقة: قائمة C2PA الرسمية المضمَّنة (labs/c2pa_trust_list.pem) وما يضيفه المدير أو يزيله (labs/extras.py)."""
+    from marsad.labs.extras import effective_anchors
 
-    return get_setting(db, "c2pa.trust_anchors", "") or os.environ.get("MARSAD_C2PA_TRUST_ANCHORS", "")
+    return effective_anchors(db)
 
 
 def check_c2pa(db: Session, m: MediaFile) -> None:

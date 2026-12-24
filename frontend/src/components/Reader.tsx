@@ -69,6 +69,23 @@ function useMarkFirstRead(loaded: boolean) {
 }
 
 /** نص الادّعاء من الخبر: العنوان، ويُكمَّل من النص إن كان العنوان أقصر من الحد الأدنى. */
+/** نص الخبر دون العنوان مكررًا في أوله (القارئ يأخذ <h1> من الصفحة سطرًا أول): يُحذف السطر المطابق أو شبه المطابق. */
+export function stripHeadline(title: string, text: string): string {
+  const norm = (x: string) => x.replace(/[\u064B-\u065F\u0670\u0640]/g, "").replace(/[إأآٱ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه")
+    .replace(/[^\p{L}\p{N}]+/gu, " ").trim().toLowerCase();
+  const t = norm(title || "");
+  if (!t || !text) return text;
+  const body = text.replace(/^\s+/, "");
+  const nl = body.indexOf("\n");
+  const first = nl < 0 ? body : body.slice(0, nl);
+  const f = norm(first);
+  const near = f === t || (f.length >= 8 && (t.startsWith(f) || f.startsWith(t)) && Math.abs(f.length - t.length) <= Math.max(6, t.length * 0.15));
+  if (near && nl >= 0) return body.slice(nl + 1).replace(/^\s+/, "");
+  if (near) return "";
+  if (body.startsWith(title.trim()) && body.length > title.trim().length + 20) return body.slice(title.trim().length).replace(/^[\s.:،\-–—]+/, "");
+  return text;
+}
+
 export function claimTextFrom(title: string, text: string): string {
   const t = (title || "").trim();
   if (t.length >= 10) return t;
@@ -140,7 +157,7 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
           {d.text.map((x, k) => <span key={k}>{x.before && <del>{x.before}</del>}{x.before && x.after && " ← "}{x.after && <ins>{x.after}</ins>}</span>)}
         </div>
       ))}
-      <div className="reader-text" dir="auto">{it.text || "لا نص محفوظ لهذا الخبر؛ افتح الرابط الأصلي."}</div>
+      <div className="reader-text" dir="auto">{stripHeadline(it.title, it.text) || "لا نص محفوظ لهذا الخبر؛ افتح الرابط الأصلي."}</div>
       <TranslatePanel kind="item" id={it.id} />
       <ItemImages media={it.media} />
       <section className="reader-versions" aria-labelledby={`v-${it.id}`}>

@@ -12,6 +12,7 @@ import { EvidenceExtras } from "../../components/EvidenceExtras";
 import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/common";
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { RumorReturn } from "../../components/RumorReturn";
+import { SeenBefore, type SeenMatch } from "../../components/SeenBefore";
 import { CopyToTraining } from "../training/Sandbox";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, cardImages, type FactCheck } from "./ClaimTools";
 import { BundleButton, ClaimReviewPanel, CorrectionNotice, IfcnPanel, ProgressStrip, StatementPanel, labelFull, loadGlossary, steps, sublabelsFor,
@@ -149,6 +150,7 @@ function Card() {
           <ActionMsg msg={msg} at="title" />
           {reopened && <div className="msg warn" role="status" data-reopened>{reopened}</div>}
           <RumorReturn claimId={c.id} />
+          <SeenBefore matches={(c as { seen_before_media?: SeenMatch[] }).seen_before_media} compact />
         </section>
 
         <section className="card" aria-label="الأدلة">
@@ -421,7 +423,7 @@ function EvidenceRow({ e, cid }: { e: Ev; cid: number }) {
   return (
     <div className="row" data-evidence={e.id}>
       <span className="f"><b dir="auto">{e.title || KIND_AR[e.kind] || e.kind}</b>{e.url && <> · <a href={e.url} target="_blank" rel="noreferrer noopener">الرابط</a></>}
-        {d.media_id && <> · <Link to={labPath({ kind: d.media_kind ?? "image", id: d.media_id })}>افتح في المختبر</Link></>}
+        {d.media_id && <> · <Link to={labPath({ kind: d.media_kind ?? "image", id: d.media_id }, cid)}>افتح في المختبر</Link></>}
         {e.has_file && !d.media_id && e.kind === "file" && <> · <a href={`/api/claims/${cid}/evidence/${e.id}/file`} download>نزّل الملف</a></>}
         {d.gps && <> · <a href={mapUrl(d.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a></>}
         {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>

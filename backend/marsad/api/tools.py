@@ -194,7 +194,8 @@ def delete_figure(fid: int, user: User = Depends(require("figures.manage")), db:
 
 
 @router.post("/figures/import")
-def import_figures(file: UploadFile = File(...), user: User = Depends(require("figures.manage")), db: Session = Depends(get_db)):
+def import_figures(file: UploadFile = File(...), background: bool = False, user: User = Depends(require("figures.manage")),
+                   db: Session = Depends(get_db)):
     from marsad.api.deps import read_upload
 
     raw = read_upload(file, 5 * 1024 * 1024, "الملف أكبر من 5 ميغابايت")
@@ -205,7 +206,7 @@ def import_figures(file: UploadFile = File(...), user: User = Depends(require("f
         rows = figures.read_rows(raw, fname)  # يُفحص الملف هنا: الخطأ رسالة فورية لا مهمة فاشلة
     except figures.FigureError as e:
         raise HTTPException(422, str(e)) from None
-    if len(rows) <= 2000:
+    if not background or len(rows) <= 2000:  # ?background=1 من الواجهة: الملف الكبير في الخلفية مع نسبة التقدّم
         r = figures.import_csv(db, user, raw, fname)
         record(db, user, "figure.import", "figure", fname, None, {"added": r["added"]})
         db.commit()

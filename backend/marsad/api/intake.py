@@ -254,6 +254,11 @@ def _detect_text(user: User, text: str, db: Session | None = None) -> dict:
             ids = ["claim", "snapshot", "follow"]
         if g["what"] in ("image", "video", "audio"):
             ids = ["media_url", "claim", "snapshot"]
+        elif db is not None:
+            from marsad.labs import extras
+
+            if extras.is_video_post(url) and extras.settings(db)["ytdlp"] and extras.ytdlp_available():
+                ids = [*ids[:1], "media_fetch", *ids[1:]]  # منشور فيديو والجلب مفعّل: «اجلب الفيديو من الرابط»
         if g["what"] == "document":
             ids = ["claim", "snapshot"]
         out = {"kind": "url", "label": g["label"], "url": url, "canonical": canonical_url(url), "platform": g["platform"],

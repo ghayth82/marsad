@@ -1,30 +1,151 @@
-// الشاشة 7: مختبر الصور والفيديو.
+// الشاشة 7: مختبر الصور والفيديو. أولًا «من أين جاءت الصورة؟» (هل رأيناها من قبل، البحث العكسي، الإرفاق بالادّعاء)،
+// ثم الفحوص بجملة واحدة لكل فحص، والفنية منها خلف «تفاصيل فنية».
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { fmtDateTimeAr } from "../../lib/i18n";
 import { ReverseSearch } from "../../components/ReverseSearch";
-import { Checks, fileUrl, fmt, gradePill, gradeText, hasText, labPath, mapUrl, mmss, type Media, type Recent, UploadForm, Verdict } from "./common";
+import { ClaimPicker, type PickedClaim } from "../../components/ClaimPicker";
+import { SeenBefore } from "../../components/SeenBefore";
+import { useCan } from "../../session";
+import { type Attached, Checks, fileUrl, fmt, gradePill, gradeText, hasText, labPath, labTools, type LabTools, mapUrl, mmss, type Media,
+  type Recent, UploadForm, useClaimPrefill, Verdict } from "./common";
 import { Keyframes } from "./Keyframes";
 import { PlaceTime } from "./PlaceTime";
+
+const ENGINE_NAMES = ["Google Lens", "TinEye", "Yandex", "Bing", "غير ذلك"];
+
+/** «وجدتُها منشورة قبل…»: بعد البحث العكسي يلصق الصحفي رابط المنشور الأقدم وتاريخه، فيصير دليلًا مربوطًا بالصورة. */
+function FoundEarlier({ m, claim, onSaved }: { m: Media; claim: PickedClaim | null; onSaved: (m: Media) => void }) {
+  const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState("");
+  const [date, setDate] = useState("");
+  const [engine, setEngine] = useState(ENGINE_NAMES[0]);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; cid?: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setBusy(true); setMsg(null);
+    try {
+      const r = await api<{ grade?: string; text?: string; claim_id?: number }>(`/api/labs/media/${m.id}/found-earlier`,
+        { method: "POST", body: { url: url.trim(), date: date.trim(), engine, ...(claim ? { claim_id: claim.id } : {}) } });
+      setMsg({ ok: true, text: r.claim_id ? `أُرفق دليلًا بالادّعاء #${r.claim_id} بدرجة «${r.grade}»: ${r.text}.` : "حُفظ مع الصورة. اختر ادّعاءً ليُرفق دليلًا به.", cid: r.claim_id });
+      setUrl(""); setDate("");
+      onSaved(await api<Media>(`/api/labs/media/${m.id}`));
+    } catch (x) { setMsg({ ok: false, text: (x as Error).message }); } finally { setBusy(false); }
+  };
+  return (
+    <div className="found-earlier">
+      {(m.found_earlier ?? []).map((f) => (
+        <div key={f.url} className="row" style={{ fontSize: 13 }}>
+          <span className="f">وُجدت منشورة في {f.date.split("-").reverse().map(Number).join("/")}{f.engine ? ` (${f.engine})` : ""} ·{" "}
+            <a href={f.url} target="_blank" rel="noreferrer noopener" dir="ltr">{f.url.slice(0, 60)}</a></span>
+        </div>
+      ))}
+      {!open ? <button type="button" className="btn sm" onClick={() => setOpen(true)}>وجدتُها منشورة قبل…</button> : (
+        <form onSubmit={save} style={{ display: "flex", flexDirection: "column", gap: 6 }} aria-label="وجدتُها منشورة قبل">
+          <span className="mu" style={{ fontSize: 12 }}>الصق رابط المنشور الأقدم الذي وجدته وتاريخ نشره.{claim ? ` سيُرفق دليلًا بالادّعاء #${claim.id}.` : " اختر الادّعاء أعلاه ليُرفق دليلًا به."}</span>
+          <input className="inp" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" aria-label="رابط المنشور الأقدم" required />
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <input className="inp" style={{ flex: "1 1 120px" }} value={date} onChange={(e) => setDate(e.target.value)} placeholder="يوم/شهر/سنة، مثل 15/3/2024" aria-label="تاريخ النشر" required />
+            <select className="inp" style={{ flex: "1 1 120px" }} value={engine} onChange={(e) => setEngine(e.target.value)} aria-label="أين وجدتها">
+              {ENGINE_NAMES.map((x) => <option key={x}>{x}</option>)}
+            </select>
+          </div>
+          <div style={{ display: "flex", gap: 6 }}>
+            <button className="btn sm pri" disabled={busy || !url.trim() || !date.trim()}>{busy ? "يُحفظ…" : "احفظ"}</button>
+            <button type="button" className="btn sm" onClick={() => setOpen(false)}>إلغاء</button>
+          </div>
+        </form>
+      )}
+      {msg && <div className={`msg ${msg.ok ? "ok" : "err"}`} role="status">{msg.text}{msg.cid ? <> <Link to={`/claims/${msg.cid}`}>افتح البطاقة</Link></> : null}</div>}
+    </div>
+  );
+}
+
+/** «من أين جاءت الصورة؟»: هل رأيناها من قبل، البحث العكسي، الفحوص الخارجية بضغطة، والإرفاق بالادّعاء. */
+function Origin({ m, claimId, tools, onChange }: { m: Media; claimId?: number; tools: LabTools | null; onChange: (m: Media) => void }) {
+  const can = useCan();
+  const [claim, setClaim] = useState<PickedClaim | null>(null);
+  useClaimPrefill(claimId, setClaim);
+  const [res, setRes] = useState<(Attached & { cid: number }) | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState("");
+  const attach = async () => {
+    setErr(""); setRes(null);
+    try { const r = await api<Attached>(`/api/labs/media/${m.id}/attach`, { method: "POST", body: { claim_id: claim!.id } }); setRes({ ...r, cid: claim!.id }); }
+    catch (x) { setErr((x as Error).message); }
+  };
+  const act = async (what: string, fn: () => Promise<void>) => { setBusy(what); setErr(""); try { await fn(); } catch (x) { setErr((x as Error).message); } finally { setBusy(""); } };
+  const image = m.kind === "image";
+  const pubUrl = m.origin === "share" && !/\.(jpe?g|png|webp|gif|bmp|avif|heic)(\?|#|$)/i.test(m.url || "") ? "" : m.url;
+  return (
+    <section className="card" aria-label="من أين جاءت الصورة" data-origin>
+      <h2>{image ? "من أين جاءت الصورة؟" : "من أين جاء الفيديو؟"}</h2>
+      <SeenBefore matches={m.seen_before} />
+      {!m.seen_before?.length && <span className="mu" style={{ fontSize: 13 }}>لم نجد هذا الملف ولا صورة شبيهة جدًا به دليلًا في شائعة سابقة.</span>}
+      {image && <>
+        <span className="mu">ابحث عنها في محركات البحث العامة: إن ظهرت منشورة قبل التاريخ المدّعى فهي أقدم مما يُقال.</span>
+        <ReverseSearch url={pubUrl} sha={m.sha256} name={m.filename || "صورة"} />
+      </>}
+      {!image && <span className="mu">ابحث عن أصل الفيديو بلقطاته المفتاحية أدناه: لكل لقطة «ابحث عن أصل الصورة».</span>}
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <a className="btn sm" href="https://deepmind.google/models/synthid/" target="_blank" rel="noreferrer noopener" data-ext="synthid">افحص في SynthID Detector</a>
+        <a className="btn sm" href="https://contentcredentials.org/verify" target="_blank" rel="noreferrer noopener" data-ext="c2pa-verify">تحقق من شهادة المحتوى (Content Credentials Verify)</a>
+      </div>
+      <span className="mu" style={{ fontSize: 12 }}>الصفحتان خارجيتان تفتحان في لسان جديد، ولا يُرفع إليهما شيء إلا إن رفعته أنت بيدك.</span>
+      {image && (tools?.detectors.length ?? 0) > 0 && (
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <button type="button" className="btn sm" disabled={!!busy} onClick={() => act("ai", async () => onChange(await api<Media>(`/api/labs/media/${m.id}/ai-detect`, { method: "POST" })))}>
+            {busy === "ai" ? "يُسأل الكاشف…" : "اسأل كاشف التوليد"}</button>
+          <span className="mu" style={{ fontSize: 12, flex: "1 1 200px" }}>تُرسل الصورة إلى {tools!.detectors.map((d) => d.name).join("، ")} (أضافه المدير). النتيجة مؤشر فقط.</span>
+        </div>
+      )}
+      {tools?.tsa && (
+        <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} disabled={!!busy}
+          onClick={() => act("stamp", async () => { const s = await api<{ text: string }>("/api/labs/stamp", { method: "POST", body: { kind: "media", id: m.id } }); setNote(s.text); })}>
+          {busy === "stamp" ? "يُختم…" : "اختم البصمة زمنيًا"}</button>
+      )}
+      {can("claims.create") && <>
+        <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setRes(null); }} label="اختر الادّعاء" />
+        <button className="btn pri" style={{ alignSelf: "flex-start" }} disabled={!claim} onClick={attach}>أرفق بالادّعاء</button>
+      </>}
+      {res && (
+        <div className="msg ok" role="status">
+          {res.already ? `الملف مرفق بالادّعاء #${res.cid} من قبل، بدرجة «${res.grade_text}».` : `أُرفق بالادّعاء #${res.cid} بدرجة «${res.grade_text}».`}{" "}
+          <Link to={`/claims/${res.cid}`}>افتح بطاقة الادّعاء</Link>
+          {res.date_check && <div className={res.date_check.older ? "msg warn" : "mu"} style={{ marginTop: 6 }}>{res.date_check.text}</div>}
+        </div>
+      )}
+      {note && <div className="msg ok" role="status">{note}</div>}
+      {image && <FoundEarlier m={m} claim={claim} onSaved={onChange} />}
+      {err && <div className="msg err" role="alert">{err}</div>}
+    </section>
+  );
+}
 
 export function MediaLab() {
   const { id } = useParams();
   const nav = useNavigate();
   const loc = useLocation();
+  const [sp] = useSearchParams();
+  const claimId = Number(sp.get("claim")) || undefined;
   const reused = !!(loc.state as { reused?: boolean } | null)?.reused;
   const [m, setM] = useState<Media | null>(null);
   const [recent, setRecent] = useState<Recent[]>([]);
   const [heat, setHeat] = useState(false);
+  const [tools, setTools] = useState<LabTools | null>(null);
+  useEffect(() => { labTools().then(setTools); }, []);
   useEffect(() => { api<Recent[]>("/api/labs/media").then((r) => setRecent(r.filter((x) => x.kind !== "audio"))).catch(() => {}); }, [m?.id]);
   useEffect(() => { if (id) api<Media>(`/api/labs/media/${id}`).then(setM).catch(() => setM(null)); else setM(null); }, [id]);
   const check = (k: string) => m?.checks.find((c) => c.check === k);
   const ela = check("ela"), arch = check("archive"), ocr = check("ocr"), exif = check("exif");
   const gps: { lat: number; lon: number } | null = exif?.result.gps?.lat != null ? exif.result.gps : null;
   const taken: string | null = exif?.result.taken_at ?? null;
+  const saved: string | null = exif?.result.saved_at ?? null;
   const tags = Object.entries(exif?.result.tags ?? {});
   // الصوت مكانه مختبر الصوت: نحوّل إليه بدل رفض الملف
-  const done = (x: Media) => nav(labPath(x), { state: x.reused ? { reused: true } : undefined });
+  const done = (x: Media) => nav(labPath(x, claimId), { state: x.reused ? { reused: true } : undefined });
 
   return (
     <div className="cols">
@@ -35,7 +156,7 @@ export function MediaLab() {
             <section className="card">
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                 <h2 style={{ flex: 1 }}>{m.filename || (m.kind === "video" ? "فيديو" : "صورة")}</h2>
-                <button className="btn sm" onClick={() => nav("/media-lab")}>ملف جديد</button>
+                <button className="btn sm" onClick={() => nav(claimId ? `/media-lab?claim=${claimId}` : "/media-lab")}>ملف جديد</button>
               </div>
               {m.kind === "image" && (
                 <div style={{ position: "relative" }}>
@@ -49,12 +170,14 @@ export function MediaLab() {
                 {m.url ? <> · المصدر: <a href={m.url} target="_blank" rel="noreferrer noopener">رابط</a></> : " · رفع يدوي"}
               </p>
               {reused && <div className="msg" role="note">هذا الملف نفسه فُحص من قبل، فعُرضت نتيجته المحفوظة.</div>}
-              {ela?.result.heatmap && <label style={{ fontSize: 13 }}><input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} /> اعرض خريطة تحليل الضغط</label>}
+              {ela?.result.heatmap && <label style={{ fontSize: 13 }}><input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} /> اعرض خريطة مواضع التعديل المحتملة (مؤشر فقط)</label>}
             </section>
-            {m.kind === "image" && (taken || gps) && (
+            {(m.kind === "image" || m.kind === "video") && <Origin key={m.id} m={m} claimId={claimId} tools={tools} onChange={setM} />}
+            {m.kind === "image" && (taken || saved || gps) && (
               <section className="card" aria-label="متى وأين التُقطت">
                 <h2>متى وأين التُقطت (حسب بيانات الصورة)</h2>
                 {taken && <div className="row"><span className="f">تاريخ الالتقاط</span><b>{fmtDateTimeAr(taken)}</b></div>}
+                {!taken && saved && <div className="row"><span className="f">آخر حفظ للملف<br /><span className="mu" style={{ fontSize: 12 }}>ليس تاريخ التقاط: يكتبه برنامج التحرير عند الحفظ، وهو أضعف.</span></span><b>{fmtDateTimeAr(saved)}</b></div>}
                 {gps && (
                   <div className="row">
                     <span className="f">موقع الالتقاط<br /><span className="mu" dir="ltr" style={{ fontSize: 12 }}>{gps.lat}, {gps.lon}</span></span>
@@ -92,16 +215,7 @@ export function MediaLab() {
         )}
       </div>
       <div className="side">
-        {m && <Verdict m={m} />}
-        {m && m.kind === "image" && (
-          <section className="card" aria-label="البحث عن أصل الصورة">
-            <h2>من أين جاءت الصورة؟</h2>
-            <span className="mu">ابحث عنها في محركات البحث العامة: إن ظهرت منشورة قبل التاريخ المدّعى فهي أقدم مما يُقال.</span>
-            <ReverseSearch url={m.origin === "share" && !/\.(jpe?g|png|webp|gif|bmp|avif|heic)(\?|#|$)/i.test(m.url || "") ? "" : m.url}
-              sha={m.sha256} name={m.filename || "صورة"} />
-            <a className="btn sm" href="https://deepmind.google/technologies/synthid/" target="_blank" rel="noreferrer noopener" style={{ alignSelf: "flex-start" }}>فحص SynthID (خارجي)</a>
-          </section>
-        )}
+        {m && <Verdict m={m} attach={m.kind === "audio"} claimId={claimId} />}
         {(!m || m.kind !== "audio") && (
           <details className="card" open={!!gps} data-place-time>
             <summary style={{ cursor: "pointer", fontWeight: 700 }}>المكان والوقت (الشمس والظل)</summary>
