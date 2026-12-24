@@ -16,7 +16,7 @@ import math
 import re
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from marsad.analysis.core import NEGW, POS, story_view
@@ -27,6 +27,8 @@ from marsad.models.claims import Claim, ClaimItem
 from marsad.models.monitoring import Item, ItemVersion, Outlet
 from marsad.models.ratings import Methodology, ReviewLabel, Reply, Score
 from marsad.text import normalize_ar
+
+TEXT_CAP = 6000  # ما تقرؤه المؤشرات من متن الخبر
 
 INDICATORS: dict[str, dict] = {
     "accuracy": {"ar": "الدقة", "how": "نسبة الأخبار التي لم يثبت خطؤها، من أخبارها التي فُحصت في سجل الشائعات بحكم معتمد"},
@@ -169,15 +171,20 @@ def compute(db: Session, outlet: Outlet, end: datetime | None = None, meth: Meth
     meth = meth or current_methodology(db)
     end = end or utcnow()
     start = end - timedelta(days=meth.period_days)
-    items = list(db.scalars(select(Item).where(Item.outlet_id == outlet.id, Item.captured_at >= start, Item.captured_at < end)
-                            .order_by(Item.captured_at)))
+    # أعمدة فقط، والمتن حتى 6000 حرف (ما تقرؤه المؤشرات)، فلا تُحمَّل كائنات الأخبار كاملة لجهة فيها عشرات الآلاف
+    in_period = (Item.outlet_id == outlet.id, Item.captured_at >= start, Item.captured_at < end)
+    items = db.execute(select(Item.id, Item.title, func.substr(Item.text, 1, TEXT_CAP).label("text"), Item.url,
+                              Item.published_at, Item.captured_at, Item.story_id).where(*in_period).order_by(Item.captured_at)).all()
     ids = {i.id for i in items}
+    by_item = {i.id: i for i in items}
+    # المواد كاستعلام فرعي لا قائمة أرقام: لا حد لعدد المتغيرات في SQL (32766 في SQLite و65535 في PostgreSQL)
+    ids_q = select(Item.id).where(*in_period)
     accepted = {(r.item_id, r.indicator) for r in db.scalars(select(Reply).where(Reply.outlet_id == outlet.id, Reply.status == "accepted"))}
     human = {}
-    for lab in db.scalars(select(ReviewLabel).where(ReviewLabel.item_id.in_(ids))) if ids else []:
+    for lab in db.scalars(select(ReviewLabel).where(ReviewLabel.item_id.in_(ids_q))) if ids else []:
         human.setdefault((lab.item_id, lab.indicator), []).append(lab.value)
 
-    def excluded(i: Item, key: str) -> bool:
+    def excluded(i, key: str) -> bool:
         return (i.id, key) in accepted or (i.id, "") in accepted
 
     out: dict[str, dict] = {}
@@ -186,13 +193,18 @@ def compute(db: Session, outlet: Outlet, end: datetime | None = None, meth: Meth
     # الدقة: المواد التي ظهرت في ادّعاء بحكم معتمد (والمادة تنقله لا تنفيه)
     good, bad = [], []
     if ids:
-        rows = db.execute(select(ClaimItem.item_id, Claim.id).join(Claim, Claim.id == ClaimItem.claim_id).where(ClaimItem.item_id.in_(ids))).all()
-        claims = {c.id: c for c in db.scalars(select(Claim).where(Claim.id.in_({r[1] for r in rows})))} if rows else {}
-        by_item = {i.id: i for i in items}
+        from sqlalchemy.orm import selectinload
+
+        from marsad.claims.core import current_verdict
+        from marsad.core.sqlbits import in_chunks
+
+        rows = db.execute(select(ClaimItem.item_id, Claim.id).join(Claim, Claim.id == ClaimItem.claim_id)
+                          .where(ClaimItem.item_id.in_(ids_q))).all()
+        claims = {}
+        for chunk in in_chunks({r[1] for r in rows}):  # الأحكام محمّلة مع الشائعات دفعة واحدة (لا استعلام لكل شائعة)
+            claims.update({c.id: c for c in db.scalars(select(Claim).options(selectinload(Claim.verdicts)).where(Claim.id.in_(chunk)))})
         seen = set()
         for item_id, cid in rows:
-            from marsad.claims.core import current_verdict
-
             v = current_verdict(claims[cid])
             i = by_item[item_id]
             if not v or v.status != "approved" or item_id in seen or excluded(i, "accuracy"):
@@ -206,14 +218,16 @@ def compute(db: Session, outlet: Outlet, end: datetime | None = None, meth: Meth
     # التصحيح: كل تعديل أو حذف، معلن أم صامت
     good, bad = [], []
     if ids:
-        for v in db.scalars(select(ItemVersion).where(ItemVersion.item_id.in_(ids), ItemVersion.change.in_(("edit", "delete")))
+        for v in db.execute(select(ItemVersion.item_id, ItemVersion.change, ItemVersion.version, ItemVersion.title,
+                                   func.substr(ItemVersion.text, 1, 4000).label("text"))
+                            .where(ItemVersion.item_id.in_(ids_q), ItemVersion.change.in_(("edit", "delete")))
                             .order_by(ItemVersion.captured_at)):
-            i = next(x for x in items if x.id == v.item_id)
-            if excluded(i, "corrections"):
+            i = by_item.get(v.item_id)
+            if i is None or excluded(i, "corrections"):
                 continue
             if v.change == "delete":
                 bad.append(_row(i, "حُذف الخبر دون إشارة"))
-            elif CORRECTION_MARK.search(normalize_ar(f"{v.title} {v.text[:4000]}")):
+            elif CORRECTION_MARK.search(normalize_ar(f"{v.title} {v.text}")):
                 good.append(_row(i, f"تعديل معلن (الإصدار {v.version})"))
             else:
                 bad.append(_row(i, f"تعديل صامت (الإصدار {v.version})"))
@@ -239,13 +253,13 @@ def compute(db: Session, outlet: Outlet, end: datetime | None = None, meth: Meth
         view = story_view(db, st)
         if view["first"] and view["first"]["item_id"] in ids:
             first += 1
-            i = next(x for x in items if x.id == view["first"]["item_id"])
+            i = by_item[view["first"]["item_id"]]
             if not excluded(i, "originality"):
                 good.append(_row(i, "نشرتها أولًا"))
         for r in view["relations"]:
             if r["item_id"] not in ids:
                 continue
-            i = next(x for x in items if x.id == r["item_id"])
+            i = by_item[r["item_id"]]
             if excluded(i, "originality") or r["kind"] == "من الموقع نفسه":
                 continue
             (bad if r["kind"] == "نسخ دون نسبة" else good).append(_row(i, r["kind"] + (f" عن {r['from_outlet']}" if r.get("from_outlet") else "")))
@@ -272,8 +286,8 @@ def compute(db: Session, outlet: Outlet, end: datetime | None = None, meth: Meth
     good, bad = [], []
     if ids:
         speakers: dict[int, set] = {}
-        for s in db.scalars(select(Statement).where(Statement.item_id.in_(ids))):
-            speakers.setdefault(s.item_id, set()).add(s.entity_id)
+        for item_id, entity_id in db.execute(select(Statement.item_id, Statement.entity_id).where(Statement.item_id.in_(ids_q))):
+            speakers.setdefault(item_id, set()).add(entity_id)
         for i in items:
             if i.id in speakers and not excluded(i, "balance"):
                 (good if len(speakers[i.id]) >= 2 else bad).append(_row(i, f"{len(speakers[i.id])} طرف"))
@@ -300,22 +314,59 @@ def compute(db: Session, outlet: Outlet, end: datetime | None = None, meth: Meth
 
 
 def evolution(db: Session, outlet: Outlet, months: int = 6) -> list[dict]:
+    """تطوّر الدرجة شهرًا بشهر. من اللقطات المحفوظة (الليلية) إن وُجدت لذلك الشهر بالمنهجية الحالية، وإلا يُحسب،
+    فلا تحسب بطاقة جهة كبيرة مؤشراتها ست مرات في كل فتح."""
     meth = current_methodology(db)
     end = utcnow()
+    saved = list(db.scalars(select(Score).where(Score.outlet_id == outlet.id, Score.methodology_version == meth.version,
+                                                Score.period_end >= end - timedelta(days=30 * months + 30))
+                            .order_by(Score.period_end)))
     rows = []
     for k in range(months - 1, -1, -1):
         e = end - timedelta(days=30 * k)
+        hit = [s for s in saved if e - timedelta(days=30) < _aware(s.period_end) <= e]
+        if hit:
+            s = hit[-1]
+            rows.append({"end": e.isoformat(), "composite": s.composite,
+                         "values": {key: v.get("value") for key, v in (s.indicators or {}).items() if key != META}})
+            continue
         r = compute(db, outlet, e, meth)
         rows.append({"end": e.isoformat(), "composite": r["composite"],
                      "values": {key: v["value"] for key, v in r["indicators"].items()}})
     return rows
 
 
+def _aware(d: datetime) -> datetime:
+    from datetime import timezone
+
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
+META = "_meta"  # في لقطة الدرجة: عدد الأخبار وأساس الدرجة المركبة (ليس مؤشرًا)
+
+
+def slim_from_score(s: Score, outlet: Outlet) -> dict:
+    """صف الترتيب من لقطة محفوظة، بالشكل نفسه الذي يُبنى من الحساب المباشر."""
+    meta = (s.indicators or {}).get(META) or {}
+    inds = {}
+    for k, v in (s.indicators or {}).items():
+        if k == META or k not in INDICATORS:
+            continue
+        inds[k] = {"ar": INDICATORS[k]["ar"], "value": v.get("value"), "ci": v.get("ci"), "sample": v.get("sample"),
+                   "min_sample": v.get("min_sample"), "enough": v.get("value") is not None, "good": v.get("good"), "bad": v.get("bad")}
+    return {"outlet": {"id": outlet.id, "name": outlet.name, "kind": outlet.kind, "website": outlet.website},
+            "items": meta.get("items", 0), "methodology_version": s.methodology_version, "indicators": inds,
+            "composite": s.composite, "composite_basis": meta.get("basis", []),
+            "period": {"start": _aware(s.period_start).isoformat(), "end": _aware(s.period_end).isoformat()},
+            "computed_at": _aware(s.created_at).isoformat() if s.created_at else None, "from_snapshot": True}
+
+
 def snapshot(db: Session, outlet: Outlet) -> Score:
     r = compute(db, outlet)
     s = Score(outlet_id=outlet.id, methodology_version=r["methodology_version"], period_start=datetime.fromisoformat(r["period"]["start"]),
               period_end=datetime.fromisoformat(r["period"]["end"]), composite=r["composite"],
-              indicators={k: {x: v[x] for x in ("value", "ci", "sample", "good", "bad")} for k, v in r["indicators"].items()})
+              indicators={**{k: {x: v[x] for x in ("value", "ci", "sample", "min_sample", "good", "bad")} for k, v in r["indicators"].items()},
+                          META: {"items": r["items"], "basis": r["composite_basis"]}})
     db.add(s)
     db.flush()
     return s

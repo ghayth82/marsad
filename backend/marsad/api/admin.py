@@ -660,11 +660,12 @@ class InspectIn(BaseModel):
 
 
 @router.post("/backup/inspect")
-def backup_inspect(body: InspectIn, _: User = Depends(manage_system)):
+def backup_inspect(body: InspectIn, _: User = Depends(manage_system), db: Session = Depends(get_db)):
     from marsad import backups
 
+    known = None if body.passphrase else backups.known_passphrase(db, body.path)  # نسخة باقة على هذا الجهاز
     try:
-        return backups.inspect(body.path, body.passphrase)
+        return {**backups.inspect(body.path, body.passphrase or known), "passphrase_known": bool(known)}
     except backups.BackupError as e:
         raise _bk_err(e) from None
 
@@ -682,9 +683,10 @@ def backup_restore(body: SelectiveRestoreIn, actor: User = Depends(manage_system
     from marsad.audit import record
     from marsad.db import get_engine
 
+    passphrase = body.passphrase or backups.known_passphrase(db, body.path)
     db.close()  # الاسترداد يكتب بمحرك مستقل؛ لا نُبقي قراءة مفتوحة (SQLite)
     try:
-        r = backups.restore(get_engine(), body.path, body.items, body.mode, body.passphrase)
+        r = backups.restore(get_engine(), body.path, body.items, body.mode, passphrase)
     except backups.BackupError as e:
         raise _bk_err(e) from None
     s = next(get_db())

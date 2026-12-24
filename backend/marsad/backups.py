@@ -825,6 +825,27 @@ def reveal_passphrase(db: Session, pid: str) -> str:
     return pp
 
 
+def known_passphrase(db: Session, path: str) -> str | None:
+    """نسخة من باقة على هذا الجهاز (في مجلدها الحالي أو السابق): البرنامج يعرف عبارتها، فلا يُطلب من المدير كتابتها
+    ليسترد منها هنا. على جهاز آخر تبقى العبارة مطلوبة."""
+    try:
+        where = expand_path(path).resolve().parent
+    except (OSError, ValueError):
+        return None
+    for p in packages(db):
+        if not p.get("passphrase_enc"):
+            continue
+        dirs = {pkg_dir(p).resolve()}
+        if p.get("previous_store"):
+            dirs.add(Path(p["previous_store"]).resolve())
+        if where in dirs:
+            try:
+                return crypto.decrypt(p["passphrase_enc"])
+            except ValueError:
+                return None
+    return None
+
+
 def validate(body: dict, old: dict | None = None) -> dict:
     builtin = bool(old and old.get("builtin"))
     name = old["name"] if builtin else naming.clean(body.get("name") or "", 60)

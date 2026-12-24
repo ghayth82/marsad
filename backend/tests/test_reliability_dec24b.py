@@ -555,3 +555,49 @@ def test_transfer_does_not_carry_login_sessions(admin, tmp_path):
     from marsad import transfer
 
     assert "sessions" not in {t.name for t in transfer._tables()}
+
+
+def test_own_daily_backup_restores_without_typing_passphrase(admin):
+    """s9-6: نسخة الباقة على الجهاز نفسه: البرنامج يعرف عبارتها."""
+    from marsad.db import get_db
+    from marsad.models.claims import Claim
+
+    cid = _claim(admin, "شائعة في النسخة اليومية")
+    admin.post("/api/admin/backup/packages/daily/run")
+    p = next(x for x in admin.get("/api/admin/backup/packages").json() if x["id"] == "daily")
+    info = admin.post("/api/admin/backup/inspect", json={"path": p["last_file"]}).json()
+    assert info["encrypted"] is True and info["passphrase_known"] is True
+    db = next(get_db())
+    db.delete(db.get(Claim, cid))
+    db.commit()
+    db.close()
+    r = admin.post("/api/admin/backup/restore", json={"path": p["last_file"], "items": ["db:claims"], "mode": "merge"})
+    assert r.status_code == 200 and r.json()["summary"]["added"] >= 1, r.text
+
+
+# ---------- I5: مفتاح دفتر المصادر بكلفة تجزئة الدخول نفسها، وإعادة التغليف بصمت ----------
+
+def test_vault_kdf_upgraded_transparently(admin, make_client):
+    from marsad.db import get_db
+    from marsad.desk import vault
+    from marsad.models import User
+
+    db = next(get_db())
+    u = db.query(User).filter(User.email == ADMIN["email"]).one()
+    assert u.contacts_priv_pw.startswith("s2:")  # الدفاتر الجديدة بالصيغة الأقوى
+    pub = u.contacts_pub
+    priv = vault._unwrap_priv(u.contacts_priv_pw, ADMIN["password"])
+    # دفتر من الإصدار السابق: مغلّف بـ scrypt الأضعف
+    import os
+
+    salt = os.urandom(16)
+    u.contacts_priv_pw = "s1:" + vault._b64(salt) + ":" + vault._seal(vault._kdf(ADMIN["password"], salt), priv, b"marsad-vault-priv")
+    db.commit()
+    db.close()
+    c = make_client()
+    assert c.post("/api/auth/login", json={"email": ADMIN["email"], "password": ADMIN["password"]}).status_code == 200
+    db = next(get_db())
+    u = db.query(User).filter(User.email == ADMIN["email"]).one()
+    assert u.contacts_priv_pw.startswith("s2:") and u.contacts_pub == pub  # المفتاح نفسه، تغليف أقوى
+    assert vault._unwrap_priv(u.contacts_priv_pw, ADMIN["password"]) == priv
+    db.close()

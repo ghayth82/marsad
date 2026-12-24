@@ -109,7 +109,7 @@ ACTIONS: dict[str, str] = {
     "transfer.export": "إخراج ملف نقل كامل",
     "transfer.import": "فتح ملف نقل (استُبدلت البيانات بما فيه)", "transfer.import_start": "بدء فتح ملف نقل",
     "backup.drill": "تجربة الاسترداد في نسخة مؤقتة", "search.rebuild": "إعادة بناء فهرس البحث",
-    "system.diagnostics": "تنزيل ملف التشخيص",
+    "system.diagnostics": "تنزيل ملف التشخيص", "ratings.recompute": "حساب تقييم كل الجهات الآن",
     "transfer.download": "تنزيل ملف النقل (وحذفه من الخادم)",
     "user.password_reset": "إعادة تعيين كلمة مرور مستخدم (أُنهيت جلساته وأُلغيت رموز الإرسال)",
     "user.rename": "تعديل الاسم الظاهر",

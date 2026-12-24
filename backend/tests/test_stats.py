@@ -189,8 +189,10 @@ def test_team_dashboard_and_permissions(admin, make_client, data):
     assert t["engine_cost_usd"] == 0.5 and t["cost_per_verdict_usd"] == 0.25
     assert t["engine_agreement"]["pairs"] == 1 and t["engine_agreement"]["kappa"] is None  # أقل من 5 أزواج
     j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
-    out = get(j)
-    assert "team" not in out and out["can_team"] is False
+    assert j.get("/api/stats").status_code == 403  # كل اللوحات معًا (ثقيل): لمن يملك «تصدير البيانات»
+    assert j.get("/api/stats/panel/team").status_code == 403 or "team" not in j.get("/api/stats/panel/team").json()
+    out = j.get("/api/stats/panel/verification", params={"days": 30}).json()
+    assert out["can_team"] is False
     if out["verification"]["claims"]["n"] != 3:  # يظهر في سجل الفحص ما الذي زاد، إن تكرر
         from marsad.db import get_db
         from marsad.models.claims import Claim

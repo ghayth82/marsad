@@ -37,18 +37,62 @@ def _slim(r: dict) -> dict:
                                 for k, v in r["indicators"].items()}}
 
 
+LIVE_LIMIT = 30  # جهات بلا لقطة بالمنهجية الحالية تُحسب مباشرة في الطلب ما دامت قليلة؛ أكثر منها: «احسب الكل الآن»
+
+
 @router.get("")
-def ranking(kind: str = "news", _: User = Depends(view), db: Session = Depends(get_db)):
+def ranking(kind: str = "news", offset: int = 0, limit: int = 50, _: User = Depends(view), db: Session = Depends(get_db)):
+    """الترتيب من آخر لقطة محفوظة لكل جهة (الليلية أو «احسب الآن»)، صفحة بعد صفحة. لا يحسب كل الجهات في كل فتح:
+    بخمسة آلاف جهة كان الحساب دقائق ويوقف الطلبات الأخرى. ما لا لقطة له يُحسب مباشرة إن كان قليلًا، وإلا يُعرض
+    في «لم تُحسب بعد» مع زر «احسب الكل الآن» (في الخلفية)."""
+    from sqlalchemy import func
+
+    limit = max(1, min(int(limit), 200))
+    offset = max(0, int(offset))
     meth = core.current_methodology(db)
-    stmt = select(Outlet).order_by(Outlet.name)
+    if db.new:  # أول فتح على تثبيت جديد: المنهجية الافتراضية تُحفظ مرة واحدة
+        db.commit()
+    start = utcnow() - timedelta(days=meth.period_days)
+    oq = select(Outlet.id)
     if kind:
-        stmt = stmt.where(Outlet.kind == kind)
-    rows = [_slim(core.compute(db, o, meth=meth)) for o in db.scalars(stmt)]
-    rows = [r for r in rows if r["items"]]
+        oq = oq.where(Outlet.kind == kind)
+    active = dict(db.execute(select(Item.outlet_id, func.count(Item.id)).where(Item.captured_at >= start, Item.outlet_id.in_(oq))
+                             .group_by(Item.outlet_id)).all())
+    latest = (select(Score.outlet_id, func.max(Score.id).label("sid")).where(Score.methodology_version == meth.version)
+              .group_by(Score.outlet_id).subquery())
+    outlets = {o.id: o for o in db.scalars(select(Outlet).where(Outlet.id.in_(oq)))}
+    rows = []
+    for sc in db.scalars(select(Score).join(latest, Score.id == latest.c.sid)):
+        o = outlets.get(sc.outlet_id)
+        if o is not None and active.get(o.id):
+            rows.append(core.slim_from_score(sc, o))
+    have = {r["outlet"]["id"] for r in rows}
+    pending = [oid for oid in active if oid not in have]
+    live = len(pending) <= LIVE_LIMIT
+    if live:
+        for oid in pending:
+            r = _slim(core.compute(db, outlets[oid], meth=meth))
+            if r["items"]:
+                rows.append({**r, "from_snapshot": False, "computed_at": utcnow().isoformat()})
+        pending = []
     rows.sort(key=lambda r: (r["composite"] is None, -(r["composite"] or 0), r["outlet"]["name"]))
-    db.commit()
-    return {"notice": INTERNAL, "methodology_version": meth.version, "period_days": meth.period_days, "rows": rows,
+    return {"notice": INTERNAL, "methodology_version": meth.version, "period_days": meth.period_days,
+            "rows": rows[offset:offset + limit], "total": len(rows), "offset": offset, "limit": limit,
+            "has_more": offset + limit < len(rows),
+            "pending": [{"id": oid, "name": outlets[oid].name, "items": active[oid]} for oid in sorted(pending, key=lambda x: outlets[x].name)][:200],
+            "pending_total": len(pending),
             "indicators": {k: v["ar"] for k, v in core.INDICATORS.items()}}
+
+
+@router.post("/recompute")
+def recompute_all(user: User = Depends(configure), db: Session = Depends(get_db)):
+    """«احسب الكل الآن»: لقطة جديدة لكل جهة لها أخبار، في الخلفية (بالمنهجية الحالية)."""
+    from marsad.core import jobs
+
+    record(db, user, "ratings.recompute", "ratings", "")
+    db.commit()
+    return jobs.start("ratings.recompute", user.id, lambda s, progress: {"outlets": daily_snapshots(s, force=True, progress=progress)},
+                      title="حساب تقييم كل الجهات")
 
 
 @router.get("/outlets/{oid}")
@@ -61,7 +105,8 @@ def card(oid: int, _: User = Depends(view), db: Session = Depends(get_db)):
                        "methodology_version": s.methodology_version}
                       for s in db.scalars(select(Score).where(Score.outlet_id == oid).order_by(Score.period_end.desc()).limit(24))]
     r["notice"] = INTERNAL
-    db.commit()
+    if db.new:
+        db.commit()
     return r
 
 
@@ -277,16 +322,26 @@ def publish(user: User = Depends(approve), db: Session = Depends(get_db)):
     raise HTTPException(403, "النشر العلني لتقييم المواقع ممنوع حتى تُفعَّل المراجعة القانونية ويُعتمد التقييم من المحرّر.")
 
 
-def daily_snapshots(db: Session) -> int:
-    """لقطة يومية لكل جهة لها مواد، لحفظ التطوّر بإصدار المنهجية الذي حُسب به."""
+def daily_snapshots(db: Session, force: bool = False, progress=None) -> int:
+    """لقطة يومية لكل جهة لها مواد، لحفظ التطوّر بإصدار المنهجية الذي حُسب به. force: كل الجهات الآن.
+    تُحفظ كل جهة فور حسابها (ما انقطع يكمل من حيث توقف في المرة التالية)."""
+    from sqlalchemy import func
+
+    meth = core.current_methodology(db)
     since = utcnow() - timedelta(hours=23)
+    done = set() if force else set(db.scalars(select(Score.outlet_id).where(Score.created_at >= since,
+                                                                             Score.methodology_version == meth.version)))
+    with_items = [oid for oid, in db.execute(select(Item.outlet_id).group_by(Item.outlet_id).having(func.count(Item.id) > 0))]
+    todo = [oid for oid in with_items if oid not in done]
     n = 0
-    for o in db.scalars(select(Outlet)):
-        if db.scalars(select(Score.id).where(Score.outlet_id == o.id, Score.created_at >= since)).first():
-            continue
-        if db.scalars(select(Item.id).where(Item.outlet_id == o.id).limit(1)).first() is None:
+    for k, oid in enumerate(todo):
+        o = db.get(Outlet, oid)
+        if o is None:
             continue
         core.snapshot(db, o)
+        db.commit()
+        db.expunge_all()
         n += 1
-    db.commit()
+        if progress:
+            progress(k + 1, len(todo))
     return n

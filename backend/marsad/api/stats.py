@@ -93,8 +93,10 @@ def _refs(obj) -> list:
 
 @router.get("")
 def dashboards(days: int = 30, start: str | None = None, end: str | None = None, topic: str | None = None,
-               platform: str | None = None, user: User = Depends(view), db: Session = Depends(get_db)):
-    """كل اللوحات مع قوائم التفصيل كاملة (للتوافق وللتصدير). الواجهة تطلب كل لوحة وحدها من /panel/{name}."""
+               platform: str | None = None, user: User = Depends(require("stats.view", "data.export")),
+               db: Session = Depends(get_db)):
+    """كل اللوحات مع قوائم التفصيل كاملة (للتوافق وللتصدير). الواجهة تطلب كل لوحة وحدها من /panel/{name}.
+    حساب كل اللوحات معًا ثقيل (عشرات الثواني وميغابايتات عند حجم سنة): لمن يملك «تصدير البيانات» وحده."""
     can_team = has_permission(user, "stats.team")
     names = [n for n in core.PANELS if n != "team" or can_team]
     p = _panels(db, user, names, days, start, end, topic, platform)

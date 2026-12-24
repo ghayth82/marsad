@@ -393,7 +393,10 @@ def _month(db: Session, month: str | None):
 def monthly(month: str | None = None, _: User = Depends(viewer), db: Session = Depends(get_db)):
     """التصنيف الشهري المقارن (الموضوع العام، نوع المصدر، المنشأ) لشهر واحد."""
     first, s, e = _month(db, month)
-    return {"month": first.strftime("%Y-%m"), **places.monthly(db, s, e), "options": _DIM_OPTIONS}
+    from marsad.observatory import cached
+
+    data = cached.get(db, "observatory.monthly", lambda: places.monthly(db, s, e), first.isoformat())
+    return {"month": first.strftime("%Y-%m"), **data, "options": _DIM_OPTIONS}
 
 
 @router.get("/observatory/monthly/export")
@@ -531,14 +534,20 @@ def list_seasons(user: User = Depends(viewer), db: Session = Depends(get_db)):
     _persist(db, lambda: seasons.ensure_seeded(db))
     today = seasons._local_today(db)
     rows = db.scalars(select(SeasonRule).order_by(SeasonRule.id)).all()
-    return {"rules": [{**seasons.view(r, today), "mentions": seasons.mentions(db, r)} for r in rows],
+    from marsad.observatory import cached
+
+    ments = cached.get(db, "seasons.mentions", lambda: {r.id: seasons.mentions(db, r) for r in rows})
+    return {"rules": [{**seasons.view(r, today), "mentions": ments.get(r.id) if r.id in ments else seasons.mentions(db, r)} for r in rows],
             "types": seasons.TYPES, "months": seasons.MONTHS_AR, "hijri_months": seasons.HIJRI_AR, "topics": places.TOPICS,
             "can_edit": "verdicts.approve" in effective_permissions(user), "today": today.isoformat()}
 
 
 @router.get("/observatory/seasons/expected")
 def expected(_: User = Depends(viewer), db: Session = Depends(get_db)):
-    return _persist(db, lambda: seasons.expected(db))
+    from marsad.observatory import cached
+
+    _persist(db, lambda: seasons.ensure_seeded(db))
+    return cached.get(db, "seasons.expected", lambda: seasons.expected(db))  # الصفحة الرئيسية: من الذاكرة القصيرة
 
 
 class RuleIn(BaseModel):

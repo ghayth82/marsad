@@ -66,20 +66,38 @@ def _open(key: bytes, token: str, aad: bytes = b"") -> bytes:
 
 
 def _kdf(secret: str, salt: bytes) -> bytes:
+    """الصيغة الأولى «s1»: scrypt بذاكرة 16 ميغابايت (أضعف من تجزئة كلمة الدخول)؛ تُقرأ ولا يُغلَّف بها جديد."""
     return hashlib.scrypt(secret.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+
+
+def _kdf2(secret: str, salt: bytes) -> bytes:
+    """«s2»: argon2id بالكلفة نفسها التي تُجزَّأ بها كلمة الدخول (64 ميغابايت، 3 مرات)، فلا يكون الدفتر الهدف الأرخص
+    لمن نسخ القاعدة ويحاول تخمين كلمة السر."""
+    from argon2 import PasswordHasher
+    from argon2.low_level import Type, hash_secret_raw
+
+    ph = PasswordHasher()
+    return hash_secret_raw(secret.encode(), salt, time_cost=ph.time_cost, memory_cost=ph.memory_cost,
+                           parallelism=ph.parallelism, hash_len=32, type=Type.ID)
 
 
 def _wrap_priv(priv: bytes, secret: str) -> str:
     salt = os.urandom(16)
-    return "s1:" + _b64(salt) + ":" + _seal(_kdf(secret, salt), priv, b"marsad-vault-priv")
+    return "s2:" + _b64(salt) + ":" + _seal(_kdf2(secret, salt), priv, b"marsad-vault-priv")
+
+
+def needs_rewrap(blob: str | None) -> bool:
+    """مغلّف بالصيغة الأولى: يُعاد تغليفه بالأقوى عند أول فتح بكلمة السر (أو برمز الاسترداد)، دون أن يلاحظ أحد."""
+    return bool(blob) and blob.startswith("s1:")
 
 
 def _unwrap_priv(blob: str | None, secret: str) -> bytes | None:
-    if not blob or not blob.startswith("s1:"):
+    if not blob or not blob.startswith(("s1:", "s2:")):
         return None
-    _, salt, tok = blob.split(":", 2)
+    ver, salt, tok = blob.split(":", 2)
+    kdf = _kdf if ver == "s1" else _kdf2
     try:
-        return _open(_kdf(secret, _unb64(salt)), tok, b"marsad-vault-priv")
+        return _open(kdf(secret, _unb64(salt)), tok, b"marsad-vault-priv")
     except (InvalidTag, ValueError):
         return None
 
@@ -145,6 +163,8 @@ def on_password(db: Session, user: User, password: str, token: str | None) -> st
         priv = _unwrap_priv(user.contacts_priv_pw, password)
         if priv is None:
             return "needs_recovery"  # تغيّرت كلمة المرور بإعادة تعيين من المدير: يفتحها رمز الاسترداد
+        if needs_rewrap(user.contacts_priv_pw):
+            user.contacts_priv_pw = _wrap_priv(priv, password)  # تغليف أقوى، والمفتاح نفسه (المصادر لا تُمس)
     else:
         priv = _new_keypair(user, password)
     _store_in_session(db, token, priv)
@@ -217,6 +237,8 @@ def recover(db: Session, user: User, code: str, password: str, token: str | None
     except (VerifyMismatchError, InvalidHashError):
         raise VaultLocked("كلمة المرور الحالية غير صحيحة") from None
     priv = _unwrap_priv(user.contacts_priv_rc, _norm_code(code))
+    if priv is not None and needs_rewrap(user.contacts_priv_rc):
+        user.contacts_priv_rc = _wrap_priv(priv, _norm_code(code))
     if priv is None:
         raise VaultLocked("رمز الاسترداد غير صحيح")
     user.contacts_priv_pw = _wrap_priv(priv, password)
