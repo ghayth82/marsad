@@ -67,8 +67,7 @@ def main() -> int:
 
         # 1) صورة فيها نص عربي
         page.goto(f"{BASE}/media-lab")
-        page.get_by_label("الملف", exact=True).set_input_files(str(FIX / "arabic_text.png"))
-        page.get_by_role("button", name="افحص").click()
+        page.get_by_label("الملف", exact=True).set_input_files(str(FIX / "arabic_text.png"))  # الفحص يبدأ فور اختيار الملف
         expect(page.get_by_role("heading", name="الفحوص")).to_be_visible(timeout=60000)
         expect(page.get_by_text("وزارة الصحة تعلن إغلاق المدارس").first).to_be_visible()
         expect(page.locator("[data-check=c2pa]")).to_contain_text("لا توجد شهادة محتوى")
@@ -77,12 +76,10 @@ def main() -> int:
         # 2) الأصل ثم نسخة أعيد نشرها بتاريخ لاحق ← نسخة أقدم في الأرشيف: قاطع
         page.get_by_role("button", name="ملف جديد").click()
         page.get_by_label("الملف", exact=True).set_input_files(str(tmp / "original.jpg"))
-        page.get_by_role("button", name="افحص").click()
         expect(page.get_by_role("heading", name="الفحوص")).to_be_visible(timeout=60000)
         page.get_by_role("button", name="ملف جديد").click()
+        page.get_by_label("التاريخ المدّعى").fill("2030-01-01T10:00")  # التاريخ قبل الملف: الفحص يبدأ فور اختياره
         page.get_by_label("الملف", exact=True).set_input_files(str(tmp / "viral.jpg"))
-        page.get_by_label("التاريخ المدّعى").fill("2030-01-01T10:00")
-        page.get_by_role("button", name="افحص").click()
         result = page.get_by_label("النتيجة")
         expect(result).to_contain_text("دليل قاطع", timeout=60000)
         expect(page.locator("[data-check=archive]")).to_contain_text("نسخة أقدم في أرشيفنا")
@@ -122,7 +119,6 @@ def main() -> int:
         # 4) مختبر الصور يقبل التسجيل الصوتي ويحوّله إلى مختبر الصوت
         page.goto(f"{BASE}/media-lab")
         page.get_by_label("الملف", exact=True).set_input_files(str(tmp / "rec.wav"))
-        page.get_by_role("button", name="افحص").click()
         page.wait_for_url(re.compile(r".*/audio-lab/\d+"), timeout=60000)
         expect(page.get_by_role("img", name="موجة الصوت")).to_be_visible(timeout=60000)
         expect(page.get_by_role("heading", name="تفريغ الكلام إلى نص (غير مفعّل بعد)")).to_be_visible()
@@ -130,6 +126,52 @@ def main() -> int:
         expect(page.get_by_text("تحليل الضغط والبيانات الوصفية")).to_have_count(0)
         expect(page.locator("[data-check=synthetic]")).to_contain_text("لا يُعطى حكم")
         page.screenshot(path=SHOTS / "42-audio-lab.png", full_page=True)
+
+        # 5) «شوهدت من قبل»: نسخة مصغّرة ومضغوطة (كما يفعل واتساب) من صورة هي دليل في ادّعاء الخطوة 2
+        (tmp / "wa.jpg").write_bytes(scene_jpeg((480, 315), 55))
+        page.goto(f"{BASE}/media-lab")
+        page.get_by_label("الملف", exact=True).set_input_files(str(tmp / "wa.jpg"))
+        seen = page.locator("[data-origin] [data-seen-before]")
+        expect(seen).to_contain_text(f"الشائعة #{claim['id']}", timeout=60000)
+        expect(seen).to_contain_text("شبيهة جدًا")
+        expect(page.locator("[data-origin]").get_by_role("link", name="افحص في SynthID Detector")).to_be_visible()
+        expect(page.get_by_role("link", name="تحقق من شهادة المحتوى (Content Credentials Verify)")).to_be_visible()
+        # الفحوص الفنية مطوية، وكل جملة مرة واحدة
+        expect(page.locator("[data-tech-checks]")).to_be_visible()
+        expect(page.locator("[data-check=c2pa]")).to_be_hidden()
+        page.screenshot(path=SHOTS / "44-media-lab-seen-before.png", full_page=True)
+        # من الدليل في البطاقة: «اختر الادّعاء» ممتلئ، و«وجدتُها منشورة قبل…» يُرفق دليلًا بدرجته
+        mid = re.search(r"/media-lab/(\d+)", page.url).group(1)
+        page.goto(f"{BASE}/media-lab/{mid}?claim={claim['id']}")
+        origin = page.locator("[data-origin]")
+        expect(origin.get_by_label("الادّعاء المختار")).to_contain_text("صورة اليوم لاحتفال", timeout=30000)
+        origin.get_by_role("button", name="وجدتُها منشورة قبل…").click()
+        origin.get_by_label("رابط المنشور الأقدم").fill("https://example.com/2019/festival")
+        origin.get_by_label("تاريخ النشر").fill("15/3/2019")
+        origin.get_by_role("button", name="احفظ").click()
+        expect(origin.get_by_role("status").filter(has_text="مؤشر قوي")).to_be_visible(timeout=30000)
+        # الإدخال الذكي: الصورة نفسها تُظهر الشريط نفسه، و«سجّلها شائعة وأرفقها» خطوة واحدة
+        page.goto(f"{BASE}/")
+        page.get_by_label("الإدخال الذكي", exact=True).locator("input[type=file]").set_input_files(str(tmp / "wa.jpg"))
+        expect(page.locator("[data-seen-before]")).to_contain_text(f"الشائعة #{claim['id']}", timeout=30000)
+        page.get_by_role("button", name=re.compile("سجّلها شائعة وأرفقها")).click()
+        page.get_by_label("ما الذي يُقال عن هذا الملف؟ اكتبه جملة واحدة كما ورد.").fill("صورة احتفال في الساحة العامة مساء أمس")
+        page.get_by_role("button", name="سجّل الشائعة وأرفق الملف").click()
+        page.wait_for_url(re.compile(r".*/claims/\d+"), timeout=60000)
+        expect(page.get_by_label("الأدلة").locator("[data-evidence]")).to_have_count(1, timeout=30000)
+        # الإدارة: قائمة الجهات الموثوقة لشهادة المصدر مضمَّنة
+        page.goto(f"{BASE}/admin/settings")
+        expect(page.locator("[data-c2pa-trust]")).to_contain_text("القائمة الرسمية", timeout=30000)
+        expect(page.locator("[data-lab-tools]")).to_contain_text("مطفأة")
+        page.screenshot(path=SHOTS / "45-admin-lab-tools.png", full_page=True)
+        mob = browser.new_context(viewport={"width": 390, "height": 844}, ignore_https_errors=INSECURE, storage_state=ctx.storage_state())
+        mp = mob.new_page()
+        mp.goto(f"{BASE}/media-lab/{mid}")
+        expect(mp.locator("[data-seen-before]")).to_be_visible(timeout=30000)
+        w = mp.evaluate("() => [document.documentElement.scrollWidth, window.innerWidth]")
+        assert w[0] <= w[1] + 1, f"المختبر على الهاتف أعرض من الشاشة {w}"
+        mp.screenshot(path=SHOTS / "46-media-lab-seen-390.png", full_page=True)
+        mob.close()
         browser.close()
     print("E2E المختبرات: كل الخطوات نجحت")
     return 0

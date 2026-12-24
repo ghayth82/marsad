@@ -147,7 +147,7 @@ export function Verdict({ m, attach: withAttach = true, claimId }: { m: Media; a
       <h2>النتيجة بدرجات الدليل</h2>
       <span className={`pill ${gradePill(m.overall.grade)}`} style={{ fontSize: 15, height: 30, alignSelf: "flex-start" }}>{gradeText(m.overall.grade)}</span>
       {m.overall.because.length > 0 && <span className="mu">بناءً على: {m.overall.because.map((b) => m.checks.find((c) => c.check === b.check)?.label ?? b.check).join("، ")} (التفاصيل في «الفحوص»)</span>}
-      <p className="mu" style={{ fontSize: 12 }}>لا تُصدر الأداة حكمًا قاطعًا دون دليل قاطع.{m.kind === "audio" ? "" : " تحليل الضغط والبيانات الوصفية مؤشرات فقط."}</p>
+      <p className="mu" style={{ fontSize: 12 }}>لا تُصدر الأداة حكمًا قاطعًا دون دليل قاطع.{m.kind === "audio" ? "" : " خريطة مواضع التعديل والبيانات الوصفية مؤشرات فقط."}</p>
       {withAttach && <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setRes(null); }} label="أرفق النتيجة دليلًا في ادّعاء" />}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {withAttach && <button className="btn" disabled={!claim} onClick={attach}>أرفق بالادّعاء</button>}

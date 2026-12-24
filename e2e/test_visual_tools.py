@@ -51,7 +51,7 @@ def main() -> int:
         # 1) صورة محلية: «ابحث عن أصل الصورة» يعرض صفحات الرفع ولا يرسل شيئًا
         page.goto(f"{BASE}/media-lab")
         page.get_by_role("button", name="جرّب بمثال").click()
-        origin = page.get_by_label("البحث عن أصل الصورة")
+        origin = page.get_by_label("من أين جاءت الصورة")
         expect(origin).to_be_visible(timeout=60000)
         origin.get_by_role("button", name="ابحث عن أصل الصورة").click()
         panel = origin.get_by_role("region", name="البحث العكسي عن أصل الصورة")
@@ -120,8 +120,7 @@ def main() -> int:
         # 4) فيديو: شبكة لقطات، بحث عكسي للقطة، وإرفاقها دليلًا، وإعادة الاستخراج بفاصل
         if video.exists():
             page.goto(f"{BASE}/media-lab")
-            page.get_by_label("الملف", exact=True).set_input_files(str(video))
-            page.get_by_role("button", name="افحص").click()
+            page.get_by_label("الملف", exact=True).set_input_files(str(video))  # الفحص يبدأ فور اختيار الملف
             grid = page.get_by_label("اللقطات المفتاحية")
             expect(grid.locator("[data-keyframe]").first).to_be_visible(timeout=120000)
             n = grid.locator("[data-keyframe]").count()
@@ -155,7 +154,7 @@ def main() -> int:
         mp.on("request", lambda r: outside.append(r.url) if any(h in r.url for h in ENGINE_HOSTS) else None)
         mp.goto(f"{BASE}/media-lab")
         mp.get_by_role("button", name="جرّب بمثال").click()
-        o = mp.get_by_label("البحث عن أصل الصورة")
+        o = mp.get_by_label("من أين جاءت الصورة")
         expect(o).to_be_visible(timeout=60000)
         o.get_by_role("button", name="ابحث عن أصل الصورة").click()
         expect(o.get_by_role("link", name="Bing")).to_be_visible()
