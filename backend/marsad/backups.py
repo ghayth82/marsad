@@ -55,18 +55,20 @@ SAFETY_KEEP = 5
 DB_GROUPS: dict[str, dict] = {
     "accounts": {"label": "الحسابات والإعدادات", "hint": "المستخدمون وأدوارهم وتفضيلاتهم، المحركات ومفاتيحها، إعدادات البرنامج",
                  "tables": ["users", "roles", "role_permissions", "role_templates", "user_roles", "user_permissions", "user_preferences",
-                            "invites", "system_settings", "engines", "api_tokens", "webhooks", "audit_log"]},
+                            "invites", "system_settings", "engines", "api_tokens", "webhooks", "audit_log",
+                            "dsr_requests", "breach_incidents"]},  # سجل حماية البيانات الشخصية
     "monitor": {"label": "المصادر والأخبار", "hint": "المواقع والقنوات، والأخبار المرصودة ونسخها",
                 "tables": ["outlets", "sources", "items", "item_versions", "item_facets"]},  # item_facets: حساب مسبق يُعاد بناؤه
     "stories": {"label": "القصص والكيانات", "hint": "تجميع القصص، والأشخاص والجهات وتصريحاتهم ووعودهم",
                 "tables": ["stories", "entities", "entity_mentions", "statements", "promises"]},
     "claims": {"label": "الشائعات والادعاءات", "hint": "الادّعاءات وأدلتها وأحكامها والتصحيحات",
                "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections", "campaigns",
-                          "claim_places", "verification_notes"]},
+                          "claim_places", "verification_notes",
+                          "text_vectors", "partner_feeds", "partner_verdicts"]},  # متجهات المعنى وأحكام المراصد الشريكة
     "labs": {"label": "فحوص الصور والفيديو والصوت", "hint": "سجل ما فُحص ونتائج كل فحص",
              "tables": ["media_files", "media_checks", "trusted_stamps"]},
     "tools": {"label": "أدوات التحقق", "hint": "الصفحات المحفوظة، البلاغات، الأرقام الرسمية",
-              "tables": ["snapshots", "tips", "official_figures"]},
+              "tables": ["snapshots", "tips", "official_figures", "live_sessions", "live_segments"]},
     "cases": {"label": "التحقيقات", "hint": "التحقيقات وأعضاؤها ووثائقها وسجلاتها ومسوداتها، وقوائم العقوبات",
               "tables": ["cases", "case_members", "case_documents", "case_records", "custody_log", "drafts", "sanction_entries"]},
     "ratings": {"label": "تقييم المواقع", "hint": "المنهجية والدرجات والوسوم وحق الرد",

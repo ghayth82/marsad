@@ -42,7 +42,7 @@ FILE_DIRS = ("archive", "uploads", "reports", "monitor", "media", "audio", "case
 # الحقول المشفّرة بالسر الرئيسي: (الجدول، العمود)، وإعدادات النظام بمفاتيحها
 ENCRYPTED_COLUMNS = {("engines", "api_key_enc"), ("cases", "key_wrapped"),
                      ("contacts", "data_enc"), ("contact_links", "note_enc"), ("contact_logs", "note_enc"),
-                     ("webhooks", "secret_enc"), ("tips", "chat_ref")}
+                     ("webhooks", "secret_enc"), ("tips", "chat_ref"), ("partner_feeds", "token_enc")}
 
 
 class TransferError(Exception):

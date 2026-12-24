@@ -30,3 +30,6 @@ from marsad.models.campaigns import Campaign  # noqa: F401
 from marsad.models.desk import Contact, ContactLink, ContactLog, ContactShare, InfoRequest, PrepublishCheck, Translation  # noqa: F401
 from marsad.models.observatory import Bulletin, ClaimPlace, SeasonRule, VerificationNote  # noqa: F401
 from marsad.models.analytics import ItemFacet  # noqa: F401
+from marsad.models.capabilities import (  # noqa: F401
+    BreachIncident, DataSubjectRequest, LiveSegment, LiveSession, PartnerFeed, PartnerVerdict, TextVector,
+)

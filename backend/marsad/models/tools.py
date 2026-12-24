@@ -31,6 +31,8 @@ class Tip(Base):
     handled_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     note: Mapped[str] = mapped_column(Text, default="")
     received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    # مطابقة البلاغ بأحكام سابقة معتمدة (0027): [{claim_id أو partner_id، score، label...}]؛ يُحسب عند الوصول
+    matches: Mapped[list | None] = mapped_column(JSON, nullable=True)
 
 
 class OfficialFigure(Base):
