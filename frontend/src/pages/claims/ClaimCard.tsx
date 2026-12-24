@@ -16,6 +16,7 @@ import { RumorReturn } from "../../components/RumorReturn";
 import { SeenBefore, type SeenMatch } from "../../components/SeenBefore";
 import { CopyToTraining } from "../training/Sandbox";
 import { ReplyTemplates } from "../../components/ReplyTemplates";
+import { DeskPublishPanels, DeskWorkPanels } from "../deskx/ClaimPanels";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, cardImages, type FactCheck } from "./ClaimTools";
 import { BundleButton, ClaimReviewPanel, CorrectionNotice, IfcnPanel, ProgressStrip, StatementPanel, labelFull, loadGlossary, steps, sublabelsFor,
   type Glossary } from "./Standards";
@@ -277,6 +278,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
             <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
             <FiguresPanel cid={c.id} />
             <ClaimPlace cid={c.id} />
+            {worker && <DeskWorkPanels cid={c.id} />}
             {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
           </> },
           { key: "publish", label: "النشر", body: <>
@@ -284,6 +286,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
               : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
             {approved && worker && <ReplyTemplates cid={c.id} />}
             {approved && <ClaimReviewPanel cid={c.id} status={c.claimreview_status} cr={c.claimreview} can={worker} onDone={load} />}
+            {approved && worker && <DeskPublishPanels cid={c.id} />}
             {approved && worker && <StatementPanel cid={c.id} st={c.statement ?? {}} aiReady={can("engines.use")} onDone={load} />}
           </> },
           { key: "log", label: "السجل", body: (

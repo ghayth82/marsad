@@ -10,6 +10,7 @@ import { Transparency } from "./Transparency";
 import { Users } from "./Users";
 import { Privacy } from "./Privacy";
 import { Partners } from "./Partners";
+import { DeskAdmin } from "../deskx/Admin";
 
 export function Admin() {
   const can = useCan();
@@ -24,6 +25,7 @@ export function Admin() {
     { to: "transparency", label: "صفحة الشفافية", ok: can("users.manage") || can("system.manage") },
     { to: "privacy", label: "حماية البيانات الشخصية", ok: can("users.manage") || can("system.manage") },
     { to: "partners", label: "المراصد الشريكة والمطابقة", ok: can("users.manage") || can("system.manage") },
+    { to: "public", label: "الصفحات العامة والطقس", ok: can("users.manage") || can("system.manage") },
   ].filter((t) => t.ok);
   if (!tabs.length) return <Forbidden />;
   return (
@@ -42,6 +44,7 @@ export function Admin() {
         <Route path="api" element={can("api.manage") ? <ApiAccess /> : <Forbidden />} />
         <Route path="transparency" element={can("users.manage") || can("system.manage") ? <Transparency /> : <Forbidden />} />
         <Route path="privacy" element={can("users.manage") || can("system.manage") ? <Privacy /> : <Forbidden />} />
+        <Route path="public" element={can("users.manage") || can("system.manage") ? <DeskAdmin /> : <Forbidden />} />
         <Route path="partners" element={can("users.manage") || can("system.manage") ? <Partners /> : <Forbidden />} />
         <Route path="*" element={<Navigate to={`/admin/${tabs[0].to}`} replace />} />
       </Routes>

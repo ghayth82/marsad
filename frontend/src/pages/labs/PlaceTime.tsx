@@ -7,6 +7,7 @@ import { ClaimPicker, type PickedClaim } from "../../components/ClaimPicker";
 import { COMPASS, compassAr, dialAngle, isShortMapLink, osmLink, parseLocation } from "../../lib/visual";
 import { useCan } from "../../session";
 import { DateField } from "../../ui/DateField";
+import { WeatherPanel } from "../deskx/Weather";
 import "../../styles/visual.css";
 
 type Win = { start: string; end: string; best: string; start_ar: string; end_ar: string; best_ar: string; sun: { elevation: number; azimuth: number } };
@@ -124,6 +125,7 @@ export function PlaceTime({ gps, taken, mediaId }: { gps: Gps; taken: string | n
       <button className="btn pri" disabled={!ready || busy}>{busy ? "يُحسب…" : "احسب الأوقات المحتملة"}</button>
       {!ready && <span className="mu" style={{ fontSize: 12 }}>يلزم: المكان، والتاريخ، واتجاه الظل أو طوله.</span>}
       {err && <div className="msg err" role="alert">{err}</div>}
+      {locOk && day && <WeatherPanel lat={lat} lon={lon} day={day} tz={tz} claimed={claimed} />}
       {r && (
         <div className="pt-win" role="status" aria-label="نتيجة المكان والوقت">
           <span className="pill p-ac" style={{ alignSelf: "flex-start" }}>{r.grade_text}</span>

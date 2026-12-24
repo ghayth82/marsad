@@ -58,6 +58,12 @@ const PAGES = {
   LiveSessions: () => import("./pages/capabilities/LiveSession").then((m) => ({ default: m.LiveSessions as ComponentType })),
   MyDay: () => import("./pages/capabilities/MyDay").then((m) => ({ default: m.MyDay as ComponentType })),
   FirstCheck: () => import("./pages/capabilities/FirstCheck").then((m) => ({ default: m.FirstCheck as ComponentType })),
+  // أدوات المكتب (J5)
+  LinkCheck: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.LinkCheck as ComponentType })),
+  Crisis: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.Crisis as ComponentType })),
+  Election: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.Election as ComponentType })),
+  Field: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.Field as ComponentType })),
+  LegalRegister: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.LegalRegister as ComponentType })),
 };
 function page(name: keyof typeof PAGES) {
   const C = lazy(PAGES[name]);
@@ -93,6 +99,7 @@ const Mission = page("Mission");
 const LiveSessions = page("LiveSessions");
 const MyDay = page("MyDay");
 const FirstCheck = page("FirstCheck");
+const LinkCheck = page("LinkCheck"), Crisis = page("Crisis"), Election = page("Election"), Field = page("Field"), LegalRegister = page("LegalRegister");
 function prefetchPages() {
   const go = () => Object.values(PAGES).forEach((load) => { load().catch(() => {}); });
   const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
@@ -144,6 +151,11 @@ function Routed() {
         <Route path="live-session/:id?" element={allowed.has("/live-session") ? <LiveSessions /> : <Forbidden />} />
         <Route path="my-day" element={<MyDay />} />
         <Route path="first-check" element={<FirstCheck />} />
+        <Route path="link-check" element={allowed.has("/link-check") ? <LinkCheck /> : <Forbidden />} />
+        <Route path="crisis/:id?" element={allowed.has("/crisis") ? <Crisis /> : <Forbidden />} />
+        <Route path="election/:id?" element={allowed.has("/election") ? <Election /> : <Forbidden />} />
+        <Route path="field" element={allowed.has("/field") ? <Field /> : <Forbidden />} />
+        <Route path="legal" element={allowed.has("/legal") ? <LegalRegister /> : <Forbidden />} />
         <Route path="search" element={<Search />} />
         <Route path="item/:id" element={allowed.has("/live") || allowed.has("/stories") || allowed.has("/entities") ? <ItemPage /> : <Forbidden />} />
         <Route path="ratings/*" element={allowed.has("/ratings") ? <Ratings /> : <Forbidden />} />

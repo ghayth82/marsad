@@ -42,6 +42,12 @@ export const SECTIONS: Section[] = [
   { path: "/live-session", ar: "جلسة مباشرة", en: "Live session", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "audio", hidden: true },
   { path: "/my-day", ar: "ماذا فعلتُ اليوم", en: "My day", any: [], icon: "admin", hidden: true },
   { path: "/first-check", ar: "أول تحقق في 5 دقائق", en: "First check", any: [], icon: "training", hidden: true },
+  // أدوات المكتب (J5): تُفتح من «أدوات التحقق»
+  { path: "/link-check", ar: "افحص الرابط", en: "Link check", any: CLAIM_PERMS.concat("labs.use"), icon: "tools", hidden: true },
+  { path: "/crisis", ar: "حدث جارٍ", en: "Running event", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "tools", hidden: true },
+  { path: "/election", ar: "مكتب الانتخابات", en: "Election desk", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "tools", hidden: true },
+  { path: "/field", ar: "من الميدان", en: "Field capture", any: ["claims.create", "cases.create"], icon: "tools", hidden: true },
+  { path: "/legal", ar: "المخاطر القانونية", en: "Legal risks", any: ["verdicts.approve"], icon: "tools", hidden: true },
 ];
 
 export const DESTINATIONS: Destination[] = [
@@ -113,6 +119,7 @@ export function activeTab(pathname: string): string {
   if (startsWith(pathname, "/tools/transcripts")) return "/audio-lab";  // تفريغ التسجيلات تحت «الصوت»
   if (startsWith(pathname, "/live-session")) return "/audio-lab";
   if (startsWith(pathname, "/mission")) return "/tools";
+  if (["/link-check", "/crisis", "/election", "/field", "/legal"].some((p) => startsWith(pathname, p))) return "/tools";
   if (startsWith(pathname, "/my-day")) return "/me";
   if (startsWith(pathname, "/first-check")) return "/training";
   const s = SECTIONS.find((x) => x.path !== "/" && startsWith(pathname, x.path));

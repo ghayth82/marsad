@@ -7,6 +7,7 @@ import { Bars, Heatmap, Kpi, Timeline, type Drill, type Metric } from "../../com
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
 import { countAr, durationAr, fmtDateTimeAr, fmtTimeAr, W } from "../../lib/i18n";
+import { Turnaround } from "../deskx/Turnaround";
 
 type Stat = { median: number | null; mean: number | null; count: number };
 type Spread = { claim_id: number; text?: string; bucket: string; verdict_at: string | null;
@@ -30,7 +31,7 @@ type Data = {
 };
 type Row = { id: number; title: string; link: string; external: boolean; meta: string; at: string };
 
-const TABS = [["verification", "التحقق"], ["spread", "الانتشار"], ["sources", "المصادر"], ["team", "الفريق"], ["impact", "الأثر"]] as const;
+const TABS = [["verification", "التحقق"], ["spread", "الانتشار"], ["sources", "المصادر"], ["team", "الفريق"], ["impact", "الأثر"], ["turnaround", "سرعة الاستجابة"]] as const;
 /** كل تبويب يطلب لوحاته فقط حين يُفتح (الحساب على الخادم، ويُحفظ هناك 5 دقائق ما لم تتغير البيانات). */
 const NEEDS: Record<string, string[]> = { verification: ["verification"], spread: ["spread", "geography"], sources: ["sources"],
   team: ["team"], impact: ["impact"] };
@@ -92,7 +93,7 @@ export function Stats() {
   const set = (k: string, v: string) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); if (k === "days") { n.delete("start"); n.delete("end"); } setSp(n, { replace: true }); };
   const pick = (title: string, dd: Drill) => setDrill({ title, d: dd });
   const open = (title: string, m: Metric) => (m.n ? () => pick(title, m.drill) : undefined);
-  const tabs = TABS.filter(([k]) => k !== "team" || can("stats.team"));
+  const tabs = TABS.filter(([k]) => (k !== "team" && k !== "turnaround") || can("stats.team"));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -132,6 +133,7 @@ export function Stats() {
           {tab === "impact" && <Impact d={d} open={open} qs={qs} canExport={can("data.export")} />}
         </>
       )}
+      {tab === "turnaround" && can("stats.team") && <Turnaround qs={qs} />}
       {drill && <DrillModal title={drill.title} d={drill.d} qs={qs} onClose={() => setDrill(null)} />}
     </div>
   );

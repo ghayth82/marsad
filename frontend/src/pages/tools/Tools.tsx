@@ -48,7 +48,14 @@ export function Tools() {
             <ul className="tl-list">
               {can("claims.create") && <li><Link to="/mission" data-mission-link><b>وضع المهمة</b><span>خطوات مرقّمة لمهمة واحدة: تحقق من رسالة واتساب أو صورة، أو أرشف صفحة، حتى الرد الجاهز.</span></Link></li>}
               {work && <li><Link to="/live-session"><b>جلسة مباشرة</b><span>تابع مؤتمرًا أو بثًا: الجمل التي تستحق التحقق تُبرز، وتسجّل أيًا منها شائعة بتوقيتها.</span></Link></li>}
-              {tabs.map((t) => <li key={t.to}><Link to={`/tools/${t.to}`}><b>{t.ar}</b><span>{t.what}</span></Link></li>)}</ul>
+              {tabs.map((t) => <li key={t.to}><Link to={`/tools/${t.to}`}><b>{t.ar}</b><span>{t.what}</span></Link></li>)}
+              {/* أدوات المكتب (J5) */}
+              {(work || can("labs.use")) && <li><Link to="/link-check" data-desk-link="link-check"><b>افحص الرابط</b><span>إلى أين يأخذ الرابط المختصر؟ منذ متى سُجّل موقعه؟ هل يقلّد موقعًا رسميًا؟ دون فتحه في متصفحك.</span></Link></li>}
+              {work && <li><Link to="/crisis" data-desk-link="crisis"><b>حدث جارٍ</b><span>غرفة لحدث كبير (منخفض، زلزال، حرب): شائعاته وأخباره وبلاغاته، وما نعرفه وما لم يُتحقق منه، وتسليم المناوبة.</span></Link></li>}
+              {work && <li><Link to="/election" data-desk-link="election"><b>مكتب الانتخابات</b><span>اربط ادّعاءات المرشحين والنواب بأصحابها، واضبط الموسم الانتخابي والصمت، وجهّز ادّعاءات الحملات هذا الأسبوع.</span></Link></li>}
+              {(can("claims.create") || can("cases.create")) && <li><Link to="/field" data-desk-link="field"><b>التقط من الميدان</b><span>صوّر بهاتفك في مكان الحدث، بختم بصمة الملف وموقعك إن شئت، ويُرفع حين يعود الاتصال.</span></Link></li>}
+              {can("verdicts.approve") && <li><Link to="/legal" data-desk-link="legal"><b>المخاطر القانونية وحق الرد</b><span>الإنذارات والشكاوى المفتوحة و«الحفظ القانوني»، والشائعات التي لم يُسجَّل فيها تواصل مع صاحب الادّعاء.</span></Link></li>}
+            </ul>
           </section>) : <Navigate to="/" replace />} />
         <Route path="workflow" element={guard("workflow", <Board />)} />
         <Route path="corrections" element={guard("corrections", <Corrections />)} />
