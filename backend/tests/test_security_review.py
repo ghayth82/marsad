@@ -385,7 +385,7 @@ def test_rumor_map_get_computes_places_in_memory(admin, monkeypatch):
     db.close()
     queued = []
     monkeypatch.setattr(places, "backfill_task", lambda: queued.append(1))
-    r = admin.get("/api/observatory/map")
+    r = admin.get("/api/observatory/map", params={"verdicts": "all"})
     assert r.status_code == 200
     out = r.json()
     names = {g["name"]: g["n"] for g in out["governorates"]}

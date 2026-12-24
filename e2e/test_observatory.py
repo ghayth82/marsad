@@ -92,7 +92,7 @@ def main() -> int:
         # المحرر المرئي: النص كما سيُنشر (قائمة وعريض) لا رموز «- » و«**»
         verdicts = ed.get_by_label("نص القسم: أحكام الأسبوع")
         expect(verdicts.locator("li", has_text="انقطاع المياه عن الزرقاء")).to_have_count(1)
-        expect(verdicts).to_contain_text("كيف تحققنا: تواصلنا مع شركة المياه")
+        expect(verdicts).to_contain_text("الحقيقة: تواصلنا مع شركة المياه")
         expect(verdicts.locator("b").first).to_be_visible()
         assert "**" not in verdicts.inner_text()
         closing = ed.get_by_label("نص القسم: قبل أن تشارك")
