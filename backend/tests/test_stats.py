@@ -104,8 +104,8 @@ def data(admin):
     db.commit()
     ids = {"c1": c1.id, "c2": c2.id, "c3": c3.id, "c4": c4.id, "a": a.id, "b": b.id, "c": c.id, "apps": [x.id for x in apps],
            "first": first.id, "ret": ret.id, "outlet": {k: v.outlet_id for k, v in srcs.items()}}
+    db.close()  # قراءة الأرقام بعد الحفظ تفتح قراءة؛ نغلقها كي لا تحجز SQLite عن كتابة الاختبار
     yield ids
-    db.close()
 
 
 def get(c, **q):

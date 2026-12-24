@@ -112,6 +112,7 @@ def main() -> int:
         expect(admin.get_by_role("tooltip")).to_have_count(0)
         admin.reload()
         expect(admin.locator(".page-intro")).to_have_count(0)  # الاختيار محفوظ
+        admin.wait_for_load_state("networkidle")  # تفضيلات الحساب وصلت قبل الضغط، فلا تعيده قيمتها القديمة
         admin.get_by_role("button", name="التلميحات").click()
         expect(admin.locator(".page-intro")).to_be_visible()
         # زر «؟» يفتح شرح هذه الشاشة، والرئيسية فيها «ابدأ من هنا» و«ماذا تريد أن تفعل؟»
