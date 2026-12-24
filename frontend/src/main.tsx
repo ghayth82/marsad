@@ -17,6 +17,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 import { Shell } from "./components/Shell";
 import { SECTIONS, visibleSections } from "./nav";
 import { AcceptInvite, Login, Setup } from "./pages/Auth";
+import { JoinInvite } from "./pages/training/JoinInvite";
 import { Dashboard, Placeholder } from "./pages/Dashboard";
 import { registerServiceWorker } from "./pwa";
 import { SessionProvider, useSession } from "./session";
@@ -97,6 +98,7 @@ function Routed() {
   const loc = useLocation();
   if (loading) return null;
   if (loc.pathname === "/invite") return <AcceptInvite />;
+  if (loc.pathname === "/join") return <JoinInvite />;
   // الخادم لا يُجيب: لا شاشة دخول (الجلسة قد تكون سليمة)؛ الشريط العلوي يقول ما يحدث ويعيد المحاولة
   if (!me && offline) return <main className="offline-wait" dir="rtl" style={{ padding: "96px 24px", textAlign: "center", fontFamily: "'Noto Sans Arabic', sans-serif", color: "#5B6673" }}><p>ننتظر الخادم ليُجيب، ثم يفتح البرنامج وحده.</p></main>;
   if (!me) return needsSetup ? <Setup /> : <Login />;

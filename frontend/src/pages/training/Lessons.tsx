@@ -2,21 +2,25 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../api";
-import { countAr, W } from "../../lib/i18n";
+import { countAr, fmtDateTimeAr, W } from "../../lib/i18n";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 
-type Row = { key: string; title: string; summary: string; minutes: number; solved: number; total: number; first_try: number; completed_at: string | null };
+type Row = { key: string; title: string; summary: string; minutes: number; solved: number; total: number; first_try: number; completed_at: string | null;
+  passed: boolean; pass_mark: number; best_first: number; round: number; retake_at: string | null; can_retake: boolean };
+type Glossary = { verdicts: { label: string; definition: string; example: string }[]; rule: string; partial: string };
 type Lesson = Row & { explain: string[]; steps: { title: string; text: string }[];
   example: { title: string; material: string; steps: string[]; result: string };
   practice: { q: string; choices: string[] }[]; solved_items: Record<string, { answer: number; why: string; revealed?: boolean }>; next: string | null; prev: string | null };
-type Check = { correct: boolean; answer?: number; why?: string; hint?: string; revealed?: boolean; completed: boolean; solved: number; total: number; tries: number };
+type Check = { correct: boolean; answer?: number; why?: string; hint?: string; revealed?: boolean; completed: boolean; solved: number; total: number; tries: number;
+  passed: boolean; pass_mark: number; retake_at: string | null; can_retake: boolean };
 
 const LESSON_FORMS = { one: "درس", two: "درسين", few: "دروس", many: "درسًا", zero: "لا دروس" };
 
 export function Lessons() {
   const l = useLoad(() => api<Row[]>("/api/classroom/lessons"), []);
   const rows = l.data ?? [];
-  const done = rows.filter((r) => r.completed_at).length;
+  const done = rows.filter((r) => r.passed).length;
+  const tried = rows.filter((r) => r.completed_at || r.passed).length;
   return (
     <div className="cols">
       <section className="card grow" aria-labelledby="ls-h">
@@ -29,7 +33,8 @@ export function Lessons() {
               <Link to={`/training/lessons/${r.key}`} className="lesson-link">
                 <span className="lesson-n" aria-hidden>{i + 1}</span>
                 <span className="f"><b>{r.title}</b><br /><span className="mu" style={{ fontSize: 14 }}>{r.summary}</span></span>
-                {r.completed_at ? <span className="pill p-ok">مكتمل · {r.first_try} من {r.total} من أول محاولة</span>
+                {r.passed ? <span className="pill p-ok">نجحت · {r.best_first} من {r.total} من أول محاولة</span>
+                  : r.completed_at ? <span className="pill p-warn">{r.can_retake ? "أعد الدرس الآن" : `أعده بعد ${fmtDateTimeAr(r.retake_at)}`}</span>
                   : r.solved ? <span className="pill p-warn">{r.solved} من {r.total}</span>
                   : <span className="pill p-n">{r.minutes} دقائق</span>}
               </Link>
@@ -40,20 +45,46 @@ export function Lessons() {
       {l.data && (
         <section className="card side" aria-labelledby="cert-h">
           <h2 id="cert-h">تقدّمك</h2>
-          <p><b>أتممت {done} من {countAr(rows.length, LESSON_FORMS)}</b></p>
+          <p><b>نجحت في {done} من {countAr(rows.length, LESSON_FORMS)}</b></p>
+          <span className="mu" style={{ fontSize: 14 }}>النجاح في الدرس: سؤالان من ثلاثة على الأقل من أول محاولة. من لم ينجح يعيد الدرس بعد 24 ساعة بأسئلة بديلة.</span>
           <div className="meter" role="progressbar" aria-valuemin={0} aria-valuemax={rows.length} aria-valuenow={done} aria-label="نسبة الإتمام">
             <span style={{ width: `${rows.length ? (100 * done) / rows.length : 0}%` }} />
           </div>
           {done > 0 && done === rows.length && <a className="btn pri" href="/api/classroom/certificate?auto=1" target="_blank" rel="noopener">شهادة الإتمام (اطبعها أو احفظها PDF)</a>}
           {done > 0 && done < rows.length && <>
-            <span className="mu" style={{ fontSize: 14 }}>شهادة الإتمام بعد الدروس كلها. حتى ذلك يمكنك طباعة «شهادة مشاركة» بما أكملته.</span>
+            <span className="mu" style={{ fontSize: 14 }}>شهادة الإتمام بعد النجاح في الدروس كلها. حتى ذلك يمكنك طباعة «شهادة مشاركة» بما نجحت فيه.</span>
             <a className="btn" href="/api/classroom/certificate?auto=1" target="_blank" rel="noopener">شهادة مشاركة (اطبعها أو احفظها PDF)</a>
           </>}
-          {done === 0 && <span className="mu">أكمل درسًا لتظهر «شهادة مشاركة» باسمك، و«شهادة الإتمام» بعد الدروس كلها.</span>}
+          {done === 0 && tried > 0 && <a className="btn" href="/api/classroom/certificate" target="_blank" rel="noopener">ما الذي ينقص شهادتي؟</a>}
+          {done === 0 && tried === 0 && <span className="mu">انجح في درس لتظهر «شهادة مشاركة» باسمك، و«شهادة الإتمام» بعد الدروس كلها.</span>}
+          <span className="mu" style={{ fontSize: 13 }}>لكل شهادة رقم تسلسلي يتحقق منه أي أحد في صفحة «التحقق من شهادة».</span>
+          <a className="btn sm" href="/api/classroom/portfolio" target="_blank" rel="noopener">ملف إنجازي (اطبعه أو احفظه PDF)</a>
           <span className="mu" style={{ fontSize: 13 }}>تُكتب الشهادة باسمك الكامل كما في <Link to="/preferences#name">تفضيلاتي</Link>.</span>
         </section>
       )}
+      <VerdictScale />
     </div>
+  );
+}
+
+/** سلم الأحكام كما يُدرَّس ويُصحَّح، بتعريف ومثال لكل حكم. */
+export function VerdictScale() {
+  const g = useLoad(() => api<Glossary>("/api/classroom/glossary"), []);
+  if (!g.data) return null;
+  return (
+    <section className="card side" aria-labelledby="vs-h">
+      <h2 id="vs-h">سلم الأحكام</h2>
+      <dl style={{ margin: 0 }}>
+        {g.data.verdicts.map((v) => (
+          <div key={v.label} style={{ marginBottom: 8 }}>
+            <dt><b>{v.label}</b></dt>
+            <dd style={{ margin: 0 }}>{v.definition} <span className="mu">مثال: {v.example}</span></dd>
+          </div>
+        ))}
+      </dl>
+      <div className="msg">{g.data.rule}</div>
+      <span className="mu" style={{ fontSize: 14 }}>{g.data.partial}</span>
+    </section>
   );
 }
 
@@ -78,7 +109,7 @@ export function LessonPage() {
           <ol>{d.example.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
           <div className="msg ok">{d.example.result}</div>
         </section>
-        <Practice key={key} d={d} onChange={l.reload} />
+        <Practice key={`${key}-${d.round}`} d={d} onChange={l.reload} />
         <nav className="row" aria-label="التنقل بين الدروس" style={{ justifyContent: "space-between" }}>
           {d.prev ? <Link className="btn" to={`/training/lessons/${d.prev}`}>الدرس السابق</Link> : <span />}
           {d.next ? <Link className="btn pri" to={`/training/lessons/${d.next}`}>الدرس التالي</Link> : <Link className="btn" to="/training/lessons">كل الدروس</Link>}
@@ -93,18 +124,26 @@ function Practice({ d, onChange }: { d: Lesson; onChange: () => unknown }) {
   const [busy, guard] = useSubmit();
   const [err, setErr] = useState("");
   const [completed, setCompleted] = useState(!!d.completed_at);
+  const [status, setStatus] = useState<Pick<Check, "passed" | "retake_at" | "can_retake">>({ passed: d.passed, retake_at: d.retake_at, can_retake: d.can_retake });
+  const retake = () => guard(async () => {
+    setErr("");
+    try { await api(`/api/classroom/lessons/${d.key}/retake`, { method: "POST" }); setRes({}); setCompleted(false); onChange(); }
+    catch (x) { setErr((x as Error).message); }
+  });
   const pick = (qi: number, choice: number) => guard(async () => {
     setErr("");
     try {
       const r = await api<Check>(`/api/classroom/lessons/${d.key}/check`, { method: "POST", body: { question: qi, choice } });
       setRes((x) => ({ ...x, [qi]: { ...r, choice, wrong: r.correct ? x[qi]?.wrong ?? [] : [...(x[qi]?.wrong ?? []), choice] } }));
+      setStatus({ passed: r.passed, retake_at: r.retake_at, can_retake: r.can_retake });
       if (r.completed && !completed) { setCompleted(true); onChange(); }
     } catch (x) { setErr((x as Error).message); }
   });
   return (
     <section className="card" aria-labelledby="pr-h">
       <h2 id="pr-h">تمرّن</h2>
-      <span className="mu">اختر جوابًا. إن أخطأت فجرّب مرة ثانية؛ يظهر الجواب الصحيح وتعليله بعد الإصابة أو بعد محاولتين. درجتك ما أصبته من أول محاولة.</span>
+      <span className="mu">اختر جوابًا. إن أخطأت فجرّب مرة ثانية؛ يظهر الجواب الصحيح وتعليله بعد الإصابة أو بعد محاولتين. درجتك ما أصبته من أول محاولة، والنجاح سؤالان من ثلاثة.</span>
+      {d.round > 0 && <span className="mu">الجولة {d.round + 1}: أسئلة بصيغ جديدة.</span>}
       {d.practice.map((q, qi) => {
         const r = res[qi];
         const before = d.solved_items[String(qi)];
@@ -129,7 +168,14 @@ function Practice({ d, onChange }: { d: Lesson; onChange: () => unknown }) {
         );
       })}
       {err && <div className="msg err" role="alert">{err}</div>}
-      {completed && <div className="msg ok" role="status">أكملت هذا الدرس. <Link to="/training/lessons">ارجع إلى الدروس</Link> لترى تقدّمك وشهادتك.</div>}
+      {completed && status.passed && <div className="msg ok" role="status">نجحت في هذا الدرس. <Link to="/training/lessons">ارجع إلى الدروس</Link> لترى تقدّمك وشهادتك.</div>}
+      {completed && !status.passed && (
+        <div className="msg warn" role="status">
+          أكملت الدرس، لكن النجاح يحتاج سؤالين من ثلاثة من أول محاولة. راجع الشرح والمثال، ثم أعد الدرس بأسئلة بديلة
+          {status.can_retake ? "." : ` بعد ${fmtDateTimeAr(status.retake_at)}.`}
+          {status.can_retake && <> <button type="button" className="btn sm pri" disabled={busy} onClick={retake}>أعد الدرس</button></>}
+        </div>
+      )}
     </section>
   );
 }

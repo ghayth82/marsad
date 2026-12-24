@@ -11,8 +11,10 @@ import { blocks, boldParts, htmlToMd, mdToHtml } from "./format";
 type Section = { key: string; title: string; body: string };
 type Row = { id: number; title: string; status: "draft" | "approved"; auto: boolean; period_start: string; period_end: string;
   created_at: string; approved_at: string | null; updated_at: string | null };
+type Flag = { section: string; section_title: string; text: string; why: string; suggestion: string };
 type Full = Row & { sections: Section[]; approved_by: string; updated_by: string; warning?: string;
-  data?: { unverified_spread?: { id: number; text: string; n: number }[] } };
+  privacy?: Flag[]; tip_channel?: string; views?: number; shares?: number; pinned?: number | null;
+  data?: { unverified_spread?: { id: number; text: string; n: number }[]; verdicts?: number[] } };
 type ListT = { bulletins: Row[]; schedule: { enabled: boolean; weekday: number; time: string }; days: string[]; public: boolean;
   can_edit: boolean; can_approve: boolean; can_manage: boolean };
 type Msg = { k: string; t: string } | null;
@@ -131,6 +133,7 @@ function ScheduleCard({ d, onDone }: { d: ListT; onDone: () => void }) {
           صفحة عامة للنشرات المعتمدة فقط</label>
       )}
       {d.public && <PublicLink />}
+      {d.can_approve && <TipChannel onSaved={(t) => setMsg({ k: "ok", t })} />}
       {msg && <div className={`msg ${msg.k}`} role="status">{msg.t}</div>}
     </section>
   );
@@ -154,6 +157,24 @@ export function TimeField({ value, onChange, disabled }: { value: string; onChan
         </select>
       </span>
     </fieldset>
+  );
+}
+
+/** قناة البلاغات في خاتمة النشرة («أرسله إلينا»): رقم واتساب أو بريد أو رابط عام للمؤسسة، لا يُحذف من النص المنشور. */
+function TipChannel({ onSaved }: { onSaved: (t: string) => void }) {
+  const [v, setV] = useState<string | null>(null);
+  const [busy, submit] = useSubmit();
+  const save = () => submit(async () => {
+    const r = await api<{ tip_channel: string }>("/api/observatory/bulletins-tip", { method: "PUT", body: { text: v ?? "" } });
+    setV(r.tip_channel); onSaved(r.tip_channel ? "حُفظت قناة البلاغات، وتظهر في خاتمة النشرات الجديدة." : "أُزيلت قناة البلاغات.");
+  });
+  return (
+    <label className="fld">قناة البلاغات في خاتمة النشرة («أرسله إلينا»)
+      <span style={{ display: "flex", gap: 6 }}>
+        <input className="inp f" value={v ?? ""} placeholder="مثل: واتساب 07xxxxxxxx أو tips@example.org" onChange={(e) => setV(e.target.value)} />
+        <button type="button" className="btn sm" disabled={busy || v === null} onClick={save}>حفظ</button>
+      </span>
+    </label>
   );
 }
 
@@ -197,7 +218,8 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
   const [secs, setSecs] = useState<Section[]>([]);
   const [base, setBase] = useState<string>("");
   const [dirty, setDirty] = useState(false);
-  const [preview, setPreview] = useState(false);
+  const [preview, setPreview] = useState<boolean | null>(null);
+  const [checked, setChecked] = useState(false);
   const [theirs, setTheirs] = useState<Full | null>(null);
   const [msg, setMsg] = useState<Msg>(null);
   const [busy, submit] = useSubmit();
@@ -205,6 +227,8 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
   const b = l.data;
   // نسخة الخادم تحل محل النص المحلي فقط حين لا تعديلات غير محفوظة (لا يُمحى ما كتبه المحرر عند تعارض)
   useEffect(() => { if (b && !dirty) { setTitle(b.title); setSecs(b.sections); setBase(b.updated_at ?? ""); } }, [b]); // eslint-disable-line react-hooks/exhaustive-deps
+  // النشرة المعتمدة تُفتح «معاينة» لا «تحرير»
+  useEffect(() => { if (b && preview === null) setPreview(b.status === "approved"); }, [b]); // eslint-disable-line react-hooks/exhaustive-deps
   if (l.notFound) return <section className="card"><span className="mu">هذه النشرة غير موجودة (ربما حُذفت).</span></section>;
   if (!b) return <LoadState l={l} what="النشرة" />;
   const set = (i: number, patch: Partial<Section>) => { setSecs((cur) => cur.map((s, k) => (k === i ? { ...s, ...patch } : s))); setDirty(true); };
@@ -238,7 +262,7 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
   const approve = (ok: boolean) => submit(async () => {
     setMsg(null);
     try {
-      const r = await api<Full>(`/api/observatory/bulletins/${id}/approve`, { method: "POST", body: { approve: ok, base_updated_at: base } });
+      const r = await api<Full>(`/api/observatory/bulletins/${id}/approve`, { method: "POST", body: { approve: ok, base_updated_at: base, privacy_checked: checked } });
       l.setData(r); setBase(r.updated_at ?? ""); onChanged();
       setMsg({ k: r.warning ? "warn" : "ok", t: ok ? `اعتُمدت النشرة. صدّرها أو انسخ نصها للنشر.${r.warning ? ` ${r.warning}` : ""}` : "أُعيدت مسودة." });
     } catch (e) {
@@ -246,6 +270,23 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
       if (e instanceof ApiError && e.status === 409) { setDirty(false); l.reload(); }
     }
   });
+  const replace = (name: string, by: string) => submit(async () => {
+    setMsg(null);
+    try {
+      const r = await api<Full & { replaced: number }>(`/api/observatory/bulletins/${id}/privacy/replace`, { method: "POST", body: { name, by } });
+      setDirty(false); l.setData(r); setTitle(r.title); setSecs(r.sections); setBase(r.updated_at ?? ""); onChanged();
+      setMsg({ k: "ok", t: `استُبدل «${name}» بـ«${by}».` });
+    } catch (e) { setMsg({ k: "err", t: (e as Error).message }); }
+  });
+  const pin = (claim_id: number | null) => submit(async () => {
+    setMsg(null);
+    try {
+      const r = await api<Full>(`/api/observatory/bulletins/${id}/pin`, { method: "PUT", body: { claim_id } });
+      setDirty(false); l.setData(r); setTitle(r.title); setSecs(r.sections); setBase(r.updated_at ?? ""); onChanged();
+      setMsg({ k: "ok", t: claim_id ? "ثُبّتت «أهم شائعة» أول النشرة." : "أُزيل التثبيت." });
+    } catch (e) { setMsg({ k: "err", t: (e as Error).message }); }
+  });
+  const flags = b.privacy ?? [];
   const approved = b.status === "approved";
   const unverified = b.data?.unverified_spread ?? [];
   return (
@@ -274,6 +315,31 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
           </div>
         </div>
       )}
+      {flags.length > 0 && !approved && (
+        <div className="msg warn" role="region" aria-label="الخصوصية">
+          <b>أسماء قد تكون لأشخاص عاديين.</b> الهواتف والبريد وأرقام الهوية والحسابات حُذفت تلقائيًا. هذه الأسماء يقرر فيها المحرر: أبقِها إن كان صاحبها شخصية عامة، أو استبدلها.
+          <ul className="ob-flags">
+            {flags.map((f, i) => (
+              <li key={i}><mark>{f.text}</mark> <span className="mu">({f.section_title}: {f.why})</span>
+                {canEdit && ["مواطن", "مواطنة", "شخص"].map((x) => (
+                  <button key={x} type="button" className={`btn sm${x === f.suggestion ? " pri" : ""}`} disabled={busy || dirty}
+                    onClick={() => replace(f.text, x)}>استبدل بـ«{x}»</button>
+                ))}
+              </li>
+            ))}
+          </ul>
+          {canApprove && <label className="chk"><input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+            <span><b>راجعتُ الخصوصية</b>: ما بقي من أسماء لشخصيات عامة أو بموافقة أصحابها.</span></label>}
+        </div>
+      )}
+      {canEdit && !approved && (b.data?.verdicts?.length ?? 0) > 0 && (
+        <label className="fld">«أهم شائعة» أول النشرة (اختياري)
+          <select className="inp" value={b.pinned ?? ""} disabled={busy || dirty} onChange={(e) => pin(e.target.value ? Number(e.target.value) : null)}>
+            <option value="">دون تثبيت</option>
+            {b.data!.verdicts!.map((v) => <option key={v} value={v}>الادّعاء رقم {v}</option>)}
+          </select></label>
+      )}
+      {approved && (b.views || b.shares) ? <span className="mu">الصفحة العامة: {b.views ?? 0} مشاهدة · {b.shares ?? 0} مشاركة (عدّاد بسيط دون ملفات تعريف).</span> : null}
       {canApprove && unverified.length > 0 && (
         <details className="tech">
           <summary className="mu">{unverified.length === 1 ? "ادّعاء واحد انتشر" : `${unverified.length} ادّعاءات انتشرت`} ولم يصدر حكمه بعد، فلا يدخل النشرة</summary>
@@ -308,10 +374,12 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
       )}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {canEdit && <button className="btn pri" onClick={() => save()} disabled={busy || !dirty}>{busy ? "يحفظ…" : "حفظ التعديلات"}</button>}
-        {canApprove && !approved && <button className="btn" onClick={() => approve(true)} disabled={busy || dirty} title={dirty ? "احفظ التعديلات أولًا" : undefined}>اعتماد النشرة</button>}
+        {canApprove && !approved && <button className="btn" onClick={() => approve(true)} disabled={busy || dirty || (flags.length > 0 && !checked)}
+          title={dirty ? "احفظ التعديلات أولًا" : flags.length && !checked ? "راجع الأسماء وضع علامة «راجعتُ الخصوصية»" : undefined}>اعتماد النشرة</button>}
         {canApprove && approved && <button className="btn" onClick={() => approve(false)} disabled={busy}>إعادتها مسودة</button>}
       </div>
       {canApprove && !approved && dirty && <span className="why-disabled" role="note">احفظ التعديلات أولًا، ثم اعتمد النشرة.</span>}
+      {canApprove && !approved && !dirty && flags.length > 0 && !checked && <span className="why-disabled" role="note">ضع علامة «راجعتُ الخصوصية» بعد مراجعة الأسماء، ثم اعتمد النشرة.</span>}
       {!canApprove && !approved && <span className="mu">الاعتماد للمحرّر. احفظ تعديلاتك وسيراها.</span>}
       {msg && <div className={`msg ${msg.k}`} role="status">{msg.t}</div>}
     </section>

@@ -5,10 +5,13 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { countAr } from "../../lib/i18n";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
+import { KeyPointsEditor } from "./parts";
 
 type Row = { id: number; title: string; level: string; published: boolean; scope: "open" | "class"; from_case: boolean; reviewed: boolean;
   anonymized: string; created_at: string };
-type Full = Row & { instructions: string; material: { text: string }; labels: string[]; grades: string[];
+type Full = Row & { instructions: string; material: { text: string; evidence?: string[] }; labels: string[]; grades: string[];
+  investigate?: string[]; lab?: { image_url?: string; exif?: string; lat?: number; lon?: number; when?: string };
+  steps_all?: Record<string, { title: string; how: string }>;
   answer: { label: string; grade: string; key_points: string[]; explanation: string } };
 
 const SUSPECTS = { one: "كلمة", two: "كلمتان", few: "كلمات", many: "كلمة", zero: "" };
@@ -99,17 +102,22 @@ function Editor({ e }: { e: Full }) {
   const orig = useLoad(() => (draft ? api<{ text: string; explanation: string }>(`/api/classroom/exercises/${e.id}/original`) : Promise.resolve(null)), [e.id, draft]);
   const [checked, setChecked] = useState(false);
   const [f, setF] = useState({ title: e.title, level: e.level, instructions: e.instructions, text: e.material.text ?? "",
-    label: e.answer.label, grade: e.answer.grade, key_points: (e.answer.key_points ?? []).join("\n"), explanation: e.answer.explanation, scope: e.scope });
+    label: e.answer.label, grade: e.answer.grade, explanation: e.answer.explanation, scope: e.scope,
+    evidence: (e.material.evidence ?? []).join("\n") });
+  const [kp, setKp] = useState<string[]>(e.answer.key_points ?? []);
+  const [inv, setInv] = useState<string[]>(e.investigate ?? []);
+  const [lab, setLab] = useState({ image_url: e.lab?.image_url ?? "", exif: e.lab?.exif ?? "", lat: e.lab?.lat?.toString() ?? "", lon: e.lab?.lon?.toString() ?? "", when: e.lab?.when ?? "" });
   const [err, setErr] = useState("");
   const [busy, guard] = useSubmit();
-  const sus = useSuspects([f.text, f.explanation, f.title, f.key_points]);
+  const sus = useSuspects([f.text, f.explanation, f.title, kp.join("\n"), f.evidence]);
   const nSus = sus.reduce((n, x) => n + x.length, 0);
   const save = (published: boolean) => guard(async () => {
     setErr("");
     try {
       await api(`/api/classroom/exercises/${e.id}`, { method: "PUT", body: { title: f.title, level: f.level, instructions: f.instructions, text: f.text, scope: f.scope, published,
-        anonymization_checked: checked,
-        answer: { label: f.label, grade: f.grade, key_points: f.key_points.split("\n"), explanation: f.explanation } } });
+        anonymization_checked: checked, evidence: f.evidence.split("\n").map((x) => x.trim()).filter(Boolean), investigate: inv,
+        lab: { ...lab, lat: lab.lat || null, lon: lab.lon || null },
+        answer: { label: f.label, grade: f.grade, key_points: kp.filter((x) => x.trim()), explanation: f.explanation } } });
       nav("/training/sandbox");
     } catch (x) { setErr((x as Error).message); }
   });
@@ -138,13 +146,34 @@ function Editor({ e }: { e: Full }) {
           </div>
         </div>
         {!!sus[0]?.length && <ul className="suspects" aria-label="ما يُشتبه فيه">{sus[0].map((x, i) => <li key={i}><mark className="suspect">{x.text}</mark> — {x.why}</li>)}</ul>}
+        <label className="fld">ما وجده الفريق: الأدلة (سطر لكل دليل). لا يراها الطالب في المادة؛ تكشفها له خطوة بعد خطوة من الواجب، أو يكشفها هو بنقاط.
+          <textarea className="inp" rows={5} value={f.evidence} onChange={(x) => setF({ ...f, evidence: x.target.value })} /></label>
+        {!!sus[4]?.length && <div className="card material hl-preview" aria-label="الأدلة مع الإبراز"><Highlighted text={f.evidence} marks={sus[4]} /></div>}
+        {e.steps_all && (
+          <fieldset className="pick"><legend><b>«حقق بنفسك»: خطوات يقوم بها الطالب بالأدوات</b></legend>
+            {Object.entries(e.steps_all).map(([k, v]) => (
+              <label key={k} className="chk"><input type="checkbox" checked={inv.includes(k)}
+                onChange={(x) => setInv(x.target.checked ? [...inv, k] : inv.filter((y) => y !== k))} /><span>{v.title}</span></label>
+            ))}
+            {inv.length > 0 && <>
+              <label className="fld">رابط الصورة (للبحث العكسي)<input className="inp" dir="ltr" value={lab.image_url} onChange={(x) => setLab({ ...lab, image_url: x.target.value })} /></label>
+              <label className="fld">بيانات الصورة (EXIF) كما تظهر للطالب<textarea className="inp" rows={2} value={lab.exif} onChange={(x) => setLab({ ...lab, exif: x.target.value })} /></label>
+              <div className="row" style={{ gap: 6 }}>
+                <label className="fld">خط العرض<input className="inp" dir="ltr" value={lab.lat} onChange={(x) => setLab({ ...lab, lat: x.target.value })} /></label>
+                <label className="fld">خط الطول<input className="inp" dir="ltr" value={lab.lon} onChange={(x) => setLab({ ...lab, lon: x.target.value })} /></label>
+                <label className="fld">الوقت المدّعى<input className="inp" dir="ltr" placeholder="2026-12-24 12:00" value={lab.when} onChange={(x) => setLab({ ...lab, when: x.target.value })} /></label>
+              </div>
+              <span className="mu" style={{ fontSize: 14 }}>لتصحيح الخطوات آليًا أضف إلى معايير الواجب معيارًا من نوع «خطوات التحقق».</span>
+            </>}
+          </fieldset>
+        )}
       </section>
       <section className="card side wide-side" aria-labelledby="an-h" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
         <h2 id="an-h">الحل النموذجي</h2>
         {e.from_case && <span className="mu" style={{ fontSize: 14 }}>من الحكم المعتمد وأدلته.</span>}
         <label className="fld">الحكم<select className="inp" value={f.label} onChange={(x) => setF({ ...f, label: x.target.value })}>{e.labels.map((x) => <option key={x}>{x}</option>)}</select></label>
         <label className="fld">درجة الدليل<select className="inp" value={f.grade} onChange={(x) => setF({ ...f, grade: x.target.value })}>{e.grades.map((x) => <option key={x}>{x}</option>)}</select></label>
-        <label className="fld">النقاط الأساسية في التعليل (سطر لكل نقطة، والبدائل بـ |)<textarea className="inp" rows={3} value={f.key_points} onChange={(x) => setF({ ...f, key_points: x.target.value })} /></label>
+        <KeyPointsEditor value={kp} onChange={setKp} />
         <label className="fld">الشرح<textarea className="inp" rows={5} value={f.explanation} onChange={(x) => setF({ ...f, explanation: x.target.value })} /></label>
         {!!sus[1]?.length && <div className="card material hl-preview" aria-label="الشرح مع الإبراز"><Highlighted text={f.explanation} marks={sus[1]} /></div>}
         {draft && orig.data?.explanation && <details><summary>الشرح الأصلي قبل التجهيل</summary><p className="orig">{orig.data.explanation}</p></details>}

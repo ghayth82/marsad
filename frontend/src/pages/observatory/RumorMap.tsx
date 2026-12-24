@@ -9,8 +9,10 @@ import { DateField } from "../../ui/DateField";
 import { LoadState, useLoad } from "../../ui/LoadState";
 import { GOVS, VIEW, bins, centroid, labelAt, level, pathOf, shade } from "./jordanMap";
 
-type MapT = { governorates: { name: string; n: number; ids: number[]; claims: { id: number; text: string }[] }[]; unknown: { n: number; ids: number[] };
-  topics: { name: string; n: number }[]; total: number; all_topics: string[] };
+type MapT = { governorates: { name: string; n: number; percent: number; prev?: number; change?: number; ids: number[]; claims: { id: number; text: string; label?: string }[] }[];
+  unknown: { n: number; ids: number[]; percent: number }; topics: { name: string; n: number }[]; total: number; all_topics: string[];
+  verdicts: string; verdict_filters: Record<string, string>; has_prev: boolean };
+type Monthly = { month: string; total: number; topics: { name: string; n: number }[]; sources: { name: string; n: number }[]; origins: { name: string; n: number }[] };
 type Tip = { x: number; y: number; text: string } | null;
 
 const iso = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -19,10 +21,11 @@ export function RumorMap() {
   const [from, setFrom] = useState(() => iso(new Date(Date.now() - 30 * 864e5)));
   const [to, setTo] = useState("");
   const [topic, setTopic] = useState("");
+  const [verdicts, setVerdicts] = useState("false");
   const [pick, setPick] = useState<string | null>(null);
   const [tip, setTip] = useState<Tip>(null);
   const bad = !!(from && to && to < from);
-  const q = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}), ...(topic ? { topic } : {}) }).toString();
+  const q = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}), ...(topic ? { topic } : {}), verdicts }).toString();
   const l = useLoad(() => (bad ? Promise.reject(new Error("تاريخ النهاية قبل البداية")) : api<MapT>(`/api/observatory/map?${q}`)), [q], { keep: true });
   const d = l.data;
   const by = useMemo(() => new Map((d?.governorates ?? []).map((g) => [g.name, g])), [d]);
@@ -36,7 +39,7 @@ export function RumorMap() {
           <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <h2 id="mp-h" style={{ flex: 1 }}>خريطة الشائعات حسب المحافظة</h2>
             <ExportMenu href="/api/observatory/map/export" title="تصدير الخريطة (جدول المحافظات)" formats={["xlsx", "print", "csv", "text"]}
-              params={{ from, to, topic }} />
+              params={{ from, to, topic, verdicts }} />
           </div>
           <div className="ob-filters">
             <DateField label="من" value={from} max={to || undefined} onChange={setFrom} />
@@ -45,6 +48,10 @@ export function RumorMap() {
               <select className="inp" value={topic} onChange={(e) => { setTopic(e.target.value); setPick(null); }}>
                 <option value="">كل الموضوعات</option>
                 {(d?.all_topics ?? []).map((t) => <option key={t}>{t}</option>)}
+              </select></label>
+            <label className="fld">ما يُعدّ
+              <select className="inp" value={verdicts} onChange={(e) => { setVerdicts(e.target.value); setPick(null); }}>
+                {Object.entries(d?.verdict_filters ?? { false: "الكاذبة والمضللة", judged: "كل ما صدر حكمه", all: "كل الادّعاءات" }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select></label>
           </div>
           {bad && <div className="msg err">تاريخ النهاية قبل البداية.</div>}
@@ -94,7 +101,8 @@ export function RumorMap() {
                 <span><i style={{ background: shade(0, b.length) }} />لا ادّعاءات</span>
                 {b.map((x, i) => <span key={i}><i style={{ background: shade(i + 1, b.length) }} />{x.from === x.to ? x.from : `${x.from}–${x.to}`}</span>)}
               </div>
-              <span className="mu">الأشكال مبسّطة وتقريبية للتوضيح، وليست حدودًا رسمية. {countAr(d.unknown.n, W.claim)} بلا محافظة محددة.</span>
+              <span className="mu">الأشكال مبسّطة وتقريبية للتوضيح، وليست حدودًا رسمية. {countAr(d.unknown.n, W.claim)} بلا محافظة محددة.
+                {d.verdicts === "false" ? " تُعدّ هنا الادّعاءات التي حُكم بأنها مفبركة أو مضللة؛ غيّر «ما يُعدّ» لترى غيرها." : ""} الادّعاء الذي يذكر أكثر من محافظة يُعدّ في كل واحدة منها.</span>
             </>
           )}
         </section>
@@ -103,15 +111,16 @@ export function RumorMap() {
             <h2 id="mp-t">الأرقام في جدول</h2>
             <div className="tw"><table>
               <caption className="sr-only">عدد الادّعاءات في كل محافظة</caption>
-              <thead><tr><th scope="col">المحافظة</th><th scope="col">عدد الادّعاءات</th><th scope="col">النسبة</th></tr></thead>
+              <thead><tr><th scope="col">المحافظة</th><th scope="col">عدد الادّعاءات</th><th scope="col">النسبة</th>{d.has_prev && <th scope="col">مقارنة بالفترة السابقة</th>}</tr></thead>
               <tbody>
                 {[...d.governorates].sort((a, z) => z.n - a.n).map((g) => (
                   <tr key={g.name}><th scope="row" style={{ fontWeight: 400, color: "var(--tx)" }}>
                     <button type="button" className="linkish" onClick={() => setPick(g.name)} disabled={!g.n}>{g.name}</button></th>
-                    <td>{g.n}</td><td>{d.total ? `${Math.round((100 * g.n) / d.total)}%` : "—"}</td></tr>
+                    <td>{g.n}</td><td>{d.total ? `${g.percent}٪` : "—"}</td>
+                    {d.has_prev && <td>{g.change ? (g.change > 0 ? `↑ ${g.change}` : `↓ ${-g.change}`) : "لا تغيّر"} <span className="mu">(كان {g.prev})</span></td>}</tr>
                 ))}
                 <tr><th scope="row" style={{ fontWeight: 400, color: "var(--mu)" }}>غير محددة</th><td>{d.unknown.n}</td>
-                  <td>{d.total ? `${Math.round((100 * d.unknown.n) / d.total)}%` : "—"}</td></tr>
+                  <td>{d.total ? `${d.unknown.percent}٪` : "—"}</td>{d.has_prev && <td />}</tr>
               </tbody>
             </table></div>
           </section>
@@ -122,7 +131,7 @@ export function RumorMap() {
           <h2 id="mp-s">{chosen ? chosen.name : "اختر محافظة"}</h2>
           {!chosen && <span className="mu">انقر محافظة على الخريطة أو في الجدول لترى ادّعاءاتها.</span>}
           {chosen && !chosen.n && <span className="mu">لا ادّعاءات في هذه الفترة.</span>}
-          {chosen && chosen.claims.map((c) => <div key={c.id} className="row"><Link className="f" to={`/claims/${c.id}`}>{c.text}</Link></div>)}
+          {chosen && chosen.claims.map((c) => <div key={c.id} className="row"><Link className="f" to={`/claims/${c.id}`}>{c.text}</Link>{c.label && <span className="pill p-n">{c.label}</span>}</div>)}
           {chosen && chosen.n > chosen.claims.length && <span className="mu">وغيرها {countAr(chosen.n - chosen.claims.length, W.claim)}.</span>}
         </section>
         {d && (
@@ -139,7 +148,30 @@ export function RumorMap() {
             <span className="mu">المحافظة والموضوع يُقترحان من نص الادّعاء، ويغيّرهما الصحفي من بطاقة الادّعاء.</span>
           </section>
         )}
+        <MonthlyCard />
       </div>
     </div>
+  );
+}
+
+/** التصنيف الشهري المقارن: الموضوع العام ونوع المصدر والمنشأ، بأبعاد تستعملها المراصد الأردنية، مع تصدير Excel. */
+function MonthlyCard() {
+  const [month, setMonth] = useState(() => { const d = new Date(); d.setDate(0); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; });
+  const l = useLoad(() => api<Monthly>(`/api/observatory/monthly?month=${month}`), [month]);
+  const d = l.data;
+  const list = (title: string, rows: { name: string; n: number }[]) => (
+    <div><b>{title}</b><ul style={{ margin: "2px 0 8px", paddingInlineStart: 18 }}>{rows.map((x) => <li key={x.name}>{x.name}: {x.n}</li>)}</ul></div>
+  );
+  return (
+    <section className="card" aria-labelledby="mp-m">
+      <h2 id="mp-m">التصنيف الشهري</h2>
+      <label className="fld">الشهر<input className="inp" type="month" dir="ltr" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
+      <LoadState l={l} what="التصنيف" />
+      {d && <>
+        <span className="mu">{countAr(d.total, W.claim)} في الشهر. اقتراح آلي من النص ونوع المصدر، يغيّره الصحفي في بطاقة الادّعاء.</span>
+        {list("الموضوع العام", d.topics)}{list("نوع المصدر", d.sources)}{list("المنشأ", d.origins)}
+        <ExportMenu href="/api/observatory/monthly/export" title="تصدير التصنيف الشهري" formats={["xlsx", "print", "csv"]} params={{ month }} />
+      </>}
+    </section>
   );
 }

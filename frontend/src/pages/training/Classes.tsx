@@ -11,19 +11,22 @@ import {
   AUTO_AR, DEFAULT_RUBRIC, dueIso, normalizeCode, resultPill, resultText, rubricError, rubricTotal, splitDue,
   type Criterion, type Result,
 } from "./grading";
+import { InvestigatePanel, MaterialPanel, type ExerciseView, type Steps } from "./parts";
 
-type ClassRow = { id: number; name: string; teacher: string; students: number; archived: boolean; is_teacher: boolean; as_admin?: boolean; join_code?: string };
+type ClassRow = { id: number; name: string; teacher: string; students: number; archived: boolean; is_teacher: boolean; as_admin?: boolean; join_code?: string;
+  cert_show_teacher?: boolean };
 type AssignRow = { id: number; title: string; due_at: string | null; published: boolean; exercises: number; overdue: boolean; mine?: Result };
-type Member = { user_id: number; name: string; email: string; joined_at: string; activated: boolean; has_name: boolean };
+type Member = { user_id: number; name: string; email: string; joined_at: string; activated: boolean; has_name: boolean; role?: "student" | "observer"; role_ar?: string };
 type ClassFull = ClassRow & { assignments: AssignRow[]; members?: Member[]; show_name?: boolean };
 type ExRow = { id: number; title: string; level: string; published: boolean; scope: string; from_case: boolean; reviewed: boolean };
-type ExView = { id: number; title: string; level: string; instructions: string; material: { text: string; url?: string };
+type ExView = ExerciseView & { id: number; title: string; level: string; instructions: string; released?: number;
   answer?: { label: string; grade: string; key_points: string[]; explanation: string } };
-type Mine = { id: number; exercise_id: number; response: { label: string; grade: string; reasoning: string }; late: boolean; submitted_at: string;
-  graded: boolean; needs_regrade?: boolean; scores?: Record<string, number>; total?: number; comment?: string };
+type Peer = { by: string; scores: Record<string, number>; comment: string };
+type Mine = { id: number; exercise_id: number; response: { label: string; grade: string; reasoning: string; hints?: number; steps?: Steps }; late: boolean; submitted_at: string;
+  graded: boolean; needs_regrade?: boolean; scores?: Record<string, number>; total?: number; comment?: string; peer?: Peer[] };
 type AssignFull = { id: number; class_id: number; class_name: string; title: string; instructions: string; exercise_ids: number[]; rubric: Criterion[];
   rubric_total: number; due_at: string | null; published: boolean; overdue: boolean; is_teacher: boolean; labels: string[]; grades: string[];
-  graded_count?: number;
+  graded_count?: number; peer_review?: boolean;
   exercises: (ExView & { mine?: Mine | null })[]; result?: Result };
 
 const STUDENTS = { one: "طالب", two: "طالبان", few: "طلاب", many: "طالبًا", zero: "لا طلاب" };
@@ -100,8 +103,65 @@ export function Classes() {
           </form>
         )}
         <Msg m={m} />
+        <Invites onJoin={(id) => nav(`/training/classes/${id}`)} />
       </div>
     </div>
+  );
+}
+
+type InvitesData = { invites: { id: number; class_name: string; teacher: string; created_at: string }[];
+  admin: { id: number; email: string; class_name: string; teacher: string; created_at: string }[]; domains: string[] | null };
+
+/** طلبات الانضمام التي وصلتني (أقبلها أو أعتذر)، وللمدير: حسابات متدرّبين يطلبها المدرّسون، ونطاقات البريد المسموح بها. */
+function Invites({ onJoin }: { onJoin: (id: number) => void }) {
+  const l = useLoad(() => api<InvitesData>("/api/classroom/invites"), []);
+  const [dom, setDom] = useState<string | null>(null);
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [busy, guard] = useSubmit();
+  const d = l.data;
+  if (!d || (!d.invites.length && !d.admin.length && d.domains === null)) return null;
+  const answer = (id: number, accept: boolean) => guard(async () => {
+    setM(null);
+    try { const r = await api<{ class_id: number }>(`/api/classroom/invites/${id}/answer`, { method: "POST", body: { accept } }); if (accept) onJoin(r.class_id); else await l.reload(); }
+    catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  });
+  const decide = (id: number, accept: boolean) => guard(async () => {
+    setM(null);
+    try { await api(`/api/classroom/admin/invites/${id}`, { method: "POST", body: { accept } }); setM({ k: "ok", t: accept ? "أُنشئ حساب المتدرّب، وينتظر الطالب أن يقبل الدعوة." : "رُفض الطلب." }); await l.reload(); }
+    catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  });
+  const saveDom = () => guard(async () => {
+    try { await api("/api/classroom/settings/domains", { method: "PUT", body: { domains: (dom ?? "").split(/[\s,،]+/).filter(Boolean) } }); setM({ k: "ok", t: "حُفظت النطاقات." }); setDom(null); await l.reload(); }
+    catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  });
+  return (
+    <section className="card" aria-labelledby="inv-in-h">
+      <h2 id="inv-in-h">دعوات</h2>
+      {d.invites.map((i) => (
+        <div key={i.id} className="row" style={{ flexWrap: "wrap" }}>
+          <span className="f">دعاك <b>{i.teacher}</b> إلى صف «{i.class_name}»</span>
+          <button type="button" className="btn sm pri" disabled={busy} onClick={() => answer(i.id, true)}>اقبل</button>
+          <button type="button" className="btn sm" disabled={busy} onClick={() => answer(i.id, false)}>اعتذر</button>
+        </div>
+      ))}
+      {d.admin.length > 0 && <h3 style={{ fontSize: 15 }}>حسابات يطلبها المدرّسون</h3>}
+      {d.admin.map((i) => (
+        <div key={i.id} className="row" style={{ flexWrap: "wrap" }}>
+          <span className="f"><bdi dir="ltr">{i.email}</bdi><br /><span className="mu" style={{ fontSize: 14 }}>صف «{i.class_name}» · {i.teacher}</span></span>
+          <button type="button" className="btn sm pri" disabled={busy} onClick={() => decide(i.id, true)}>وافق</button>
+          <button type="button" className="btn sm" disabled={busy} onClick={() => decide(i.id, false)}>ارفض</button>
+        </div>
+      ))}
+      {d.domains !== null && (
+        <details>
+          <summary>نطاقات بريد مسموح للمدرّسين ({d.domains.length})</summary>
+          <span className="mu" style={{ fontSize: 14 }}>ينشئ المدرّس حساب متدرّب مباشرة لبريد من هذه النطاقات فقط (مثل school.edu.jo). غيرها ينتظر موافقتك.</span>
+          <textarea className="inp" rows={2} dir="ltr" value={dom ?? d.domains.join(" ")} onChange={(e) => setDom(e.target.value)} aria-label="النطاقات المسموح بها" />
+          <button type="button" className="btn sm" disabled={busy || dom === null} onClick={saveDom}>احفظ النطاقات</button>
+        </details>
+      )}
+      <Msg m={m} />
+    </section>
   );
 }
 
@@ -110,9 +170,9 @@ export function Classes() {
 export function ClassPage() {
   const { id = "" } = useParams();
   const l = useLoad(() => api<ClassFull>(`/api/classroom/classes/${id}`), [id], { notFound: true });
-  const [tab, setTab] = useState<"work" | "students" | "grades" | "challenge">(() => {
+  const [tab, setTab] = useState<"work" | "students" | "grades" | "challenge" | "analysis">(() => {
     const h = window.location.hash.slice(1);
-    return h === "students" || h === "grades" || h === "challenge" ? h : "work";  // «#challenge» من الرئيسية
+    return h === "students" || h === "grades" || h === "challenge" || h === "analysis" ? h : "work";  // «#challenge» من الرئيسية
   });
   if (!/^\d+$/.test(id) || l.notFound) return <NotFound what="الصف" back="/training/classes" backLabel="كل الصفوف" />;
   const c = l.data;
@@ -125,7 +185,7 @@ export function ClassPage() {
   );
   if (!c) return <LoadState l={l} what="الصف" />;
   const tabs: [typeof tab, string][] = c.is_teacher
-    ? [["work", "الواجبات"], ["students", "الطلاب"], ["grades", "جدول الدرجات"], ["challenge", "تحدي الأسبوع"]]
+    ? [["work", "الواجبات"], ["students", "الطلاب"], ["grades", "جدول الدرجات"], ["analysis", "تحليل الأسئلة"], ["challenge", "تحدي الأسبوع"]]
     : [["work", "الواجبات"], ["challenge", "تحدي الأسبوع"]];
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -144,6 +204,7 @@ export function ClassPage() {
       {tab === "work" && (c.is_teacher ? <TeacherWork c={c} onDone={l.reload} /> : <StudentWork c={c} />)}
       {tab === "students" && c.is_teacher && <Students c={c} onDone={l.reload} />}
       {tab === "grades" && c.is_teacher && <Gradebook cid={c.id} name={c.name} />}
+      {tab === "analysis" && c.is_teacher && <Analysis cid={c.id} />}
       {tab === "challenge" && <Challenge c={c} onDone={l.reload} />}
     </div>
   );
@@ -169,6 +230,9 @@ function ClassSettings({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
         if (!c.archived && !window.confirm("أرشفة الصف تمنع الانضمام إليه برمزه، وتبقى واجباته ودرجاته محفوظة. متابعة؟")) return;
         put({ archived: !c.archived }, c.archived ? "أُعيد الصف من الأرشيف." : "أُرشف الصف.");
       }}>{c.archived ? "أعده من الأرشيف" : "أرشف الصف"}</button>
+      <label className="chk" style={{ flexBasis: "100%" }}><input type="checkbox" checked={!!c.cert_show_teacher} disabled={busy}
+        onChange={(e) => put({ cert_show_teacher: e.target.checked }, e.target.checked ? "يظهر اسمك واسم الصف في شهادات طلابه." : "لا يظهر اسمك في الشهادات.")} />
+        <span>اذكر اسمي واسم الصف في شهادات طلاب هذا الصف</span></label>
       <button type="button" className="btn sm" onClick={() => setOpen(false)}>أغلق</button>
       <Msg m={m} />
     </form>
@@ -236,13 +300,15 @@ export function AssignmentEditor({ cid, a, onDone, onCancel }: { cid: number; a?
   const [f, setF] = useState({ title: a?.title ?? "", instructions: a?.instructions ?? "", day: d0, time: t0 });
   const [ids, setIds] = useState<number[]>(a?.exercise_ids ?? []);
   const [rubric, setRubric] = useState<Criterion[]>(a?.rubric ?? DEFAULT_RUBRIC);
+  const [peer, setPeer] = useState(!!a?.peer_review);
+  const tpl = useLoad(() => api<Record<string, { name: string; rubric: Criterion[] }>>("/api/classroom/rubric-templates").catch(() => ({})), []);
   const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
   const [busy, guard] = useSubmit();
   const usable = (ex.data ?? []).filter((e) => e.published);
   const rErr = rubricError(rubric);
   const save = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
     setM(null);
-    const body = { title: f.title, instructions: f.instructions, exercise_ids: ids, rubric, due_at: dueIso(f.day, f.time) };
+    const body = { title: f.title, instructions: f.instructions, exercise_ids: ids, rubric, due_at: dueIso(f.day, f.time), peer_review: peer };
     if (a && (a.graded_count ?? 0) > 0 && JSON.stringify(a.rubric) !== JSON.stringify(rubric)
       && !window.confirm(`صُحّحت ${countAr(a.graded_count ?? 0, ANSWERS)} من قبل. تغيير المعايير يعيد التصحيح الآلي، والمعيار اليدوي الجديد يحتاج تصحيحك. `
         + "تبقى الإجابات مقفلة ودرجاتها السابقة ظاهرة للطلاب مع «يُعاد التصحيح» حتى تكمل. متابعة؟")) return;
@@ -285,6 +351,7 @@ export function AssignmentEditor({ cid, a, onDone, onCancel }: { cid: number; a?
               <option value="">يدوي: يصحّحه المدرّس</option>
               <option value="verdict">{AUTO_AR.verdict}</option>
               <option value="evidence">{AUTO_AR.evidence}</option>
+              <option value="steps">{AUTO_AR.steps}</option>
             </select>
             <button type="button" className="btn sm" aria-label={`احذف المعيار ${i + 1}`} disabled={rubric.length < 2} onClick={() => setRubric(rubric.filter((_, j) => j !== i))}>حذف</button>
           </div>
@@ -292,8 +359,16 @@ export function AssignmentEditor({ cid, a, onDone, onCancel }: { cid: number; a?
         <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} disabled={rubric.length >= 8}
           onClick={() => setRubric([...rubric, { name: "", max: 10, auto: null }])}>أضف معيارًا</button>
         {rErr && <span className="field-err">{rErr}</span>}
+        {tpl.data && Object.keys(tpl.data).length > 0 && (
+          <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
+            <span className="mu" style={{ fontSize: 14 }}>معايير جاهزة:</span>
+            {Object.entries(tpl.data).map(([k, v]) => <button key={k} type="button" className="btn sm" onClick={() => setRubric(v.rubric.map((c) => ({ ...c })))}>{v.name}</button>)}
+          </div>
+        )}
         {a && (a.graded_count ?? 0) > 0 && <span className="mu" style={{ fontSize: 13 }}>صُحّحت {countAr(a.graded_count ?? 0, ANSWERS)} في هذا الواجب. إن غيّرت المعايير تبقى مصحّحة بدرجتها السابقة، وتُعلَّم «يُعاد التصحيح» إن أضفت معيارًا يدويًا.</span>}
       </fieldset>
+      <label className="chk"><input type="checkbox" checked={peer} onChange={(e) => setPeer(e.target.checked)} />
+        <span>تقييم الزملاء: يقيّم كل طالب تعليل زميلين بالمعايير اليدوية، دون أن يعرف أحدهما الآخر. تقييمهم يراه المدرّس ويبقى القرار له.</span></label>
       <Msg m={m} />
       <div className="row" style={{ gap: 8 }}>
         <button className="btn pri" disabled={busy || !f.title.trim() || !ids.length || !!rErr}>{busy ? "يُحفظ…" : "حفظ"}</button>
@@ -329,20 +404,22 @@ function Students({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
   const [link, setLink] = useState("");
   const [links, setLinks] = useState<Record<number, string>>({});
   const [busy, guard] = useSubmit();
+  const inv = useLoad(() => api<{ invites: { id: number; email: string; status: string; status_ar: string; link?: string }[] }>(`/api/classroom/classes/${c.id}/invites`), [c.id]);
   const invite = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
     setM(null); setLink("");
     try {
-      const r = await api<{ status: string; invite_token?: string; name: string }>(`/api/classroom/classes/${c.id}/invite`, { method: "POST", body: f });
-      if (r.invite_token) {
-        setLink(inviteUrl(r.invite_token));
-        setM({ k: "ok", t: r.status === "invited"
-          ? `أُنشئ حساب متدرّب (${r.name}) وأُضيف إلى الصف. انسخ الرابط وأرسله إلى الطالب أو الطالبة بنفسك.`
-          : `${r.name} لم يفعّل حسابه بعد، فأُنشئ رابط دعوة جديد. انسخه وأرسله بنفسك.` });
-      } else setM({ k: "ok", t: r.status === "added" ? `أُضيف ${r.name} إلى الصف.` : `${r.name} في الصف من قبل.` });
+      const r = await api<{ message: string; invite: { link?: string } }>(`/api/classroom/classes/${c.id}/invite`, { method: "POST", body: f });
+      if (r.invite.link) setLink(window.location.origin + r.invite.link);
+      setM({ k: "ok", t: r.message });
       setF({ email: "", full_name: "" });
-      await onDone();
+      await inv.reload();
     } catch (x) { setM({ k: "err", t: (x as Error).message }); }
   }); };
+  const setRole = (uid: number, role: "student" | "observer") => guard(async () => {
+    setM(null);
+    try { await api(`/api/classroom/classes/${c.id}/members/${uid}`, { method: "PUT", body: { role } }); await onDone(); }
+    catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  });
   const newLink = (uid: number) => guard(async () => {
     setM(null);
     try {
@@ -364,8 +441,11 @@ function Students({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
         {!c.members?.length && <span className="mu">لا طلاب بعد. أعطهم رمز الانضمام، أو ادعُهم بالبريد.</span>}
         {c.members?.map((s) => (
           <div key={s.user_id} className="row" style={{ flexWrap: "wrap" }}>
-            <span className="f"><b>{s.name}</b>{!s.activated && <span className="pill p-warn" style={{ marginInlineStart: 6 }}>لم يفعّل حسابه بعد</span>}<br />
+            <span className="f"><b>{s.name}</b>{!s.activated && <span className="pill p-warn" style={{ marginInlineStart: 6 }}>لم يفعّل حسابه بعد</span>}
+              {s.role === "observer" && <span className="pill p-n" style={{ marginInlineStart: 6 }} title="يتابع الصف ولا يدخل الدرجات ولا لوحة التحدي">مراقب</span>}<br />
               <span className="mu" style={{ fontSize: 14 }} dir="ltr">{s.email}</span></span>
+            <button type="button" className="btn sm" disabled={busy} onClick={() => setRole(s.user_id, s.role === "observer" ? "student" : "observer")}>
+              {s.role === "observer" ? "اجعله متدرّبًا" : "اجعله مراقبًا"}</button>
             {!s.activated && <button type="button" className="btn sm" disabled={busy} onClick={() => newLink(s.user_id)}>{links[s.user_id] ? "أنشئ رابطًا آخر" : "أنشئ رابط دعوة جديدًا"}</button>}
             <button type="button" className="btn sm" disabled={busy} onClick={() => remove(s.user_id, s.name)}>إخراج</button>
             {links[s.user_id] && <div style={{ flexBasis: "100%" }}><CopyLink link={links[s.user_id]} /></div>}
@@ -374,12 +454,23 @@ function Students({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
       </section>
       <form className="card side" onSubmit={invite} aria-labelledby="inv-h">
         <h2 id="inv-h">ادعُ طالبًا بالبريد</h2>
-        <span className="mu" style={{ fontSize: 14 }}>إن كان له حساب تدريب يُضاف مباشرة؛ وإلا يُنشأ له حساب «متدرّب» برابط دعوة ترسله أنت. البرنامج لا يرسل بريدًا.</span>
+        <span className="mu" style={{ fontSize: 14 }}>لا يُضاف أحد دون موافقته: صاحب الحساب يجد الدعوة ويقبلها أو يعتذر، والبريد الجديد يُنشأ له حساب متدرّب لنطاق يسمح به المدير أو بعد موافقته. ترسل الرابط أنت؛ البرنامج لا يرسل بريدًا.</span>
         <label className="fld">البريد<input className="inp" dir="ltr" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
         <label className="fld">الاسم (اختياري، ويستطيع الطالب كتابته عند التفعيل)<input className="inp" value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} /></label>
-        <button className="btn pri" disabled={busy || !f.email.includes("@")}>{busy ? "يُضاف…" : "أضف إلى الصف"}</button>
+        <button className="btn pri" disabled={busy || !f.email.includes("@")}>{busy ? "يُدعى…" : "ادعُ إلى الصف"}</button>
         <Msg m={m} />
         {link && <CopyLink link={link} />}
+        {!!inv.data?.invites.length && (
+          <details>
+            <summary>الدعوات ({inv.data.invites.length})</summary>
+            {inv.data.invites.map((i) => (
+              <div key={i.id} className="row" style={{ flexWrap: "wrap" }}>
+                <span className="f" dir="ltr">{i.email}</span><span className="pill p-n">{i.status_ar}</span>
+                {i.link && <button type="button" className="btn sm" onClick={() => setLink(window.location.origin + i.link)}>الرابط</button>}
+              </div>
+            ))}
+          </details>
+        )}
       </form>
     </div>
   );
@@ -388,7 +479,7 @@ function Students({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
 // ---------- جدول الدرجات ----------
 
 type GB = { class_name: string; assignments: { id: number; title: string; due_at: string | null }[];
-  rows: { user_id: number; name: string; email: string; average: number | null; cells: Record<string, Result> }[] };
+  rows: { user_id: number; name: string; email: string; average: number | null; average_note?: string; cells: Record<string, Result> }[] };
 
 function Gradebook({ cid, name }: { cid: number; name: string }) {
   const l = useLoad(() => api<GB>(`/api/classroom/classes/${cid}/gradebook`), [cid]);
@@ -399,7 +490,7 @@ function Gradebook({ cid, name }: { cid: number; name: string }) {
         <h2 id="gb-h">جدول الدرجات</h2>
         <ExportMenu href={`/api/classroom/classes/${cid}/gradebook/export`} title={`درجات صف ${name}`} formats={["xlsx", "print", "csv"]} />
       </div>
-      <span className="mu" style={{ fontSize: 14 }}>الدرجة من 100 لكل واجب صُحّح كله. الواجب الذي انتهى موعده دون تسليم يُحسب في المعدل صفرًا. يراها المدرّس وحده؛ كل طالب يرى درجاته فقط.</span>
+      <span className="mu" style={{ fontSize: 14 }}>الدرجة من 100 لكل واجب صُحّح كله. الواجب الذي انتهى موعده دون تسليم يُحسب في المعدل صفرًا. المراقبون لا يظهرون هنا. يراها المدرّس وحده؛ كل طالب يرى درجاته فقط.</span>
       <LoadState l={l} what="الدرجات" />
       {d && !d.rows.length && <span className="mu">لا طلاب في الصف بعد.</span>}
       {d && !!d.rows.length && (
@@ -411,7 +502,7 @@ function Gradebook({ cid, name }: { cid: number; name: string }) {
                 <tr key={r.user_id}>
                   <th scope="row">{r.name}</th>
                   {d.assignments.map((a) => { const x = r.cells[String(a.id)]; return <td key={a.id}><span className={`pill ${resultPill(x)}`}>{resultText(x)}</span></td>; })}
-                  <td><b>{r.average != null ? r.average : "—"}</b></td>
+                  <td><b>{r.average != null ? r.average : "—"}</b>{r.average_note && <><br /><span className="mu" style={{ fontSize: 13 }}>{r.average_note}</span></>}</td>
                 </tr>
               ))}
             </tbody>
@@ -453,6 +544,7 @@ function StudentAssignment({ a, reload }: { a: AssignFull; reload: () => unknown
       <Head a={a} />
       {a.result && <div className={`msg ${a.result.status === "graded" ? "ok" : ""}`} role="status">نتيجتك: {resultText(a.result)} · سلّمت {a.result.answered} من {a.result.total}</div>}
       {a.exercises.map((e, i) => <StudentExercise key={e.id} n={i + 1} a={a} e={e} onDone={reload} />)}
+      {a.peer_review !== false && <PeerTasks a={a} />}
     </div>
   );
 }
@@ -460,13 +552,14 @@ function StudentAssignment({ a, reload }: { a: AssignFull; reload: () => unknown
 function StudentExercise({ n, a, e, onDone }: { n: number; a: AssignFull; e: AssignFull["exercises"][number]; onDone: () => unknown }) {
   const mine = e.mine;
   const [f, setF] = useState({ label: mine?.response.label ?? "", grade: mine?.response.grade ?? "", reasoning: mine?.response.reasoning ?? "" });
+  const [steps, setSteps] = useState<Steps>(mine?.response.steps ?? {});
   const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
   const [busy, guard] = useSubmit();
   const locked = !!mine?.graded || !!mine?.needs_regrade || (a.overdue && !!mine);
   const submit = (ev: React.FormEvent) => { ev.preventDefault(); return guard(async () => {
     setM(null);
     try {
-      const r = await api<Mine>(`/api/classroom/assignments/${a.id}/answers`, { method: "POST", body: { exercise_id: e.id, ...f } });
+      const r = await api<Mine>(`/api/classroom/assignments/${a.id}/answers`, { method: "POST", body: { exercise_id: e.id, ...f, steps: e.investigate?.length ? steps : null } });
       setM({ k: "ok", t: r.late ? "سُلّمت إجابتك بعد الموعد، فعُلّمت متأخرة." : "سُلّمت إجابتك. يمكنك تعديلها حتى الموعد أو حتى يصحّحها المدرّس." });
       await onDone();
     } catch (x) { setM({ k: "err", t: (x as Error).message }); }
@@ -475,7 +568,8 @@ function StudentExercise({ n, a, e, onDone }: { n: number; a: AssignFull; e: Ass
     <section className="card" aria-labelledby={`se-${e.id}`}>
       <h3 id={`se-${e.id}`}>{n}. {e.title} <span className="mu" style={{ fontSize: 14 }}>· {e.level}</span></h3>
       {e.instructions && <p>{e.instructions}</p>}
-      <div className="card material" aria-label="مادة التمرين">{e.material.text}</div>
+      <MaterialPanel e={e} hintUrl={`/api/classroom/assignments/${a.id}/hint`} hintBody={{ exercise_id: e.id }} onHint={() => onDone()} done={!!mine} />
+      <InvestigatePanel e={e} steps={steps} onChange={setSteps} readOnly={locked} />
       <form onSubmit={submit} className="answer-form">
         <label className="fld">الحكم<select className="inp" value={f.label} disabled={locked} onChange={(x) => setF({ ...f, label: x.target.value })}><option value="">اختر…</option>{a.labels.map((x) => <option key={x}>{x}</option>)}</select></label>
         <label className="fld">درجة الدليل<select className="inp" value={f.grade} disabled={locked} onChange={(x) => setF({ ...f, grade: x.target.value })}><option value="">اختر…</option>{a.grades.map((x) => <option key={x}>{x}</option>)}</select></label>
@@ -490,6 +584,8 @@ function StudentExercise({ n, a, e, onDone }: { n: number; a: AssignFull; e: Ass
           <b>درجتك: {mine.total} من {a.rubric_total}</b>
           <ul>{a.rubric.map((c) => <li key={c.key}>{c.name}: {mine.scores?.[c.key!] ?? 0} من {c.max}</li>)}</ul>
           {mine.comment && <p>ملاحظة المدرّس: {mine.comment}</p>}
+          {!!mine.response.hints && <p className="mu">كشفت {mine.response.hints} من الأدلة بنفسك: خُصم 5٪ عن كل دليل.</p>}
+          {!!mine.peer?.length && <div><b>ملاحظات الزملاء</b><ul>{mine.peer.map((p, i) => <li key={i}>{p.by}: {p.comment || "دون ملاحظة"}</li>)}</ul></div>}
         </div>
       )}
       {e.answer && (
@@ -503,6 +599,85 @@ function StudentExercise({ n, a, e, onDone }: { n: number; a: AssignFull; e: Ass
 
 type TAns = Mine & { user_id: number; student: string; auto: Record<string, number> };
 
+type PeerTask = { answer_id: number; label: string; exercise: string; material: string; response: { label: string; grade: string; reasoning: string };
+  mine: { scores: Record<string, number>; comment: string } | null };
+
+/** تقييم الزملاء: تعليلان من تعليلات الزملاء دون أسمائهم، بمعايير الواجب اليدوية. */
+function PeerTasks({ a }: { a: AssignFull }) {
+  const l = useLoad(() => api<{ tasks: PeerTask[]; rubric: Criterion[]; need_submit: boolean }>(`/api/classroom/assignments/${a.id}/peer`).catch(() => null), [a.id]);
+  const d = l.data;
+  if (!d) return null;
+  return (
+    <section className="card" aria-labelledby="peer-h">
+      <h2 id="peer-h">قيّم زملاءك</h2>
+      {d.need_submit ? <span className="mu">سلّم إجابتك أولًا، ثم تظهر هنا تعليلات زميلين لتقيّمها.</span>
+        : !d.tasks.length ? <span className="mu">لا تعليلات زملاء بعد.</span>
+        : d.tasks.map((t) => <PeerForm key={t.answer_id} t={t} rubric={d.rubric} />)}
+    </section>
+  );
+}
+
+function PeerForm({ t, rubric }: { t: PeerTask; rubric: Criterion[] }) {
+  const [scores, setScores] = useState<Record<string, string>>(() => Object.fromEntries(rubric.map((c) => [c.key!, t.mine?.scores[c.key!] != null ? String(t.mine.scores[c.key!]) : ""])));
+  const [comment, setComment] = useState(t.mine?.comment ?? "");
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [busy, guard] = useSubmit();
+  const save = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
+    try { await api(`/api/classroom/peer/${t.answer_id}`, { method: "POST", body: { scores: Object.fromEntries(Object.entries(scores).filter(([, v]) => v !== "").map(([k, v]) => [k, Number(v)])), comment } });
+      setM({ k: "ok", t: "حُفظ تقييمك." }); }
+    catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  }); };
+  return (
+    <form className="grade-form" onSubmit={save} aria-label={`تقييم ${t.label}`}>
+      <b>{t.label} · {t.exercise}</b>
+      <div className="mu" style={{ fontSize: 14 }}>حكمه: <b>{t.response.label}</b> · درجة الدليل: <b>{t.response.grade}</b></div>
+      <blockquote className="reasoning">{t.response.reasoning}</blockquote>
+      <div className="score-grid">
+        {rubric.map((c) => <label key={c.key} className="fld">{c.name} (من {c.max})
+          <input className="inp num" type="number" min={0} max={c.max} step="0.5" value={scores[c.key!]} onChange={(e) => setScores({ ...scores, [c.key!]: e.target.value })} /></label>)}
+      </div>
+      <label className="fld">ملاحظة لزميلك (لا يرى اسمك)<textarea className="inp" rows={2} maxLength={2000} value={comment} onChange={(e) => setComment(e.target.value)} /></label>
+      <div className="row" style={{ gap: 8 }}><button className="btn sm pri" disabled={busy}>احفظ التقييم</button><Msg m={m} /></div>
+    </form>
+  );
+}
+
+type AnalysisData = { students: number;
+  lessons: { key: string; title: string; questions: { n: number; concept: string; answered: number; first_try_pct: number | null; common_wrong: { choice: string; question: string; n: number } | null }[] }[];
+  exercises: { assignment: string; exercise: string; exercise_id: number; answered: number; verdict_pct: number | null; grade_pct: number | null; correct: string;
+    common_wrong: { label: string; n: number } | null }[] };
+
+/** تحليل الأسئلة للمدرّس: أين يخطئ الطلاب أكثر، وبأي خيار. */
+function Analysis({ cid }: { cid: number }) {
+  const l = useLoad(() => api<AnalysisData>(`/api/classroom/classes/${cid}/analysis`), [cid]);
+  const d = l.data;
+  return (
+    <section className="card" aria-labelledby="an-h">
+      <h2 id="an-h">تحليل الأسئلة</h2>
+      <span className="mu" style={{ fontSize: 14 }}>نسبة من أصاب من أول محاولة، وأكثر خيار خاطئ اختاره الطلاب. الأسئلة التي يخطئ فيها كثيرون تستحق شرحًا في الصف.</span>
+      <LoadState l={l} what="التحليل" />
+      {d && (
+        <div className="tw">
+          <table>
+            <thead><tr><th scope="col">الدرس أو التمرين</th><th scope="col">السؤال</th><th scope="col">أجاب</th><th scope="col">أصاب من أول محاولة</th><th scope="col">أكثر خطأ</th></tr></thead>
+            <tbody>
+              {d.lessons.flatMap((ls) => ls.questions.map((q) => (
+                <tr key={`${ls.key}-${q.n}`}><th scope="row">{ls.title}</th><td>{q.n}. {q.concept}</td><td>{q.answered}</td>
+                  <td>{q.first_try_pct == null ? "—" : `${q.first_try_pct}٪`}</td><td>{q.common_wrong ? `«${q.common_wrong.choice}» (${q.common_wrong.n})` : "—"}</td></tr>
+              )))}
+              {d.exercises.map((x) => (
+                <tr key={`e-${x.assignment}-${x.exercise_id}`}><th scope="row">{x.assignment}</th><td>{x.exercise}</td><td>{x.answered}</td>
+                  <td>{x.verdict_pct == null ? "—" : `الحكم ${x.verdict_pct}٪ · الدليل ${x.grade_pct}٪`}</td>
+                  <td>{x.common_wrong ? `«${x.common_wrong.label}» بدل «${x.correct}» (${x.common_wrong.n})` : "—"}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function TeacherAssignment({ a, reload }: { a: AssignFull; reload: () => unknown }) {
   const [edit, setEdit] = useState(false);
   const [rows, setRows] = useState<{ answers: TAns[]; students: { user_id: number; name: string }[] } | null>(null);
@@ -511,8 +686,20 @@ function TeacherAssignment({ a, reload }: { a: AssignFull; reload: () => unknown
   const load = () => api<{ answers: TAns[]; students: { user_id: number; name: string }[] }>(`/api/classroom/assignments/${a.id}/answers`).then(setRows);
   useEffect(() => { load(); }, [a.id]);
   const publish = () => guard(async () => {
-    try { const r = await api<{ notified: number }>(`/api/classroom/assignments/${a.id}/publish`, { method: "POST" });
-      setM({ k: "ok", t: `نُشر الواجب، ووصل تنبيه إلى ${countAr(r.notified, STUDENTS)}.` }); await reload(); }
+    const go = (confirm_past: boolean) => api<{ notified: number }>(`/api/classroom/assignments/${a.id}/publish`, { method: "POST", body: { confirm_past } });
+    try {
+      let r: { notified: number };
+      try { r = await go(false); }
+      catch (x) {
+        const msg = (x as Error).message;
+        if (!/مضى/.test(msg) || !window.confirm(`${msg}\n\nانشر كما هو؟`)) throw x;
+        r = await go(true);
+      }
+      setM({ k: "ok", t: `نُشر الواجب، ووصل تنبيه إلى ${countAr(r.notified, STUDENTS)}.` }); await reload();
+    } catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  });
+  const release = (eid: number, count: number) => guard(async () => {
+    try { await api(`/api/classroom/assignments/${a.id}/release`, { method: "POST", body: { exercise_id: eid, count } }); setM({ k: "ok", t: "كُشف الدليل للصف." }); await reload(); }
     catch (x) { setM({ k: "err", t: (x as Error).message }); }
   });
   const byStudent = new Map<number, TAns[]>();
@@ -528,6 +715,19 @@ function TeacherAssignment({ a, reload }: { a: AssignFull; reload: () => unknown
           <button type="button" className="btn" onClick={() => setEdit(!edit)}>{edit ? "أغلق التعديل" : "عدّل الواجب ومعاييره"}</button>
         </div>
         <Msg m={m} />
+        {a.exercises.some((e) => (e.evidence_total ?? 0) > 0) && (
+          <section className="card" aria-labelledby="rel-h">
+            <h2 id="rel-h">الأدلة خطوة بعد خطوة</h2>
+            <span className="mu" style={{ fontSize: 14 }}>يرى الطلاب المادة كما انتشرت وحدها. اكشف لهم الأدلة واحدًا بعد الآخر (دون أن يخسروا نقاطًا)، أو اتركهم يكشفونها بأنفسهم بنقاط.</span>
+            {a.exercises.filter((e) => (e.evidence_total ?? 0) > 0).map((e) => (
+              <div key={e.id} className="row" style={{ flexWrap: "wrap" }}>
+                <span className="f"><b>{e.title}</b><br /><span className="mu" style={{ fontSize: 14 }}>مكشوف للصف: {e.released ?? 0} من {e.evidence_total}</span></span>
+                <button type="button" className="btn sm" disabled={busy || (e.released ?? 0) >= (e.evidence_total ?? 0)} onClick={() => release(e.id, (e.released ?? 0) + 1)}>اكشف الدليل التالي</button>
+                {(e.released ?? 0) > 0 && <button type="button" className="btn sm" disabled={busy} onClick={() => release(e.id, 0)}>أخفِها</button>}
+              </div>
+            ))}
+          </section>
+        )}
         <section className="card" aria-labelledby="ans-h">
           <h2 id="ans-h">الإجابات والتصحيح</h2>
           <span className="mu" style={{ fontSize: 14 }}>الحكم ودرجة الدليل يُصحَّحان آليًا. ضع درجة التعليل وما أضفته من معايير، واكتب ملاحظة. تصحيحك يتقدّم على الآلي.</span>
@@ -581,6 +781,9 @@ function GradeForm({ a, x, title, answer, onDone }: { a: AssignFull; x: TAns; ti
         : x.graded && <span className="pill p-ok" style={{ marginInlineStart: 6 }}>مصحّح</span>}</div>
       <div className="mu" style={{ fontSize: 14 }}>حكمه: <b>{x.response.label}</b> · درجة الدليل: <b>{x.response.grade}</b>{answer ? ` (الصحيح: ${answer.label} · ${answer.grade})` : ""}</div>
       <blockquote className="reasoning">{x.response.reasoning || "لم يكتب تعليلًا."}</blockquote>
+      {x.response.steps && Object.keys(x.response.steps).length > 0 && <ul className="mu" style={{ fontSize: 14 }}>{Object.entries(x.response.steps).map(([k, v]) => <li key={k}>{k}: {v.finding}</li>)}</ul>}
+      {!!x.response.hints && <span className="mu" style={{ fontSize: 14 }}>كشف {x.response.hints} من الأدلة بنفسه (خُصم 5٪ عن كل دليل من المجموع).</span>}
+      {!!x.peer?.length && <details><summary>تقييم الزملاء ({x.peer.length})</summary><ul>{x.peer.map((p, i) => <li key={i}><b>{p.by}</b>: {Object.entries(p.scores).map(([k, v]) => `${a.rubric.find((c) => c.key === k)?.name ?? k} ${v}`).join("، ")}{p.comment ? ` — ${p.comment}` : ""}</li>)}</ul></details>}
       <div className="score-grid">
         {a.rubric.map((c) => (
           <label key={c.key} className="fld">{c.name} (من {c.max}){c.auto ? <span className="mu" style={{ fontWeight: 400, fontSize: 13 }}>آلي: {x.auto[c.key!] ?? 0}</span> : null}
@@ -629,7 +832,7 @@ function Challenge({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
           {c.is_teacher && d.open_scope && <div className="msg" role="note">هذا تمرين عام: يستطيع الطلاب فتحه في «التمارين» ورؤية حله قبل التحدي. اختر تمرينًا «للصفوف فقط» إن أمكن.</div>}
           <h3>{ch.title}</h3>
           {ch.instructions && <p>{ch.instructions}</p>}
-          <div className="card material" aria-label="مادة التحدي">{ch.material.text}</div>
+          <MaterialPanel e={ch} hintUrl={c.is_teacher ? undefined : `/api/classroom/challenges/${ch.challenge_id}/hint`} onHint={() => l.reload()} done={!!d.mine} />
           {!c.is_teacher && !d.mine && (
             <form className="answer-form" onSubmit={(e) => { e.preventDefault(); run(() => api(`/api/classroom/challenges/${ch.challenge_id}/answer`, { method: "POST", body: f }), "سُلّمت إجابتك."); }}>
               <label className="fld">الحكم<select className="inp" value={f.label} onChange={(x) => setF({ ...f, label: x.target.value })}><option value="">اختر…</option>{d.labels?.map((x) => <option key={x}>{x}</option>)}</select></label>

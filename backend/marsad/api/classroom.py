@@ -792,9 +792,11 @@ def _challenge_out(db: Session, user: User, c: TrainingClass, ch: WeeklyChalleng
     e = db.get(Exercise, ch.exercise_id)
     mine = db.scalar(select(ChallengeEntry).where(ChallengeEntry.challenge_id == ch.id, ChallengeEntry.user_id == user.id))
     return {"is_teacher": teacher, "week": ch.week, "chosen": ch.chosen_by is not None, "open_scope": e.scope == "open",
-            "challenge": {**_ex_public(e, teacher or mine is not None), "challenge_id": ch.id},
+            "challenge": {**_ex_public(e, teacher or mine is not None, 0, training.hints_used(db, user.id, e.id, "challenge", ch.id)),
+                          "challenge_id": ch.id},
             "labels": VERDICT_LABELS, "grades": EVIDENCE_GRADES,
-            "mine": {"score": mine.score, "response": mine.response, "feedback": training.grade(e, mine.response)[1]} if mine else None,
+            "mine": {"score": mine.score, "response": mine.response,
+                     "feedback": training.grade(e, mine.response, int((mine.response or {}).get("hints") or 0))[1]} if mine else None,
             "leaderboard": core.leaderboard(db, ch, user)}
 
 
@@ -821,6 +823,23 @@ def set_challenge(cid: int, body: ChallengeSet, user: User = Depends(current_use
         _fail(e)
     db.commit()
     return _challenge_out(db, user, c, ch, True)
+
+
+@router.post("/classroom/challenges/{chid}/hint")
+def challenge_hint(chid: int, user: User = Depends(participant), db: Session = Depends(get_db)):
+    """دليل يكشفه الطالب في تحدي الأسبوع قبل أن يجيب (يخصم 5 من 100)."""
+    ch = db.get(WeeklyChallenge, chid)
+    if ch is None:
+        raise HTTPException(404, "التحدي غير موجود")
+    c = _class(db, ch.class_id)
+    if core.member(db, c, user) is None or ch.week != core.current_week(db):
+        raise HTTPException(403, "التحدي لطلاب الصف.")
+    if db.scalar(select(ChallengeEntry.id).where(ChallengeEntry.challenge_id == ch.id, ChallengeEntry.user_id == user.id)):
+        raise HTTPException(422, "سلّمت إجابتك؛ الأدلة ظاهرة مع الحل.")
+    e = db.get(Exercise, ch.exercise_id)
+    n, _ev = training.open_hint(db, user.id, e, "challenge", ch.id)
+    db.commit()
+    return _ex_public(e, False, 0, n)
 
 
 class ChallengeAnswer(BaseModel):

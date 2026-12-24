@@ -1,6 +1,6 @@
 // منطق صغير مشترك بين شاشات الصفوف: معايير التصحيح، حالة الطالب في الواجب، ورمز الانضمام.
 
-export type Criterion = { key?: string; name: string; max: number; auto: "verdict" | "evidence" | null };
+export type Criterion = { key?: string; name: string; max: number; auto: "verdict" | "evidence" | "steps" | null };
 export type Result = { status: "graded" | "regrade" | "pending" | "partial" | "missing" | "zero"; percent: number | null; late: boolean;
   answered: number; total: number; unsubmitted?: boolean };
 
@@ -10,7 +10,8 @@ export const DEFAULT_RUBRIC: Criterion[] = [
   { key: "reasoning", name: "التعليل", max: 40, auto: null },
 ];
 
-export const AUTO_AR: Record<string, string> = { verdict: "آلي: يطابق الحكم", evidence: "آلي: يطابق درجة الدليل" };
+export const AUTO_AR: Record<string, string> = { verdict: "آلي: يطابق الحكم (ونصفه للحكم المجاور)", evidence: "آلي: يطابق درجة الدليل",
+  steps: "آلي: خطوات «حقق بنفسك»" };
 
 export const STATUS_AR: Record<Result["status"], string> = {
   graded: "مصحّح", regrade: "يُعاد التصحيح", pending: "بانتظار التصحيح", partial: "سلّم بعضه", missing: "لم يسلّم", zero: "لم يُسلَّم",

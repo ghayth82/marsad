@@ -8,12 +8,13 @@ import { LoadState, NotFound, PageNotFound, useLoad, useSubmit } from "../../ui/
 import { AssignmentPage, ClassPage, Classes, MyGrades } from "./Classes";
 import { LessonPage, Lessons } from "./Lessons";
 import { Sandbox, SandboxEdit } from "./Sandbox";
+import { KeyPointsEditor, MaterialPanel, type ExerciseView } from "./parts";
 import "../../styles/training.css";
 
-type Ex = { id: number; title: string; level: string; instructions: string; material: { text?: string; url?: string }; labels: string[]; grades: string[];
+type Ex = ExerciseView & { id: number; title: string; level: string; instructions: string; labels: string[]; grades: string[];
   answer?: { label: string; grade: string; key_points: string[]; explanation: string }; submissions: Sub[] };
 type Sub = { id: number; attempt: number; response: { label: string; grade: string; reasoning: string }; score: number; final_score: number;
-  feedback: { label: string; grade: string; reasoning: string; missed: string[] }; trainer_score: number | null; trainer_note: string; user?: string };
+  feedback: { label: string; grade: string; reasoning: string; missed: string[]; hints?: string }; trainer_score: number | null; trainer_note: string; user?: string };
 
 export function Training() {
   const can = useCan();
@@ -124,8 +125,7 @@ function Exercise({ id }: { id: number }) {
           <span className="mu"><Link to="/training">التمارين</Link> › {e.level}</span>
           <h2>{e.title}</h2>
           <p>{e.instructions}</p>
-          <div className="card" style={{ background: "var(--sf2)", whiteSpace: "pre-wrap" }} aria-label="مادة التمرين">{e.material.text}</div>
-          {e.material.url && <a href={e.material.url} target="_blank" rel="noreferrer noopener">المادة الأصلية</a>}
+          <MaterialPanel e={e} hintUrl={`/api/training/${id}/hint`} onHint={() => l.reload()} done={!!res} />
         </section>
         <form className="card" onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           <h2>{res ? `محاولة جديدة (${res.attempt + 1})` : "إجابتك"}</h2>
@@ -143,6 +143,7 @@ function Exercise({ id }: { id: number }) {
             <div className="row"><span className="f">{res.feedback.label}</span></div>
             <div className="row"><span className="f">{res.feedback.grade}</span></div>
             <div className="row"><span className="f">{res.feedback.reasoning}{res.feedback.missed.length ? ` فاتك: ${res.feedback.missed.join("، ")}` : ""}</span></div>
+            {res.feedback.hints && <div className="row"><span className="f">{res.feedback.hints}</span></div>}
             {res.trainer_score != null && <div className="msg">تصحيح المدرّب: {res.trainer_score}{res.trainer_note ? ` — ${res.trainer_note}` : ""}</div>}
           </section>
         )}
@@ -188,14 +189,16 @@ function Regrade({ s, onDone }: { s: Sub; onDone: () => void }) {
 }
 
 function NewExercise({ onDone }: { onDone: (id: number) => void }) {
-  const [f, setF] = useState({ title: "", level: "مبتدئ", instructions: "", text: "", label: "", grade: "", key_points: "", explanation: "" });
+  const [f, setF] = useState({ title: "", level: "مبتدئ", instructions: "", text: "", evidence: "", label: "", grade: "", explanation: "" });
+  const [kp, setKp] = useState<string[]>([]);
   const [err, setErr] = useState("");
   const [busy, guard] = useSubmit();
   const go = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
     setErr("");
     try {
-      const r = await api<{ id: number }>("/api/training", { method: "POST", body: { title: f.title, level: f.level, instructions: f.instructions, material: { text: f.text },
-        answer: { label: f.label, grade: f.grade, key_points: f.key_points.split("\n"), explanation: f.explanation } } });
+      const r = await api<{ id: number }>("/api/training", { method: "POST", body: { title: f.title, level: f.level, instructions: f.instructions,
+        material: { text: f.text, evidence: f.evidence.split("\n").map((x) => x.trim()).filter(Boolean) },
+        answer: { label: f.label, grade: f.grade, key_points: kp.filter((x) => x.trim()), explanation: f.explanation } } });
       onDone(r.id);
     } catch (x) { setErr((x as Error).message); }
   }); };
@@ -206,10 +209,11 @@ function NewExercise({ onDone }: { onDone: (id: number) => void }) {
       <label className="fld">العنوان<input className="inp" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
       <label className="fld">المستوى<select className="inp" value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })}><option>مبتدئ</option><option>متوسط</option><option>متقدم</option></select></label>
       <label className="fld">التعليمات<input className="inp" value={f.instructions} onChange={(e) => setF({ ...f, instructions: e.target.value })} /></label>
-      <label className="fld">المادة<textarea className="inp" rows={4} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} /></label>
+      <label className="fld">المادة كما انتشرت<textarea className="inp" rows={4} value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} /></label>
+      <label className="fld">الأدلة (سطر لكل دليل؛ تُخفى عن الطالب ويكشفها بنقاط)<textarea className="inp" rows={3} value={f.evidence} onChange={(e) => setF({ ...f, evidence: e.target.value })} /></label>
       <label className="fld">الحكم الصحيح<select className="inp" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })}><option value="">اختر…</option>{L.map((x) => <option key={x}>{x}</option>)}</select></label>
       <label className="fld">درجة الدليل<select className="inp" value={f.grade} onChange={(e) => setF({ ...f, grade: e.target.value })}><option value="">اختر…</option>{G.map((x) => <option key={x}>{x}</option>)}</select></label>
-      <label className="fld">النقاط الأساسية في التعليل (سطر لكل نقطة، والبدائل بـ |)<textarea className="inp" rows={3} value={f.key_points} onChange={(e) => setF({ ...f, key_points: e.target.value })} /></label>
+      <KeyPointsEditor value={kp} onChange={setKp} />
       <label className="fld">الحل النموذجي<textarea className="inp" rows={3} value={f.explanation} onChange={(e) => setF({ ...f, explanation: e.target.value })} /></label>
       {err && <div className="msg err">{err}</div>}
       <button className="btn pri" disabled={busy || !f.title || !f.label || !f.grade}>إنشاء</button>
