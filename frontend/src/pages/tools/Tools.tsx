@@ -10,7 +10,7 @@ import { Link, NavLink, Navigate, Route, Routes, useNavigate } from "react-route
 import { api, apiForm } from "../../api";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
 import { useCan } from "../../session";
-import { countAr, fmtDateTimeAr } from "../../lib/i18n";
+import { countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import "../../styles/assistant.css";
 import { AudioNav } from "../labs/AudioLab";
 import { Sealed } from "../../ui/Sealed";
@@ -95,7 +95,8 @@ function Tips() {
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <h2 style={{ flex: 1 }}>بلاغات الجمهور</h2>
           <div className="seg">{Object.entries(TIP_ST).map(([k, ar]) => <button key={k} className={st === k ? "on" : ""} onClick={() => setSt(k)}>{ar} ({d.counts[k] ?? 0})</button>)}</div>
-          <button className="btn sm" onClick={async () => { const r = await api<{ tips: number }>("/api/tips/poll", { method: "POST" }); setM({ k: "ok", t: r.tips ? `وصل ${countAr(r.tips, { one: "بلاغ", two: "بلاغان", few: "بلاغات", many: "بلاغًا" })} جديد` : "لا بلاغات جديدة." }); load(); }} disabled={!d.bot.configured}>افحص الآن</button>
+          <button className="btn sm" onClick={async () => { const r = await api<{ tips: number }>("/api/tips/poll", { method: "POST" }); setM({ k: "ok", t: r.tips ? `وصل ${countAr(r.tips, { one: "بلاغ", two: "بلاغان", few: "بلاغات", many: "بلاغًا" })} جديد` : "لا بلاغات جديدة." }); load(); }} disabled={!d.bot.configured} title={d.bot.configured ? undefined : "يعمل بعد أن يربط المدير بوت تيليغرام للبلاغات (انظر البطاقة الجانبية)."}>افحص الآن</button>
+          {!d.bot.configured && <span className="why-disabled" role="note">«افحص الآن» يعمل بعد ربط بوت تيليغرام للبلاغات.</span>}
         </div>
         <Msg m={m} />
         {!d.tips.length && <span className="mu">لا بلاغات هنا.</span>}
@@ -259,7 +260,7 @@ function Promises() {
           <div key={p.id} className="row" style={{ alignItems: "flex-start" }}>
             <span className="f">
               <Link to={`/entities/${p.entity_id}`}><b>{p.entity}</b></Link>: «{p.text}»<br />
-              <span className="mu">قاله {p.said_at ? fmt(p.said_at) : "—"}{p.source_url && <> · <a href={p.source_url} target="_blank" rel="noreferrer noopener">المصدر</a></>} · الموعد {p.due_at ? fmt(p.due_at) : "غير محدد"}</span>
+              <span className="mu">قاله {p.said_at ? fmtDateAr(p.said_at) : "—"}{p.source_url && <> · <a href={p.source_url} target="_blank" rel="noreferrer noopener">المصدر</a></>} · الموعد {p.due_at ? fmtDateAr(p.due_at) : "غير محدد"}</span>
               {p.evidence_note && <div className="mu">الدليل: {p.evidence_note} {p.evidence_url && <a href={p.evidence_url} target="_blank" rel="noreferrer noopener">رابط</a>}</div>}
               {upd?.id === p.id && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
@@ -313,7 +314,15 @@ function Transcripts() {
   const loadList = () => api<{ media: typeof list }>("/api/transcripts").then((r) => setList(r.media));
   useEffect(() => { loadList(); }, []);
   const open = async (id: number) => { setM(null); setCur(await api(`/api/transcripts/${id}`)); };
-  const run = async (id: number) => { setBusy(true); setM(null); try { setCur(await api(`/api/transcripts/${id}`, { method: "POST" })); loadList(); } catch (x) { setM({ k: "err", t: (x as Error).message }); } finally { setBusy(false); } };
+  const run = async (id: number) => {
+    setBusy(true); setM(null);
+    try {
+      const r = await api<NonNullable<typeof cur>>(`/api/transcripts/${id}`, { method: "POST" });
+      setCur(r); loadList();
+      // لا محرك تفريغ: يقال ذلك صراحة بدل ألا يتغير شيء (فحص 24 ديسمبر)
+      setM(r.available ? { k: "ok", t: "فُرّغ التسجيل." } : { k: "warn", t: `لم يُفرَّغ: ${r.summary || "محرك التفريغ غير موصول في هذا التثبيت"}. يوصله المدير من «الإعدادات»، ويبقى التسجيل محفوظًا.` });
+    } catch (x) { setM({ k: "err", t: (x as Error).message }); } finally { setBusy(false); }
+  };
   const segs = cur ? cur.segments.filter((s) => !only || s.reasons.length) : [];
   return (
     <>
@@ -347,7 +356,7 @@ function Transcripts() {
             <span className="f">{x.filename || `#${x.media_id}`}<br /><span className="mu">{x.kind === "video" ? "فيديو" : "صوت"} · {x.available ? countAr(x.checkable, { one: "جملة", two: "جملتان", few: "جمل", many: "جملة", fem: true, zero: "لا جمل" }) + " قابلة للتحقق" : "لم يُفرَّغ"}</span></span>
           </button>
         ))}
-        <span className="mu">التفريغ يعمل على هذا الجهاز. البث المباشر غير مشمول.</span>
+        <span className="mu">{cur && !cur.available ? "التفريغ غير مفعّل في هذا التثبيت بعد." : "التفريغ يعمل على هذا الجهاز حين يوصل المدير محركه."} البث المباشر غير مشمول.</span>
       </section>
     </div>
     </>

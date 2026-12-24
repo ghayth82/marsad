@@ -24,7 +24,7 @@ export function SnapshotEvidence({ id, stamp, onStamp, write }: { id: number; st
   useEffect(() => { tsaOn().then(setOn); }, []);
   return (
     <>
-      <a className="btn sm" href={`/api/labs/snapshots/${id}/wacz`} title="حزمة أرشيف ويب قياسية تُفتح في ReplayWeb.page">WACZ</a>
+      <a className="btn sm" href={`/api/labs/snapshots/${id}/wacz`} title="حزمة أرشيف ويب قياسية تُفتح في ReplayWeb.page">حزمة الأرشيف (WACZ)</a>
       {stamp ? <a className="btn sm" href={stamp.download} title="رمز الختم الزمني (يُتحقق منه بـ openssl ts -verify)">{stamp.text}</a>
         : on && write && <button type="button" className="btn sm" disabled={busy} onClick={async () => {
           setBusy(true); setErr("");

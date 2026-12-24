@@ -64,7 +64,7 @@ const MARSAD = {
         throw e;
       }
       if (r.status === 413) throw new Error(detail || "ما أرسلته أكبر من الحد المسموح.");
-      if (r.status === 403) throw new Error(detail || "لا تملك صلاحية «إنشاء ادّعاء». اطلبها من مدير المرصد.");
+      if (r.status === 403) throw new Error(detail || "لا تملك صلاحية «إنشاء شائعة». اطلبها من مدير المرصد.");
       throw new Error(detail || "لم يقبل المرصد الطلب (" + r.status + "). حاول ثانية.");
     }
     return data;

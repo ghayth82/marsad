@@ -113,7 +113,7 @@ def main() -> int:
         csv = f"الاسم,الجهة,الجوال\nهند علي {TAG},مستشفى البشير,0780000000\n".encode()
         page.locator(".desk-dialog input[type=file]").set_input_files({"name": "مصادر.csv", "mimeType": "text/csv", "buffer": csv})
         expect(page.get_by_text("سيُضاف")).to_be_visible()
-        page.get_by_role("button", name="أضف مصدر واحد").click()
+        page.get_by_role("button", name="أضف مصدرًا واحدًا").click()
         expect(page.get_by_text("أُضيف مصدر واحد إلى جهات اتصالك.")).to_be_visible()
         expect(page.locator("[data-contact]", has_text=f"هند علي {TAG}")).to_be_visible()
         # البحث داخل الدفتر

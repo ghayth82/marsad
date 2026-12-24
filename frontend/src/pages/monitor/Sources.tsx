@@ -15,7 +15,7 @@ const COUNTRY_BY_TLD: Record<string, string> = { eg: "مصر", sa: "السعود
   iq: "العراق", lb: "لبنان", sy: "سوريا", ps: "فلسطين", tr: "تركيا", ma: "المغرب", dz: "الجزائر", tn: "تونس", ly: "ليبيا", sd: "السودان" };
 import { COUNTRIES } from "../../lib/countries";
 
-type Disc = { url: string; kind: string; read_url: string; title: string; outlet_name: string; logo_url: string; social: { platform: string; url: string }[]; note?: string;
+type Disc = { url: string; kind: string; read_url: string; title: string; outlet_name: string; logo_url: string; social: { platform: string; url: string; existing?: boolean }[]; note?: string;
   duplicate?: { source_id: number; outlet_id: number; title: string; outlet: string } };
 const KIND_READ: Record<string, string> = { rss: "خلاصة الأخبار", sitemap: "خريطة الموقع", page: "متابعة صفحة الموقع", telegram: "قناة تيليغرام", youtube: "قناة يوتيوب", social: "منصة تواصل" };
 
@@ -148,9 +148,10 @@ export function OutletRow({ o, manage, initiallyOpen, run }: { o: Outlet; manage
             <tbody>{o.sources.map((s) => (
               <tr key={s.id}>
                 <td>{readHow(s)}<br /><a href={s.url} target="_blank" rel="noreferrer noopener" dir="ltr" className="mu">{s.url.length > 60 ? s.url.slice(0, 60) + "…" : s.url}</a></td>
-                <td>{s.checking ? <span className="pill p-warn">جارٍ الفحص…</span> : <span className={`pill ${STATUS[s.status][0]}`}>{STATUS[s.status][1]}</span>}
+                <td>{s.checking ? <span className="pill p-warn">جارٍ الفحص…</span> : s.status === "new" && s.last_error ? <span className="pill p-bad">تعذّر أول فحص</span>
+                  : <span className={`pill ${STATUS[s.status][0]}`}>{STATUS[s.status][1]}</span>}
                   {s.silent && <><br /><span className="pill p-warn">لا أخبار جديدة منذ مدة</span></>}
-                  {s.last_error && <details className="mu" style={{ color: "var(--bad)", fontSize: 13 }}><summary>{s.status === "error" ? "لماذا توقف؟" : "آخر فحص لم ينجح"}</summary>{s.last_error}</details>}</td>
+                  {s.last_error && <details className="mu" style={{ color: "var(--bad)", fontSize: 13 }}><summary>{s.status === "error" ? "لماذا توقف؟" : s.status === "new" ? "لماذا لم يُفحص؟" : s.status === "ok" ? "آخر فحص لم يكتمل" : "آخر فحص لم ينجح"}</summary>{s.last_error}</details>}</td>
                 <td title={fmtDateTimeAr(s.last_checked_at)}>{ago(s.last_checked_at)}</td>
                 <td title={fmtDateTimeAr(s.last_item_at)}>{ago(s.last_item_at)}</td>
                 <td>{manage ? (
@@ -189,7 +190,7 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
     e.preventDefault(); setErr(null); setD(null); setBusy(true);
     try {
       const x = await apiDetail<Disc>("/api/sources/discover", { method: "POST", body: { url } });
-      setD(x); setName(x.outlet_name); setCountry(COUNTRY_BY_TLD[new URL(x.url).hostname.split(".").pop() ?? ""] ?? "الأردن"); setAlso(x.social.filter((s) => s.platform === "telegram" || s.platform === "youtube").map((s) => s.url));
+      setD(x); setName(x.outlet_name); setCountry(COUNTRY_BY_TLD[new URL(x.url).hostname.split(".").pop() ?? ""] ?? "الأردن"); setAlso(x.social.filter((s) => (s.platform === "telegram" || s.platform === "youtube") && !s.existing).map((s) => s.url));
     } catch (x) { setErr(x as DetailError); } finally { setBusy(false); }
   };
   const force = async () => {
@@ -243,8 +244,8 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
             <fieldset style={{ border: "none", padding: 0, margin: 0 }}>
               <legend className="mu">صفحات الجهة المكتشفة: أضفها للجهة نفسها</legend>
               <div className="tabs">{d.social.map((s) => (
-                <label key={s.url} className="chk"><input type="checkbox" checked={also.includes(s.url)} onChange={(e) => setAlso(e.target.checked ? [...also, s.url] : also.filter((x) => x !== s.url))} />
-                  {PLATFORM[s.platform] ?? s.platform} <bdi className="mu" dir="ltr">{s.url.replace(/^https:\/\/[^/]+/, "")}</bdi>{["facebook", "instagram", "x", "tiktok"].includes(s.platform) && <span className="mu"> (تنتظر المزوّد)</span>}</label>
+                <label key={s.url} className="chk"><input type="checkbox" checked={also.includes(s.url)} disabled={s.existing} onChange={(e) => setAlso(e.target.checked ? [...also, s.url] : also.filter((x) => x !== s.url))} />
+                  {PLATFORM[s.platform] ?? s.platform} <bdi className="mu" dir="ltr">{s.url.replace(/^https:\/\/[^/]+/, "")}</bdi>{["facebook", "instagram", "x", "tiktok"].includes(s.platform) && <span className="mu"> (تنتظر المزوّد)</span>}{s.existing && <span className="mu"> (مضاف من قبل)</span>}</label>
               ))}</div>
             </fieldset>
           )}

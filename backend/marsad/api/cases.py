@@ -387,7 +387,8 @@ def add_record(cid: int, body: RecordIn, user: User = Depends(current_user), db:
     db.add(r)
     core.touch(c)
     db.flush()
-    core.custody(db, c, user, "record", detail=f"أُضيف {KIND_AR.get(body.kind, body.kind)} رقم {r.id}")
+    fem = body.kind in ("note", "task", "link", "money")  # ملاحظة، مهمة، صلة، حركة: «أُضيفت»
+    core.custody(db, c, user, "record", detail=f"{'أُضيفت' if fem else 'أُضيف'} {KIND_AR.get(body.kind, body.kind)} رقم {r.id}")
     db.commit()
     return core.record_view(c, r, {d.id: d.number for d in _docs(db, c)})
 
@@ -546,9 +547,9 @@ def custody_text(e: CustodyLog, users: dict) -> str:
     if e.action == "member":
         email, _, acc = d.partition(": ")
         name = users.get(email, email)
-        return f"أزال {who} {name} من القضية" if acc in ("أُزيل", "None") else f"أعطى {who} {name} صلاحية «{ACCESS_AR.get(acc, acc)}»"
+        return f"أزال {who} {name} من التحقيق" if acc in ("أُزيل", "None") else f"أعطى {who} {name} صلاحية «{ACCESS_AR.get(acc, acc)}»"
     if e.action == "create":
-        return f"أنشأ {who} القضية"
+        return f"أنشأ {who} التحقيق"
     if e.action == "record":
         return f"{d} ({who})"
     return f"{CUSTODY_AR.get(e.action, e.action)}: {d} ({who})" if d else f"{CUSTODY_AR.get(e.action, e.action)} ({who})"

@@ -17,9 +17,23 @@ const JOBS = [
 type Job = (typeof JOBS)[number]["k"];
 type ClaimState = { id: number; status: string; has_approved: boolean };
 
+/** حالة المهمة محفوظة في هذا اللسان (sessionStorage): الرجوع من البطاقة أو المختبر يكمل من الخطوة نفسها لا من الأولى. */
+export function useMissionState<T>(job: string, key: string, initial: T): [T, (v: T) => void] {
+  const k = `marsad:mission:${job}:${key}`;
+  const [v, setV] = useState<T>(() => {
+    try { const raw = sessionStorage.getItem(k); return raw === null ? initial : (JSON.parse(raw) as T); } catch { return initial; }
+  });
+  const set = (x: T) => { setV(x); try { sessionStorage.setItem(k, JSON.stringify(x)); } catch { /* لسان خاص: لا حفظ */ } };
+  return [v, set];
+}
+function clearMission(job: string) {
+  try { Object.keys(sessionStorage).filter((k) => k.startsWith(`marsad:mission:${job}:`)).forEach((k) => sessionStorage.removeItem(k)); } catch { /* لا شيء */ }
+}
+
 export function Mission() {
   const [p, setP] = useSearchParams();
   const job = (JOBS.find((j) => j.k === p.get("job"))?.k ?? "whatsapp") as Job;
+  const [round, setRound] = useState(0);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 860 }} data-mission={job}>
       <section className="card">
@@ -28,10 +42,12 @@ export function Mission() {
         <div className="seg" role="group" aria-label="المهمة">
           {JOBS.map((j) => <button key={j.k} className={job === j.k ? "on" : ""} aria-pressed={job === j.k} onClick={() => setP({ job: j.k })} title={j.ar}>{j.short}</button>)}
         </div>
+        <div><button type="button" className="btn sm" onClick={() => { clearMission(job); setRound(round + 1); }}>ابدأ مهمة جديدة</button>
+          <span className="mu" style={{ fontSize: 12, marginInlineStart: 8 }}>تُحفظ خطواتك في هذا اللسان، فتكمل من حيث توقفت إن فتحت البطاقة أو المختبر ثم رجعت.</span></div>
       </section>
-      {job === "whatsapp" && <WhatsAppFlow key="wa" />}
-      {job === "image" && <ImageFlow key="img" />}
-      {job === "archive" && <ArchiveFlow key="ar" />}
+      {job === "whatsapp" && <WhatsAppFlow key={`wa${round}`} />}
+      {job === "image" && <ImageFlow key={`img${round}`} />}
+      {job === "archive" && <ArchiveFlow key={`ar${round}`} />}
     </div>
   );
 }
@@ -52,16 +68,18 @@ function useClaim(cid: number | null) {
   return [c, load] as const;
 }
 
-function VerdictStep({ n, cid, onDone }: { n: number; cid: number | null; onDone: () => void }) {
-  const [f, setF] = useState({ label: "مفبرك", evidence_grade: "مؤشر قوي", explanation: "" });
+function VerdictStep({ n, cid, onDone, job, conclusive = false }: { n: number; cid: number | null; onDone: () => void; job: string; conclusive?: boolean }) {
+  const [f, setF] = useMissionState(job, "verdict", { label: "مفبرك", evidence_grade: "مؤشر قوي", explanation: "" });
   const [msg, setMsg] = useState<{ k: string; t: string } | null>(null);
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useMissionState(job, "sent", false);
   return (
     <Step n={n} title="اقترح الحكم وسببه في سطر" done={sent} active={!!cid}>
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <select className="inp" aria-label="الحكم" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })}>{LABELS.map((x) => <option key={x}>{x}</option>)}</select>
-        <select className="inp" aria-label="درجة الدليل" value={f.evidence_grade} onChange={(e) => setF({ ...f, evidence_grade: e.target.value })}>{GRADES.map((x) => <option key={x}>{x}</option>)}</select>
+        <select className="inp" aria-label="درجة الدليل" value={f.evidence_grade} onChange={(e) => setF({ ...f, evidence_grade: e.target.value })}>
+          {GRADES.map((x) => <option key={x} value={x} disabled={x === "قاطع" && !conclusive}>{x === "قاطع" && !conclusive ? "قاطع (يحتاج دليلًا قاطعًا له مصدر)" : x}</option>)}</select>
       </div>
+      {!conclusive && <span className="mu" style={{ fontSize: 12 }}>«قاطع» يُتاح حين يكون الدليل في الخطوة السابقة «قاطع» وله رابط.</span>}
       <label className="fld">السبب في سطر واحد<input className="inp" value={f.explanation} maxLength={280} placeholder="مثلًا: الصورة منشورة عام 2021 في بلد آخر" onChange={(e) => setF({ ...f, explanation: e.target.value })} /></label>
       <button className="btn pri" disabled={sent || f.explanation.trim().length < 10} onClick={async () => {
         try { await api(`/api/claims/${cid}/verdict`, { method: "POST", body: f }); setSent(true); setMsg({ k: "ok", t: "اقتُرح الحكم. يبقى مسودة حتى يعتمده محرّر." }); onDone(); }
@@ -122,34 +140,36 @@ function ClaimStep({ n, text, setText, cid, setCid, placeholder }: { n: number; 
 }
 
 function WhatsAppFlow() {
-  const [text, setText] = useState("");
-  const [cid, setCid] = useState<number | null>(null);
+  const [text, setText] = useMissionState("whatsapp", "text", "");
+  const [cid, setCid] = useMissionState<number | null>("whatsapp", "cid", null);
   const [c, reload] = useClaim(cid);
-  const [ev, setEv] = useState({ title: "", url: "" });
-  const [evDone, setEvDone] = useState(false);
+  const [ev, setEv] = useMissionState("whatsapp", "ev", { title: "", url: "", grade: "مؤشر قوي" });
+  const [evDone, setEvDone] = useMissionState("whatsapp", "evDone", false);
   const [err, setErr] = useState("");
   return (<>
     <ClaimStep n={1} text={text} setText={setText} cid={cid} setCid={setCid} placeholder="الصق رسالة واتساب كما وصلت (تُنظَّف «تمت إعادة توجيهه» والأرقام وحدها)" />
     <Step n={2} title="أضف دليلًا (مصدر رسمي أو تكذيب سابق)" done={evDone} active={!!cid}>
       <label className="fld">ما هو<input className="inp" value={ev.title} placeholder="بيان وزارة التربية على موقعها" onChange={(e) => setEv({ ...ev, title: e.target.value })} /></label>
-      <label className="fld">الرابط<input className="inp" dir="ltr" value={ev.url} placeholder="https://" onChange={(e) => setEv({ ...ev, url: e.target.value })} /></label>
+      <label className="fld">الرابط<input className="inp" dir="ltr" value={ev.url} placeholder="https://" onChange={(e) => setEv({ ...ev, url: e.target.value, grade: !e.target.value.trim() && ev.grade === "قاطع" ? "مؤشر قوي" : ev.grade })} /></label>
+      <label className="fld">درجة هذا الدليل<select className="inp" aria-label="درجة هذا الدليل" value={ev.grade} onChange={(e) => setEv({ ...ev, grade: e.target.value })}>
+        {GRADES.map((x) => <option key={x} value={x} disabled={x === "قاطع" && !/^https?:\/\//.test(ev.url.trim())}>{x === "قاطع" && !/^https?:\/\//.test(ev.url.trim()) ? "قاطع (يحتاج الرابط)" : x}</option>)}</select></label>
       <button className="btn" disabled={evDone || !ev.title.trim()} onClick={async () => {
         try { await api(`/api/claims/${cid}/evidence`, { method: "POST", body: { kind: "link", ...ev } }); setEvDone(true); } catch (e) { setErr((e as Error).message); }
       }}>أضف الدليل</button>
       {err && <div className="msg err" role="alert">{err}</div>}
     </Step>
-    <VerdictStep n={3} cid={evDone ? cid : null} onDone={reload} />
+    <VerdictStep n={3} cid={evDone ? cid : null} onDone={reload} job="whatsapp" conclusive={evDone && ev.grade === "قاطع"} />
     <ApprovalStep n={4} c={c} reload={reload} />
   </>);
 }
 
-type Media = { id: number; seen_before?: SeenMatch[]; reverse?: { name: string; url: string }[]; overall?: { summary?: string } };
+type Media = { id: number; seen_before?: SeenMatch[]; reverse?: { name: string; url: string }[]; overall?: { summary?: string; grade?: string } };
 
 function ImageFlow() {
-  const [text, setText] = useState("");
-  const [cid, setCid] = useState<number | null>(null);
+  const [text, setText] = useMissionState("image", "text", "");
+  const [cid, setCid] = useMissionState<number | null>("image", "cid", null);
   const [c, reload] = useClaim(cid);
-  const [m, setM] = useState<Media | null>(null);
+  const [m, setM] = useMissionState<Media | null>("image", "media", null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   return (<>
@@ -169,15 +189,15 @@ function ImageFlow() {
       </>}
       {err && <div className="msg err" role="alert">{err}</div>}
     </Step>
-    <VerdictStep n={3} cid={m ? cid : null} onDone={reload} />
+    <VerdictStep n={3} cid={m ? cid : null} onDone={reload} job="image" conclusive={m?.overall?.grade === "قاطع"} />
     <ApprovalStep n={4} c={c} reload={reload} />
   </>);
 }
 
 function ArchiveFlow() {
-  const [url, setUrl] = useState("");
-  const [claim, setClaim] = useState("");
-  const [s, setS] = useState<{ id: number; url: string; sha256: string; status: string; title: string } | null>(null);
+  const [url, setUrl] = useMissionState("archive", "url", "");
+  const [claim, setClaim] = useMissionState("archive", "claim", "");
+  const [s, setS] = useMissionState<{ id: number; url: string; sha256: string; status: string; title: string } | null>("archive", "snap", null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);

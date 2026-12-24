@@ -31,7 +31,7 @@ function FoundEarlier({ m, claim, onSaved }: { m: Media; claim: PickedClaim | nu
       const r = await api<{ grade?: string; text?: string; claim_id?: number }>(`/api/labs/media/${m.id}/found-earlier`,
         { method: "POST", body: { url: url.trim(), date: date.trim(), engine, ...(claim ? { claim_id: claim.id } : {}) } });
       setMsg({ ok: true, text: r.claim_id ? `أُرفق دليلًا بالشائعة #${r.claim_id} بدرجة «${r.grade}»: ${r.text}.` : "حُفظ مع الصورة. اختر شائعة ليُرفق دليلًا بها.", cid: r.claim_id });
-      setUrl(""); setDate("");
+      setUrl(""); setDate(""); setOpen(false);  // يُطوى النموذج بعد الحفظ؛ «وجدتُها منشورة قبل…» يفتحه لمنشور آخر
       onSaved(await api<Media>(`/api/labs/media/${m.id}`));
     } catch (x) { setMsg({ ok: false, text: (x as Error).message }); } finally { setBusy(false); }
   };

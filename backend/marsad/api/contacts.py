@@ -71,6 +71,7 @@ class ContactIn(BaseModel):
     reliability: int | None = None
     reliability_reason: str = ""
     notes: str = ""
+    allow_duplicate: bool = False  # مصدر جديد باسم موجود في دفترك: يُضاف فقط بعد تأكيد صريح
 
 
 @router.get("/contacts/meta")
@@ -107,8 +108,15 @@ def listing(request: Request, response: Response, q: str = "", field: str = "", 
 
 @router.post("/contacts")
 def create(body: ContactIn, user: User = Depends(use), db: Session = Depends(get_db), ring: vault.Keyring = Depends(keyring)):
+    data = body.model_dump()
+    allow = data.pop("allow_duplicate", False)
     try:
-        c = svc.create(db, user, body.model_dump(), ring)
+        if not allow and any(r.get("duplicate") for r in svc.preview(db, user, [data], ring)):
+            from fastapi.responses import JSONResponse
+
+            return JSONResponse({"detail": f"في دفترك مصدر بالاسم نفسه («{data.get('name', '')}»). افتحه من القائمة، أو أضف هذا مصدرًا ثانيًا.",
+                                 "duplicate": True}, status_code=409)
+        c = svc.create(db, user, data, ring)
     except svc.ContactError as e:
         _fail(e)
     except vault.VaultLocked as e:
@@ -191,7 +199,7 @@ def get_one(cid: int, user: User = Depends(use), db: Session = Depends(get_db), 
 def update(cid: int, body: ContactIn, user: User = Depends(use), db: Session = Depends(get_db), ring: vault.Keyring = Depends(keyring)):
     c = _get(db, user, cid, own=True)
     try:
-        svc.update(c, body.model_dump(), ring)
+        svc.update(c, body.model_dump(exclude={"allow_duplicate"}), ring)
     except svc.ContactError as e:
         _fail(e)
     except vault.VaultLocked as e:

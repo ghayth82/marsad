@@ -76,9 +76,13 @@ def is_overdue(r: InfoRequest, now: datetime | None = None) -> bool:
 
 
 def days_left(r: InfoRequest, now: datetime | None = None) -> int:
-    delta = aware(r.due_at) - (now or utcnow())
-    secs = delta.total_seconds()
-    return int(secs // 86400) if secs >= 0 else -max(1, int(-secs // 86400))  # فات الموعد: يوم واحد على الأقل
+    """الأيام الباقية بالتقويم (بتوقيت عمّان) كما يعدّها الصحفي: مهلة 30 يومًا قُدّمت اليوم «بقي 30 يومًا» لا 29.
+    سالب: فات الموعد (يوم واحد على الأقل)."""
+    from zoneinfo import ZoneInfo
+
+    tz = ZoneInfo("Asia/Amman")
+    n = (aware(r.due_at).astimezone(tz).date() - (now or utcnow()).astimezone(tz).date()).days
+    return n if n >= 0 else min(-1, n)
 
 
 def log(r: InfoRequest, user: User | None, what: str) -> None:

@@ -122,7 +122,7 @@ def _check_case(db: Session, user: User, case_id: int | None) -> None:
         cases_core.require_access(db, db.get(Case, case_id), user, "edit")
     except cases_core.CaseError as e:
         raise HTTPException(403 if e.status == 403 else 404,
-                            "لا يمكن ربط الطلب بهذه القضية: إما غير موجودة أو لست عضوًا فيها بصلاحية التعديل.") from None
+                            "لا يمكن ربط الطلب بهذا التحقيق: إما غير موجود أو لست عضوًا فيه بصلاحية التعديل.") from None
 
 
 def _apply(db: Session, r: InfoRequest, body: RequestIn) -> None:

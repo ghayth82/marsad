@@ -54,8 +54,8 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     chrome.action.setBadgeBackgroundColor({ color: "#0F766E" });
     chrome.action.setBadgeText({ text: "✓" });
     const similar = r.similar && r.similar.length ? r.similar[0] : null;
-    notify(similar ? "وصل، وفي المرصد ادّعاء مشابه" : "وصل إلى المرصد",
-      (r.message || "صار ادّعاءً جديدًا.") + (similar ? " اضغط هنا لفتح المشابه." : " اضغط هنا لفتحه."), similar ? similar.link : r.link);
+    notify(similar ? "وصل، وفي المرصد شائعة مشابهة" : "وصل إلى المرصد",
+      (r.message || "صار شائعة جديدة.") + (similar ? " اضغط هنا لفتح المشابه." : " اضغط هنا لفتحه."), similar ? similar.link : r.link);
   } catch (e) {
     chrome.action.setBadgeBackgroundColor({ color: "#B42318" });
     chrome.action.setBadgeText({ text: "!" });

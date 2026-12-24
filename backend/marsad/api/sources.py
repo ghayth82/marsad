@@ -242,6 +242,12 @@ def discover_source(body: UrlIn, _: User = Depends(manage_sources), db: Session 
     if dup is not None:  # تنبيه عند «افحص الرابط» لا بعد «أضف»: المصدر موجود، وهذا رابطه
         out["duplicate"] = {"source_id": dup.id, "outlet_id": dup.outlet_id, "title": dup.title or dup.url,
                             "outlet": dup.outlet.name if dup.outlet else ""}
+    # صفحات المنصات المكتشفة المضافة مصادرَ من قبل: «مضاف من قبل» ولا تُعلَّم تلقائيًا
+    for so in out.get("social") or []:
+        try:
+            so["existing"] = duplicate_of(db, so["url"]) is not None or duplicate_of(db, normalize_url(so["url"])) is not None
+        except ValueError:
+            so["existing"] = False
     return out
 
 
@@ -435,6 +441,22 @@ def check_now_bg(source_id: int, claimed: bool = False) -> None:
         if s:
             mon.check_source(db, s, commit_every=5)
             db.commit()
+            # «افحص الآن» يعيد فحص أحدث أخبار المصدر نفسه أيضًا (آخر 48 ساعة، 20 خبرًا)، فيظهر «عُدّل» الآن
+            # لا بعد ساعتين حين يمر الفحص الدوري في الخلفية
+            from datetime import timedelta
+
+            from marsad.db import utcnow
+            from marsad.models.monitoring import Item
+
+            recent = db.scalars(select(Item).where(Item.source_id == s.id, Item.captured_at >= utcnow() - timedelta(hours=48),
+                                                   Item.captured_at < utcnow() - timedelta(minutes=2),
+                                                   Item.status != "deleted").order_by(Item.captured_at.desc()).limit(20)).all()
+            for it in recent:
+                try:
+                    mon.recheck_item(db, it)
+                    db.commit()
+                except Exception:  # noqa: BLE001 — خبر تعذّر فحصه لا يوقف البقية
+                    db.rollback()
     except Exception:
         db.rollback()
         log.exception("فشل فحص المصدر %s", source_id)

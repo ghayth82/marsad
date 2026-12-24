@@ -24,6 +24,8 @@ function LiveSessionList() {
   const l = useLoad(() => api<{ sessions: Sess[]; transcription: Avail }>("/api/live-sessions"), []);
   const [title, setTitle] = useState("");
   const [mediaId, setMediaId] = useState("");
+  const [recs, setRecs] = useState<{ id: number; filename: string; seen_at: string }[]>([]);
+  useEffect(() => { api<{ id: number; filename: string; seen_at: string }[]>("/api/labs/media?kind=audio").then(setRecs).catch(() => setRecs([])); }, []);
   const [err, setErr] = useState("");
   const [busy, run] = useSubmit();
   const start = (source: string) => run(async () => {
@@ -38,14 +40,17 @@ function LiveSessionList() {
       <section className="card grow" aria-labelledby="ls-h">
         <h2 id="ls-h">جلسة مباشرة</h2>
         <span className="mu">تابع مؤتمرًا صحفيًا أو بثًا: الكلام يُفرَّغ جملًا، والجمل التي فيها ما يُفحص (رقم، نسبة، جهة رسمية، حكم مطلق) تُبرز، وتسجّل أي جملة شائعة بتوقيتها.</span>
-        {l.data && !l.data.transcription.available && <div className="msg warn" role="status">{l.data.transcription.reason}</div>}
+        {l.data && !l.data.transcription.available && <div className="msg warn" role="status">{l.data.transcription.reason} الجلسة من تسجيل تبدأ فارغة حتى يُوصل محرك التفريغ؛ يمكنك كتابة الجمل أو لصقها فيها.</div>}
         <label className="fld">عنوان الجلسة<input className="inp" value={title} placeholder="مثلًا: المؤتمر الصحفي لوزارة الصحة" onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <button className="btn pri" disabled={busy} onClick={() => start("mic")}>ابدأ بالميكروفون</button>
           <button className="btn" disabled={busy} onClick={() => start("text")}>ابدأ بالكتابة أو اللصق</button>
         </div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          <input className="inp" style={{ width: 160 }} inputMode="numeric" placeholder="رقم التسجيل" aria-label="رقم التسجيل في مختبر الصوت" value={mediaId} onChange={(e) => setMediaId(e.target.value.replace(/\D/g, ""))} />
+          <select className="inp" style={{ maxWidth: 320 }} aria-label="تسجيل من مختبر الصوت" value={mediaId} onChange={(e) => setMediaId(e.target.value)}>
+            <option value="">{recs.length ? "اختر تسجيلًا…" : "لا تسجيلات في مختبر الصوت بعد"}</option>
+            {recs.map((r) => <option key={r.id} value={r.id}>{r.filename || `تسجيل ${r.id}`} · {fmtDateTimeAr(r.seen_at)}</option>)}
+          </select>
           <button className="btn" disabled={busy || !mediaId} onClick={() => start("file")}>من تسجيل في مختبر الصوت</button>
           <Link className="mu" to="/audio-lab">ارفع التسجيل أو اجلبه برابط من «الصوت» أولًا</Link>
         </div>

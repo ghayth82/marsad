@@ -288,16 +288,17 @@ def statement_template(db: Session, c: Claim, v: Verdict, org: str) -> str:
     head = "بيان توضيحي"
     lines = [head, ""]
     if false:
-        lines.append(f"توضّح {org} أن {fact}" if fact else f"توضّح {org} حقيقة ما يُتداول.")
+        # «توضيح من الجهة: …» لا «توضّح/يوضّح الجهة أن…»: لا تذكير ولا تأنيث يتبع اسم الجهة، ولا «أن لم»
+        lines.append(f"توضيح من {org}: {fact}" if fact else f"توضيح من {org} بشأن ما يُتداول.")
         lines += ["", f"يُتداول منذ {when} على بعض المنصات أن «{c.text}». "
                        f"وبعد التحقق تبيّن أن هذا {('غير صحيح' if v.label == 'مفبرك' else 'غير دقيق')} ({label_text(v)})."]
         lines += ["", "ندعو إلى استقاء المعلومات من مصادرها الرسمية، وعدم تداول ما لم يُتحقق منه."]
     elif v.label == "صحيح":
-        lines.append(f"تؤكد {org} أن ما يُتداول صحيح: «{c.text}».")
+        lines.append(f"تأكيد من {org}: ما يُتداول صحيح: «{c.text}».")
         if fact:
             lines += ["", fact]
     else:
-        lines.append(f"تتابع {org} ما يُتداول عن «{c.text}»، ولم تكتمل الأدلة للحكم عليه بعد.")
+        lines.append(f"متابعة من {org}: ما يُتداول عن «{c.text}» لم تكتمل أدلته للحكم عليه بعد.")
         if fact:
             lines += ["", fact]
     return "\n".join(lines).strip()

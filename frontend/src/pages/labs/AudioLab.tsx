@@ -64,9 +64,10 @@ export function AudioLab() {
                   <rect key={p.t} x={(p.t / Math.max(m.duration, 0.1)) * peaks.length * 3} y={0} width={2.5} height={60} fill="var(--bad)" />
                 ))}
               </svg>
-              {(splice?.result.points ?? []).map((p: { t: number; reason: string }) => (
-                <div key={p.t} className="mu" style={{ fontSize: 12 }}><span style={{ color: "var(--bad)" }}>■</span> نقطة قص محتملة عند {mmss(p.t)} ({p.reason})</div>
+              {mergeMarks(splice?.result.points ?? []).shown.map((p) => (
+                <div key={p.t} className="mu" style={{ fontSize: 12 }}><span style={{ color: "var(--bad)" }}>■</span> نقطة قص محتملة عند {mmss(p.t)} ({p.reason}){p.n > 1 ? ` · ${p.n} علامات في الثانية نفسها` : ""}</div>
               ))}
+              {mergeMarks(splice?.result.points ?? []).more > 0 && <div className="mu" style={{ fontSize: 12 }}>و{mergeMarks(splice?.result.points ?? []).more} مواضع أخرى على الموجة.</div>}
               <audio src={fileUrl(m.sha256)} controls style={{ width: "100%" }} />
               <div className="mu" style={{ fontSize: 12 }}>{mmss(m.duration)} · أُرشف {fmt(m.seen_at)} · <Sealed hash={m.sha256} /></div>
             </section>
@@ -109,4 +110,15 @@ export function AudioLab() {
       </div>
     </div>
   );
+}
+
+/** نقاط القص في الثانية نفسها بالسبب نفسه سطر واحد، و10 أسطر على الأكثر (لا ثمانية أسطر «عند 0:01»). */
+export function mergeMarks(points: { t: number; reason: string }[], max = 10): { shown: { t: number; reason: string; n: number }[]; more: number } {
+  const out: { t: number; reason: string; n: number }[] = [];
+  for (const p of [...points].sort((a, b) => a.t - b.t)) {
+    const last = out[out.length - 1];
+    if (last && Math.floor(last.t) === Math.floor(p.t) && last.reason === p.reason) last.n += 1;
+    else out.push({ t: p.t, reason: p.reason, n: 1 });
+  }
+  return { shown: out.slice(0, max), more: Math.max(0, out.length - max) };
 }

@@ -131,7 +131,7 @@ export function HowWeVerified({ cid }: { cid: number }) {
       <span className="mu">{SRC[h.source] ?? ""}{h.status === "approved" && ` · المعتمِد: ${h.approved_by} في ${fmtDateTimeAr(h.approved_at)}`}</span>
       {h.status !== "approved" && !!h.privacy?.length && (
         <div className="msg warn" role="note">
-          في الشرح أسماء قد تكون لأشخاص عاديين: {h.privacy.map((x) => <mark key={x.text} style={{ marginInlineEnd: 4 }}>{x.text}</mark>)}. استبدلها بـ«{h.privacy[0].suggestion}» أو «شخص»، أو أبقِها إن كانت لشخصية عامة.
+          في الشرح أسماء قد تكون لأشخاص عاديين: {h.privacy.map((x, i) => <span key={x.text}>{i > 0 && "، "}<mark>{x.text}</mark></span>)}. استبدلها بـ«{h.privacy[0].suggestion}» أو «شخص»، أو أبقِها إن كانت لشخصية عامة.
           {h.can_edit && <label className="chk"><input type="checkbox" checked={pv} onChange={(e) => setPv(e.target.checked)} /><span><b>راجعتُ الخصوصية</b></span></label>}
         </div>
       )}

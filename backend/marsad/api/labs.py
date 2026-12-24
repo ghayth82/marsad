@@ -454,8 +454,12 @@ def _attach(db: Session, user: User, m: MediaFile, c: Claim, note: str = "") -> 
     db.add(e)
     db.flush()
     record(db, user, "labs.attach", "claim", c.id, after={"media_id": m.id, "grade": e.grade})
+    from marsad.share import _note_seen
+
+    _note_seen(db, c, m)  # «شوهدت من قبل» على البطاقة نفسها حين يُرفق من داخلها (لا من «أرسل إلى المرصد» وحده)
+    seen_hits = [h for h in (c.meta or {}).get("seen_before_media", []) if h.get("claim_id") != c.id]
     return {"evidence_id": e.id, "grade": e.grade, "grade_text": GRADE_SHOWN.get(e.grade, e.grade), "summary": because,
-            "date_check": cmp, "gps": gps, "media_id": m.id, "already": False}
+            "date_check": cmp, "gps": gps, "media_id": m.id, "already": False, "seen_before": seen_hits}
 
 
 @router.post("/media/{mid}/attach")

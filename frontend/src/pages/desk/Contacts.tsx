@@ -115,6 +115,7 @@ export function Contacts() {
 function ContactForm({ meta, fields, initial, onCancel, onSaved }: { meta: Meta | null; fields: string[]; initial?: Full; onCancel: () => void; onSaved: (c: Full) => void }) {
   const [f, setF] = useState(() => initial ? { ...initial, reliability: initial.reliability ?? "", methods: initial.methods.length ? initial.methods : [{ kind: "mobile", value: "" }] } : EMPTY);
   const [err, setErr] = useState("");
+  const [dup, setDup] = useState(false);  // في الدفتر مصدر بالاسم نفسه: يُضاف ثانيًا بتأكيد صريح فقط
   const [busy, submit] = useSubmit();
   const methods = meta?.methods ?? { mobile: "جوال", phone: "هاتف", email: "بريد", other: "أخرى" };
   const rel = meta?.reliability ?? {};
@@ -125,10 +126,14 @@ function ContactForm({ meta, fields, initial, onCancel, onSaved }: { meta: Meta 
       <form className="desk-form" onSubmit={(e) => { e.preventDefault(); submit(async () => {
         setErr("");
         try {
-          const body = { ...f, reliability: f.reliability === "" ? null : Number(f.reliability), methods: f.methods.filter((m) => m.value.trim()) };
+          const body = { ...f, reliability: f.reliability === "" ? null : Number(f.reliability), methods: f.methods.filter((m) => m.value.trim()),
+            ...(!initial && dup ? { allow_duplicate: true } : {}) };
           const c = await api<Full>(initial ? `/api/contacts/${initial.id}` : "/api/contacts", { method: initial ? "PUT" : "POST", body });
-          onSaved(c);
-        } catch (x) { setErr((x as Error).message); }
+          setDup(false); onSaved(c);
+        } catch (x) {
+          setDup(!!(x as { data?: { duplicate?: boolean } }).data?.duplicate);
+          setErr((x as Error).message);
+        }
       }); }}>
         <div className="two">
           <label className="fld">الاسم<input className="inp" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
@@ -155,9 +160,9 @@ function ContactForm({ meta, fields, initial, onCancel, onSaved }: { meta: Meta 
           <label className="fld">سبب التقدير<input className="inp" value={f.reliability_reason} onChange={(e) => setF({ ...f, reliability_reason: e.target.value })} placeholder="مثال: صدقت معلوماته في ثلاث قصص" /></label>
         </div>
         <label className="fld">ملاحظات<textarea className="inp" rows={3} value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></label>
-        {err && <div className="msg err" role="alert">{err}</div>}
+        {err && <div className={`msg ${dup ? "warn" : "err"}`} role="alert">{err}</div>}
         <div style={{ display: "flex", gap: 8 }}>
-          <button className="btn pri" disabled={busy || !f.name.trim()}>{busy ? "يُحفظ…" : "حفظ"}</button>
+          <button className="btn pri" disabled={busy || !f.name.trim()}>{busy ? "يُحفظ…" : dup ? "أضفه مصدرًا ثانيًا بالاسم نفسه" : "حفظ"}</button>
           <button type="button" className="btn" onClick={onCancel}>إلغاء</button>
         </div>
       </form>
@@ -330,7 +335,7 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
         {err && <div className="msg err" role="alert">{err}</div>}
         {done && <div className="msg ok" role="status">{done}</div>}
         {pv && <>
-          <span className="mu">قُرئ الملف ({pv.info.format}). {countAr(pv.ok, SOURCES)} صالح{pv.errors ? `، و${countAr(pv.errors, { one: "سطر", two: "سطران", few: "أسطر", many: "سطرًا" })} لن يُضاف` : ""}.{pv.info.note ? ` ${pv.info.note}` : ""}</span>
+          <span className="mu">قُرئ الملف ({pv.info.format}). {pv.ok === 1 ? "مصدر واحد صالح" : pv.ok === 2 ? "مصدران صالحان" : `${countAr(pv.ok, SOURCES)} ${pv.ok >= 3 && pv.ok <= 10 ? "صالحة" : "صالحًا"}`}{pv.errors ? `، و${countAr(pv.errors, { one: "سطر", two: "سطران", few: "أسطر", many: "سطرًا" })} لن يُضاف` : ""}.{pv.info.note ? ` ${pv.info.note}` : ""}</span>
           <div className="table-scroll"><table className="preview-table">
             <thead><tr><th>السطر</th><th>الاسم</th><th>الجهة</th><th>ملاحظة</th></tr></thead>
             <tbody>{pv.rows.slice(0, 200).map((r) => (
@@ -342,7 +347,7 @@ function ImportDialog({ onClose, onDone }: { onClose: () => void; onDone: () => 
         <div style={{ display: "flex", gap: 8 }}>
           {pv && !done && <button className="btn pri" disabled={busy || !adding} onClick={() => submit(async () => {
             try { const r = await send(file!, true); setDone(`أُضيف ${countAr(r.added ?? 0, SOURCES)} إلى جهات اتصالك.`); setPv(null); setTimeout(onDone, 900); } catch (x) { setErr((x as Error).message); }
-          })}>{busy ? "يُضاف…" : `أضف ${countAr(adding, SOURCES)}`}</button>}
+          })}>{busy ? "يُضاف…" : `أضف ${adding === 1 ? "مصدرًا واحدًا" : adding === 2 ? "مصدرين" : countAr(adding, SOURCES)}`}</button>}
           <button className="btn" onClick={onClose}>إغلاق</button>
         </div>
       </div>

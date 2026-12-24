@@ -24,7 +24,8 @@ export const labTools = () => (toolsCache ??= api<LabTools>("/api/labs/tools").c
 export const TECH = new Set(["c2pa", "ela", "exif", "hashes", "probe"]);
 export type Recent = { id: number; kind: string; filename: string; seen_at: string; grade: string };
 export type Attached = { evidence_id: number; grade: string; grade_text: string; summary: string; media_id: number; already: boolean;
-  date_check: { older: boolean; days: number; text: string } | null; gps: { lat: number; lon: number } | null };
+  date_check: { older: boolean; days: number; text: string } | null; gps: { lat: number; lon: number } | null;
+  seen_before?: import("../../components/SeenBefore").SeenMatch[] };
 
 export const gradePill = (g: string) => (g === "قاطع" ? "p-ok" : g === "مؤشر قوي" ? "p-warn" : g === "مؤشر" ? "p-ac" : "p-n");
 export const gradeText = (g: string) => (g === "لا يكفي" ? "لا يكفي للحكم" : g === "قاطع" ? "دليل قاطع" : g === "مؤشر" ? "مؤشر (لا يكفي وحده للحكم)" : g);
@@ -76,10 +77,11 @@ export function UploadForm({ accept, onDone, label, sample, claimId, caseId }: {
   };
   const isPost = /^https?:\/\/([a-z0-9-]+\.)*(youtube\.com|youtu\.be|x\.com|twitter\.com|tiktok\.com|facebook\.com|fb\.watch|instagram\.com|t\.me|vimeo\.com)\//i.test(url.trim());
   const server = tools?.mode === "server";
+  const audio = accept.startsWith("audio");  // مختبر الصوت: كلمات التسجيل لا الصورة
   return (
     <form className="card" onSubmit={submit} style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <h2>{label}</h2>
-      <DropZone accept={accept} busy={busy} pasteAnywhere limits={MEDIA_LIMITS} sizeCheck="lab" title="اسحب الصورة أو الفيديو أو التسجيل إلى هنا"
+      <DropZone accept={accept} busy={busy} pasteAnywhere limits={MEDIA_LIMITS} sizeCheck="lab" title={audio ? "اسحب التسجيل الصوتي إلى هنا" : "اسحب الصورة أو الفيديو أو التسجيل إلى هنا"}
                 chosen={file ? `${file.name} · ${sizeMb(file.size)}` : undefined}
                 onFiles={(fs) => { setFile(fs[0]); setUrl(""); void send(fs[0]); }} />
       {busy && file && <span className="mu" role="status">يجري فحص «{file.name}»…</span>}
@@ -91,7 +93,7 @@ export function UploadForm({ accept, onDone, label, sample, claimId, caseId }: {
         </div>
       )}
       {isPost && !tools?.ytdlp && <span className="mu" style={{ fontSize: 12 }}>هذا رابط منشور لا رابط ملف. نزّل الفيديو على جهازك ثم ارفعه (أو يفعّل المدير «جلب الفيديو من المنصات»).</span>}
-      <DateTimeField label="التاريخ المدّعى (اختياري)" value={claimed} onChange={setClaimed} hint="متى يُقال إن الصورة التُقطت؟ اتركه فارغًا إن لم تعرف." />
+      <DateTimeField label="التاريخ المدّعى (اختياري)" value={claimed} onChange={setClaimed} hint={audio ? "متى يُقال إن التسجيل سُجّل؟ اتركه فارغًا إن لم تعرف." : "متى يُقال إن الصورة التُقطت؟ اتركه فارغًا إن لم تعرف."} />
       {err && <div className="msg err" role="alert">{err}</div>}
       <button className="btn pri" disabled={busy || (!file && !url.trim())}>{busy ? "يجري الفحص…" : file ? "افحص الملف المختار" : "افحص"}</button>
       {sample && <button type="button" className="btn" disabled={busy} onClick={async () => {

@@ -9,6 +9,7 @@ import { countAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan, useSession } from "../../session";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 import { docTitle, useDocTitle } from "../../lib/doctitle";
+import { AppealsPanel, NotesPanel } from "./EditorialPanels";
 import { useDialog } from "../../ui/useDialog";
 import "../../styles/evidence.css";
 import { EvidenceExtras } from "../../components/EvidenceExtras";
@@ -323,6 +324,8 @@ function Card({ id: idProp }: { id?: string } = {}) {
               <ActionMsg msg={msg} at="official" />
             </section>
             {worker && approved && <WorkflowPanel c={c} onDone={load} />}
+            {worker && <NotesPanel cid={c.id} />}
+            {worker && approved && <AppealsPanel cid={c.id} onUpheld={() => setCorrecting(true)} />}
             <FiguresPanel cid={c.id} />
             {/* ما لا يحتاجه الصحفي في كل خطوة مطويّ تحت «تفاصيل التحرير» */}
             <details className="card edit-details" data-secondary-fold>
@@ -583,6 +586,7 @@ function AttachResult({ m, a }: { m: Media; a: Attached }) {
       </div>
       {a.summary && <span>{a.summary}</span>}
       {a.date_check && <div className={`msg ${a.date_check.older ? "warn" : ""}`}>{a.date_check.text}</div>}
+      <SeenBefore matches={a.seen_before} compact />
       <Tech><span className="mu">{m.reused ? "فُحص الملف نفسه من قبل. " : ""}بصمة الملف: <bdi dir="ltr">{m.sha256.slice(0, 16)}…</bdi></span></Tech>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {a.gps && <a className="btn sm" href={mapUrl(a.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a>}

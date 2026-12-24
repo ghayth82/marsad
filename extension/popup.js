@@ -18,7 +18,7 @@ function show(kind, text, link, similar) {
   if (link) out.appendChild(linkTo(" افتحه في المرصد", link));
   if (similar && similar.link) {
     out.appendChild(document.createElement("br"));
-    out.appendChild(document.createTextNode("ادّعاء مشابه موجود: "));
+    out.appendChild(document.createTextNode("شائعة مشابهة موجودة: "));
     out.appendChild(linkTo("«" + String(similar.text || "").slice(0, 80) + "»", similar.link));
   }
 }
@@ -50,7 +50,7 @@ async function send(kind) {
     const payload = { kind, url: tab.url || "", title: tab.title || "", text: note };
     if (kind === "selection") {
       const sel = (await selectedText(tab)).trim();
-      if (!sel && !note) { show("bad", "لا نص محدد في الصفحة. حدّد النص بالفأرة ثم اضغط من جديد، أو اكتب الادّعاء في الخانة."); return; }
+      if (!sel && !note) { show("bad", "لا نص محدد في الصفحة. حدّد النص بالفأرة ثم اضغط من جديد، أو اكتب الشائعة في الخانة."); return; }
       payload.text = [note, sel].filter(Boolean).join("\n\n");
     }
     const r = await new Promise((resolve) => chrome.runtime.sendMessage({ type: "send", payload }, resolve));

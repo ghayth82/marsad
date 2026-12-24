@@ -356,3 +356,5 @@ input[type="checkbox"],input[type="radio"]{width:20px;height:20px;margin:2px;fle
 [dir="ltr"] .pane-list .row.on{box-shadow:inset 3px 0 0 var(--ac)}
 .split .pane-card{position:sticky;top:56px;max-height:calc(100vh - 150px);min-height:420px;overflow:auto}
 .split .card.side{max-width:none;flex:none}
+/* صفحة دون صلاحية: لا وصف للقسم فوق «ليست لديك صلاحية» (يوحي بأن الأداة متاحة) */
+main:has(section[aria-label="لا صلاحية"]) .page-intro,#main:has(section[aria-label="لا صلاحية"]) .page-intro{display:none}

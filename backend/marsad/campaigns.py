@@ -245,6 +245,14 @@ def detect(posts: list[Post], window_hours: float = 6, min_accounts: int = 3, si
     (دونها تبقى الدالة صافية: النسخ وشبه النسخ الحرفي)."""
     window = timedelta(hours=window_hours)
     posts = sorted(posts, key=lambda p: (p.when, p.id))
+    # الجمل النمطية المكررة في منشورات عن أحداث مختلفة (توقيع، «تابعونا») لا تجعلها «شبه نسخ» (analysis/boiler.py)
+    from dataclasses import replace
+
+    from marsad.analysis import boiler
+
+    bp = boiler.common([(p.title, p.text) for p in posts]) if len(posts) <= 20000 else frozenset()
+    if bp:
+        posts = [replace(p, text=boiler.strip(p.text, bp)) for p in posts]
     keep: list[int] = []
     sigs: list[np.ndarray] = []
     for i, p in enumerate(posts):

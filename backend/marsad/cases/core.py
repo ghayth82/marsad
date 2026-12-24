@@ -57,13 +57,13 @@ def dec(c: Case, token: str, default=None):
 
 def create_case(db: Session, user: User, title: str, summary: str = "") -> Case:
     if not title.strip():
-        raise CaseError("اكتب عنوان القضية")
+        raise CaseError("اكتب عنوان التحقيق")
     c = Case(title=title.strip()[:300], key_wrapped=crypto.encrypt(Fernet.generate_key().decode()), owner_id=user.id)
     db.add(c)
     db.flush()
     c.summary_enc = enc(c, summary.strip())
     db.add(CaseMember(case_id=c.id, user_id=user.id, access="owner", added_by=user.id))
-    custody(db, c, user, "create", detail="أُنشئت القضية")
+    custody(db, c, user, "create", detail="أُنشئ التحقيق")
     return c
 
 
@@ -74,12 +74,12 @@ def member(db: Session, c: Case, user: User) -> CaseMember | None:
 def require_access(db: Session, c: Case | None, user: User, need: str = "view") -> Case:
     """القضية لأعضائها فقط، ولو كان المستخدم مديرًا للنظام: سرية التحقيقات."""
     if c is None:
-        raise CaseError("القضية غير موجودة", 404)
+        raise CaseError("التحقيق غير موجود أو ليس من تحقيقاتك (التحقيقات لأعضائها وحدهم)", 404)
     m = member(db, c, user)
     if m is None:
-        raise CaseError("القضية غير موجودة", 404)  # لا نكشف وجودها
+        raise CaseError("التحقيق غير موجود أو ليس من تحقيقاتك (التحقيقات لأعضائها وحدهم)", 404)  # لا نكشف وجودها
     if LEVEL[m.access] < LEVEL[need]:
-        raise CaseError("صلاحيتك في هذه القضية للقراءة فقط" if need == "edit" else "هذا لمالك القضية", 403)
+        raise CaseError("صلاحيتك في هذا التحقيق للقراءة فقط" if need == "edit" else "هذا لمالك التحقيق", 403)
     return c
 
 
@@ -223,7 +223,7 @@ def add_document(db: Session, c: Case, user: User, raw: bytes, filename: str) ->
     sha = hashlib.sha256(raw).hexdigest()
     dup = db.scalars(select(CaseDocument).where(CaseDocument.case_id == c.id, CaseDocument.sha256 == sha)).first()
     if dup:
-        raise CaseError(f"الوثيقة نفسها موجودة في القضية (وثيقة {dup.number})")
+        raise CaseError(f"الوثيقة نفسها موجودة في التحقيق (وثيقة {dup.number})")
     n = (db.scalars(select(CaseDocument.number).where(CaseDocument.case_id == c.id).order_by(CaseDocument.number.desc())).first() or 0) + 1
     # السجل أولًا ثم الملف: إن فشل حفظ السجل لا يبقى على القرص ملف بلا سجل
     d = CaseDocument(case_id=c.id, number=n, filename_enc=enc(c, Path(filename).name[:300]), kind=kind, size=len(raw), sha256=sha,
@@ -602,16 +602,20 @@ def table_rows(sheets: list[list[list]]) -> dict:
             payer, payee = str(cell("from") or "").strip()[:200], str(cell("to") or "").strip()[:200]
             code, label = ledger.currency(cell("currency")) if str(cell("currency") or "").strip() else (code_in, ledger.currency_label(code_in))
             purpose = str(cell("purpose") or cell("event") or "").strip()[:300]
+            partial = bool(problems)  # صف فُهم جزئيًا: يبقى «مقترحًا» يؤكده الصحفي، لا «مؤكدًا» يدخل القصة حقيقةً
             if amount is not None:
                 money.append({"amount": amount, "currency": label[:20], "currency_code": code, "from": payer, "to": payee,
-                              "purpose": purpose, "date": date, "precision": precision, "page": pno, "row": i})
+                              "purpose": purpose, "date": date, "precision": precision, "page": pno, "row": i, "partial": partial})
             if date:
                 if amount is not None:
                     title = f"{payer or 'جهة غير مذكورة'} ← {payee or 'جهة غير مذكورة'}: {ledger_amount(amount)} {label}".strip()
                     title += f" ({purpose})" if purpose else ""
                 else:
-                    title = purpose or " · ".join(str(v) for v in r if v not in (None, "") and str(v) != str(raw_date))
-                events.append({"date": date, "precision": precision, "title": title[:300], "page": pno, "row": i})
+                    title = purpose or " · ".join(str(v) for v in r if v not in (None, "") and str(v) != str(raw_date)
+                                                  and str(v) != str(raw_amount))
+                    if problems:
+                        title = f"{title} (صف فُهم جزئيًا: {'؛ '.join(problems)})"
+                events.append({"date": date, "precision": precision, "title": title[:300], "page": pno, "row": i, "partial": partial})
             if amount is None and not date:
                 report["skipped"].append({"sheet": pno, "row": i, "reason": "؛ ".join(problems) or "لا تاريخ ولا مبلغ في هذا الصف"})
             else:
@@ -765,13 +769,13 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
                                            "purpose": x["sentence"][:200], "page": x["page"],
                                            **({"note": "الطرفان من الجملة السابقة في الوثيقة"} if x.get("inferred") else {})})))
     for x in meta.get("table_money", []):
-        db.add(CaseRecord(case_id=c.id, kind="money", status="confirmed", doc_id=d.id, amount=x["amount"],
+        db.add(CaseRecord(case_id=c.id, kind="money", status="suggested" if x.get("partial") else "confirmed", doc_id=d.id, amount=x["amount"],
                           at_date=datetime.fromisoformat(x["date"]).replace(tzinfo=timezone.utc) if x.get("date") else None,
                           body_enc=enc(c, {"from": x["from"], "to": x["to"], "currency": x["currency"], "currency_code": x.get("currency_code", ""),
                                            "purpose": x["purpose"], "page": x["page"], "row": x["row"], "source": "table",
                                            **({"precision": "month"} if x.get("precision") == "month" else {})})))
     for x in meta.get("table_events", []):
-        db.add(CaseRecord(case_id=c.id, kind="event", status="confirmed", doc_id=d.id,
+        db.add(CaseRecord(case_id=c.id, kind="event", status="suggested" if x.get("partial") else "confirmed", doc_id=d.id,
                           at_date=datetime.fromisoformat(x["date"]).replace(tzinfo=timezone.utc),
                           body_enc=enc(c, {"title": x["title"], "detail": x["title"], "page": x["page"], "row": x["row"], "source": "table",
                                            **({"precision": "month"} if x.get("precision") == "month" else {})})))
@@ -967,10 +971,16 @@ def draft_check(db: Session, c: Case, body: str) -> dict:
             "all_sourced": not unsourced and not broken and bool(sentences)}
 
 
-def _cite(doc: int | None, page=None, table: bool = False) -> str:
+def _cite(doc: int | None, page=None, table: bool = False, row=None) -> str:
+    """إحالة الجملة إلى مصدرها: الوثيقة وصفحتها، وللجدول صفّه («[وثيقة 2 صف 4]») كما في كل الشاشات."""
     if not doc:
         return ""
-    return f" [وثيقة {doc}" + (f" ص {page}" if page and not table else "") + "]"
+    if table:
+        return f" [وثيقة {doc}" + (f" صف {row}" if row else "") + "]"
+    return f" [وثيقة {doc}" + (f" ص {page}" if page else "") + "]"
+
+
+_DATE_IN_TITLE = re.compile(r"\s*(?:بتاريخ|في|يوم)\s+\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}")
 
 
 def _d(iso: str | None, precision: str | None = "day") -> str:
@@ -986,13 +996,19 @@ def _amount(x: float) -> str:
 def fact_sentences(links: list[dict], events: list[dict], money: list[dict]) -> list[str]:
     """جمل خبرية من الحقائق المؤكدة، كل جملة بإحالتها إلى الوثيقة التي جاءت منها. ما لا مصدر له يبقى بلا إحالة فيظهر في الفحص."""
     out: list[str] = []
+    from marsad.text import normalize_ar as _n
+
+    paid = {frozenset((_n(m.get("from") or ""), _n(m.get("to") or ""))) for m in money}
     for l in links:
         src = (l.get("sources") or [{}])[0]
-        cite = _cite(src.get("doc") or l.get("doc"), src.get("page"))
         rel = (l.get("relation") or "").strip()
+        table = bool(src.get("row")) or rel == "تحويل مالي"
+        cite = _cite(src.get("doc") or l.get("doc"), src.get("page"), table, src.get("row"))
         if rel in ("", "ذُكرا معًا"):
             out.append(f"ورد اسم {l['a']} مع {l['b']} في الوثيقة نفسها{cite}.")
         elif rel == "تحويل مالي":
+            if frozenset((_n(l["a"]), _n(l["b"]))) in paid:
+                continue  # جملة حركة المال أدناه تقول من دفع لمن وكم؛ «بين أ وب» تُضيّع الاتجاه
             out.append(f"جرى تحويل مالي بين {l['a']} و{l['b']}{cite}.")
         else:
             out.append(f"بين {l['a']} و{l['b']} صلة: {rel}{cite}.")
@@ -1000,8 +1016,8 @@ def fact_sentences(links: list[dict], events: list[dict], money: list[dict]) -> 
     for e in events:
         if e.get("source") == "table" and (e["doc"], e.get("row")) in money_rows:
             continue  # صف الجدول نفسه يرد في حركة المال
-        title = (e.get("title") or "").strip().rstrip(".")
-        out.append(f"في {_d(e['date'], e.get('precision'))}، {title}{_cite(e['doc'], e.get('page'), e.get('source') == 'table')}.")
+        title = _DATE_IN_TITLE.sub("", (e.get("title") or "").strip()).strip().rstrip(".")  # التاريخ في أول الجملة لا مكررًا داخلها
+        out.append(f"في {_d(e['date'], e.get('precision'))}، {title}{_cite(e['doc'], e.get('page'), e.get('source') == 'table', e.get('row'))}.")
     for m in sorted(money, key=lambda m: m.get("date") or ""):
         from marsad.cases import ledger
 
@@ -1020,7 +1036,7 @@ def fact_sentences(links: list[dict], events: list[dict], money: list[dict]) -> 
         purpose = (m.get("purpose") or "").strip()
         if purpose and m.get("source") == "table":
             core_ += f" ({purpose})"
-        out.append(f"{when}{core_}{_cite(m['doc'], m.get('page'), m.get('source') == 'table')}.")
+        out.append(f"{when}{core_}{_cite(m['doc'], m.get('page'), m.get('source') == 'table', m.get('row'))}.")
     return out
 
 

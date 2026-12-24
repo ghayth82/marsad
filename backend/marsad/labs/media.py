@@ -511,7 +511,18 @@ def check_archive(db: Session, m: MediaFile, claimed: datetime | None = None) ->
     elif rows:
         grade, summary = "مؤشر", f"{count_ar(len(rows), ('نسخة', 'نسختان', 'نسخ', 'نسخة', True))} مشابهة في الأرشيف، ليست أقدم من التاريخ المدّعى"
     else:
-        grade, summary = "لا يكفي", "لا نسخة مطابقة في أرشيفنا (جرّب البحث العكسي في المحركات العامة)"
+        # الملف نفسه رُفع من قبل (البصمة نفسها، فهو السجل نفسه في المختبر) ومرفق دليلًا بشائعة: يقال ذلك هنا أيضًا،
+        # فلا يناقض هذا الفحص شريط «شوهدت من قبل» في الصفحة نفسها
+        from marsad.models.claims import Evidence
+
+        prev = sorted({cid for cid in db.scalars(select(Evidence.claim_id).where(Evidence.sha256 == m.sha256, Evidence.claim_id.is_not(None)))
+                       if cid})
+        if m.sha256 and prev:
+            grade = "مؤشر"
+            summary = (f"الملف نفسه محفوظ في أرشيفنا ومرفق دليلًا في {'الشائعة' if len(prev) == 1 else 'الشائعات'} "
+                       f"{'، '.join(f'#{x}' for x in prev[:5])} (انظر «شوهدت من قبل»). لا نسخة أخرى مختلفة عنه.")
+        else:
+            grade, summary = "لا يكفي", "لا نسخة مطابقة في أرشيفنا (جرّب البحث العكسي في المحركات العامة)"
     if derived and rows:
         summary += " · هذا الملف نسخة معدّلة أو معاد ضغطها، لا الأصل"
     _add(db, m, "archive", grade, summary, {"matches": rows[:20], "claimed": claimed.isoformat() if claimed else None,
@@ -560,7 +571,8 @@ def keyframes_check(db: Session, m: MediaFile, rows: list[dict], every: float | 
     db.flush()
     for c in [c for c in m.checks if c.check == "keyframes"]:
         m.checks.remove(c)
-    _add(db, m, "keyframes", "—", f"{len(frames)} لقطة مفتاحية للبحث العكسي",
+    shots = count_ar(len(frames), ("لقطة مفتاحية", "لقطتان مفتاحيتان", "لقطات مفتاحية", "لقطة مفتاحية", True), zero="لا لقطات مفتاحية")
+    _add(db, m, "keyframes", "—", f"{shots} للبحث العكسي",
          {"frames": [{"id": f.id, "t": f.data["t"], "reason": f.data.get("reason", ""), "sha256": f.sha256} for f in frames],
           "every": every or keyframes.auto_every(m.duration)})
     return frames

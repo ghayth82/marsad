@@ -189,7 +189,11 @@ function useRecords(caseId: number, kind: string) {
   const [rows, setRows] = useState<Rec[]>([]);
   const load = () => api<Rec[]>(`/api/cases/${caseId}/records?kind=${kind}`).then(setRows).catch(() => {});
   useEffect(() => { load(); }, [caseId, kind]);
-  const patch = async (r: Rec, body: object) => { await api(`/api/cases/${caseId}/records/${r.id}`, { method: "PATCH", body: { kind: r.kind, ...body } }); load(); };
+  // التغيير يظهر فورًا (علامة المهمة)، ثم يُقرأ من الخادم؛ إن فشل الحفظ تعود القائمة كما كانت
+  const patch = async (r: Rec, body: object) => {
+    setRows((cur) => cur.map((x) => (x.id === r.id ? { ...x, ...body } as Rec : x)));
+    try { await api(`/api/cases/${caseId}/records/${r.id}`, { method: "PATCH", body: { kind: r.kind, ...body } }); } finally { load(); }
+  };
   return { rows, load, patch };
 }
 
@@ -505,7 +509,7 @@ function TeamTab({ o, reload }: { o: Overview; reload: () => void }) {
         </form>
       )}
       {msg && <div className={`msg ${msg.err ? "err" : "ok"}`} role="status">{msg.t}</div>}
-      <span className="mu" style={{ fontSize: 12 }}>«مالك» يدير الفريق، «تعديل» يضيف ويعدّل، «اطلاع» يقرأ فقط. القائمة تعرض من يملك صلاحية التحقيقات؛ غيرهم لا يستطيع فتح التحقيق ولو أُضيف. التحقيق لأعضائه فقط، ولو كان المستخدم مديرًا للبرنامج.</span>
+      <span className="mu" style={{ fontSize: 12 }}>«مالك» يدير الفريق، ومن تجعله «مالكًا» يستطيع أن يزيل غيره من الملّاك، ومنهم أنت. «تعديل» يضيف ويعدّل، «اطلاع» يقرأ فقط. القائمة تعرض من يملك صلاحية التحقيقات؛ غيرهم لا يستطيع فتح التحقيق ولو أُضيف. التحقيق لأعضائه فقط، ولو كان المستخدم مديرًا للبرنامج.</span>
     </section>
   );
 }
@@ -520,7 +524,7 @@ function TableReportView({ r }: { r: TableReport }) {
       <details className={ok ? "" : "msg warn"} style={{ fontSize: 13 }}>
         <summary style={{ cursor: "pointer" }}>
           جدول حركات: {r.used === r.rows ? `أُخذت كل صفوفه (${countAr(r.rows, ROW)})` : `أُخذ ${countAr(r.used, { ...ROW, zero: "لا شيء" })}، وعدد صفوفه ${countAr(r.rows, ROW)}`}
-          {left.length ? ` · تُرك ${countAr(left.length, ROW)}` : ""}{partial.length ? ` · ${countAr(partial.length, ROW)} فُهمت جزئيًا` : ""}
+          {left.length ? ` · تُرك ${countAr(left.length, ROW)}` : ""}{partial.length ? ` · ${countAr(partial.length, ROW)} ${partial.length === 1 ? "فُهم" : partial.length === 2 ? "فُهما" : "فُهمت"} جزئيًا` : ""}
           {dup ? ` · ${countAr(dup, ROW)} مرفوعة من قبل فلم تتكرر` : ""}
         </summary>
         {!ok && <ul style={{ margin: "4px 0", paddingInlineStart: 18 }}>

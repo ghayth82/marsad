@@ -88,7 +88,7 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
         db.add(ClaimItem(claim_id=c.id, item_id=item.id, kind="first", score=1.0))
     record(db, user, "claim.create", "claim", str(c.id), None, {"text": text, "origin": origin})
     db.flush()
-    backfill_appearances(db, c, exclude=item.id if item else None)
+    backfill_appearances(db, c, exclude=item.id if item else None, scan=120 if origin == "auto" else 600)
     return c
 
 
@@ -725,8 +725,15 @@ def _radar(db: Session, hours: int, baseline_days: int, top: int, now: datetime)
     # إزالة الكلمة المفردة إن ظهرت ضمن ثنائية أعلى منها
     final = []
     for x in out:
-        if not any(x["term"] in y["term"] and x["term"] != y["term"] and y["count"] >= x["count"] * 0.8 for y in final):
-            final.append(x)
+        if any(x["term"] in y["term"] and x["term"] != y["term"] and y["count"] >= x["count"] * 0.8 for y in final):
+            continue
+        # كلمات من العنوان نفسه («أسبوع كامل»، «أحياء العاصمة»…) موضوع واحد لا عشرة: ما تتطابق أخباره مع موضوع أعلى يُضمّ إليه
+        xs = set(x["items"])
+        twin = next((y for y in final if len(xs & set(y["items"])) >= 0.7 * min(len(xs), len(y["items"]))), None)
+        if twin is not None:
+            twin.setdefault("also", []).append(x["label"])
+            continue
+        final.append(x)
     return final[:top]
 
 

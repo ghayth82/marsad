@@ -90,6 +90,8 @@ def scan(text: str, known: set[str] | frozenset = frozenset()) -> list[dict]:
         key = an._key(name)
         if key in seen or any(key == p or key.startswith(p + " ") or p.startswith(key + " ") for p in public):
             continue
+        if _not_name(name):  # «ينفي رفع أسعار»: فعل ومصدر لا اسم شخص
+            continue
         seen.add(key)
         why = f"اسم بعد «{title}»: قد يكون شخصًا عاديًا" if title else "اسم شخص دون منصب عام"
         for m in an._pattern(name).finditer(an.prep(text)):
@@ -112,6 +114,18 @@ def scan(text: str, known: set[str] | frozenset = frozenset()) -> list[dict]:
                     continue
                 out.append({**h, "suggestion": suggestion(h["text"])})
     return sorted(out, key=lambda x: x["start"])
+
+
+# كلمات لا تكون جزءًا من اسم شخص: أفعال النفي والإعلان ومصادر الأخبار الشائعة (فحص 24 ديسمبر: «ينفي رفع أسعار» عُدّ اسمًا)
+_NOT_NAME_WORDS = {"ينفي", "تنفي", "نفى", "نفت", "يؤكد", "تؤكد", "اكد", "أكد", "يعلن", "تعلن", "اعلن", "أعلن", "يحذر", "تحذر",
+                   "رفع", "ارتفاع", "خفض", "انخفاض", "اسعار", "أسعار", "قرار", "تعطيل", "اغلاق", "إغلاق", "زيادة", "صرف", "قطع"}
+
+
+def _not_name(name: str) -> bool:
+    from marsad.text import normalize_ar
+
+    words = {normalize_ar(w) for w in name.split()}
+    return bool(words & {normalize_ar(w) for w in _NOT_NAME_WORDS})
 
 
 def _known_public(name: str, public, normalize_ar) -> bool:

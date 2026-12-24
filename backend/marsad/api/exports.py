@@ -403,14 +403,30 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
     else:
         blocks.append(("notice", "لا حكم معتمد بعد." + (f" مقترح بانتظار الاعتماد: «{pending.label}»." if pending else "")))
     blocks += _standards_blocks(db, c, v, tz)
-    blocks.append(("h", f"الأدلة ({len(c.evidence)})"))
-    kinds = {"note": "ملاحظة", "link": "رابط", "item": "خبر مؤرشف", "file": "ملف", "check": "نتيجة فحص", "official": "مصدر رسمي"}
+    # سرية الدليل (J2): «داخلي فقط» لا يدخل التقرير المصدَّر، و«يُوصف دون اسم» يظهر بوصفه وحده
+    shown = []
+    for x in c.evidence:
+        conf = (x.data or {}).get("confidential") or "public"
+        if conf == "internal":
+            continue
+        if conf == "described":
+            from types import SimpleNamespace
+
+            x = SimpleNamespace(kind=x.kind, title=(x.data or {}).get("public_desc") or "مصدر طلب عدم ذكر اسمه", grade=x.grade,
+                                is_conclusive=x.is_conclusive, note="", url="", sha256="")
+        shown.append(x)
+    hidden = len(c.evidence) - len(shown)
+    blocks.append(("h", f"الأدلة ({len(shown)})"))
+    if hidden:
+        blocks.append(("notice", f"{'دليل داخلي واحد لا يظهر' if hidden == 1 else f'{hidden} أدلة داخلية لا تظهر'} في هذا التقرير (سرية المصدر)."))
+    kinds = {"note": "ملاحظة", "link": "رابط", "item": "خبر مؤرشف", "file": "ملف", "check": "نتيجة فحص", "official": "مصدر رسمي",
+             "document": "وثيقة رسمية"}
     # «قاطع» داخل عمود الدرجة (كان عمودًا مستقلًا يبقى فارغًا)، وأعمدة بعرض يتسع للكلمات فلا تتكسر حرفًا حرفًا
     blocks.append(("table", Table("الأدلة", [("n", "#"), ("kind", "النوع"), ("title", "الدليل"), ("grade", "الدرجة"),
                                             ("note", "ملاحظة"), ("url", "الرابط", "url"), ("sha", "بصمة الملف")],
                                   [{"n": n, "kind": kinds.get(x.kind, x.kind), "title": x.title,
                                     "grade": x.grade or ("قاطع" if x.is_conclusive else ""), "note": x.note, "url": x.url,
-                                    "sha": x.sha256[:12]} for n, x in enumerate(c.evidence, 1)],
+                                    "sha": x.sha256[:12]} for n, x in enumerate(shown, 1)],
                                   {"widths": {"n": 4, "kind": 11, "title": 31, "grade": 11, "note": 21, "url": 13, "sha": 9}})))
     apps = sorted(c.appearances, key=lambda a: a.added_at)
     items = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_({a.item_id for a in apps})))}

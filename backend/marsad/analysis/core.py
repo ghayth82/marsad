@@ -101,10 +101,22 @@ def _strip_brand(i: Item, text: str) -> str:
 
 
 def item_signature(i: Item) -> dict[str, float]:
+    """بصمة الخبر دون اسم موقعه ودون الجمل النمطية المكررة في أخبار مختلفة (analysis/boiler.py)؛
+    تُعاد حين تتغير قائمة الجمل النمطية، فلا يجمع «تابعونا على…» أخبارًا لا علاقة بينها في قصة واحدة."""
+    import hashlib
+
+    from sqlalchemy.orm import object_session
+
+    from marsad.analysis import boiler
+
+    db = object_session(i)
+    bp = boiler.recent(db) if db is not None else frozenset()
+    text = boiler.strip(i.text or "", bp)
+    tag = hashlib.sha1("\n".join(sorted(s for s in bp if s in normalize_ar(i.text or ""))).encode()).hexdigest()[:8] if bp else ""
     sig = (i.meta or {}).get("sig")
-    if not sig:
-        sig = signature(_strip_brand(i, i.title), _strip_brand(i, i.text))
-        i.meta = {**(i.meta or {}), "sig": sig}
+    if not sig or (i.meta or {}).get("sig_bp", "") != tag:
+        sig = signature(_strip_brand(i, i.title), _strip_brand(i, text))
+        i.meta = {**(i.meta or {}), "sig": sig, "sig_bp": tag}
     return sig
 
 
@@ -356,6 +368,10 @@ def _person(words: list[str], royal: bool = False) -> list[str]:
 ORG = r"(وزارة|وزاره|هيئة|هيئه|مؤسسة|مؤسسه|شركة|شركه|جامعة|جامعه|بلدية|بلديه|دائرة|دائره|مجلس|نقابة|نقابه|حزب|البنك|بنك|سلطة|سلطه|مديرية|مديريه|المؤسسة|الأمن العام|الامن العام|الحكومة|الحكومه|الديوان)"
 PLACE = r"(محافظة|محافظه|مدينة|مدينه|لواء|منطقة|منطقه|قرية|قريه|مطار|ميناء|معبر|شارع|طريق)"
 _STOP_NEXT = set(normalize_ar("في من على إلى عن مع أن إن قد اليوم أمس يوم الذي التي الذين وقال قال وأكد أكد أن بأن و إنه انه لن لا لم ليس ما كما بعد قبل خلال عند منذ حول بشأن").split())
+# أفعال الأخبار ومصادرها بعد المنصب ليست اسمًا: «وزير الصحة ينفي رفع أسعار» لا شخص اسمه «ينفي رفع أسعار» (فحص 24 ديسمبر)
+_STOP_NEXT |= set(normalize_ar("ينفي تنفي نفى نفت يؤكد تؤكد يعلن تعلن أعلن اعلن يحذر تحذر يقرر تقرر قرر قررت يطالب تطالب طالب يدعو تدعو "
+                               "يرد ترد يكشف تكشف كشف يوضح توضح أوضح يبحث تبحث يلتقي تلتقي يستقبل تستقبل يفتتح تفتتح يزور تزور "
+                               "يوجه توجه وجه يعلق تعلق رفع زيادة خفض إلغاء الغاء تعطيل إغلاق اغلاق").split())
 _W = r"[ء-ي]+"
 
 

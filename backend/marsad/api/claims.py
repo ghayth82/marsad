@@ -341,6 +341,9 @@ def add_evidence(cid: int, body: EvidenceIn, user: User = Depends(create), db: S
         raise HTTPException(422, "اكتب الوصف الذي يظهر للجمهور بدل الاسم («مصدر طبي في المستشفى»).")
     if data.get("source_level") not in (None, "", "primary", "secondary"):
         raise HTTPException(422, "نوع المصدر: «أولي» أو «ثانوي».")
+    if conf == "public":
+        data.pop("confidential", None)  # الافتراضي لا يُكتب: «confidential» في بيانات الدليل تعني «لا يُذكر علنًا» في كل مكان
+        data.pop("public_desc", None)
     e = Evidence(claim_id=c.id, added_by=user.id, **{**body.model_dump(), "data": data})
     if body.item_id:
         it = db.get(Item, body.item_id) or _404()
@@ -409,7 +412,11 @@ def patch_evidence(cid: int, eid: int, body: EvidencePatch, user: User = Depends
         desc = clean_input(body.public_desc if body.public_desc is not None else data.get("public_desc", ""))
         if body.confidential == "described" and len(desc) < 3:
             raise HTTPException(422, "اكتب الوصف الذي يظهر للجمهور بدل الاسم («مصدر طبي في المستشفى»).")
-        data["confidential"], data["public_desc"] = body.confidential, desc
+        if body.confidential == "public":
+            data.pop("confidential", None)
+            data.pop("public_desc", None)
+        else:
+            data["confidential"], data["public_desc"] = body.confidential, desc
     if body.source_level is not None:
         if body.source_level not in ("", "primary", "secondary"):
             raise HTTPException(422, "نوع المصدر: «أولي» أو «ثانوي».")
