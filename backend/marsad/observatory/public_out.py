@@ -78,7 +78,7 @@ def clean(db: Session | None, c, text: str, *, auto: bool = False, allow: list[s
 
     t = privacy.scrub(public_text(text or "") if "\n" not in (text or "") else text or "", allow)
     if c is None:
-        return " ".join(t.split()) if "\n" not in t else t
+        return _drop_gone(" ".join(t.split()) if "\n" not in t else t)
     for name, by in sorted(decisions(c).items(), key=lambda x: -len(x[0])):
         if by != "keep":
             t = privacy.replace(t, name, by)
@@ -90,7 +90,18 @@ def clean(db: Session | None, c, text: str, *, auto: bool = False, allow: list[s
         for f in sorted(privacy.scan(t, pub), key=lambda x: -len(x["text"])):
             if f["text"] not in keep:
                 t = privacy.replace(t, f["text"], f["suggestion"])
-    return t.strip()
+    return _drop_gone(t)
+
+
+_GONE = re.compile(r"[ \t]*(?:(?:و|،\s*)?(?:رقمه|رقمها|رقم هاتفه|رقم هاتفها|هاتفه|هاتفها|على الرقم|الرقم|رقم|حسابه|حسابها|بريده|بريدها)[ \t]*:?[ \t]*)?"
+                   r"\[(?:[^\]]{0,30})محذوف[^\]]{0,10}\]")
+
+
+def _drop_gone(t: str) -> str:
+    """في النص العام لا يُترك «ورقمه [رقم هاتف محذوف]»: تُحذف العلامة وما يدل عليها، ويُرتَّب ما حولها."""
+    t = _GONE.sub("", t)
+    t = re.sub(r"[ \t]+([.،,؛:!؟])", r"\1", t)
+    return re.sub(r"[ \t]{2,}", " ", t).strip()
 
 
 def neutral_claim(db: Session | None, c, n: int = 80, auto: bool = False) -> str:

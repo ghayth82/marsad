@@ -24,11 +24,14 @@ export function SendersAdmin() {
   }, []);
   if (!d) return null;
   const s = d.senders;
-  const put = async (body: object, ok: string) => {
+  const put = async (body: { store?: string; view?: string; delete_existing?: boolean }, ok: string) => {
     setM(null);
+    const before = d;
+    setD({ ...d, senders: { ...s, ...(body.store ? { store: body.store } : {}), ...(body.view ? { view: body.view } : {}) } });  // يظهر الاختيار فورًا
     try { await api("/api/admin/privacy/senders", { method: "PUT", body }); setAsk(null); setM({ k: "ok", t: ok }); load(); }
     catch (e) {
-      if (e instanceof ApiError && e.status === 409 && "store" in body) { setAsk({ store: (body as { store: string }).store, text: e.message }); return; }
+      setD(before);
+      if (e instanceof ApiError && e.status === 409 && body.store) { setAsk({ store: body.store, text: e.message }); return; }
       setM({ k: "err", t: (e as Error).message });
     }
   };
@@ -82,7 +85,8 @@ export function SendersAdmin() {
       <span className="mu">حين يُعتمد حكم بلاغ، يُجهَّز الرد من القالب الواحد (الحقيقة أولًا، دون أسماء أشخاص عاديين وأرقام). وحين يُصحَّح الحكم بعد الرد يُجهَّز تصحيح للبلاغ نفسه.</span>
       {Object.entries(d.tips.modes).map(([k, v]) => (
         <label key={k} className="chk"><input type="radio" name="tip-mode" checked={d.tips.mode === k} onChange={async () => {
-          try { await api("/api/tips/reply-mode", { method: "PUT", body: { mode: k } }); setM({ k: "ok", t: `صارت طريقة الرد: ${v}.` }); load(); } catch (x) { setM({ k: "err", t: (x as Error).message }); }
+          setD({ ...d, tips: { ...d.tips, mode: k } });
+          try { await api("/api/tips/reply-mode", { method: "PUT", body: { mode: k } }); setM({ k: "ok", t: `صارت طريقة الرد: ${v}.` }); load(); } catch (x) { setM({ k: "err", t: (x as Error).message }); load(); }
         }} />{v}{k === "manual" ? " (الافتراضي: المحرّر يراجع النص ويضغط «أرسل»)" : " (يُرسل وحده إن لم يكن في النص اسم لم يُراجع؛ وإلا يتوقف وينتظر)"}</label>
       ))}
       {m && <div className={`msg ${m.k}`} role="status">{m.t}</div>}

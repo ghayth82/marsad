@@ -93,7 +93,7 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool =
             tz = ZoneInfo("Asia/Amman")
             start = _dt.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
             stmt = stmt.where(Claim.id.in_(select(Verdict.claim_id).where(Verdict.status == "approved", Verdict.approved_at >= start)))
-        else:
+        if not status:
             stmt = stmt.where(Claim.status != "triage")  # ما أرسله شريك لا يختلط بقائمة الصحفيين قبل فرزه
         if since is not None:
             stmt = stmt.where(Claim.created_at >= since)
