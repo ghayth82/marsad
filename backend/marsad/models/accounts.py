@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, BigInteger, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from marsad.db import Base, UTCDateTime, utcnow
@@ -19,10 +19,12 @@ class User(Base):
     password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)  # فارغ حتى قبول الدعوة
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
 
-    totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    totp_secret: Mapped[str | None] = mapped_column(String(255), nullable=True)  # مشفّر بسر البرنامج (auth/totp_store)
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     # إعادة ربط التطبيق: السر الجديد ينتظر هنا حتى يُؤكَّد برمز منه، والقديم يبقى يعمل حتى ذلك
-    totp_pending_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    totp_pending_secret: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    # آخر خطوة زمنية (30 ثانية) قُبل رمزها: الرمز نفسه لا يُقبل مرتين
+    totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
     # مفتاح دفتر المصادر الخاص بالمستخدم (X25519): العام مكشوف، والخاص مغلّف بكلمة سرّه وبرمز الاسترداد،
     # فلا يقرأ الدفتر المدير ولا من يملك النسخ الاحتياطية (desk/vault.py)

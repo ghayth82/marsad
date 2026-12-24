@@ -42,7 +42,8 @@ FILE_DIRS = ("archive", "uploads", "reports", "monitor", "media", "audio", "case
 # الحقول المشفّرة بالسر الرئيسي: (الجدول، العمود)، وإعدادات النظام بمفاتيحها
 ENCRYPTED_COLUMNS = {("engines", "api_key_enc"), ("cases", "key_wrapped"),
                      ("contacts", "data_enc"), ("contact_links", "note_enc"), ("contact_logs", "note_enc"),
-                     ("webhooks", "secret_enc"), ("tips", "chat_ref"), ("partner_feeds", "token_enc")}
+                     ("webhooks", "secret_enc"), ("tips", "chat_ref"), ("partner_feeds", "token_enc"),
+                     ("users", "totp_secret"), ("users", "totp_pending_secret")}
 
 
 class TransferError(Exception):
@@ -219,11 +220,16 @@ def _inflate(b: bytes) -> bytes:
     return zlib.decompress(b)
 
 
+_PLAIN_TOTP = __import__("re").compile(r"[A-Z2-7]{16,64}")
+
+
 def _rekey(old: Fernet, new_secret: str):
     new = Fernet(crypto.derive(new_secret))
 
     def f(token: str | None):
         if not token or token.startswith("u1:"):  # دفتر المصادر بالتشفير الخاص: مفتاحه عند صاحبه لا سر البرنامج
+            return token
+        if _PLAIN_TOTP.fullmatch(token):  # سر خطوتين نصي من تثبيت قديم: يُشفَّر عند أول دخول
             return token
         try:
             return new.encrypt(old.decrypt(token.encode())).decode()

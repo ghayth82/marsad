@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from marsad.audit import record
+from marsad.auth import totp_store
 from marsad.config import get_settings
 from marsad.db import utcnow
 from marsad.models import Invite, SessionToken, User
@@ -89,7 +90,7 @@ def authenticate(db: Session, email: str, password: str, totp_code: str | None =
     if user.totp_enabled:
         if not totp_code:
             raise AuthError("أدخل رمز التحقق بخطوتين")
-        if not pyotp.TOTP(user.totp_secret).verify(totp_code.strip()[:12], valid_window=1):
+        if not totp_store.verify_once(user, totp_code):
             user.failed_logins += 1
             fail("login.totp_failed", ("user", str(user.id)))
             raise AuthError("رمز التحقق بخطوتين غير صحيح")
@@ -207,7 +208,7 @@ def _check_password(user: User, password: str | None) -> None:
 
 
 def _check_code(user: User, code: str | None) -> None:
-    if not code or not user.totp_secret or not pyotp.TOTP(user.totp_secret).verify(code.strip()[:12], valid_window=1):
+    if not code or not user.totp_secret or not totp_store.verify_once(user, code):
         raise AuthError("رمز التحقق بخطوتين الحالي غير صحيح")
 
 
@@ -217,18 +218,22 @@ def start_totp(user: User, password: str | None = None, code: str | None = None)
     if user.totp_enabled:
         _check_password(user, password)
         _check_code(user, code)
-    user.totp_pending_secret = pyotp.random_base32()
-    return pyotp.TOTP(user.totp_pending_secret).provisioning_uri(name=user.email, issuer_name="Marsad")
+    secret = pyotp.random_base32()
+    user.totp_pending_secret = totp_store.seal(secret)  # السر مشفّرًا في القاعدة
+    return pyotp.TOTP(secret).provisioning_uri(name=user.email, issuer_name="Marsad")
 
 
 def confirm_totp(db: Session, user: User, code: str) -> None:
     secret = user.totp_pending_secret
     if not secret and not user.totp_enabled:  # ربط بدأ قبل الترقية (السر في totp_secret)
         secret = user.totp_secret
-    if not secret or not pyotp.TOTP(secret).verify(code.strip()[:12], valid_window=1):
+    plain = totp_store.unseal(secret)
+    step = totp_store.matching_step(plain, code)
+    if step is None:
         raise AuthError("الرمز غير صحيح؛ تأكد من وقت جهازك وحاول مجددًا")
     again = user.totp_enabled
-    user.totp_secret = secret
+    user.totp_secret = totp_store.seal(plain)
+    user.totp_last_step = step  # رمز التأكيد نفسه لا يصلح للدخول بعده
     user.totp_pending_secret = None
     user.totp_enabled = True
     record(db, user, "totp.rebound" if again else "totp.enabled", "user", str(user.id))
@@ -350,7 +355,7 @@ def accept_invite(db: Session, token: str, password: str, totp_code: str | None 
     if user.totp_enabled:
         if not totp_code:
             raise AuthError("أدخل رمز التحقق بخطوتين من تطبيقك لتكمل")
-        if not pyotp.TOTP(user.totp_secret).verify(totp_code.strip()[:12], valid_window=1):
+        if not totp_store.verify_once(user, totp_code):
             raise AuthError("رمز التحقق بخطوتين غير صحيح")
     user.password_hash = hash_password(password)
     inv.used_at = utcnow()
