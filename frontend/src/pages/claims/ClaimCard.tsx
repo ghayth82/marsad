@@ -508,7 +508,7 @@ function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boo
       )}
       {mode === "manual" && manual}
       {err && <NetAwareError text={err} onClear={() => setErr("")}
-        onRetry={mode === "link" && url.trim() ? () => document.querySelector<HTMLFormElement>("form[data-ev-link]")?.requestSubmit() : undefined} />}
+        onRetry={mode === "link" && url.trim() ? () => { void archive({ preventDefault() {} } as React.FormEvent); } : undefined} />}
     </div>
   );
 }
