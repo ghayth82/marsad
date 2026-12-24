@@ -19,6 +19,10 @@ from sqlalchemy.engine import Engine
 from marsad.config import get_settings
 
 bp = procrastinate.Blueprint()
+# طوابير العامل (worker.pools): الدقيقة لا تنتظر الثقيلة
+QUEUE_FAST = "fast"        # النبضة والتنبيهات
+QUEUE_MONITOR = "monitor"  # فحص المصادر
+QUEUE_HEAVY = "system"     # النسخ والتقييم والحملات والمرصد والإحصاءات (الاسم القديم: ما في الطابور يُنفَّذ)
 
 
 def conninfo(url: str) -> str:
@@ -57,7 +61,7 @@ HEARTBEAT_KEY = "worker.heartbeat"
 
 
 @bp.periodic(cron="* * * * *", periodic_id="heartbeat")
-@bp.task(name="system.heartbeat", queue="system")
+@bp.task(name="system.heartbeat", queue=QUEUE_FAST)
 def heartbeat(timestamp: int) -> str:
     """نبضة كل دقيقة: تُظهر في لوحة النظام أن العامل يعمل."""
     from marsad.db import get_db
@@ -90,6 +94,16 @@ def cleanup_tmp(timestamp: int, max_age_hours: int = 24) -> int:
         if f.is_file() and f.stat().st_mtime < cutoff:
             f.unlink(missing_ok=True)
             removed += 1
+    from marsad import backups
+    from marsad.core import jobs
+    from marsad.db import get_db
+
+    db = next(get_db())
+    try:  # سجلات المهام القديمة، وبقايا نسخ انقطعت
+        jobs.recover(db)
+        removed += backups.clean_parts(db)
+    finally:
+        db.close()
     return removed
 
 
@@ -168,7 +182,7 @@ def ratings_snapshot(timestamp: int) -> int:
 
 
 @bp.periodic(cron="* * * * *", periodic_id="alerts-tick")
-@bp.task(name="alerts.tick", queue="system")
+@bp.task(name="alerts.tick", queue=QUEUE_FAST)
 def alerts_tick(timestamp: int) -> dict:
     """كل دقيقة: مولّدات التنبيه (شائعة تنتشر، حملة، ما يتابعه المستخدم)، ثم الإرسال على تيليغرام، ثم التقارير التي حان موعدها."""
     from marsad.db import get_db

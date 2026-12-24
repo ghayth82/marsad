@@ -149,7 +149,19 @@ def store_entry(db: Session, src: Source, e: dict, fetch_full: bool = True) -> I
     return item
 
 
+_SQLITE_CHECKS = __import__("threading").Lock()
+
+
 def check_source(db: Session, src: Source, fetch_full: bool = True, commit_every: int = 0) -> dict:
+    """على SQLite (التطوير والاختبار) فحص واحد في كل مرة: فحصان معًا يقفلان القاعدة («database is locked»).
+    PostgreSQL (الجهاز والخادم) يفحص عدة مصادر معًا."""
+    if db.get_bind().dialect.name != "sqlite":
+        return _check_source(db, src, fetch_full, commit_every)
+    with _SQLITE_CHECKS:
+        return _check_source(db, src, fetch_full, commit_every)
+
+
+def _check_source(db: Session, src: Source, fetch_full: bool = True, commit_every: int = 0) -> dict:
     """يفحص المصدر الآن. أي خطأ يُسجَّل؛ وبعد 3 أخطاء متتالية يصل تنبيه، فلا يتوقف مصدر بصمت."""
     now = utcnow()
     # SQLite يقفل القاعدة كلها ما دامت الكتابة مفتوحة، وطلبات الشبكة (الاكتشاف، الخلاصة، المقال الكامل) قد تطول؛

@@ -586,11 +586,12 @@ def backup_run(pid: str, tasks: BackgroundTasks, actor: User = Depends(manage_sy
     pkg = next((p for p in backups.packages(db) if p["id"] == pid), None)
     if pkg is None:
         raise HTTPException(404, "الباقة غير موجودة")
-    if pkg.get("last_status") == "running":
+    if pkg.get("last_status") == "running" and not backups.is_stale(pkg):
         raise HTTPException(409, "الباقة تعمل الآن")
     record(db, actor, "backup.run", "backup", pid, None, {"name": pkg["name"]})
     # «تعمل الآن» قبل الرد، فتتابعها الواجهة حتى تنتهي مهما تأخر بدء العمل في الخلفية
-    backups._set_status(db, pid, last_status="running", last_started_at=datetime.now().astimezone().isoformat())
+    now_s = datetime.now().astimezone().isoformat()
+    backups._set_status(db, pid, last_status="running", last_started_at=now_s, last_beat_at=now_s)
 
     def job() -> None:
         s = next(get_db())

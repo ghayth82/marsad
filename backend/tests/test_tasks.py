@@ -45,7 +45,7 @@ def test_queue_on_postgres(app_env):
     app = build_app()
     with app.open():
         heartbeat.defer(timestamp=0)
-        app.run_worker(wait=False, queues=["system"])
+        app.run_worker(wait=False, queues=["fast"])
     db = next(get_db())
     assert db.get(SystemSetting, HEARTBEAT_KEY).value
     db.close()

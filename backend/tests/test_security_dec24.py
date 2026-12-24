@@ -31,7 +31,7 @@ def test_transfer_bundle_is_fully_encrypted(admin, tmp_path):
         names = z.namelist()
         assert not any(n.startswith("tables/") for n in names)
         head = json.loads(z.read("manifest.json"))
-        assert set(head) == {"format", "app", "encrypted", "salt"} and head["encrypted"] is True
+        assert set(head) == {"format", "app", "encrypted", "salt", "kdf"} and head["encrypted"] is True
 
 
 def test_transfer_api_deletes_file_after_download(admin):
@@ -272,7 +272,9 @@ def test_totp_cannot_be_reset_with_session_only(admin):
     from marsad.models import User
 
     db = next(get_db())
-    assert db.query(User).first().totp_secret == secret
+    from marsad.auth.totp_store import unseal
+
+    assert unseal(db.query(User).first().totp_secret) == secret  # السر في القاعدة مشفّر
     db.close()
     assert admin.post("/api/me/totp/confirm", json={"code": pyotp.TOTP(new).now()}).status_code == 200
     notes = admin.get("/api/me/notifications").json()

@@ -21,6 +21,10 @@ log = logging.getLogger(__name__)
 _STATE: dict[str, dict] = {}
 _LOCK = threading.Lock()
 KEEP_SECONDS = 24 * 3600
+BOOT = uuid.uuid4().hex[:12]  # هذا التشغيل للبرنامج: مهمة «تعمل» من تشغيل سابق انقطعت
+BEAT_SECONDS = 30
+STALE_SECONDS = 180
+STOPPED = "انقطع التشغيل: أُعيد تشغيل البرنامج قبل أن تنتهي المهمة. أعد المحاولة."
 
 
 def _now() -> str:
@@ -59,11 +63,15 @@ def start(kind: str, owner_id: int | None, fn: Callable[..., dict], *args, title
     """يبدأ fn(db, progress, *args) في الخلفية. progress(done, total) يحدّث النسبة. يعيد حالة المهمة."""
     job_id = uuid.uuid4().hex[:16]
     job = _set(job_id, kind=kind, owner=owner_id, title=title, status="running", done=0, total=0, percent=0,
-               started_at=_now(), finished_at=None, result=None, error="")
+               started_at=_now(), finished_at=None, result=None, error="", boot=BOOT, beat_at=_now())
     _persist(job)
+    last_beat = [time.monotonic()]
 
     def progress(done: int, total: int) -> None:
-        _set(job_id, done=int(done), total=int(total))
+        j = _set(job_id, done=int(done), total=int(total))
+        if time.monotonic() - last_beat[0] >= BEAT_SECONDS:  # نبضة محفوظة: تشغيل آخر يعرف أنها ما زالت تعمل
+            last_beat[0] = time.monotonic()
+            _persist(_set(job_id, beat_at=_now()) | {"percent": j.get("percent", 0)})
 
     def run() -> None:
         from marsad.db import get_db
@@ -96,6 +104,17 @@ def start(kind: str, owner_id: int | None, fn: Callable[..., dict], *args, title
     return {**(status(job_id) or job), "job": job_id}
 
 
+def _stale(job: dict, now: datetime | None = None) -> bool:
+    """مهمة «تعمل» من تشغيل آخر للبرنامج انقطعت نبضتها."""
+    if job.get("status") != "running" or job.get("boot") == BOOT:
+        return False
+    try:
+        t = datetime.fromisoformat(job.get("beat_at") or job.get("started_at") or "")
+    except ValueError:
+        return True
+    return ((now or datetime.now(timezone.utc)) - t).total_seconds() > STALE_SECONDS
+
+
 def status(job_id: str) -> dict | None:
     with _LOCK:
         if job_id in _STATE:
@@ -106,9 +125,39 @@ def status(job_id: str) -> dict | None:
     db = next(get_db())
     try:
         row = db.get(SystemSetting, f"job.{job_id}")
-        return dict(row.value) if row is not None and isinstance(row.value, dict) else None
+        job = dict(row.value) if row is not None and isinstance(row.value, dict) else None
+        if job and _stale(job):  # الواجهة لا تدور إلى الأبد على مهمة انقطعت
+            job.update(status="error", error=STOPPED, finished_at=_now())
+            row.value = job
+            db.commit()
+        return job
     finally:
         db.close()
+
+
+def recover(db, now: datetime | None = None) -> dict:
+    """عند البدء وفي التنظيف الليلي: مهام انقطعت تصير «تعذّر» بسبب واضح، وسجلات المهام الأقدم من يوم تُحذف."""
+    from sqlalchemy import select
+
+    from marsad.models import SystemSetting
+
+    now = now or datetime.now(timezone.utc)
+    stopped = pruned = 0
+    for row in db.scalars(select(SystemSetting).where(SystemSetting.key.like("job.%"))):
+        job = row.value if isinstance(row.value, dict) else {}
+        if _stale(job, now):
+            row.value = {**job, "status": "error", "error": STOPPED, "finished_at": now.isoformat(timespec="seconds")}
+            stopped += 1
+            continue
+        try:
+            done = datetime.fromisoformat(job.get("finished_at") or job.get("started_at") or "")
+        except ValueError:
+            done = None
+        if job.get("status") != "running" and (done is None or (now - done).total_seconds() > KEEP_SECONDS):
+            db.delete(row)
+            pruned += 1
+    db.commit()
+    return {"stopped": stopped, "pruned": pruned}
 
 
 def _tmp_root() -> str:

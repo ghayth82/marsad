@@ -34,8 +34,9 @@ from marsad.core.paths import ensure_storage
 from marsad.db import Base
 from marsad.core.arabic import RECORD, count_ar
 
-FORMAT = 2  # 2: كل محتوى الملف مشفّر بعبارة المرور (الجداول والملفات وقائمة المحتوى)؛ 1: الإصدار السابق (الجداول نصًا)
+FORMAT = 3  # 3: جداول على قطع (ذاكرة محدودة) ومفتاح أقوى؛ 2: كل المحتوى مشفّر؛ 1: الإصدار الأول (الجداول نصًا)
 LEGACY_FORMATS = {1}
+READABLE_FORMATS = {2, 3}
 SKIP_TABLES = {"session_tokens", "alembic_version"}
 # مفاتيح مجلدات المحتوى (الأسماء على القرص من paths.SUBDIRS)؛ archive يشمل ملفات إصدارات سابقة لم تُرتَّب
 FILE_DIRS = ("archive", "uploads", "reports", "monitor", "media", "audio", "cases", "claims", "stories", "tools")
@@ -50,10 +51,18 @@ class TransferError(Exception):
     pass
 
 
-def _raw_key(passphrase: str, salt: bytes) -> bytes:
+# اشتقاق المفتاح من عبارة المرور. «s17» (scrypt بذاكرة 128 ميغابايت) للملفات الجديدة؛ «s14» لما سبقها.
+KDF = "s17"
+_KDF_N = {"s14": 2**14, "s17": 2**17}
+
+
+def _raw_key(passphrase: str, salt: bytes, kdf: str = "s14") -> bytes:
     if len(passphrase) < 8:
         raise TransferError("عبارة المرور 8 أحرف على الأقل")
-    return hashlib.scrypt(passphrase.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
+    n = _KDF_N.get(kdf)
+    if n is None:
+        raise TransferError("طريقة اشتقاق المفتاح غير معروفة في هذا الإصدار")
+    return hashlib.scrypt(passphrase.encode(), salt=salt, n=n, r=8, p=1, dklen=32, maxmem=256 * 1024 * 1024)
 
 
 def _pass_key(passphrase: str, salt: bytes) -> Fernet:
@@ -77,52 +86,96 @@ class _Seal:
     def _nonce(self, prefix: bytes, i: int) -> bytes:
         return prefix + i.to_bytes(4, "big")
 
-    def write(self, z: zipfile.ZipFile, name: str, src) -> None:
-        """src: bytes أو ملف مفتوح للقراءة."""
+    def write_stream(self, out, name: str, src) -> None:
+        """يشفّر src (bytes أو ملف مفتوح) قطعة قطعة إلى out (ملف مفتوح للكتابة). الذاكرة: قطعتان على الأكثر."""
         import io
 
         f = io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src
         prefix = os.urandom(8)
-        with z.open(name, "w", force_zip64=True) as out:
-            out.write(MAGIC + prefix)
-            i, cur = 0, f.read(CHUNK)
-            while True:
-                nxt = f.read(CHUNK) if cur else b""
-                last = not nxt
-                ct = self.aead.encrypt(self._nonce(prefix, i), cur, name.encode() + (b"|last" if last else b"|more"))
-                out.write(len(ct).to_bytes(4, "big") + ct)
-                if last:
-                    break
-                cur, i = nxt, i + 1
+        out.write(MAGIC + prefix)
+        i, cur = 0, f.read(CHUNK)
+        while True:
+            nxt = f.read(CHUNK) if cur else b""
+            last = not nxt
+            ct = self.aead.encrypt(self._nonce(prefix, i), cur, name.encode() + (b"|last" if last else b"|more"))
+            out.write(len(ct).to_bytes(4, "big") + ct)
+            if last:
+                break
+            cur, i = nxt, i + 1
 
-    def chunks(self, z: zipfile.ZipFile, name: str):
+    def write(self, z: zipfile.ZipFile, name: str, src) -> None:
+        """src: bytes أو ملف مفتوح للقراءة."""
+        with z.open(name, "w", force_zip64=True) as out:
+            self.write_stream(out, name, src)
+
+    def read_stream(self, f, name: str):
+        """يفك تشفير ما كتبته write_stream قطعة قطعة."""
         from cryptography.exceptions import InvalidTag
 
+        head = f.read(12)
+        if head[:4] != MAGIC:
+            raise TransferError("الملف تالف أو ليس ملف نقل من «مرصد التحقق»")
+        prefix, i = head[4:], 0
+        while True:
+            ln = f.read(4)
+            if len(ln) < 4:
+                raise TransferError("الملف ناقص (انقطع أثناء النسخ؟)")
+            ct = f.read(int.from_bytes(ln, "big"))
+            for tag in (b"|more", b"|last"):
+                try:
+                    pt = self.aead.decrypt(self._nonce(prefix, i), ct, name.encode() + tag)
+                    break
+                except InvalidTag:
+                    pt = None
+            if pt is None:
+                raise TransferError("عبارة المرور غير صحيحة أو الملف تالف")
+            yield pt
+            if tag == b"|last":
+                return
+            i += 1
+
+    def chunks(self, z: zipfile.ZipFile, name: str):
         with z.open(name) as f:
-            head = f.read(12)
-            if head[:4] != MAGIC:
-                raise TransferError("الملف تالف أو ليس ملف نقل من «مرصد التحقق»")
-            prefix, i = head[4:], 0
-            while True:
-                ln = f.read(4)
-                if len(ln) < 4:
-                    raise TransferError("الملف ناقص (انقطع أثناء النسخ؟)")
-                ct = f.read(int.from_bytes(ln, "big"))
-                for tag in (b"|more", b"|last"):
-                    try:
-                        pt = self.aead.decrypt(self._nonce(prefix, i), ct, name.encode() + tag)
-                        break
-                    except InvalidTag:
-                        pt = None
-                if pt is None:
-                    raise TransferError("عبارة المرور غير صحيحة أو الملف تالف")
-                yield pt
-                if tag == b"|last":
-                    return
-                i += 1
+            yield from self.read_stream(f, name)
 
     def read(self, z: zipfile.ZipFile, name: str) -> bytes:
         return b"".join(self.chunks(z, name))
+
+
+ROWS_PER_CHUNK = 2000
+BYTES_PER_CHUNK = 4 * 1024 * 1024
+
+
+def snapshot(engine: Engine):
+    """اتصال قراءة بلقطة واحدة متسقة لكل الجداول (لا يظهر رابط شائعة دون الشائعة نفسها إن أُضيفت أثناء النسخ).
+    PostgreSQL: REPEATABLE READ؛ SQLite: معاملة واحدة (WAL يثبّت ما يراه القارئ من أول قراءة)."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def cm():
+        with engine.connect() as conn:
+            if engine.dialect.name == "postgresql":
+                conn = conn.execution_options(isolation_level="REPEATABLE READ")
+            with conn.begin():
+                yield conn
+
+    return cm()
+
+
+def row_chunks(conn, table, size: int = ROWS_PER_CHUNK, max_bytes: int = BYTES_PER_CHUNK):
+    """صفوف الجدول قطعًا من نص JSONL (bytes)، دون تحميل الجدول كله: (القطعة، عدد صفوفها)."""
+    res = conn.execution_options(stream_results=True, yield_per=size).execute(select(table))
+    buf: list[str] = []
+    nbytes = 0
+    for r in res.mappings():
+        line = json.dumps({k: _ser(v) for k, v in r.items()}, ensure_ascii=False)
+        buf.append(line)
+        nbytes += len(line)
+        if len(buf) >= size or nbytes >= max_bytes:
+            yield "\n".join(buf).encode(), len(buf)
+            buf, nbytes = [], 0
+    if buf:
+        yield "\n".join(buf).encode(), len(buf)
 
 
 def _ser(v):
@@ -153,42 +206,52 @@ def _tables():
 
 
 def export_bundle(engine: Engine, out: Path, passphrase: str, include_files: bool = True) -> dict:
+    """ملف النقل: كل جدول على قطع مشفّرة (ألفا صف أو 4 ميغابايت لكل قطعة) من لقطة واحدة متسقة للقاعدة، والملفات
+    مشفّرة قطعة قطعة؛ فالذاكرة محدودة مهما كبرت القاعدة (يُستعمل أيضًا لنسخة الأمان قبل كل ترقية)."""
     from marsad.migrate import current_revision
 
     salt = os.urandom(16)
-    seal = _Seal(_raw_key(passphrase, salt))
+    seal = _Seal(_raw_key(passphrase, salt, KDF))
     paths = ensure_storage()
     counts = {}
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_suffix(out.suffix + ".part")
     # أسماء العناصر داخل الملف أرقام لا أسماء ملفات (أسماء الملفات قد تحمل عنوان تحقيق أو اسم شخص)
     index: dict = {"tables": {}, "files": []}
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
-        with engine.connect() as conn:
-            for n, t in enumerate(_export_tables(engine)):
-                rows = conn.execute(select(t)).mappings().all()
-                counts[t.name] = len(rows)
-                body = "\n".join(json.dumps({k: _ser(v) for k, v in r.items()}, ensure_ascii=False) for r in rows)
-                entry = f"t/{n:04d}"
-                seal.write(z, entry, _deflate(body.encode()))
-                index["tables"][t.name] = entry
-        files = 0
-        for d in FILE_DIRS if include_files else ():
-            base = paths.dirs[d]
-            for p in base.rglob("*"):
-                if p.is_file():
-                    entry = f"f/{files:06d}"
-                    with open(p, "rb") as fh:
-                        seal.write(z, entry, fh)
-                    index["files"].append({"d": d, "rel": p.relative_to(base).as_posix(), "e": entry})
-                    files += 1
-        seal.write(z, "secret", crypto.master_secret().encode())
-        manifest = {"format": FORMAT, "created_at": datetime.now(timezone.utc).isoformat(), "revision": current_revision(engine),
-                    "tables": counts, "files": files}
-        seal.write(z, "index", json.dumps({**index, "manifest": manifest}, ensure_ascii=False).encode())
-        # الجزء المقروء دون عبارة المرور: الصيغة والملح فقط (لا أسماء ولا أعداد ولا تواريخ)
-        z.writestr("manifest.json", json.dumps({"format": FORMAT, "app": "marsad", "encrypted": True,
-                                                "salt": base64.b64encode(salt).decode()}, indent=1))
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED, allowZip64=True) as z:
+            revision = current_revision(engine)
+            tables = _export_tables(engine)
+            with snapshot(engine) as conn:
+                for n, t in enumerate(tables):
+                    entries, total = [], 0
+                    for k, (body, rows) in enumerate(row_chunks(conn, t)):
+                        entry = f"t/{n:04d}/{k:05d}"
+                        seal.write(z, entry, _deflate(body))
+                        entries.append(entry)
+                        total += rows
+                    counts[t.name] = total
+                    index["tables"][t.name] = entries
+            files = 0
+            for d in FILE_DIRS if include_files else ():
+                base = paths.dirs[d]
+                for p in base.rglob("*"):
+                    if p.is_file() and not p.name.endswith(".part"):
+                        entry = f"f/{files:06d}"
+                        with open(p, "rb") as fh:
+                            seal.write(z, entry, fh)
+                        index["files"].append({"d": d, "rel": p.relative_to(base).as_posix(), "e": entry})
+                        files += 1
+            seal.write(z, "secret", crypto.master_secret().encode())
+            manifest = {"format": FORMAT, "created_at": datetime.now(timezone.utc).isoformat(), "revision": revision,
+                        "tables": counts, "files": files}
+            seal.write(z, "index", json.dumps({**index, "manifest": manifest}, ensure_ascii=False).encode())
+            # الجزء المقروء دون عبارة المرور: الصيغة والملح وطريقة الاشتقاق فقط (لا أسماء ولا أعداد ولا تواريخ)
+            z.writestr("manifest.json", json.dumps({"format": FORMAT, "app": "marsad", "encrypted": True, "kdf": KDF,
+                                                    "salt": base64.b64encode(salt).decode()}, indent=1))
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # لا يبقى نصف ملف
+        raise
     tmp.replace(out)
     return manifest
 
@@ -264,8 +327,8 @@ class _Bundle:
         fmt = head.get("format")
         salt = base64.b64decode(head.get("salt") or "")
         self.warnings: list[str] = []
-        if fmt == FORMAT:
-            self.seal = _Seal(_raw_key(passphrase, salt))
+        if fmt in READABLE_FORMATS:
+            self.seal = _Seal(_raw_key(passphrase, salt, head.get("kdf") or "s14"))
             try:
                 idx = json.loads(self.seal.read(z, "index"))
             except TransferError:
@@ -294,11 +357,24 @@ class _Bundle:
             raise TransferError("صيغة ملف النقل غير مدعومة في هذا الإصدار")
 
     def table(self, name: str) -> list[dict] | None:
+        parts = self.table_parts(name)
+        if parts is None:
+            return None
+        return [r for part in parts for r in part]
+
+    def table_parts(self, name: str):
+        """صفوف الجدول قطعة قطعة (قائمة صفوف لكل قطعة)، أو None إن لم يكن في الملف."""
         e = self._tables.get(name)
         if e is None:
             return None
-        raw = _inflate(self.seal.read(self.z, e)) if self.seal else self.z.read(e)
-        return [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+        entries = e if isinstance(e, list) else [e]
+
+        def gen():
+            for entry in entries:
+                raw = _inflate(self.seal.read(self.z, entry)) if self.seal else self.z.read(entry)
+                yield [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+
+        return gen()
 
     def files(self):
         """(المجلد، المسار النسبي، دالة تكتب المحتوى في ملف مفتوح)؛ المسارات الخطرة مرفوضة."""
@@ -411,35 +487,42 @@ def import_bundle(engine: Engine, src: Path, passphrase: str, force: bool = Fals
                 raise TransferError("هذه النسخة فيها حسابات. الاستيراد على نسخة جديدة فقط (قبل إنشاء أول حساب).")
         rekey = _rekey(Fernet(crypto.derive(b.old_secret)), crypto.master_secret())
         tables = _tables()
-        raw: dict[str, list[dict]] = {}
-        names = [t.name for t in tables]
-        if rel == "older":  # جداول أُلغيت لاحقًا أو أُعيدت تسميتها تُقرأ بأسمائها في الملف
-            names = sorted(set(names) | set(b._tables))
-        for n in names:
-            rows = b.table(n)
-            if rows is not None:
-                raw[n] = [{k: _de(v) for k, v in r.items()} for r in rows]
-        if rel == "older":
+
+        def prepared(t, rows0):
+            cols = {c.name for c in t.columns}
+            rows = []
+            for r0 in rows0:
+                r = {k: v for k, v in r0.items() if k in cols}
+                for (tn, col) in ENCRYPTED_COLUMNS:
+                    if tn == t.name and r.get(col):
+                        r[col] = rekey(r[col])
+                if t.name == "system_settings" and "key" in r:
+                    r["value"] = _rekey_setting(r["key"], r.get("value"), rekey)
+                rows.append(r)
+            return rows
+
+        raw: dict[str, list[dict]] | None = None
+        if rel == "older":  # جداول أُلغيت لاحقًا أو أُعيدت تسميتها تُقرأ بأسمائها في الملف؛ الترقية تحتاجها كلها معًا
+            raw = {}
+            for n in sorted({t.name for t in tables} | set(b._tables)):
+                rows = b.table(n)
+                if rows is not None:
+                    raw[n] = [{k: _de(v) for k, v in r.items()} for r in rows]
             raw = upgrade_rows(manifest["revision"], raw)
             b.warnings.append(f"الملف من إصدار أقدم («{manifest['revision']}») فرُقّيت بياناته إلى الإصدار الحالي أثناء الاستيراد.")
         with engine.begin() as conn:
             for t in reversed(tables):  # بيانات أولية من الترحيل (الأدوار الجاهزة...) تُستبدل بما في الملف
                 conn.execute(t.delete())
             for t in tables:
-                if t.name not in raw:
-                    continue
-                cols = {c.name for c in t.columns}
-                rows = []
-                for r0 in raw[t.name]:
-                    r = {k: v for k, v in r0.items() if k in cols}
-                    for (tn, col) in ENCRYPTED_COLUMNS:
-                        if tn == t.name and r.get(col):
-                            r[col] = rekey(r[col])
-                    if t.name == "system_settings" and "key" in r:
-                        r["value"] = _rekey_setting(r["key"], r.get("value"), rekey)
-                    rows.append(r)
-                for k in range(0, len(rows), 500):
-                    conn.execute(insert(t), rows[k:k + 500])
+                if raw is not None:
+                    parts = [raw[t.name]] if t.name in raw else []
+                else:  # الإصدار نفسه: قطعة قطعة، فلا يُحمَّل الجدول كله في الذاكرة
+                    gen = b.table_parts(t.name)
+                    parts = (([{k: _de(v) for k, v in r.items()} for r in part]) for part in gen) if gen is not None else []
+                for part in parts:
+                    rows = prepared(t, part)
+                    for k in range(0, len(rows), 500):
+                        conn.execute(insert(t), rows[k:k + 500])
             if engine.dialect.name == "postgresql":
                 for t in tables:
                     if "id" in t.columns and t.columns["id"].autoincrement is not False and t.columns["id"].primary_key:

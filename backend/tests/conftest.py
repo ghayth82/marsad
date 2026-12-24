@@ -22,6 +22,26 @@ def _prepublish_gate(request, monkeypatch):
         monkeypatch.setattr("marsad.desk.prepublish.SERVER_GATE", False)
 
 
+@pytest.fixture(autouse=True)
+def _totp_clock(request, monkeypatch):
+    """كل رمز يُقبل مرة واحدة (auth/totp_store): كل رمز يولّده اختبار بـ TOTP.now() يأخذ خطوة زمنية جديدة،
+    والخادم يرى الساعة نفسها، فلا يُرفض رمز صحيح لأنه في الثلاثين ثانية نفسها. اختبار إعادة الاستعمال صريح."""
+    if request.node.get_closest_marker("real_totp_clock") is not None:
+        return
+    import time as _time
+
+    import pyotp
+
+    clock = {"t": _time.time()}
+
+    def now(self):
+        clock["t"] += 30
+        return self.at(clock["t"])
+
+    monkeypatch.setattr(pyotp.TOTP, "now", now)
+    monkeypatch.setattr("marsad.auth.totp_store._clock", lambda: clock["t"])
+
+
 @pytest.fixture
 def app_env(tmp_path, monkeypatch):
     monkeypatch.setenv("MARSAD_HOME", str(tmp_path / "app"))

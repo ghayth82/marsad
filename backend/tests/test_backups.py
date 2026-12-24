@@ -256,9 +256,10 @@ def test_daily_backup_is_an_editable_builtin_package(admin, tmp_path):
     admin.post("/api/admin/backup/packages/daily/run")
     store = ensure_storage().backups / "النسخة اليومية"
     assert list(store.glob("نسخة - النسخة اليومية - *.marsad-backup"))
-    # التثبيت الجديد: النسخة اليومية مشفّرة من أول نسخة (ملف المخزن ‎.enc ولا يُقرأ نصه)
-    enc = store / "ملفات" / "التحقيقات" / "عقود" / "وثيقة 01 - عقد - aaaaaaaa - 2026-11-27.pdf.enc"
-    assert enc.exists() and b"%PDF" not in enc.read_bytes()
+    # التثبيت الجديد: النسخة اليومية مشفّرة من أول نسخة، والملف في المخزن باسم بصمة لا يكشف عنوانه
+    blobs = [p for p in (store / "ملفات").rglob("*") if p.is_file()]
+    assert len(blobs) == 1 and blobs[0].suffix == ".enc" and b"%PDF" not in blobs[0].read_bytes()
+    assert not any("عقد" in str(p.relative_to(store)) or "التحقيقات" in str(p.relative_to(store)) for p in blobs)
     found = admin.post("/api/admin/backup/list", json={"folder": daily["dest_path"]}).json()
     assert any(f["package"] == "النسخة اليومية" for f in found)
     # المهمة القديمة لم تعد تنسخ (لا نسختان كل يوم)

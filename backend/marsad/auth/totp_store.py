@@ -30,6 +30,10 @@ def unseal(value: str | None) -> str | None:
     return crypto.decrypt(value)
 
 
+def _clock() -> float:
+    return time.time()
+
+
 def matching_step(secret: str | None, code: str | None, at: float | None = None) -> int | None:
     """رقم الخطوة الزمنية (30 ثانية) التي يطابقها الرمز ضمن نافذة ±1، أو None."""
     if not secret or not code:
@@ -38,7 +42,7 @@ def matching_step(secret: str | None, code: str | None, at: float | None = None)
     if not code.isdigit():
         return None
     t = pyotp.TOTP(secret)
-    now = at if at is not None else time.time()
+    now = at if at is not None else _clock()
     step = int(now // t.interval)
     for s in (step, step - 1, step + 1):
         if t.at(s * t.interval) == code:

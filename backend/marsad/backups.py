@@ -37,12 +37,13 @@ from sqlalchemy.orm import Session
 from marsad import crypto
 from marsad.core import naming
 from marsad.core.paths import SUBDIRS, disk_available, ensure_storage, expand_path
-from marsad.transfer import ENCRYPTED_COLUMNS, _de, _rekey, _rekey_setting, _ser
+from marsad.transfer import ENCRYPTED_COLUMNS, KDF, _de, _raw_key, _rekey, _rekey_setting, _Seal, row_chunks, snapshot
 from marsad.core.arabic import RECORD, count_ar
 
 log = logging.getLogger(__name__)
 
-FORMAT = 1
+FORMAT = 2  # 2: الجداول قطعًا، والملفات المشفّرة بأسماء لا تكشف شيئًا؛ 1: الإصدار الأول
+BLOBS = "_"  # مجلد الملفات المشفّرة داخل المخزن (أسماؤها بصمات لا عناوين)
 ROOT_NAME = "مرصد التحقق - نسخ احتياطية"
 STORE_NAME = "ملفات"
 MARKER = ".marsad-backup-store"
@@ -184,10 +185,33 @@ def _split(items: list[str]) -> tuple[set[str], set[str]]:
 # ---------- التشفير ----------
 
 def _key(passphrase: str, salt: bytes) -> Fernet:
+    """مفتاح الصيغة الأولى (Fernet) لقراءة النسخ القديمة."""
     if len(passphrase) < 8:
         raise BackupError("عبارة المرور 8 أحرف على الأقل")
     k = hashlib.scrypt(passphrase.encode(), salt=salt, n=2**14, r=8, p=1, dklen=32)
     return Fernet(base64.urlsafe_b64encode(k))
+
+
+class _Box:
+    """تشفير الصيغة الثانية: AES-GCM على قطع (transfer._Seal) بمفتاح من عبارة المرور بذاكرة scrypt 128 ميغابايت،
+    ومفتاح منفصل لأسماء الملفات في المخزن (بصمة HMAC للمسار: الاسم ثابت فيُنسخ الملف مرة واحدة، ولا يكشف عنوانه)."""
+
+    def __init__(self, passphrase: str, salt: bytes, kdf: str = KDF):
+        try:
+            raw = _raw_key(passphrase, salt, kdf)
+        except Exception as e:  # noqa: BLE001 — TransferError برسالة عربية
+            raise BackupError(str(e)) from None
+        self.seal = _Seal(raw)
+        self._names = hashlib.sha256(b"marsad-backup-names:" + raw).digest()
+
+    def blob(self, rel: str) -> str:
+        import hmac
+
+        return hmac.new(self._names, rel.encode(), hashlib.sha256).hexdigest()
+
+
+def _blob_path(store: Path, blob: str) -> Path:
+    return store / BLOBS / blob[:2] / f"{blob}.enc"
 
 
 def _secret_id() -> str:
@@ -235,7 +259,7 @@ def _store_state(d: Path) -> str:
 
 
 def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, passphrase: str | None = None,
-                  keep: int = 0, now: datetime | None = None) -> dict:
+                  keep: int = 0, now: datetime | None = None, beat=None) -> dict:
     """ينشئ نسخة في مجلد الباقة. يُرجع ملخصها. القرص غير الموصول يرفع BackupError دون كتابة شيء."""
     from marsad.migrate import current_revision
 
@@ -247,8 +271,7 @@ def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, 
     dbs_all = db_closure(dbs)
     store_dir.mkdir(parents=True, exist_ok=True)
     info = _store_marker(store_dir, bool(passphrase))
-    box = _key(passphrase, base64.b64decode(info["salt"])) if passphrase else None
-    seal = (lambda b: box.encrypt(b)) if box else (lambda b: b)
+    box = _Box(passphrase, base64.b64decode(info["salt"])) if passphrase else None
     now = now or datetime.now()
     stem = f"نسخة - {naming.clean(name, 60) or 'باقة'} - {now:%Y-%m-%d %H%M%S}"
     out, n = store_dir / f"{stem}{EXT}", 1
@@ -259,55 +282,115 @@ def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, 
     counts: dict[str, int] = {}
     tables = _tables()
     files_meta: dict[str, int] = {}
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
-        with engine.connect() as conn:
-            for g in sorted(dbs_all):
-                for tn in DB_GROUPS[g]["tables"]:
-                    if tn not in tables:
-                        continue
-                    rows = conn.execute(select(tables[tn])).mappings().all()
-                    counts[tn] = len(rows)
-                    body = "\n".join(json.dumps({k: _ser(v) for k, v in r.items()}, ensure_ascii=False) for r in rows)
-                    z.writestr(f"tables/{tn}.jsonl", seal(body.encode()))
-        root = ensure_storage().root
-        lines = []
-        store = store_dir / STORE_NAME
-        for g in sorted(file_groups):
-            n = 0
-            for rel, p in _file_iter(root, g):
-                if ".." in Path(rel).parts:
-                    continue
-                target = store / (rel + (".enc" if box else ""))
-                try:
-                    size = p.stat().st_size
-                    if not target.exists() or (not box and target.stat().st_size != size):
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        part = target.with_name(target.name + ".part")
-                        if box:
-                            part.write_bytes(box.encrypt(p.read_bytes()))
-                        else:
-                            shutil.copy2(p, part)
-                        part.replace(target)
-                except OSError as e:
-                    log.warning("تعذّر نسخ %s: %s", rel, e)
-                    continue
-                lines.append(json.dumps({"g": g, "rel": rel, "size": size}, ensure_ascii=False))
-                n += 1
-            files_meta[g] = n
-        z.writestr("files.jsonl", seal("\n".join(lines).encode()))
+
+    def put(z: zipfile.ZipFile, member: str, body) -> None:
+        """body: bytes أو ملف مفتوح. المشفّر قطعة قطعة؛ غير المشفّر مضغوط في الملف."""
+        import shutil as _sh
+
         if box:
-            z.writestr("secret.enc", box.encrypt(crypto.master_secret().encode()))
-        header = {"format": FORMAT, "app": "marsad", "created_at": datetime.now(timezone.utc).isoformat(), "package": name,
-                  "revision": current_revision(engine), "encrypted": bool(box), "secret_id": _secret_id(),
-                  "items": sorted([f"db:{g}" for g in dbs] + [f"files:{g}" for g in file_groups]),
-                  "auto_added": sorted(f"db:{g}" for g in dbs_all - dbs), "tables": counts, "files": files_meta}
-        z.writestr("header.json", json.dumps(header, ensure_ascii=False, indent=1))
+            box.seal.write(z, member, body)
+        elif isinstance(body, (bytes, bytearray)):
+            z.writestr(member, body)
+        else:
+            with z.open(member, "w", force_zip64=True) as w:
+                _sh.copyfileobj(body, w, 1024 * 1024)
+
+    try:
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED, allowZip64=True) as z:
+            revision = current_revision(engine)
+            with snapshot(engine) as conn:  # لقطة واحدة متسقة لكل الجداول
+                for g in sorted(dbs_all):
+                    for tn in DB_GROUPS[g]["tables"]:
+                        if tn not in tables:
+                            continue
+                        total = 0
+                        for k, (body, rows) in enumerate(row_chunks(conn, tables[tn])):
+                            put(z, f"tables/{tn}/{k:05d}.jsonl", body)
+                            total += rows
+                            if beat:
+                                beat()
+                        counts[tn] = total
+            root = ensure_storage().root
+            store = store_dir / STORE_NAME
+            import tempfile
+
+            with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024) as listing:
+                for g in sorted(file_groups):
+                    n = 0
+                    for rel, p in _file_iter(root, g):
+                        if ".." in Path(rel).parts or rel.endswith(".part"):
+                            continue
+                        blob = box.blob(rel) if box else None
+                        target = _blob_path(store, blob) if box else store / rel
+                        try:
+                            size = p.stat().st_size
+                            if not target.exists() or (not box and target.stat().st_size != size):
+                                target.parent.mkdir(parents=True, exist_ok=True)
+                                part = target.with_name(target.name + ".part")
+                                if box:
+                                    with open(p, "rb") as src, open(part, "wb") as dst:
+                                        box.seal.write_stream(dst, blob, src)
+                                else:
+                                    shutil.copy2(p, part)
+                                part.replace(target)
+                        except OSError as e:
+                            log.warning("تعذّر نسخ %s: %s", rel, e)
+                            continue
+                        if beat:
+                            beat()
+                        line = {"g": g, "rel": rel, "size": size, **({"b": blob} if blob else {})}
+                        listing.write((json.dumps(line, ensure_ascii=False) + "\n").encode())
+                        n += 1
+                    files_meta[g] = n
+                listing.seek(0)
+                put(z, "files.jsonl", listing)
+            if box:
+                box.seal.write(z, "secret", crypto.master_secret().encode())
+            header = {"format": FORMAT, "app": "marsad", "created_at": datetime.now(timezone.utc).isoformat(), "package": name,
+                      "revision": revision, "encrypted": bool(box), "kdf": KDF if box else None, "secret_id": _secret_id(),
+                      "items": sorted([f"db:{g}" for g in dbs] + [f"files:{g}" for g in file_groups]),
+                      "auto_added": sorted(f"db:{g}" for g in dbs_all - dbs), "tables": counts, "files": files_meta}
+            z.writestr("header.json", json.dumps(header, ensure_ascii=False, indent=1))
+    except BaseException:
+        tmp.unlink(missing_ok=True)  # لا يبقى نصف نسخة بجانب النسخ السليمة
+        raise
     tmp.replace(out)
     if keep:
         olds = sorted((p for p in store_dir.glob(f"*{EXT}")), key=lambda p: p.stat().st_mtime, reverse=True)
         for p in olds[keep:]:
             p.unlink(missing_ok=True)
+        if box:
+            _drop_legacy_names(store_dir)
     return {"file": str(out), "size": out.stat().st_size, "tables": sum(counts.values()), "files": sum(files_meta.values())}
+
+
+def _drop_legacy_names(store_dir: Path) -> int:
+    """المخزن المشفّر من الصيغة الأولى حفظ الملفات بأسمائها (تكشف عناوين التحقيقات وطلبات المعلومات). حين لا تبقى
+    في الباقة نسخة من الصيغة الأولى تحتاجها، تُحذف تلك النسخ المسمّاة (لكل منها نسخة بلا اسم في المخزن الجديد)."""
+    for p in store_dir.glob(f"*{EXT}"):
+        try:
+            with zipfile.ZipFile(p) as z:
+                if json.loads(z.read("header.json")).get("format", 1) < 2:
+                    return 0
+        except (zipfile.BadZipFile, KeyError, OSError, json.JSONDecodeError):
+            return 0  # نسخة لا تُقرأ: لا نحذف شيئًا قد تحتاجه
+    store = store_dir / STORE_NAME
+    n = 0
+    if not store.is_dir():
+        return 0
+    for top in store.iterdir():
+        if top.name == BLOBS or not top.is_dir():
+            continue
+        for dirpath, _d, names in os.walk(top, topdown=False):
+            for nm in names:
+                if nm.endswith(".enc"):
+                    Path(dirpath, nm).unlink(missing_ok=True)
+                    n += 1
+            try:
+                Path(dirpath).rmdir()
+            except OSError:
+                pass
+    return n
 
 
 # ---------- قراءة النسخ ----------
@@ -340,12 +423,96 @@ def _header(p: Path) -> dict:
     return {k: h.get(k) for k in ("created_at", "package", "encrypted", "items", "auto_added", "tables", "files", "revision")}
 
 
-def _open(p: Path, passphrase: str | None) -> tuple[zipfile.ZipFile, dict, Fernet | None]:
+class _Reader:
+    """يقرأ النسخة بصيغتيها، جدولًا جدولًا وقطعة قطعة (لا يُحمَّل جدول كامل في الذاكرة)."""
+
+    def __init__(self, p: Path, z: zipfile.ZipFile, h: dict, fernet: Fernet | None, box: _Box | None):
+        self.p, self.z, self.h, self.fernet, self.box = p, z, h, fernet, box
+        self.format = int(h.get("format") or 1)
+        self.encrypted = bool(fernet or box)
+        names = z.namelist()
+        self._members: dict[str, list[str]] = {}
+        for n in names:
+            if not n.startswith("tables/"):
+                continue
+            if self.format >= 2 and n.count("/") == 2:
+                self._members.setdefault(n.split("/")[1], []).append(n)
+            elif self.format < 2 and n.endswith(".jsonl") and n.count("/") == 1:
+                self._members.setdefault(n[7:-6], []).append(n)
+        for v in self._members.values():
+            v.sort()
+
+    def close(self) -> None:
+        self.z.close()
+
+    def _raw(self, member: str) -> bytes:
+        if self.box:
+            return self.box.seal.read(self.z, member)
+        b = self.z.read(member)
+        return self.fernet.decrypt(b) if self.fernet else b
+
+    def has_table(self, tn: str) -> bool:
+        return tn in self._members
+
+    def table_names(self) -> list[str]:
+        return list(self._members)
+
+    def table_parts(self, tn: str):
+        """قوائم صفوف (كما في النسخة، قبل التحويل) لكل قطعة."""
+        for m in self._members.get(tn, []):
+            try:
+                raw = self._raw(m)
+            except InvalidToken:
+                raise BackupError(f"جدول تالف في النسخة: {tn}") from None
+            except Exception as e:  # noqa: BLE001 — TransferError من فك القطع
+                raise BackupError(f"جدول تالف في النسخة: {tn} ({e})") from None
+            yield [json.loads(line) for line in raw.decode().splitlines() if line.strip()]
+
+    def file_lines(self):
+        if self.box:
+            buf = b""
+            for c in self.box.seal.chunks(self.z, "files.jsonl"):
+                buf += c
+                *lines, buf = buf.split(b"\n")
+                for line in lines:
+                    if line.strip():
+                        yield json.loads(line)
+            if buf.strip():
+                yield json.loads(buf)
+            return
+        for line in self._raw("files.jsonl").decode().splitlines():
+            if line.strip():
+                yield json.loads(line)
+
+    def stored(self, f: dict) -> Path:
+        store = self.p.parent / STORE_NAME
+        if self.box:
+            return _blob_path(store, f["b"])
+        return store / (f["rel"] + (".enc" if self.fernet else ""))
+
+    def copy_out(self, f: dict, part: Path) -> None:
+        src = self.stored(f)
+        if self.box:
+            with open(src, "rb") as fin, open(part, "wb") as fout:
+                for c in self.box.seal.read_stream(fin, f["b"]):
+                    fout.write(c)
+        elif self.fernet:
+            part.write_bytes(self.fernet.decrypt(src.read_bytes()))
+        else:
+            shutil.copy2(src, part)
+
+    def old_secret(self) -> str:
+        if self.box:
+            return self.box.seal.read(self.z, "secret").decode()
+        return self.fernet.decrypt(self.z.read("secret.enc")).decode()
+
+
+def _open(p: Path, passphrase: str | None) -> _Reader:
     if p.suffix != EXT or not p.is_file():
         raise BackupError("اختر ملف نسخة احتياطية (" + EXT + ")")
     z = zipfile.ZipFile(p)
     h = json.loads(z.read("header.json"))
-    box = None
+    fernet = box = None
     if h.get("encrypted"):
         if not passphrase:
             z.close()
@@ -354,19 +521,28 @@ def _open(p: Path, passphrase: str | None) -> tuple[zipfile.ZipFile, dict, Ferne
         if not info.get("salt"):
             z.close()
             raise BackupError("ملف علامة المخزن مفقود بجانب النسخة؛ لا يمكن فتحها")
-        box = _key(passphrase, base64.b64decode(info["salt"]))
+        salt = base64.b64decode(info["salt"])
         try:
-            box.decrypt(z.read("secret.enc"))
-        except InvalidToken:
+            if int(h.get("format") or 1) >= 2:
+                box = _Box(passphrase, salt, h.get("kdf") or KDF)
+                box.seal.read(z, "secret")
+            else:
+                fernet = _key(passphrase, salt)
+                fernet.decrypt(z.read("secret.enc"))
+        except (InvalidToken, BackupError, KeyError, ValueError):
             z.close()
             raise BackupError("عبارة المرور غير صحيحة") from None
-    return z, h, box
+        except Exception:  # noqa: BLE001 — TransferError من فك القطع: العبارة خاطئة أو الملف تالف
+            z.close()
+            raise BackupError("عبارة المرور غير صحيحة") from None
+    return _Reader(p, z, h, fernet, box)
 
 
 def inspect(path: str, passphrase: str | None = None) -> dict:
     p = expand_path(path)
-    z, h, _box = _open(p, passphrase)
-    z.close()
+    rd = _open(p, passphrase)
+    h = rd.h
+    rd.close()
     tg = table_group()
     groups: dict[str, int] = {}
     for tn, n in (h.get("tables") or {}).items():
@@ -390,9 +566,11 @@ def _key_of(t: Table, r: dict) -> tuple:
     return tuple(r[c.name] for c in _pk(t))
 
 
-def _restore_table(conn, t: Table, rows: list[dict], replace: bool) -> dict:
+def _restore_table(conn, t: Table, rows: list[dict], replace: bool, existing: set | None = None) -> dict:
+    """existing: مفاتيح الصفوف الموجودة (تُقرأ مرة لكل جدول وتُحدَّث بما يُضاف، فالقطع التالية لا تكرره)."""
     pk = _pk(t)
-    existing = {tuple(x) for x in conn.execute(select(*pk))}
+    if existing is None:
+        existing = {tuple(x) for x in conn.execute(select(*pk))}
     added = updated = skipped = 0
     if replace and pk:  # الحذف جرى قبل الإضافة (من الأبناء إلى الآباء)؛ هنا تحديث الموجود فقط
         for r in rows:
@@ -404,6 +582,7 @@ def _restore_table(conn, t: Table, rows: list[dict], replace: bool) -> dict:
                     conn.execute(update(t).where(cond).values(**vals))
                 updated += 1
     new = [r for r in rows if _key_of(t, r) not in existing]
+    existing.update(_key_of(t, r) for r in new)
     for chunk in _chunks(new, 400):
         try:
             with conn.begin_nested():
@@ -427,16 +606,20 @@ def _chunks(seq, n):
 
 
 def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", passphrase: str | None = None,
-            safety: bool = True) -> dict:
-    """يسترد من النسخة ما اختير منها. mode: merge (أضف الناقص) أو replace (استبدل الأقسام المختارة)."""
+            safety: bool = True, reindex: bool = True, with_files: bool = True) -> dict:
+    """يسترد من النسخة ما اختير منها. mode: merge (أضف الناقص) أو replace (استبدل الأقسام المختارة).
+    الجداول تُقرأ قطعة قطعة (ذاكرة محدودة)، إلا نسخة من إصدار أقدم: تُرقّى كاملة في قاعدة مؤقتة أولًا."""
     from marsad.migrate import current_revision
 
     if mode not in ("merge", "replace"):
         raise BackupError("طريقة الاسترداد غير معروفة")
     p = expand_path(path)
-    z, h, box = _open(p, passphrase)
+    rd = _open(p, passphrase)
+    h = rd.h
     try:
         dbs, file_groups = _split(items)
+        if not with_files:
+            file_groups = set()
         if not dbs and not file_groups:
             raise BackupError("اختر شيئًا واحدًا على الأقل لاسترداده")
         available = set(h.get("items") or []) | set(h.get("auto_added") or [])
@@ -450,12 +633,10 @@ def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", pa
             raise BackupError("النسخة من إصدار أحدث من هذا البرنامج. حدّث البرنامج أولًا ثم استردّ منها.")
         rekey = None
         if dbs and h.get("secret_id") != _secret_id():
-            if not box:
+            if not rd.encrypted:
                 raise BackupError("هذه النسخة من جهاز آخر وغير مشفّرة بعبارة مرور، فلا يمكن فتح بياناتها المشفّرة هنا. "
                                   "استعمل «ملف النقل» للانتقال بين الأجهزة، أو استرد الملفات وحدها.")
-            old_secret = box.decrypt(z.read("secret.enc")).decode()
-            rekey = _rekey(Fernet(crypto.derive(old_secret)), crypto.master_secret())
-        unseal = (lambda b: box.decrypt(b)) if box else (lambda b: b)
+            rekey = _rekey(Fernet(crypto.derive(rd.old_secret())), crypto.master_secret())
 
         safety_file = None
         if safety and dbs:  # الملفات لا تُحذف ولا تُستبدل عند الاسترداد، فنسخة الأمان لقاعدة البيانات وحدها
@@ -468,51 +649,63 @@ def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", pa
             chosen_tables = {t for g in dbs for t in DB_GROUPS[g]["tables"]}
             parent_tables = {t for g in parents for t in DB_GROUPS[g]["tables"]}
             tables = _tables()
-            names = set(z.namelist())
-            order = [tn for tn in _order() if tn in chosen_tables | parent_tables]
-            data: dict[str, list[dict]] = {}
-            for tn in order:
-                n = f"tables/{tn}.jsonl"
-                if n not in names:
-                    continue
+            order = [tn for tn in _order() if tn in chosen_tables | parent_tables and rd.has_table(tn)]
+
+            def convert(tn: str, part: list[dict]) -> list[dict]:
                 cols = {c.name for c in tables[tn].columns}
-                rows = []
-                for line in unseal(z.read(n)).decode().splitlines():
-                    if not line.strip():
-                        continue
-                    r = {k: _de(v) for k, v in json.loads(line).items() if k in cols}
+                out = []
+                for raw in part:
+                    r = {k: _de(v) for k, v in raw.items() if k in cols}
                     if rekey:
                         for (tname, col) in ENCRYPTED_COLUMNS:
                             if tname == tn and r.get(col):
                                 r[col] = rekey(r[col])
                         if tn == "system_settings" and "key" in r:
                             r["value"] = _rekey_setting(r["key"], r.get("value"), rekey)
-                    rows.append(r)
-                data[tn] = rows
+                    out.append(r)
+                return out
+
+            upgraded: dict[str, list[dict]] | None = None
             if rel == "older":  # نسخة من إصدار أقدم: تُرقّى بالترحيلات نفسها في قاعدة مؤقتة قبل الاسترداد
+                data = {tn: [r for part in rd.table_parts(tn) for r in convert(tn, part)] for tn in order}
                 up = upgrade_rows(h["revision"], data)
-                data = {tn: up.get(tn, []) for tn in data}
+                upgraded = {tn: up.get(tn, []) for tn in data}
                 result["upgraded_from"] = h["revision"]
+
+            def parts(tn: str):
+                if upgraded is not None:
+                    yield upgraded.get(tn, [])
+                    return
+                for part in rd.table_parts(tn):
+                    yield convert(tn, part)
+
             removed: dict[str, int] = {}
             with engine.begin() as conn:
                 if engine.dialect.name == "sqlite":
                     conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
                 if mode == "replace":  # الحذف من الأبناء إلى الآباء، ثم الإضافة من الآباء إلى الأبناء
                     for tn in reversed(order):
-                        if tn in chosen_tables and tn in data:
-                            pk = _pk(tables[tn])
-                            keep_keys = {_key_of(tables[tn], r) for r in data[tn]}
+                        if tn in chosen_tables:
+                            t = tables[tn]
+                            pk = _pk(t)
+                            keep_keys = {_key_of(t, r) for part in parts(tn) for r in part}
                             gone = {tuple(x) for x in conn.execute(select(*pk))} - keep_keys
                             for chunk in _chunks(sorted(gone, key=repr), 400):
                                 if len(pk) == 1:
-                                    conn.execute(delete(tables[tn]).where(pk[0].in_([k[0] for k in chunk])))
+                                    conn.execute(delete(t).where(pk[0].in_([k[0] for k in chunk])))
                                 else:
-                                    conn.execute(delete(tables[tn]).where(tuple_(*pk).in_(chunk)))
+                                    conn.execute(delete(t).where(tuple_(*pk).in_(chunk)))
                                 removed[tn] = removed.get(tn, 0) + len(chunk)
                 for tn in order:
-                    if tn in data:
-                        result["tables"][tn] = _restore_table(conn, tables[tn], data[tn], mode == "replace" and tn in chosen_tables)
-                        result["tables"][tn]["removed"] = removed.get(tn, 0)
+                    t = tables[tn]
+                    pk = _pk(t)
+                    existing = {tuple(x) for x in conn.execute(select(*pk))}
+                    tot = {"added": 0, "updated": 0, "removed": removed.get(tn, 0), "skipped": 0}
+                    for part in parts(tn):
+                        r = _restore_table(conn, t, part, mode == "replace" and tn in chosen_tables, existing)
+                        for k in ("added", "updated", "skipped"):
+                            tot[k] += r[k]
+                    result["tables"][tn] = tot
                 if engine.dialect.name == "postgresql":
                     for tn in order:
                         t = tables[tn]
@@ -520,38 +713,28 @@ def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", pa
                             conn.execute(text(f"SELECT setval(pg_get_serial_sequence('{tn}', 'id'), "
                                               f"COALESCE((SELECT MAX(id) FROM {tn}), 0) + 1, false)"))
             kinds = [k for g, k in (("monitor", "items"), ("claims", "claims"), ("stories", "entities"), ("stories", "stories")) if g in dbs]
-            if kinds:
+            if kinds and reindex:
                 _reindex(engine, kinds)
 
         if file_groups:
-            root = ensure_storage().root
-            store = p.parent / STORE_NAME
-            for line in unseal(z.read("files.jsonl")).decode().splitlines():
-                if not line.strip():
-                    continue
-                f = json.loads(line)
-                rel = f["rel"]
-                from marsad.transfer import safe_rel
+            from marsad.transfer import safe_rel
 
+            root = ensure_storage().root
+            for f in rd.file_lines():
+                rel = f["rel"]
                 if f["g"] not in file_groups or not safe_rel(rel):
                     continue
                 dest = root / rel
-                if dest.exists():
-                    continue
-                src = store / (rel + (".enc" if box else ""))
-                if not src.exists():
+                if dest.exists() or not rd.stored(f).exists():
                     continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 part = dest.with_name(dest.name + ".part")
-                if box:
-                    part.write_bytes(box.decrypt(src.read_bytes()))
-                else:
-                    shutil.copy2(src, part)
+                rd.copy_out(f, part)
                 part.replace(dest)
                 result["files"] += 1
         return result
     finally:
-        z.close()
+        rd.close()
 
 
 def _reindex(engine: Engine, kinds: list[str] | None = None) -> None:
@@ -747,6 +930,81 @@ def _set_status(db: Session, pid: str, **kw) -> None:
     db.commit()
 
 
+STALE_SECONDS = 180  # نبضة النسخة كل 30 ثانية؛ ثلاث دقائق دونها = انقطع التشغيل
+STOPPED = "انقطع التشغيل: أُعيد تشغيل البرنامج أو توقف قبل أن تكتمل النسخة. شغّلها من جديد."
+
+
+def _beater(pid: str, every: float = 30.0):
+    """نبضة أثناء النسخ (بجلسة مستقلة): «تعمل الآن» تبقى صادقة، وما توقف يُعرف من انقطاع النبضة لا بعد ست ساعات."""
+    import time
+
+    last = [time.monotonic()]
+
+    def beat() -> None:
+        if time.monotonic() - last[0] < every:
+            return
+        last[0] = time.monotonic()
+        from marsad.db import get_db
+
+        s = next(get_db())
+        try:
+            _set_status(s, pid, last_beat_at=datetime.now(timezone.utc).isoformat())
+        except Exception:  # noqa: BLE001 — النبضة لا توقف النسخ
+            s.rollback()
+        finally:
+            s.close()
+
+    return beat
+
+
+def is_stale(pkg: dict, now: datetime | None = None) -> bool:
+    """باقة «تعمل» توقفت نبضتها (أو بدأت قبل الترقية دون نبضة) منذ أكثر من ثلاث دقائق."""
+    if pkg.get("last_status") != "running":
+        return False
+    at = pkg.get("last_beat_at") or pkg.get("last_started_at")
+    try:
+        t = datetime.fromisoformat(at)
+    except (TypeError, ValueError):
+        return True
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=timezone.utc)
+    return (now or datetime.now(timezone.utc)) - t > timedelta(seconds=STALE_SECONDS)
+
+
+def recover_stale(db: Session, now: datetime | None = None) -> list[str]:
+    """عند بدء البرنامج (وقبل كل تشغيل): ما بقي «تعمل الآن» من تشغيل انقطع يصير «فشلت» بسبب واضح،
+    وتُحذف بقايا ‎.part التي تركها (أقدم من ساعة)."""
+    out = []
+    for p in packages(db):
+        if is_stale(p, now):
+            _set_status(db, p["id"], last_status="error", last_message=STOPPED)
+            out.append(p["id"])
+    clean_parts(db)
+    return out
+
+
+def clean_parts(db: Session | None = None, max_age_s: int = 3600) -> int:
+    """بقايا نسخ انقطعت (‎*.part) في مجلدات الباقات ومجلد نسخ الأمان وملفات النقل."""
+    import time
+
+    dirs = [ensure_storage().backups, ensure_storage().exports]
+    if db is not None:
+        dirs += [pkg_dir(p) for p in packages(db)]
+    n = 0
+    cutoff = time.time() - max_age_s
+    for d in dirs:
+        if not d.is_dir():
+            continue
+        for f in list(d.glob("*.part")) + list(d.glob("*/*.part")) + list(d.glob(f"{STORE_NAME}/{BLOBS}/*/*.part")):
+            try:
+                if f.is_file() and f.stat().st_mtime < cutoff:
+                    f.unlink()
+                    n += 1
+            except OSError:
+                pass
+    return n
+
+
 def run_package(db: Session, pid: str) -> dict:
     """ينفّذ الباقة الآن، ويسجّل نتيجتها فيها. الفشل يُسجَّل وينبّه المدير ولا يرفع خطأ إلى المجدول."""
     from marsad.db import get_engine
@@ -756,10 +1014,11 @@ def run_package(db: Session, pid: str) -> dict:
     if pkg is None:
         raise BackupError("الباقة غير موجودة")
     started = datetime.now(timezone.utc).isoformat()
-    _set_status(db, pid, last_status="running", last_started_at=started)
+    _set_status(db, pid, last_status="running", last_started_at=started, last_beat_at=started)
     try:
         pp = crypto.decrypt(pkg["passphrase_enc"]) if pkg.get("encrypt") and pkg.get("passphrase_enc") else None
-        r = create_backup(get_engine(), pkg["items"], pkg_dir(pkg), pkg["name"], pp, keep=pkg.get("keep", 7))
+        r = create_backup(get_engine(), pkg["items"], pkg_dir(pkg), pkg["name"], pp, keep=pkg.get("keep", 7),
+                          beat=_beater(pid))
         _set_status(db, pid, last_status="ok", last_run_at=started, last_file=r["file"], last_size=r["size"],
                     last_message=f"{count_ar(r['tables'], RECORD)} و{count_ar(r['files'], 'file', zero='لا ملفات')}")
         return {"ok": True, **r}
@@ -777,30 +1036,24 @@ def verify(path: str, passphrase: str | None) -> dict:
     """اختبار الاسترداد دون كتابة شيء: تُفتح النسخة، ويُفك تشفير كل جدول ويُقرأ سطرًا سطرًا، وتُقرأ قائمة الملفات
     ويُتأكد من وجود كل ملف في المخزن. يُرجع الأعداد أو يرفع BackupError بالسبب."""
     p = expand_path(path)
-    z, h, box = _open(p, passphrase)
+    rd = _open(p, passphrase)
     try:
-        unseal = (lambda b: box.decrypt(b)) if box else (lambda b: b)
         rows = 0
-        for n in z.namelist():
-            if n.startswith("tables/") and n.endswith(".jsonl"):
-                try:
-                    for line in unseal(z.read(n)).decode().splitlines():
-                        if line.strip():
-                            json.loads(line)
-                            rows += 1
-                except (InvalidToken, ValueError):
-                    raise BackupError(f"جدول تالف في النسخة: {n[7:-6]}") from None
+        for tn in rd.table_names():
+            for part in rd.table_parts(tn):
+                rows += len(part)
         missing = files = 0
-        store = p.parent / STORE_NAME
-        for line in unseal(z.read("files.jsonl")).decode().splitlines():
-            if line.strip():
-                f = json.loads(line)
+        try:
+            for f in rd.file_lines():
                 files += 1
-                if not (store / (f["rel"] + (".enc" if box else ""))).exists():
+                if not rd.stored(f).exists():
                     missing += 1
-        return {"rows": rows, "files": files, "missing_files": missing, "revision": h.get("revision")}
+        except (InvalidToken, ValueError, KeyError):
+            raise BackupError("قائمة الملفات في النسخة تالفة") from None
+        return {"rows": rows, "files": files, "missing_files": missing, "revision": rd.h.get("revision"),
+                "tables": rd.h.get("tables") or {}}
     finally:
-        z.close()
+        rd.close()
 
 
 def restore_test(db: Session, pid: str) -> dict:
@@ -864,10 +1117,8 @@ def due(db: Session, now: datetime | None = None) -> list[str]:
         slot = _slot(p, now_local)
         if slot is None:
             continue
-        started = p.get("last_started_at")
-        if p.get("last_status") == "running" and started and \
-                datetime.fromisoformat(started) > (now or datetime.now(timezone.utc)) - timedelta(hours=6):
-            continue  # تعمل الآن (وما توقف قبل ست ساعات يُعدّ منقطعًا ويُعاد)
+        if p.get("last_status") == "running" and not is_stale(p, now or datetime.now(timezone.utc)):
+            continue  # تعمل الآن (وما انقطعت نبضته يُعدّ منقطعًا ويُعاد)
         last = p.get("last_run_at")
         if not last or datetime.fromisoformat(last).astimezone(tz) < slot:
             out.append(p["id"])

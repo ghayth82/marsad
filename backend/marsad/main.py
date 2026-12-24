@@ -167,6 +167,7 @@ def _bootstrap() -> None:
 
         ensure_daily(db)  # النسخة اليومية باقة قابلة للتعديل
         db.commit()
+        _recover_interrupted(db)
         _schedule_data_upgrades(db)
         from marsad.api.cases import recover_stuck_documents
 
@@ -179,6 +180,19 @@ def _bootstrap() -> None:
         search.rebuild_if_needed()
     finally:
         db.close()
+
+
+def _recover_interrupted(db) -> None:
+    """ما انقطع بإعادة التشغيل: نسخ ومهام «تعمل» إلى الأبد تصير «فشلت» بسبب واضح، وتُحذف بقاياها."""
+    from marsad import backups
+    from marsad.core import jobs
+
+    try:
+        backups.recover_stale(db)
+        jobs.recover(db)
+    except Exception:  # noqa: BLE001 — لا يمنع البدء
+        db.rollback()
+        logging.getLogger(__name__).exception("recover interrupted runs")
 
 
 def _schedule_data_upgrades(db) -> None:
