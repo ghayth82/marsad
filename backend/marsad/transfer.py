@@ -458,7 +458,7 @@ def import_bundle(engine: Engine, src: Path, passphrase: str, force: bool = Fals
 
         with Session(engine) as s:
             rebuild(s)
-    except Exception:
+    except Exception:  # noqa: BLE001 — إعادة بناء الفهرس اختيارية
         pass
     return {"tables": manifest["tables"], "files": files, "from": manifest["created_at"], "warnings": warnings,
             "format": manifest.get("format", 1)}

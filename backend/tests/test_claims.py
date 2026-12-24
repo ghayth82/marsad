@@ -2,7 +2,6 @@ import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-import pytest
 
 from tests.conftest import invite_user
 from tests.test_analysis import feed  # noqa: F401  نفس أداة إدخال المواد

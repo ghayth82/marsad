@@ -1122,7 +1122,7 @@ def _cert_class(db: Session, user: User) -> tuple[str, str]:
     return "", ""
 
 
-def _issue(db: Session, user: User, kind: str, rows: list[dict]) -> "Certificate":
+def _issue(db: Session, user: User, kind: str, rows: list[dict]) -> "Certificate":  # noqa: F821
     """شهادة برقم تسلسلي، تُعاد نفسها ما لم يتغيّر شيء (الاسم والنوع والدروس)."""
     import secrets as _s
 

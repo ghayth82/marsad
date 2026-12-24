@@ -1,7 +1,6 @@
 """قدرات 24 ديسمبر (الفريق H6): المطابقة بالمعنى، مطابقة البلاغات، حماية البيانات الشخصية، الجلسة المباشرة،
 «الأجدر بالتحقق»، أرشيف المراصد الشريكة، دقة المحركات، «ماذا فعلتُ اليوم»، الردود الجاهزة، العربية الميسّرة."""
 
-import io
 import json
 from datetime import datetime, timedelta, timezone
 
@@ -303,15 +302,15 @@ def test_federation_outgoing_off_by_default_token_and_withheld(admin):
 
 def test_federation_import_partner_shown_as_partner(admin):
     f = admin.post("/api/federation/feeds", json={"name": "مرصد الجيران"}).json()
-    feed = {"@type": "DataFeed", "dataFeedElement": [
+    payload = {"@type": "DataFeed", "dataFeedElement": [
         {"@type": "ClaimReview", "identifier": "p1", "url": "https://partner.example/1", "datePublished": "2026-12-01",
          "claimReviewed": "قرار بإغلاق جميع المدارس في المملكة غدًا بسبب العاصفة", "reviewRating": {"alternateName": "مفبرك"},
          "author": {"name": "مرصد الجيران"}, "itemReviewed": {"author": {"name": "فلان"}}}]}
     r = admin.post(f"/api/federation/feeds/{f['id']}/import",
-                   files={"file": ("feed.json", json.dumps(feed, ensure_ascii=False).encode())}).json()
+                   files={"file": ("payload.json", json.dumps(payload, ensure_ascii=False).encode())}).json()
     assert r["count"] == 1 and r["result"]["new"] == 1
     # مرة ثانية: لا تكرار
-    assert admin.post(f"/api/federation/feeds/{f['id']}/import", files={"file": ("feed.json", json.dumps(feed).encode())}).json()["count"] == 1
+    assert admin.post(f"/api/federation/feeds/{f['id']}/import", files={"file": ("payload.json", json.dumps(payload).encode())}).json()["count"] == 1
     m = admin.post("/api/labs/seen-before", data={"text": "قرار بإغلاق جميع المدارس في المملكة غدا"}).json()["matches"]
     p = [x for x in m if x.get("kind") == "partner"]
     assert p and "حكم من مرصد شريك" in p[0]["banner"] and "ليس حكمًا لنا" in p[0]["banner"] and p[0]["url"] == "https://partner.example/1"

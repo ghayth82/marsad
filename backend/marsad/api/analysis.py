@@ -39,7 +39,6 @@ def stories(limit: int = 40, min_items: int = 1, min_sources: int = 1, q: str = 
     stmt = stmt.order_by(Story.updated_at.desc())
     if q.strip():  # كل القصص، لا أحدث ألفين فقط: Meilisearch، وإلا العنوان الموحّد في القاعدة
         from marsad import search
-        from marsad.text import normalize_ar
 
         filt = [f"item_count >= {int(min_items)}", f"source_count >= {int(min_sources)}"]
         hit = search.search_ids("stories", q, filters=filt, sort=["updated_ts:desc"], limit=min(limit, 200) + 1)

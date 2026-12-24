@@ -27,8 +27,6 @@ jobs:
           diff <(grep -E '^[a-z0-9_.-]+==' requirements.lock | sort) <(grep -E '^[a-z0-9_.-]+==' /tmp/lock.txt | sort) > /tmp/lockdiff.txt \
             || { echo "::warning::requirements.lock أقدم من آخر الإصدارات المتاحة (لا يمنع البناء). أعد توليده: uv pip compile pyproject.toml --universal --generate-hashes --python-version 3.12 -o requirements.lock"; cat /tmp/lockdiff.txt; }
       - name: فحص الكود (ruff)
-        # غير مانع مؤقتًا حتى تُنظَّف ملفات الفرق الأخرى (استيرادات غير مستعملة، except عام دون سبب)؛ يُزال السطر التالي بعدها
-        continue-on-error: true
         run: cd backend && ruff check --output-format=github marsad tests
       - name: الاختبارات على SQLite (مع تقرير التغطية)
         run: |

@@ -63,10 +63,8 @@ ACTIONS: dict[str, str] = {
     "labs.ai_detect": "سؤال كاشف توليد الصور", "labs.stamp": "ختم زمني موثوق", "labs.wacz": "تصدير نسخة صفحة WACZ",
     "labs.place_time": "إرفاق حساب المكان والوقت بشائعة", "labs.keyframes": "استخراج لقطات من فيديو",
     "labs.keyframe_attach": "إرفاق لقطة من فيديو بشائعة",
-    "login.success": "دخول", "login.failed": "محاولة دخول فاشلة", "login.locked": "دخول إلى حساب مقفل",
-    "login.lockout": "قفل الحساب بعد محاولات فاشلة", "login.totp_failed": "رمز التحقق الثنائي خاطئ",
+    
     "outlet.create": "إضافة جهة إعلامية", "outlet.update": "تعديل جهة إعلامية",
-    "password.changed": "تغيير كلمة السر",
     "promise.create": "تسجيل وعد", "promise.update": "تحديث وعد",
     "ratings.approve": "اعتماد تقييم موقع", "ratings.methodology": "تعديل منهجية التقييم", "ratings.publish_attempt": "محاولة نشر تقييم",
     "ratings.reply": "رد موقع على تقييمه", "ratings.reply_decision": "قرار على رد موقع", "ratings.snapshot": "حفظ لقطة تقييم",

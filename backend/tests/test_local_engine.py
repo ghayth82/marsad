@@ -1,7 +1,6 @@
 """المحرك المحلي المجاني: القائمة والمتطلبات، التنزيل ببصمة، التفعيل، والتشغيل والتبديل بين النماذج."""
 import hashlib
 import json
-import os
 import stat
 import sys
 import textwrap

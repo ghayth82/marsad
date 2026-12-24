@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
@@ -17,7 +17,7 @@ from marsad.claims import core
 from marsad.db import get_db, utcnow
 from marsad.engines import service as engines
 from marsad.models import User
-from marsad.models.claims import Claim, ClaimItem, Evidence
+from marsad.models.claims import Claim, Evidence
 from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, Outlet
 from marsad.rbac.service import PermissionError_, effective_permissions

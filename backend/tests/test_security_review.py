@@ -155,7 +155,7 @@ def test_transfer_rekeys_contacts_and_webhooks(admin, make_client, tmp_path, mon
 
     from marsad import crypto, transfer
     from marsad.db import get_engine
-    from tests.conftest import ADMIN, Client
+    from tests.conftest import Client
 
     pw = "user-password-1"
     j, jid = invite_user(admin, make_client, "src@example.com", ["journalist"], password=pw)

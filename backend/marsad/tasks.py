@@ -110,7 +110,7 @@ def monitor_tick(timestamp: int) -> int:
     for sid in ids:
         try:
             check_source_task.configure(queueing_lock=f"source-{sid}").defer(source_id=sid)
-        except Exception:  # فحص معلّق للمصدر نفسه: لا نكرره
+        except Exception:  # noqa: BLE001 — فحص معلّق للمصدر نفسه: لا نكرره
             pass
     return len(ids)
 

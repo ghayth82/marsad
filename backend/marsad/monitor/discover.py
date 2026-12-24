@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from urllib.parse import urljoin, urlparse
 
-from lxml import html as lxml_html
 
 from marsad.monitor import fetch, readers
 

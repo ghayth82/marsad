@@ -407,7 +407,6 @@ def is_late(a: Assignment, at: datetime | None = None) -> bool:
 
 
 def submit_answer(db: Session, user: User, a: Assignment, exercise_id: int, response: dict) -> AssignmentAnswer:
-    from marsad.text import clean_input
 
     if exercise_id not in (a.exercise_ids or []):
         raise ClassError("هذا التمرين ليس في الواجب")

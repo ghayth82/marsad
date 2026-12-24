@@ -1,8 +1,6 @@
 """باقات النسخ الاحتياطي: اختيار ما يُنسخ ومكانه وموعده، والاسترداد الانتقائي بطريقتيه، والتشفير."""
-import gzip
 from datetime import datetime as dt, timezone
 
-import pytest
 
 
 def _claim(admin, text):

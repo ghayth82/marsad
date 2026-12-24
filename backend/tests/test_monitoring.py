@@ -1,6 +1,5 @@
 """الرصد على موقع محلي يحاكي صحيفة وقناة تيليغرام وقناة يوتيوب (لا اتصال بالإنترنت)."""
 
-import gzip
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -70,7 +69,7 @@ def site(monkeypatch):
 <div class="tgme_widget_message js-widget_message" data-post="testchannel/42">
 <div class="tgme_widget_message_text">تصريح جديد حول امتحانات الشامل</div><time datetime="2026-11-21T06:00:00+00:00"></time></div>
 </body></html>""")
-    s.set(f"/feeds/videos.xml?channel_id={CID}", f"""<?xml version="1.0" encoding="UTF-8"?>
+    s.set(f"/feeds/videos.xml?channel_id={CID}", """<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/"><title>قناة يوتيوب الاختبار</title>
 <entry><title>مؤتمر صحفي لوزير الطاقة</title><link rel="alternate" href="https://www.youtube.com/watch?v=abc123"/>
 <published>2026-11-21T07:00:00+00:00</published><media:group><media:description>وصف المؤتمر</media:description></media:group></entry>

@@ -9,7 +9,7 @@ import gzip
 import re
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import quote, urljoin, urlparse
+from urllib.parse import quote, urlparse
 
 import os
 

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import math
 from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session

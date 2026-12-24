@@ -33,6 +33,9 @@ def app_env(tmp_path, monkeypatch):
     from marsad.config import get_settings
 
     get_settings.cache_clear()
+    from marsad.analytics import cache as stats_cache
+
+    stats_cache.clear()  # نتائج الإحصاءات المحفوظة في الذاكرة لا تنتقل من اختبار إلى آخر
     throttle.reset()  # إبطاء الدخول في ذاكرة الخادم: كل اختبار يبدأ بلا محاولات سابقة
     if url.startswith("postgresql"):
         from sqlalchemy import create_engine, text

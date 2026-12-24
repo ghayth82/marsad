@@ -10,12 +10,12 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from marsad.analysis.core import _stem, _tokens, cosine, signature
+from marsad.analysis.core import _stem, cosine, signature
 from marsad.audit import record
 from marsad.db import utcnow
 from marsad.engines.prompts import EVIDENCE_GRADES, VERDICT_LABELS
 from marsad.models import User
-from marsad.models.claims import Claim, ClaimItem, Evidence, Verdict
+from marsad.models.claims import Claim, ClaimItem, Verdict
 from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, Outlet
 from marsad.rbac.service import (SOLE_APPROVER_WARNING, PermissionError_, approvers, check_can_approve, has_permission,

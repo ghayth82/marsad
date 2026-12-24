@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from marsad.api.deps import current_user, require
 from marsad.audit import record
-from marsad.core.paths import data_file, ensure_storage
+from marsad.core.paths import data_file
 from marsad.db import get_db
 from marsad.models import User
 from marsad.models.analysis import Entity, Statement

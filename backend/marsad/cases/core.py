@@ -159,7 +159,7 @@ def _kind(raw: bytes, filename: str) -> str:
             with Image.open(io.BytesIO(raw)) as im:
                 im.verify()
             return "image"
-        except Exception:
+        except Exception:  # noqa: BLE001 — ملف تالف أو غير مدعوم
             raise CaseError("الملف ليس صورة صالحة") from None
     if k in ("text", "audio"):
         return k
@@ -495,7 +495,7 @@ def read_tables(kind: str, raw: bytes, filename: str) -> list[list[list]]:
 
         try:
             wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-        except Exception:
+        except Exception:  # noqa: BLE001 — ملف تالف أو غير مدعوم
             return []
         return [[list(r) for r in ws.iter_rows(values_only=True)] for ws in wb.worksheets]
     if Path(filename).suffix.lower() in (".csv", ".tsv"):
@@ -656,7 +656,7 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
     except CaseError as e:
         d.status, d.error = "failed", str(e)
         return d
-    except Exception as e:  # ملف تالف أو محمي بكلمة سر
+    except Exception as e:  # noqa: BLE001 — ملف تالف أو محمي بكلمة سر
         import logging
 
         logging.getLogger(__name__).info("document %s unreadable: %r", d.id, e)

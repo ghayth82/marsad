@@ -147,7 +147,7 @@ def sniff(raw: bytes | None, filename: str, path: Path | None = None) -> tuple[s
                 return "image", f"image/{'jpeg' if fmt in ('jpeg', 'mpo') else fmt}", ".jpg" if fmt in ("jpeg", "mpo") else f".{fmt}"
     except LabError:
         raise
-    except Exception:
+    except Exception:  # noqa: BLE001 — بيانات وصفية تالفة تُتجاهل
         pass
     if path is not None:
         info = _ffprobe(path)
@@ -248,7 +248,7 @@ def check_exif(db: Session, m: MediaFile, im: Image.Image) -> None:
     try:
         sub = exif.get_ifd(0x8769)
         tags.update({ExifTags.TAGS.get(k, str(k)): v for k, v in sub.items()})
-    except Exception:
+    except Exception:  # noqa: BLE001 — بيانات وصفية تالفة تُتجاهل
         pass
     gps = {}
     try:
@@ -260,7 +260,7 @@ def check_exif(db: Session, m: MediaFile, im: Image.Image) -> None:
         if g.get(2) and g.get(4):
             lat, lon = deg(g[2]), deg(g[4])
             gps = {"lat": round(lat * (-1 if g.get(1) == "S" else 1), 6), "lon": round(lon * (-1 if g.get(3) == "W" else 1), 6)}
-    except Exception:
+    except Exception:  # noqa: BLE001 — بيانات وصفية تالفة تُتجاهل
         pass
     keep = {k: str(v)[:200] for k, v in tags.items() if k in (
         "Make", "Model", "Software", "DateTime", "DateTimeOriginal", "DateTimeDigitized", "Artist", "Copyright",
@@ -376,7 +376,7 @@ def check_c2pa(db: Session, m: MediaFile) -> None:
             state = r.get_validation_state()
             manifest = r.get_active_manifest() or {}
             results = r.get_validation_results() or {}
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 — بيانات وصفية تالفة تُتجاهل
         name = type(e).__name__
         if "NotSupported" in name or "ManifestNotFound" in name or "JumbfNotFound" in name or "not found" in str(e).lower():
             _add(db, m, "c2pa", "لا يكفي", "لا توجد شهادة محتوى (C2PA) في الملف — وهذا شائع ولا يدل على تلاعب", {"present": False})

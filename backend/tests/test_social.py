@@ -172,7 +172,7 @@ def test_apify_provider(admin, fake_api):
 
 def test_coordinated_campaign_indicators(admin):
     from marsad.db import get_db
-    from marsad.models.monitoring import Item, Outlet, Source
+    from marsad.models.monitoring import Outlet, Source
     from marsad.monitor.service import store_entry
 
     db = next(get_db())

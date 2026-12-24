@@ -219,7 +219,7 @@ def _call(e: Engine, api_key: str | None, system: str, user: str, max_tokens: in
         return {"ok": True, "c": c, "ms": int((time.monotonic() - t0) * 1000)}
     except ProviderError as err:
         return {"ok": False, "error": str(err), "ms": int((time.monotonic() - t0) * 1000)}
-    except Exception as err:  # أي عطل غير متوقع لا يوقف المحركات الأخرى
+    except Exception as err:  # noqa: BLE001 — أي عطل غير متوقع لا يوقف المحركات الأخرى
         return {"ok": False, "error": f"عطل غير متوقع: {err.__class__.__name__}", "ms": int((time.monotonic() - t0) * 1000)}
 
 

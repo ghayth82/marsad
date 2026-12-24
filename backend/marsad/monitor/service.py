@@ -9,14 +9,12 @@ import difflib
 import gzip
 import hashlib
 import logging
-import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 import trafilatura
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
-from marsad.core.paths import ensure_storage
 from marsad.db import utcnow
 from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, ItemVersion, Outlet, Source
@@ -171,7 +169,7 @@ def check_source(db: Session, src: Source, fetch_full: bool = True, commit_every
                 src.outlet.logo_url = info["logo_url"]
             if not src.outlet.website:
                 src.outlet.website = info["url"]
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 — عطل مصدر يُسجَّل ولا يوقف البقية
             src.last_checked_at = now
             src.consecutive_errors += 1
             src.last_error = f"تعذّر اكتشاف المصدر: {err}"
@@ -195,7 +193,7 @@ def check_source(db: Session, src: Source, fetch_full: bool = True, commit_every
         db.commit()
     try:
         entries, meta = reader(src.read_url or src.url, dict(src.meta or {}))
-    except Exception as err:  # كل عطل يُسجَّل ولا يوقف بقية المصادر
+    except Exception as err:  # noqa: BLE001 — كل عطل يُسجَّل ولا يوقف بقية المصادر
         msg = str(err) if isinstance(err, fetch.FetchError) else f"عطل في القراءة: {err.__class__.__name__}"
         src.consecutive_errors += 1
         src.last_error = msg

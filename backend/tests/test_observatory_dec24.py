@@ -6,7 +6,7 @@ from datetime import date, timedelta
 
 from marsad.db import utcnow
 from tests.conftest import invite_user
-from tests.test_observatory import _db, _items, _verdict, whole_text
+from tests.test_observatory import _db, _verdict, whole_text
 
 PRIVATE = "المعلم أحمد الربابعة في الكرك نشر أن المدرسة ستغلق شهرًا، ورقمه 0795551234 وبريده ahmad@example.com"
 

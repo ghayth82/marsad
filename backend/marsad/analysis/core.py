@@ -84,7 +84,7 @@ def _strip_brand(i: Item, text: str) -> str:
     """اسم الموقع في عناوينه ونصوصه («— الرأي»، «(بترا)») ليس من موضوع الخبر؛ إن بقي جمع أخبارًا مختلفة للموقع نفسه."""
     try:
         name = i.source.outlet.name if i.source is not None else ""
-    except Exception:
+    except Exception:  # noqa: BLE001 — علاقة محذوفة أو جلسة مغلقة: اسم فارغ
         name = ""
     words = [w for w in normalize_ar(name).split() if len(w) > 1]
     if not words:

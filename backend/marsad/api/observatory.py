@@ -30,7 +30,7 @@ from marsad.core import exports as ex
 from marsad.db import get_db
 from marsad.models import User
 from marsad.models.claims import Claim
-from marsad.models.observatory import Bulletin, ClaimPlace, SeasonRule
+from marsad.models.observatory import Bulletin, SeasonRule
 from marsad.observatory import bulletin as bl
 from marsad.observatory import howwe, places, seasons
 from marsad.rbac.service import effective_permissions, set_setting

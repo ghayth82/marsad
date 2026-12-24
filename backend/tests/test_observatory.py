@@ -141,7 +141,6 @@ def test_howwe_template_review_and_use_everywhere(admin, make_client):
 
 def test_howwe_assistant_shows_every_engine_and_disagreement(admin, monkeypatch):
     """المساعد يصوغ؛ كل محرك يُعرض كما قال، والاختلاف يظهر، ولا يُعتمد شيء نيابة عن الصحفي."""
-    from marsad.engines import providers
 
     cid = admin.post("/api/claims", json={"text": "قرار بزيادة الرواتب الشهر القادم"}).json()["id"]
     admin.post(f"/api/claims/{cid}/evidence", json={"kind": "official", "title": "بيان وزارة المالية ينفي", "grade": "قاطع"})

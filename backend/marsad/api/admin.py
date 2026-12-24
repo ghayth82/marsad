@@ -16,7 +16,7 @@ from marsad.auth import service as auth
 from marsad.auth import throttle
 from marsad.core import storage_config
 from marsad.db import get_db
-from marsad.models import AuditLog, Role, User
+from marsad.models import Role, User
 from marsad.rbac import service as rbac
 from marsad.rbac.permissions import PERMISSIONS
 
