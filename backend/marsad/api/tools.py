@@ -200,10 +200,25 @@ def import_figures(file: UploadFile = File(...), user: User = Depends(require("f
     raw = read_upload(file, 5 * 1024 * 1024, "الملف أكبر من 5 ميغابايت")
     if len(raw) > 5 * 1024 * 1024:
         raise HTTPException(422, "الملف أكبر من 5 ميغابايت")
-    r = figures.import_csv(db, user, raw)
-    record(db, user, "figure.import", "figure", file.filename or "", None, {"added": r["added"]})
-    db.commit()
-    return r
+    fname = file.filename or ""
+    try:
+        rows = figures.read_rows(raw, fname)  # يُفحص الملف هنا: الخطأ رسالة فورية لا مهمة فاشلة
+    except figures.FigureError as e:
+        raise HTTPException(422, str(e)) from None
+    if len(rows) <= 2000:
+        r = figures.import_csv(db, user, raw, fname)
+        record(db, user, "figure.import", "figure", fname, None, {"added": r["added"]})
+        db.commit()
+        return r
+    from marsad.core import jobs
+
+    def run(jdb, progress, *_a) -> dict:
+        u = jdb.get(User, user.id)
+        r = figures.import_csv(jdb, u, raw, fname, progress)
+        record(jdb, u, "figure.import", "figure", fname, None, {"added": r["added"], "background": True})
+        return r
+
+    return jobs.start("figures.import", user.id, run, title="استيراد الأرقام الرسمية")
 
 
 @router.get("/claims/{cid}/figures")

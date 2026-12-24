@@ -318,7 +318,7 @@ def test_exif_gps_and_capture_date_compared_with_claim(admin):
     assert exif["result"]["taken_at"] == "2024-05-10T14:20:00"
     assert "10/5/2024، 2:20 م" in exif["summary"] and exif["grade"] == "مؤشر"
     a = m["attached"]
-    assert a["date_check"]["older"] is True and a["date_check"]["text"].startswith("الصورة أقدم من الادّعاء بـ")
+    assert a["date_check"]["older"] is True and a["date_check"]["text"].startswith("الصورة أقدم من الادّعاء ب")
     assert a["gps"] == {"lat": 31.95, "lon": 35.93}
     # المؤشر يبقى مؤشرًا، ويظهر أنه لا يكفي وحده للحكم
     assert a["grade"] == "مؤشر" and a["grade_text"] == "مؤشر (لا يكفي وحده للحكم)"

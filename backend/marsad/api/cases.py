@@ -464,16 +464,37 @@ def sanctions(cid: int, user: User = Depends(current_user), db: Session = Depend
 @router.post("/sanctions/import")
 def import_sanctions(list_name: str = Form(...), file: UploadFile = File(...), user: User = Depends(require("system.manage")),
                      db: Session = Depends(get_db)):
-    from marsad.api.deps import read_upload
+    """قائمة صغيرة (أقل من 2 ميغابايت) تُستورد فورًا. الأكبر تُستورد في الخلفية: يعود {"job"} وتسأل الواجهة
+    /api/jobs/{id} فتعرض «جارٍ الاستيراد: 40%»."""
+    import os
 
-    raw = read_upload(file, 200 * 1024 * 1024, "الملف أكبر من 200 ميغابايت.")
-    try:
-        n = core.import_sanctions(db, list_name.strip() or "قائمة", raw)
-    except core.CaseError as e:
-        _err(e)
-    record(db, user, "sanctions.import", "sanctions", list_name, after={"entries": n})
-    db.commit()
-    return {"list": list_name, "entries": n}
+    from marsad.core import jobs
+
+    name = (list_name.strip() or "قائمة")[:100]
+    path, size = jobs.spool(file, 200 * 1024 * 1024, "الملف أكبر من 200 ميغابايت. قسّم القائمة أو استعمل نسخة «simple» منها.")
+    fname = file.filename or ""
+    if size < 2 * 1024 * 1024:
+        try:
+            n = core.import_sanctions(db, name, path, fname)
+        except core.CaseError as e:
+            db.rollback()
+            _err(e)
+        finally:
+            if os.path.exists(path):
+                os.remove(path)
+        record(db, user, "sanctions.import", "sanctions", name, after={"entries": n})
+        db.commit()
+        return {"list": name, "entries": n}
+
+    def run(jdb, progress, p: str) -> dict:
+        try:
+            n = core.import_sanctions(jdb, name, p, fname, progress)
+        except core.CaseError as e:
+            raise ValueError(str(e)) from None
+        record(jdb, jdb.get(User, user.id), "sanctions.import", "sanctions", name, after={"entries": n, "background": True})
+        return {"list": name, "entries": n}
+
+    return jobs.start("sanctions.import", user.id, run, path, title=f"استيراد قائمة «{name}»")
 
 
 @router.get("/cases/{cid}/custody")

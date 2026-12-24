@@ -247,21 +247,30 @@ def _record(cells: dict) -> dict:
 
 
 def parse_table(raw: bytes, filename: str) -> tuple[list[dict], dict]:
-    from marsad.monitor.source_import import ImportProblem, read_table
+    from marsad.core import tables
+
+    def header_map(header: list) -> dict[int, str]:
+        mapping = {i: f for i, h in enumerate(header) if (f := _LOOK.get(normalize_ar(str(h)).replace("_", " ").strip()))}
+        if "name" not in mapping.values():
+            found = "، ".join(f"«{h}»" for h in header if str(h).strip())[:200]
+            raise ContactError("لم نجد عمود الاسم. اجعل أول سطر عناوين الأعمدة وسمِّ عمود الأسماء «الاسم» أو name. "
+                               f"الأعمدة التي وجدناها: {found or 'لا شيء'}.")
+        return mapping
 
     try:
-        table, info = read_table(raw, filename)
-    except ImportProblem as e:
+        head, _ = tables.head_rows(raw, filename, 1)  # سطر العناوين أولًا: لا تُقرأ 400 ألف صف ثم يُقال «لا عمود اسم»
+        if not head:
+            raise ContactError("الملف فارغ.")
+        header_map(head[0])
+        # أكثر من الحد بقليل يكفي ليُقال «يُستورد أول 2000 فقط»؛ أكبر من ذلك بكثير يُرفض دون قراءة الباقي
+        table, info = tables.read_table(raw, filename, max_rows=MAX_IMPORT * 10)
+    except tables.TableError as e:
         raise ContactError(str(e)) from None
     table = [r for r in table if any(str(c).strip() for c in r)]
     if not table:
         raise ContactError("الملف فارغ.")
     header = table[0]
-    mapping = {i: f for i, h in enumerate(header) if (f := _LOOK.get(normalize_ar(str(h)).replace("_", " ").strip()))}
-    if "name" not in mapping.values():
-        found = "، ".join(f"«{h}»" for h in header if str(h).strip())[:200]
-        raise ContactError("لم نجد عمود الاسم. اجعل أول سطر عناوين الأعمدة وسمِّ عمود الأسماء «الاسم» أو name. "
-                           f"الأعمدة التي وجدناها: {found or 'لا شيء'}.")
+    mapping = header_map(header)
     rows = []
     for n, r in enumerate(table[1:], start=2):
         cells = {f: str(r[i]).strip() for i, f in mapping.items() if i < len(r) and str(r[i]).strip()}

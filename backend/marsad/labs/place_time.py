@@ -242,7 +242,11 @@ def compare(windows: list[dict], claimed: datetime | None, label: str) -> dict |
             best = (gap, w)
     gap, w = best
     mins = round(gap)
-    span = f"{mins} دقيقة" if mins < 60 else f"{mins // 60} ساعة و{mins % 60} دقيقة" if mins % 60 else f"{mins // 60} ساعة"
+    from marsad.core.arabic import count_ar
+
+    h, mm = divmod(mins, 60)
+    span = (count_ar(mins, "minute", zero="أقل من دقيقة") if mins < 60
+            else count_ar(h, "hour") + (f" و{count_ar(mm, 'minute')}" if mm else ""))
     return {"label": label, "inside": False, "minutes": mins,
             "text": f"{label} ({clock_ar(claimed)}) خارج الأوقات المحتملة؛ أقربها {w['start_ar']} – {w['end_ar']}، والفرق نحو {span}"}
 

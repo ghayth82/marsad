@@ -98,13 +98,20 @@ def user_name(kind: str, filename: str, sha: str, when: datetime | None, ext: st
             naming.file_name(KIND_LABEL.get(kind, "ملف"), title or "بدون اسم", sha, when, ext))
 
 
-def _store_original(raw: bytes, kind: str, filename: str, ext: str, when: datetime | None) -> tuple[str, str]:
-    """أصل رفعه المستخدم: يُحفظ في «الصور والفيديو» أو «الصوت» باسم يدل عليه."""
+def _store_original(raw: bytes | None, kind: str, filename: str, ext: str, when: datetime | None, sha: str,
+                    src: Path | None = None) -> str:
+    """أصل رفعه المستخدم: يُحفظ في «الصور والفيديو» أو «الصوت» باسم يدل عليه. من بايتات أو بنسخ ملف مؤقت (src)."""
     from marsad.core import naming
 
-    sha = hashlib.sha256(raw).hexdigest()
     key, month, name = user_name(kind, filename, sha, when, ext)
-    return naming.save(key, month, name=name, raw=raw), sha
+    if src is None:
+        return naming.save(key, month, name=name, raw=raw or b"")
+    rel, dest = naming.place(key, month, name=name)  # الاسم فيه خانات البصمة: الاسم نفسه يعني المحتوى نفسه
+    if not dest.exists():
+        tmp = dest.with_name(dest.name + ".part")
+        shutil.copyfile(src, tmp)
+        os.replace(tmp, dest)
+    return rel
 
 
 def abs_path(m: MediaFile) -> Path:
@@ -119,19 +126,36 @@ def _ffprobe(path: Path) -> dict:
     return json.loads(r.stdout or b"{}")
 
 
-def sniff(raw: bytes, filename: str) -> tuple[str, str, str]:
+BAD_IMAGE = "الملف ليس صورة صالحة: قد يكون تالفًا أو لم يُنزَّل كاملًا. افتحه على جهازك للتأكد، أو خذ لقطة شاشة منه ثم أعد المحاولة."
+HUGE_IMAGE = "الصورة كبيرة جدًا بالبكسل؛ صغّرها ثم أعد المحاولة."
+
+
+def _open_image(src):
+    """Image.open برسائل مفهومة: صورة ضخمة بالبكسل (قنبلة ضغط) أو تالفة."""
+    try:
+        return Image.open(io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src)
+    except Image.DecompressionBombError:
+        raise LabError(HUGE_IMAGE) from None
+
+
+def sniff(raw: bytes | None, filename: str, path: Path | None = None) -> tuple[str, str, str]:
     """النوع من محتوى الملف نفسه لا من اسمه: (kind، mime، الامتداد)."""
     try:
-        with Image.open(io.BytesIO(raw)) as im:
+        with _open_image(path if path is not None else raw) as im:
             fmt = (im.format or "").lower()
             if fmt in ("jpeg", "png", "webp", "gif", "tiff", "bmp", "heif", "mpo"):
                 return "image", f"image/{'jpeg' if fmt in ('jpeg', 'mpo') else fmt}", ".jpg" if fmt in ("jpeg", "mpo") else f".{fmt}"
+    except LabError:
+        raise
     except Exception:
         pass
-    with tempfile.NamedTemporaryFile(suffix=Path(filename).suffix[:8]) as t:
-        t.write(raw)
-        t.flush()
-        info = _ffprobe(Path(t.name))
+    if path is not None:
+        info = _ffprobe(path)
+    else:
+        with tempfile.NamedTemporaryFile(suffix=Path(filename).suffix[:8]) as t:
+            t.write(raw or b"")
+            t.flush()
+            info = _ffprobe(Path(t.name))
     fmt = set(str(info.get("format", {}).get("format_name", "")).split(","))
     if not fmt & MEDIA_CONTAINERS:  # ffprobe يقبل أي ملف تقريبًا بحسب امتداده؛ نقبل الحاويات المعروفة فقط
         raise LabError("الملف ليس صورة ولا فيديو ولا صوتًا صالحًا")
@@ -146,10 +170,38 @@ def sniff(raw: bytes, filename: str) -> tuple[str, str, str]:
     raise LabError("الملف ليس صورة ولا فيديو ولا صوتًا صالحًا")
 
 
-def ingest(db: Session, raw: bytes, filename: str = "", *, origin: str = "upload", url: str = "", user_id: int | None = None,
-           item_id: int | None = None, seen_at: datetime | None = None, run: bool = True, reuse: bool = True) -> MediaFile:
-    """يحفظ الملف ويسجّله. الملف نفسه (البصمة نفسها) لا يُسجَّل مرتين: يُعاد سجله القديم و``m.reused = True``."""
-    sha = hashlib.sha256(raw).hexdigest()
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while chunk := f.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def image_hashes(src) -> tuple[int, int, str, str]:
+    """(العرض، الارتفاع، phash، dhash) أو LabError مفهومة لصورة تالفة أو ضخمة."""
+    try:
+        with _open_image(src) as im:
+            im.load()
+            return im.width, im.height, phash(im), dhash(im)
+    except LabError:
+        raise
+    except Image.DecompressionBombError:
+        raise LabError(HUGE_IMAGE) from None
+    except (OSError, SyntaxError, ValueError, MemoryError):
+        raise LabError(BAD_IMAGE) from None
+
+
+def ingest(db: Session, raw: bytes | None = None, filename: str = "", *, path: Path | None = None, origin: str = "upload",
+           url: str = "", user_id: int | None = None, item_id: int | None = None, seen_at: datetime | None = None,
+           run: bool = True, reuse: bool = True) -> MediaFile:
+    """يحفظ الملف ويسجّله. من بايتات (raw) أو من ملف مؤقت على القرص (path: فيديو 600 ميغابايت لا يُحمَّل في الذاكرة).
+    الملف نفسه (البصمة نفسها) لا يُسجَّل مرتين: يُعاد سجله القديم و``m.reused = True``."""
+    if path is not None:
+        sha, size = sha256_file(path), path.stat().st_size
+    else:
+        raw = raw or b""
+        sha, size = hashlib.sha256(raw).hexdigest(), len(raw)
     if reuse:
         old = db.scalars(select(MediaFile).where(MediaFile.sha256 == sha, MediaFile.kind != "keyframe", MediaFile.parent_id.is_(None))
                          .order_by(MediaFile.id)).first()
@@ -158,18 +210,17 @@ def ingest(db: Session, raw: bytes, filename: str = "", *, origin: str = "upload
             if run and not old.checks:
                 analyze(db, old)
             return old
-    kind, mime, ext = sniff(raw, filename)
-    if kind == "image" and len(raw) > IMAGE_MAX:
-        raise LabError("الصورة أكبر من الحد (30 ميغابايت). صغّرها أو خذ لقطة شاشة منها ثم أعد المحاولة.")
-    if len(raw) > VIDEO_MAX:
+    if size > VIDEO_MAX:
         raise LabError("الملف أكبر من الحد (600 ميغابايت). قصّ الفيديو أو التسجيل إلى الجزء المهم ثم أعد المحاولة.")
-    rel, sha = _store_original(raw, kind, filename, ext, seen_at)
-    m = MediaFile(sha256=sha, kind=kind, mime=mime, filename=Path(filename).name[:300], size=len(raw), path=rel, origin=origin,
+    kind, mime, ext = sniff(raw, filename, path)
+    if kind == "image" and size > IMAGE_MAX:
+        raise LabError("الصورة أكبر من الحد (30 ميغابايت). صغّرها أو خذ لقطة شاشة منها ثم أعد المحاولة.")
+    dims = image_hashes(path if path is not None else raw) if kind == "image" else None  # قبل الحفظ: التالف لا يُحفظ
+    rel = _store_original(raw, kind, filename, ext, seen_at, sha, path)
+    m = MediaFile(sha256=sha, kind=kind, mime=mime, filename=Path(filename).name[:300], size=size, path=rel, origin=origin,
                   url=url, uploaded_by=user_id, source_item_id=item_id, seen_at=seen_at or utcnow())
-    if kind == "image":
-        with Image.open(io.BytesIO(raw)) as im:
-            m.width, m.height = im.size
-            m.phash, m.dhash = phash(im), dhash(im)
+    if dims:
+        m.width, m.height, m.phash, m.dhash = dims
     m.reused = False  # type: ignore[attr-defined]
     db.add(m)
     db.flush()
@@ -220,19 +271,24 @@ def check_exif(db: Session, m: MediaFile, im: Image.Image) -> None:
         notes.append(f"حُفظت ببرنامج تحرير: {sw}")
     if keep.get("DateTimeOriginal") and keep.get("DateTime") and keep["DateTimeOriginal"] != keep["DateTime"]:
         notes.append("تاريخ الالتقاط يختلف عن تاريخ آخر حفظ")
-    taken = exif_time(keep.get("DateTimeOriginal") or keep.get("DateTimeDigitized") or keep.get("DateTime") or "")
+    # تاريخ الالتقاط من DateTimeOriginal أو DateTimeDigitized فقط. DateTime وحده (يكتبه Photoshop وغيره عند الحفظ)
+    # هو «آخر حفظ للملف»: أضعف، ولا يُعرض كأنه التقاط.
+    taken = exif_time(keep.get("DateTimeOriginal") or keep.get("DateTimeDigitized") or "")
+    saved = exif_time(keep.get("DateTime") or "")
     if not keep and not gps:
         summary, grade = "لا بيانات وصفية (أغلب المنصات تحذفها عند الرفع)، فلا يُبنى عليها", "لا يكفي"
     else:
         device = f"{keep.get('Make', '')} {keep.get('Model', '')}".strip()
-        parts = [f"التقاط: {ar_datetime(taken)}" if taken else "تاريخ الالتقاط غير مذكور"]
+        parts = [f"التقاط: {ar_datetime(taken)}" if taken else
+                 f"تاريخ الالتقاط غير مذكور؛ آخر حفظ للملف: {ar_datetime(saved)}" if saved else "تاريخ الالتقاط غير مذكور"]
         if device:
             parts.append(f"الجهاز: {device}")
         if gps:
             parts.append("فيها موقع التقاط (GPS)")
         summary = "؛ ".join(notes + parts)
         grade = "مؤشر"  # البيانات الوصفية تُعدَّل بسهولة: مؤشر فقط
-    _add(db, m, "exif", grade, summary, {"tags": keep, "gps": gps, "notes": notes, "taken_at": taken.isoformat() if taken else None})
+    _add(db, m, "exif", grade, summary, {"tags": keep, "gps": gps, "notes": notes, "taken_at": taken.isoformat() if taken else None,
+                                         "saved_at": saved.isoformat() if saved else None})
 
 
 def exif_time(v: str) -> datetime | None:
@@ -253,34 +309,48 @@ def ar_datetime(d: datetime) -> str:
     return f"{d.day}/{d.month}/{d.year}، {h}:{d.minute:02d} {'ص' if d.hour < 12 else 'م'}"
 
 
-def ar_span(days: float) -> str:
-    """مدة مفهومة: «3 أيام»، «سنتان و4 أشهر»."""
+def ar_span(days: float, genitive: bool = False) -> str:
+    """مدة مفهومة: «3 أيام»، «سنتان و4 أشهر». genitive=True بعد حرف جر: «بسنتين و4 أشهر»، «بيومين»."""
+    from marsad.core.arabic import count_ar
+
     d = int(abs(days))
     if d < 1:
         return "أقل من يوم"
-    def cnt(n: int, one: str, two: str, few: str, many: str) -> str:
-        return one if n == 1 else two if n == 2 else f"{n} {few}" if 3 <= n <= 10 else f"{n} {many}"
+    g = genitive
     if d < 60:
-        return cnt(d, "يوم واحد", "يومان", "أيام", "يومًا")
+        return count_ar(d, "day", genitive=g)
     y, mo = divmod(round(d / 30.44), 12)
     if not y:
-        return cnt(mo, "شهر واحد", "شهران", "أشهر", "شهرًا")
-    ys = cnt(y, "سنة واحدة", "سنتان", "سنوات", "سنة")
-    return ys + (f" و{cnt(mo, 'شهر واحد', 'شهران', 'أشهر', 'شهرًا')}" if mo else "")
+        return count_ar(mo, "month", genitive=g)
+    return count_ar(y, "year", genitive=g) + (f" و{count_ar(mo, 'month', genitive=g)}" if mo else "")
+
+
+def by_span(days: float) -> str:
+    """«بسنتين و9 أشهر»، «بـ3 أيام»: الباء ملتصقة بالكلمة، ومع الرقم «بـ»."""
+    s = ar_span(days, genitive=True)
+    return ("بـ" if s[:1].isdigit() else "ب") + s
 
 
 def capture_vs(m: MediaFile, when: datetime | None) -> dict | None:
-    """يقارن وقت الالتقاط (EXIF) بتاريخ الادّعاء. مؤشر فقط: البيانات الوصفية تُعدَّل."""
+    """يقارن وقت الالتقاط (EXIF) بتاريخ الادّعاء. مؤشر فقط: البيانات الوصفية تُعدَّل.
+    إن لم يكن في الملف إلا «آخر حفظ» (DateTime) يُقارن به بعبارة أضعف (weak=True)."""
     ex = next((c for c in m.checks if c.check == "exif"), None)
-    taken = (ex.result or {}).get("taken_at") if ex else None
+    res = (ex.result or {}) if ex else {}
+    taken, weak = res.get("taken_at"), False
+    if not taken and res.get("saved_at"):
+        taken, weak = res["saved_at"], True
     if not taken or when is None:
         return None
     t = datetime.fromisoformat(taken)
     ref = when.astimezone(timezone.utc).replace(tzinfo=None) if when.tzinfo else when
     days = (ref - t).total_seconds() / 86400
+    src = "تاريخ آخر حفظ للملف، وهو أضعف من تاريخ الالتقاط" if weak else "بياناتها الوصفية"
     if days > 1:  # فرق المناطق الزمنية لا يتجاوز يومًا
-        return {"older": True, "days": round(days, 1), "text": f"الصورة أقدم من الادّعاء بـ{ar_span(days)} (حسب بياناتها الوصفية، وهي مؤشر لا يكفي وحده)"}
-    return {"older": False, "days": round(days, 1), "text": "تاريخ التقاط الصورة لا يسبق ظهور الادّعاء (حسب بياناتها الوصفية)"}
+        what = "الملف حُفظ قبل الادّعاء" if weak else "الصورة أقدم من الادّعاء"
+        return {"older": True, "weak": weak, "days": round(days, 1),
+                "text": f"{what} {by_span(days)} (حسب {src}؛ مؤشر لا يكفي وحده)"}
+    return {"older": False, "weak": weak, "days": round(days, 1),
+            "text": ("آخر حفظ للملف لا يسبق ظهور الادّعاء" if weak else "تاريخ التقاط الصورة لا يسبق ظهور الادّعاء") + f" (حسب {src})"}
 
 
 def c2pa_trust_anchors(db: Session) -> str:
@@ -571,8 +641,14 @@ def analyze(db: Session, m: MediaFile, claimed: datetime | None = None) -> Media
     db.flush()
     check_hashes(db, m)
     if m.kind == "image":
-        with Image.open(abs_path(m)) as im:
+        try:
+            im = _open_image(abs_path(m))
             im.load()
+        except LabError:
+            raise
+        except (OSError, SyntaxError, ValueError, MemoryError):
+            raise LabError(BAD_IMAGE) from None
+        with im:
             check_exif(db, m, im)
             check_c2pa(db, m)
             check_ela(db, m, im)

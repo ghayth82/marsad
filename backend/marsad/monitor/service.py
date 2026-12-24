@@ -51,9 +51,11 @@ def page_published(html: str, title: str = "", country: str = "") -> datetime | 
     return pubtime.from_page(html, title, country)[0]
 
 
-def extract(raw: bytes, url: str) -> dict:
-    """النص الكامل والعنوان والتاريخ والكاتب والصورة من صفحة الخبر."""
-    html = raw.decode("utf-8", errors="replace")
+def extract(raw: bytes, url: str, content_type: str = "") -> dict:
+    """النص الكامل والعنوان والتاريخ والكاتب والصورة من صفحة الخبر (بترميزها الصحيح، لا UTF-8 مفروضًا)."""
+    from marsad.monitor.fetch import decode_bytes
+
+    html = decode_bytes(raw, content_type)[0]
     text = trafilatura.extract(html, url=url, include_comments=False, include_tables=False, favor_precision=True) or ""
     md = trafilatura.extract_metadata(html, default_url=url)
     return {"text": text.strip(), "title": (md.title if md else "") or "", "author": (md.author if md else "") or "",
@@ -116,7 +118,7 @@ def store_entry(db: Session, src: Source, e: dict, fetch_full: bool = True) -> I
     if fetch_full and not e.get("full") and src.kind != "gdelt":
         try:
             r = fetch.get(e["url"])
-            x = extract(r.content, e["url"])
+            x = extract(r.content, e["url"], r.headers.get("content-type", ""))
             text = x["text"] or text or e.get("summary", "")
             title = title or x["title"]
             archive = archive_html(r.content, now, src.outlet.name if src.outlet else "", title)
@@ -246,7 +248,7 @@ def recheck_item(db: Session, item: Item) -> str:
                 return "delete"
             return "same"
         return "same"  # خطأ مؤقت: لا نستنتج حذفًا
-    x = extract(r.content, item.url)
+    x = extract(r.content, item.url, r.headers.get("content-type", ""))
     title = x["title"] or item.title
     text = x["text"] or item.text
     h = content_hash(title, text)

@@ -5,8 +5,6 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import re
 
 from sqlalchemy import select
@@ -72,18 +70,48 @@ def save(db: Session, user: User, data: dict, fig: OfficialFigure | None = None)
     return f
 
 
-def import_csv(db: Session, user: User, raw: bytes) -> dict:
-    text = raw.decode("utf-8-sig", errors="replace")
-    rd = csv.DictReader(io.StringIO(text))
+FIG_ROWS = 50_000  # أكثر من هذا في ملف أرقام رسمية واحد يُرفض برسالة
+
+
+def read_rows(raw: bytes, filename: str = "") -> list[tuple[int, dict]]:
+    """صفوف ملف الأرقام (CSV بأي ترميز وفاصل أو Excel) عبر القارئ الموحَّد: [(رقم السطر، {الحقل: القيمة})].
+    ما ليس جدولًا أو بلا عمود «المؤشر» يُرفض بـ FigureError عربية."""
+    from marsad.core import tables
+
+    names = {f: [f] for f in COLUMNS}
+    for ar, f in AR_COLUMNS.items():
+        names[f].append(ar)
+    look = tables.lookup(names)
+    try:
+        head, _ = tables.head_rows(raw, filename, 1)
+        if not head or "indicator" not in tables.map_header(head[0], look).values():
+            found = "، ".join(f"«{h}»" for h in (head[0] if head else []) if h)[:200]
+            raise FigureError("لم نجد عمود «المؤشر» (indicator). اجعل أول سطر عناوين الأعمدة: المؤشر، القيمة، الوحدة، التاريخ، الجهة. "
+                              f"الأعمدة التي وجدناها: {found or 'لا شيء'}.")
+        table, _ = tables.read_table(raw, filename, max_rows=FIG_ROWS)
+    except tables.TableError as e:
+        raise FigureError(str(e)) from None
+    mapping = tables.map_header(table[0], look)
+    out = []
+    for n, r in enumerate(table[1:], start=2):
+        row = {f: (r[i] if i < len(r) else "") for i, f in mapping.items()}
+        if any(v for v in row.values()):
+            out.append((n, row))
+    return out
+
+
+def import_csv(db: Session, user: User, raw: bytes, filename: str = "", progress=None) -> dict:
+    rows = read_rows(raw, filename)
     added, errors = 0, []
-    for i, row in enumerate(rd, start=2):
-        row = {AR_COLUMNS.get((k or "").strip(), (k or "").strip()): v for k, v in row.items()}
+    for k, (i, row) in enumerate(rows):
         try:
             save(db, user, row)
             added += 1
         except FigureError as e:
             errors.append(f"السطر {i}: {e}")
-    return {"added": added, "errors": errors[:50]}
+        if progress and k % 500 == 0:
+            progress(k, len(rows))
+    return {"added": added, "errors": errors[:50], "total": len(rows)}
 
 
 def latest(db: Session) -> list[OfficialFigure]:

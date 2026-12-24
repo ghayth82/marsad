@@ -66,7 +66,8 @@ def clean_url(raw: str) -> str:
             return h
     url = re.sub(r"^(https?):/+", lambda m: m.group(1).lower() + "://", url, flags=re.I)
     url = url.rstrip(".،")
-    if not re.match(r"^https?://", url, re.I):
+    explicit = bool(re.match(r"^https?://", url, re.I))  # «http://localhost:8000»: اسم دون نقطة مقبول مع البروتوكول فقط
+    if not explicit:
         url = "https://" + url.lstrip("/")
     p = urlsplit(url)
     host = p.hostname or ""
@@ -86,7 +87,8 @@ def clean_url(raw: str) -> str:
     netloc_port = p.netloc.rsplit(":", 1)
     if len(netloc_port) == 2 and "]" not in netloc_port[1]:
         p = p._replace(netloc=netloc_port[0] + ":" + netloc_port[1].translate(_HOST_DIGITS))
-    if not host or "." not in host.strip(".") or " " in host:
+    bare_ok = explicit and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,62})", host.lower() or "-") is not None
+    if not host or ("." not in host.strip(".") and not bare_ok) or " " in host:
         raise ValueError("الرابط غير صحيح")
     try:
         port = p.port

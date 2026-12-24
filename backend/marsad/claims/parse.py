@@ -172,7 +172,8 @@ def date_display(iso: str) -> str:
 _CTRL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]")
 
 
-_E = "\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\ufe0f\u200d"
+# الرموز التعبيرية وعلامات التعجب المزخرفة (‼ ⁉) والأسهم والأشكال
+_E = "\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u203C\u2049\u2190-\u21FF\u2300-\u23FF\u25A0-\u25FF\ufe0f\u200d"
 # بادئة الإنذار في أول الرسالة («عاجل جدا 🚨🚨»، «🔴 هام:») حين تليها علامة أو رمز، لا حين تكون جزءًا من الجملة («تحذير من منخفض»)
 _ALARM = re.compile(rf"^[\s{_E}!:.\-–—|*]*(?:(?:خبر\s+)?عاجل|هام|مهم|ضروري|تنبيه|تحذير|انتبهوا|عاجل\s+وهام)(?:\s+جد[اًا]+)?"
                     rf"[\s]*[{_E}!:.\-–—|*\n]+[\s{_E}!:.\-–—|*]*")
@@ -180,7 +181,11 @@ _ALARM = re.compile(rf"^[\s{_E}!:.\-–—|*]*(?:(?:خبر\s+)?عاجل|هام|�
 _CTA = [
     re.compile(r"[,،.!]?\s*(?:انشر|شارك|ارسل|أرسل|عمم|وزع|انقل)\w*(?:\s+\S+){0,4}?\s+(?:قبل\s+(?:ما\s+|أن\s+|ان\s+)?"
                r"(?:تنحذف|تحذف|يحذف|ينحذف|الحذف|حذفه\w*|يتم\s+حذف\w*)|(?:ولك|لك|وتؤجر|تؤجر)\w*(?:\s+الأجر|\s+الاجر)?|"
-               r"على\s+(?:أوسع|اوسع)\s+نطاق|للجميع|لكل\s+(?:من\s+تحب|معارفك|الناس|المجموعات|الأصدقاء|الاصدقاء))[^\n.!؟]*[.!؟]*"),
+               r"على\s+(?:أوسع|اوسع)\s+نطاق|للجميع|لكل\s+(?:من\s+تحب|معارفك|الناس|المجموعات|الأصدقاء|الاصدقاء)|"
+               r"لتعم\s+(?:الفائدة|الفائده)|(?:لأكبر|لاكبر|لأكثر|لاكثر)\s+عدد)[^\n.!؟]*[.!؟]*"),
+    # «ولكم الأجر»، «ولكم الأجر والثواب»، «جزاكم الله خيرًا» في آخر الرسالة
+    re.compile(r"[,،.!]?\s*(?:ولكم|ولك|لكم)\s+(?:الأجر|الاجر)(?:\s+والثواب)?[^\n.!؟]*[.!؟]*"),
+    re.compile(r"[,،.!]?\s*جزاكم\s+الله\s+(?:خيرًا|خيرا|خير)[^\n.!؟]*[.!؟]*"),
     re.compile(r"[,،.!]?\s*(?:أمانة|امانة|امانه)\s+(?:في|ب)\s*(?:رقبتك|ذمتك)\w*[^\n.!؟]*[.!؟]*"),
     re.compile(r"[,،.!]?\s*لا\s+(?:تخلي|تجعل|تخل)\w*\s+(?:الرسالة|الرساله|الخبر)?\s*(?:تقف|توقف)\s+عندك[^\n.!؟]*[.!؟]*"),
     re.compile(r"(?:^|\n|\s)[-–—]*\s*(?:منقول|منقوول|#منقول)\s*[.!]*(?=\s*$|\n)", re.M),
@@ -213,7 +218,7 @@ def clean_text(text: str) -> tuple[str, list[str]]:
         t, n = rx.subn(" ", t)
         if n and label not in removed:
             removed.append(label)
-    t, n = re.subn(r"(([\U0001F000-\U0001FAFF\u2600-\u27BF])(?:[\U0001F3FB-\U0001F3FF\ufe0f\u200d]*))\1{3,}", r"\1\1\1", t)
+    t, n = re.subn(r"(([\U0001F000-\U0001FAFF\u2600-\u27BF\u203C\u2049])(?:[\U0001F3FB-\U0001F3FF\ufe0f\u200d]*))\1{3,}", r"\1\1\1", t)
     if n:
         removed.append("تكرار الرموز التعبيرية")
     t = _CTRL.sub("", t)
@@ -239,9 +244,20 @@ def parse(text: str) -> dict:
         wa = {"sender": first["sender"], "time": first["time"].isoformat() if first["time"] else None,
               "messages": len(msgs), "senders": list(dict.fromkeys(m["sender"] for m in msgs))[:10]}
         removed.insert(0, "ترويسة واتساب (الوقت والمرسل)")
-    return {"original": original, "clean": clean, "links": extract_links(clean), "phones": extract_phones(clean),
+    links = extract_links(clean)
+    if links:  # الروابط تُحفظ منفصلة (روابطَ للمصدر)، ولا تبقى داخل جملة الادّعاء؛ الأصل محفوظ كما هو
+        clean = strip_links(clean)
+        removed.append("الروابط (محفوظة منفصلة)")
+    return {"original": original, "clean": clean, "links": links, "phones": extract_phones(clean),
             "dates": extract_dates(clean), "amounts": extract_amounts(clean), "whatsapp": wa, "removed": removed,
             "first_seen": next((m["time"] for m in msgs if m["time"]), None)}
+
+
+def strip_links(text: str) -> str:
+    """النص دون الروابط، بمسافات مرتبة. «شاهد الفيديو: https://… » ← «شاهد الفيديو»."""
+    t = _URL.sub(" ", text)
+    lines = [" ".join(ln.split()).strip(" :-–—|") for ln in t.split("\n")]
+    return "\n".join(ln for ln in lines if ln).strip()
 
 
 def looks_like_whatsapp(text: str) -> bool:

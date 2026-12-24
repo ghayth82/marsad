@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 import socket
 import threading
 import time
@@ -313,14 +314,80 @@ def require_html(r: httpx.Response) -> httpx.Response:
     return r
 
 
+_META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?\s*([A-Za-z0-9_\-:.]+)""", re.I)
+_XML_DECL = re.compile(r"^\s*<\?xml[^>]*\?>", re.I)
+
+
+def _codec(name: str) -> str | None:
+    import codecs
+
+    n = (name or "").strip().strip("\"'").lower()
+    if not n:
+        return None
+    n = {"windows-1256": "cp1256", "x-user-defined": "cp1252", "iso-8859-6": "iso8859_6", "utf8": "utf-8"}.get(n, n)
+    try:
+        return codecs.lookup(n).name
+    except LookupError:
+        return None
+
+
+def decode_bytes(raw: bytes, content_type: str = "") -> tuple[str, str]:
+    """نص الصفحة بترميزها الصحيح: (النص، الترميز).
+
+    الترتيب: ترويسة HTTP ← <meta charset> ← BOM ← UTF-8 صارم ← cp1256 (أكثر ترميز قديم شيوعًا في المواقع العربية)
+    ← charset_normalizer. الموقع الذي لا يعلن ترميزه لا يُقرأ latin-1 فتظهر أسماؤه «ÙÙÙØ¹»."""
+    raw = raw or b""
+    cands: list[str] = []
+    m = re.search(r"charset\s*=\s*([^\s;]+)", content_type or "", re.I)
+    if m and _codec(m.group(1)):
+        cands.append(_codec(m.group(1)))  # type: ignore[arg-type]
+    mm = _META_CHARSET.search(raw[:4096])
+    if mm and _codec(mm.group(1).decode("ascii", "ignore")):
+        cands.append(_codec(mm.group(1).decode("ascii", "ignore")))  # type: ignore[arg-type]
+    for bom, enc in ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16")):
+        if raw.startswith(bom):
+            return raw.decode(enc, errors="replace"), enc
+    for enc in cands:
+        # موقع يعلن latin-1 وهو في الحقيقة UTF-8 (خطأ شائع): الإعلان الغربي لا يُصدَّق إن كان النص UTF-8 سليمًا
+        if enc in ("latin-1", "iso8859-1", "cp1252", "ascii"):
+            try:
+                return raw.decode("utf-8"), "utf-8"
+            except UnicodeDecodeError:
+                pass
+        try:
+            return raw.decode(enc), enc
+        except (UnicodeDecodeError, LookupError):
+            continue
+    try:
+        return raw.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        pass
+    try:
+        t = raw.decode("cp1256")
+        if sum(1 for ch in t if "\u0600" <= ch <= "\u06ff") >= max(3, len(t) // 200):
+            return t, "cp1256"
+    except UnicodeDecodeError:
+        pass
+    try:
+        from charset_normalizer import from_bytes
+
+        best = from_bytes(raw[:200_000]).best()
+        if best is not None and best.encoding:
+            return raw.decode(best.encoding, errors="replace"), best.encoding
+    except Exception:  # noqa: BLE001
+        pass
+    return raw.decode("utf-8", errors="replace"), "utf-8"
+
+
+def decode_html(r: httpx.Response) -> str:
+    return decode_bytes(r.content, r.headers.get("content-type", ""))[0]
+
+
 def parse_html(r: httpx.Response):
-    """يحلل الصفحة بترميزها الصحيح: من ترويسة HTTP إن وُجد، وإلا من داخل الصفحة."""
+    """يحلل الصفحة بترميزها الصحيح (decode_bytes)، ثم يحلل النص نفسه لا البايتات."""
     from lxml import html as lxml_html
 
-    ctype = r.headers.get("content-type", "").lower()
-    if "charset=" in ctype:
-        try:
-            return lxml_html.fromstring(r.text)
-        except ValueError:  # نص فيه إعلان ترميز XML
-            pass
-    return lxml_html.fromstring(r.content)
+    text = _XML_DECL.sub("", decode_html(r), count=1)
+    if not text.strip():
+        return lxml_html.fromstring("<html></html>")
+    return lxml_html.fromstring(text)

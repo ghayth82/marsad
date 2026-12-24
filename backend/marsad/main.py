@@ -132,8 +132,16 @@ def _sqlite() -> bool:
 
 
 def _big_int(request: Request, exc: Exception):
-    """رقم أكبر مما تحفظه قاعدة البيانات (/api/claims/99999999999999999999): لا يوجد شيء بهذا الرقم."""
-    return JSONResponse({"detail": "غير موجود"}, status_code=404)
+    """رقم أكبر مما تحفظه قاعدة البيانات في المسار (/api/claims/99999999999999999999): لا يوجد شيء بهذا الرقم (404).
+    غير ذلك (تاريخ مثل start=0001-01-01 يفيض عند التحويل، أو رقم ضخم في الاستعلام): 422 برسالة تقول ما الخطأ."""
+    import re as _re
+
+    if any(seg.isdigit() and len(seg) > 15 for seg in request.url.path.split("/")):
+        return JSONResponse({"detail": "غير موجود"}, status_code=404)
+    q = str(request.url.query or "")
+    if _re.search(r"\d{1,4}-\d{1,2}-\d{1,2}", q) or any(w in str(exc).lower() for w in ("date", "year", "time")):
+        return JSONResponse({"detail": "تاريخ خارج النطاق. اختر تاريخًا بين سنة 1900 وسنة 2100."}, status_code=422)
+    return JSONResponse({"detail": "رقم خارج النطاق المقبول."}, status_code=422)
 
 
 def _bootstrap() -> None:
@@ -247,6 +255,16 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
 
     app.add_exception_handler(DataError, _data_error)
 
+    from sqlalchemy.exc import StatementError
+
+    async def _statement_error(request: Request, exc: StatementError):
+        """قيمة فاضت عند تحويلها للقاعدة (تاريخ مثل 0001-01-01 بعد فرق التوقيت): 422 أو 404 لا خطأ داخلي."""
+        if isinstance(getattr(exc, "orig", None), OverflowError):
+            return _big_int(request, exc.orig)
+        raise exc
+
+    app.add_exception_handler(StatementError, _statement_error)
+
     from sqlalchemy.exc import OperationalError
 
     async def _busy(request: Request, exc: OperationalError):
@@ -316,6 +334,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
 
     app.include_router(search_all.router)
     from marsad.api import intake as intake_api; app.include_router(intake_api.router)  # noqa: E702
+    from marsad.api import jobs as jobs_api; app.include_router(jobs_api.router)  # noqa: E702 — مهام الاستيراد في الخلفية
     from marsad.api import classroom as classroom_api; app.include_router(classroom_api.router)  # noqa: E702
     from marsad.api import campaigns as campaigns_api; app.include_router(campaigns_api.router)  # noqa: E702
     from marsad.api import share as share_api; app.include_router(share_api.router); share_api.install(app)  # noqa: E702

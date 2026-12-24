@@ -160,6 +160,7 @@ def claim(cid: int, request: Request, _: User = Depends(viewer), db: Session = D
             "disagreement": core.disagreement(c),
             "factcheck": (c.meta or {}).get("factcheck"), "tip": (c.meta or {}).get("tip"),
             "transcript": (c.meta or {}).get("transcript"),
+            "seen_before_media": (c.meta or {}).get("seen_before_media", []),  # «شوهدت من قبل» لملف أُرسل إلى المرصد
             "claimreview": core.claimreview(db, c, str(request.base_url), _org(db))}
 
 

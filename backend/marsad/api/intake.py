@@ -41,6 +41,8 @@ ACTIONS = {
     "case_keep": ("أضفه إلى تحقيق", "يُحفظ في ملفات التحقيق كما هو، دون قراءة محتواه", ("cases.create", "stories.write")),
     "import_sources": ("استورد مصادر", "معاينة الجدول قبل إضافة ما فيه من روابط", ("sources.manage",)),
     "rumor": ("سجّله شائعة للتحقق", "يُحفظ نصًا نظيفًا، والأصل محفوظ معه", ("claims.create",)),
+    "rumor_media": ("سجّلها شائعة وأرفقها", "اكتب الادّعاء في جملة، فتُسجَّل شائعة والملف فيها دليلًا بعد فحصه", ("claims.create",)),
+    "media_fetch": ("اجلب الفيديو من الرابط", "يُنزَّل الفيديو من المنصة (إن فعّله المدير) وتُستخرج لقطاته للبحث العكسي", ("labs.use",)),
 }
 
 
@@ -135,7 +137,22 @@ def _table_links(raw: bytes, name: str) -> dict | None:
     return {"links": n, "rows": len(recs), "columns": cols["columns"], **info} if n else None
 
 
-def _detect_file(user: User, raw: bytes, name: str, size: int) -> dict:
+def _seen_file(db: Session | None, raw: bytes, size: int, sha256: str = "") -> list[dict]:
+    """«شوهدت من قبل» للملف المسحوب: بصمته التامة (من الملف كله، أو من المتصفح لملف أكبر من العينة) والإدراكية للصورة."""
+    if db is None:
+        return []
+    from marsad.labs import seen
+
+    try:
+        h = seen.hashes_of(raw) if len(raw) >= size else {"sha256": "", "phash": ""}
+        if sha256 and len(sha256) == 64 and all(c in "0123456789abcdef" for c in sha256.lower()):
+            h["sha256"] = sha256.lower()
+        return seen.media_seen_before(db, sha=h["sha256"], phash=h["phash"])
+    except Exception:  # noqa: BLE001 — التنبيه إضافة، لا يمنع التعرّف
+        return []
+
+
+def _detect_file(user: User, raw: bytes, name: str, size: int, db: Session | None = None, sha256: str = "") -> dict:
     if not raw:
         return {"kind": "empty", "label": "ملف فارغ", "filename": name, "size": 0,
                 "details": ["الملف فارغ، لا شيء فيه لنقرأه أو نحفظه. تأكد أنك اخترت الملف الصحيح ثم أعد المحاولة."],
@@ -146,13 +163,11 @@ def _detect_file(user: User, raw: bytes, name: str, size: int) -> dict:
     f = sniff_file(raw, name)
     k = f["kind"]
     out = {"kind": k, "label": f["label"], "filename": name, "size": size, "details": []}
-    if k in ("image", "video"):
-        out["actions"] = _actions(user, ["media_lab"])
-        out["hidden"] = _hidden(user, ["media_lab"])
-        return out
-    if k == "audio":
-        out["actions"] = _actions(user, ["audio_lab"])
-        out["hidden"] = _hidden(user, ["audio_lab"])
+    if k in ("image", "video", "audio"):
+        ids = ["media_lab" if k != "audio" else "audio_lab", "rumor_media"]
+        out["actions"] = _actions(user, ids)
+        out["hidden"] = _hidden(user, ids[:1])
+        out["seen_before"] = _seen_file(db, raw, size, sha256) if k != "audio" else []
         return out
     ids = ["case_keep"] if k == "unknown" else ["case"]
     if k in ("excel", "table", "text"):
@@ -221,12 +236,12 @@ def split_links(text: str) -> list[str] | None:
     return out
 
 
-def _detect_text(user: User, text: str) -> dict:
+def _detect_text(user: User, text: str, db: Session | None = None) -> dict:
     t = _safe_text(text).strip()
     if not t:
         return {"kind": "empty", "label": "لا شيء بعد", "details": [], "actions": [], "hidden": []}
     if len(t) > TEXT_MAX:
-        out = _detect_text(user, t[:TEXT_MAX])
+        out = _detect_text(user, t[:TEXT_MAX], db)
         out["details"] = [*out.get("details", []), f"النص طويل جدًا: قرأنا أول {TEXT_MAX:,} حرف فقط، وتُرك الباقي."]
         out["truncated"] = True
         return out
@@ -280,6 +295,13 @@ def _detect_text(user: User, text: str) -> dict:
     ids = ["rumor"]
     out = {"kind": "text", "label": label, "text": t[:20000], "parsed": p, "details": details,
            "actions": _actions(user, ids), "hidden": _hidden(user, ids)}
+    if db is not None and len(p["clean"]) >= 15:
+        from marsad.labs import seen
+
+        try:
+            out["seen_before"] = seen.text_seen_before(db, p["clean"][:4000])
+        except Exception:  # noqa: BLE001
+            out["seen_before"] = []
     if len(" ".join(p["clean"].split())) < 10:
         out["actions"] = []
         out["details"].append("النص قصير جدًا ليُسجَّل ادّعاءً: اكتب جملة كاملة (10 أحرف على الأقل).")
@@ -309,8 +331,9 @@ async def detect(request: Request, user: User = Depends(current_user), db: Sessi
                     raise HTTPException(422, "حجم الملف يجب أن يكون رقمًا صحيحًا موجبًا.")
                 size = int(given) or len(raw)
             # قراءة الجدول أو المستند عمل ثقيل: خارج حلقة الخادم كي لا يتوقف لغيره
-            return await run_in_threadpool(_detect_file, user, raw, _safe_text(getattr(f, "filename", "")), size)
-        return await run_in_threadpool(_detect_text, user, _safe_text(form.get("text")))
+            sha = str(form.get("sha256") or "").strip()[:64]
+            return await run_in_threadpool(_detect_file, user, raw, _safe_text(getattr(f, "filename", "")), size, db, sha)
+        return await run_in_threadpool(_detect_text, user, _safe_text(form.get("text")), db)
     raw_body = await request.body()
     if len(raw_body) > BODY_MAX:
         raise HTTPException(413, "النص أطول من أن يُقرأ هنا. ارفعه ملفًا نصيًا بدل لصقه.")
@@ -325,7 +348,7 @@ async def detect(request: Request, user: User = Depends(current_user), db: Sessi
     text = body.get("text")
     if text is not None and not isinstance(text, (str, int, float)):
         raise HTTPException(422, "أرسل نصًا أو ملفًا")
-    return await run_in_threadpool(_detect_text, user, _safe_text(text))
+    return await run_in_threadpool(_detect_text, user, _safe_text(text), db)
 
 
 @router.get("/title")

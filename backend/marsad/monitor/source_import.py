@@ -8,31 +8,20 @@
 
 from __future__ import annotations
 
-import csv
-import io
 import re
-import zipfile
 
 from marsad.monitor.discover import canonical_url, clean_url, guess_kind, looks_like_url, outlet_name_from_host
 from marsad.text import normalize_ar
 
 
-class ImportProblem(ValueError):
-    pass
+from marsad.core import tables
+from marsad.core.tables import BAD_EXCEL, DELIMS_AR, NOT_TABLE, TableError  # noqa: F401 — للتوافق
+from marsad.core.tables import _binary, _garbled  # noqa: F401
+from marsad.core.tables import cell as _cell
+from marsad.core.tables import decode  # noqa: F401
 
-
-BAD_EXCEL = "الملف تالف أو ليس ملف Excel صحيحًا. افتحه في Excel واحفظه من جديد (‎.xlsx أو CSV) ثم أعد المحاولة."
-NOT_TABLE = ("هذا الملف ليس جدولًا نصيًا (CSV) ولا ملف Excel؛ يبدو ملفًا من نوع آخر. "
-             "احفظ القائمة من Excel بصيغة CSV أو ‎.xlsx، أو الصق الروابط مباشرة.")
-_CTRL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
-
-
-def _cell(v) -> str:
-    """خلية نظيفة: دون محارف التحكم، ودون الفاصلة العليا التي نضعها أمام ما قد يُقرأ معادلة عند التصدير."""
-    t = _CTRL.sub("", "" if v is None else str(v)).strip()
-    if len(t) > 1 and t[0] == "'" and t[1] in "=+-@":
-        t = t[1:]
-    return t
+ImportProblem = TableError  # قارئ الجداول الموحَّد (core/tables.py) يرفع TableError؛ الاسم القديم باقٍ للتوافق
+IMPORT_ROWS = 20_000  # أكثر من هذا في قائمة مصادر واحدة يُرفض برسالة
 
 
 # عنوان العمود (بعد التوحيد) ← الحقل
@@ -61,121 +50,13 @@ KIND_VALUES = {"rss": "rss", "خلاصه": "rss", "خلاصه rss": "rss", "site
                "social": "social", "منصه تواصل": "social"}
 
 
-def decode(raw: bytes) -> tuple[str, str]:
-    """(النص، اسم الترميز بالعربية)."""
-    if raw.startswith(b"\xef\xbb\xbf"):
-        return raw[3:].decode("utf-8", errors="replace"), "UTF-8"
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return raw.decode("utf-16", errors="replace"), "UTF-16 (نص يونيكود من Excel)"
-    head = raw[:4000]
-    if len(head) >= 4:  # UTF-16 دون BOM: البايت العالي لكل حرف 0 (لاتيني) أو 6 (عربي)
-        odd, even = head[1::2], head[0::2]
-        hi = lambda b: sum(x in (0, 6) for x in b) / max(1, len(b))  # noqa: E731
-        if hi(odd) > 0.85 and hi(even) < 0.5:
-            return raw.decode("utf-16-le", errors="replace"), "UTF-16 (نص يونيكود من Excel)"
-        if hi(even) > 0.85 and hi(odd) < 0.5:
-            return raw.decode("utf-16-be", errors="replace"), "UTF-16 (نص يونيكود من Excel)"
-    try:
-        return raw.decode("utf-8"), "UTF-8"
-    except UnicodeDecodeError:
-        return raw.decode("cp1256", errors="replace"), "Windows-1256 (عربي ويندوز)"
+def read_table(raw: bytes, filename: str = "", max_rows: int | None = IMPORT_ROWS) -> tuple[list[list[str]], dict]:
+    """الجدول خامًا (صفوف من خلايا) ومعلومات القراءة، عبر القارئ الموحَّد."""
+    return tables.read_table(raw, filename, max_rows)
 
 
-def _xlsx_rows(raw: bytes) -> list[list[str]]:
-    from openpyxl import load_workbook
-
-    try:
-        wb = load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-    except Exception:  # noqa: BLE001 — ملف تالف بأي شكل (zip مكسور، XML ناقص، ليس Excel)
-        raise ImportProblem(BAD_EXCEL) from None
-    out: list[list[str]] = []
-    try:
-        sheets = list(wb.worksheets)
-    except Exception:  # noqa: BLE001
-        raise ImportProblem(BAD_EXCEL) from None
-    for ws in sheets:  # أول ورقة فيها بيانات
-        try:
-            rows = [[_cell(v) for v in r] for r in ws.iter_rows(values_only=True)]
-        except ImportProblem:
-            raise
-        except Exception:  # noqa: BLE001
-            raise ImportProblem(BAD_EXCEL) from None
-        rows = [r for r in rows if any(r)]
-        if rows:
-            out = rows
-            break
-    wb.close()
-    return out
-
-
-DELIMS_AR = {",": "فاصلة", ";": "فاصلة منقوطة", "\t": "Tab", "|": "خط عمودي", "": "سطر لكل رابط"}
-
-
-def read_table(raw: bytes, filename: str = "") -> tuple[list[list[str]], dict]:
-    """الجدول خامًا (صفوف من خلايا) ومعلومات القراءة."""
-    name = (filename or "").lower()
-    if raw[:2] == b"PK" or name.endswith((".xlsx", ".xlsm")):
-        try:
-            with zipfile.ZipFile(io.BytesIO(raw)) as z:
-                if not any(n.startswith("xl/") for n in z.namelist()):
-                    raise ImportProblem("هذا ملف مضغوط أو مستند Word، لا جدول. احفظ القائمة من Excel أو كملف CSV.")
-            return _xlsx_rows(raw), {"format": "Excel", "encoding": "", "delimiter": ""}
-        except zipfile.BadZipFile:
-            raise ImportProblem(BAD_EXCEL) from None
-    if raw[:4] == b"\xd0\xcf\x11\xe0":
-        raise ImportProblem("هذا ملف Excel قديم (‎.xls). افتحه في Excel واحفظه بصيغة ‎.xlsx أو CSV، ثم أعد المحاولة.")
-    if raw[:4] == b"%PDF":
-        raise ImportProblem("هذا ملف PDF، لا جدول. انسخ الروابط منه والصقها هنا، أو احفظ القائمة من Excel.")
-    text, enc = decode(raw)
-    if (not enc.startswith("UTF-16") and _binary(raw)) or _garbled(text):
-        raise ImportProblem(NOT_TABLE)
-    return read_text_table(text, enc)
-
-
-def _binary(raw: bytes) -> bool:
-    """ملف ثنائي (صورة، برنامج، ملف مضغوط بامتداد ‎.csv): بايتات صفرية دون أن يكون UTF-16."""
-    head = raw[:4000]
-    if not head or raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return False
-    zeros = head.count(0)
-    # يُستدعى لما ليس UTF-16 (ذاك فيه أصفار منتظمة)؛ صفر عابر في نص لا يجعله ثنائيًا
-    return zeros > max(4, len(head) * 0.01)
-
-
-def _garbled(text: str) -> bool:
-    """نص فكّه الترميز لكنه رموز بلا معنى: محارف تحكم أو بدائل (�) كثيرة."""
-    head = text[:4000]
-    if not head:
-        return False
-    bad = sum(1 for ch in head if ch == "\ufffd" or (ord(ch) < 32 and ch not in "\t\n\r"))
-    return bad > max(3, len(head) * 0.02)
-
-
-def read_text_table(text: str, enc: str = "") -> tuple[list[list[str]], dict]:
-    text = _CTRL.sub("", text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n"))
-    lines = [ln for ln in text.split("\n") if ln.strip()]
-    if not lines:
-        raise ImportProblem("الملف فارغ.")
-    sample = "\n".join(lines[:30])
-    delim = ""
-    try:
-        delim = csv.Sniffer().sniff(sample, delimiters=",;\t|").delimiter
-    except csv.Error:
-        counts = {d: sample.count(d) for d in (",", ";", "\t", "|")}
-        best = max(counts, key=counts.get)
-        delim = best if counts[best] else ""
-    if delim and all(looks_like_url(ln.strip()) for ln in lines[:20]) and not any(delim in ln for ln in lines[:20] if delim != ","):
-        delim = ""  # قائمة روابط فقط: الفاصلة داخل الرابط ليست فاصل أعمدة
-    if delim:
-        csv.field_size_limit(max(csv.field_size_limit(), 8 * 1024 * 1024))  # خلية طويلة (ملاحظات) حتى 8 ميغابايت
-        try:
-            rows = [[_cell(c) for c in r] for r in csv.reader(io.StringIO("\n".join(lines)), delimiter=delim)]
-        except csv.Error:
-            raise ImportProblem("تعذّرت قراءة الملف جدولًا: فيه خلية طويلة جدًا أو علامات اقتباس غير مغلقة. "
-                                "افتحه في Excel واحفظه من جديد بصيغة CSV أو xlsx.") from None
-    else:
-        rows = [[_cell(ln)] for ln in lines]
-    return rows, {"format": "CSV" if delim else "نص", "encoding": enc, "delimiter": DELIMS_AR.get(delim, delim)}
+def read_text_table(text: str, enc: str = "", max_rows: int | None = IMPORT_ROWS) -> tuple[list[list[str]], dict]:
+    return tables.read_text_table(text, enc, max_rows)
 
 
 def _field(header: str) -> str | None:

@@ -825,28 +825,74 @@ def graph(c: Case, links: list[dict], include_suggested: bool = True) -> dict:
 
 # ---------- العقوبات والأشخاص ذوو النفوذ ----------
 
-def import_sanctions(db: Session, list_name: str, raw: bytes) -> int:
-    """يقبل ملف OpenSanctions «targets.simple.csv» أو ملفًا بسيطًا بأعمدة name,aliases,countries,program."""
-    import csv
+SANCTION_CHUNK = 2000
 
-    text = raw.decode("utf-8-sig", "replace")
-    rows = csv.DictReader(io.StringIO(text))
-    if not rows.fieldnames or "name" not in rows.fieldnames:
-        raise CaseError("الملف يحتاج عمود name على الأقل")
-    for old in db.scalars(select(SanctionEntry).where(SanctionEntry.list_name == list_name)):
-        db.delete(old)
-    n = 0
-    for r in rows:
-        name = (r.get("name") or "").strip()
-        if not name:
-            continue
-        aliases = [a.strip() for a in re.split(r"[;|]", r.get("aliases") or "") if a.strip()]
-        topics = (r.get("sanctions") or r.get("program") or "")
-        db.add(SanctionEntry(list_name=list_name[:100], ext_id=(r.get("id") or "")[:120], schema=(r.get("schema") or "")[:30],
-                             name=name[:400], norm=normalize_ar(name)[:400], aliases="|".join(normalize_ar(a) for a in aliases)[:20000],
-                             countries=(r.get("countries") or "")[:200], programs=topics[:5000],
-                             is_pep="role.pep" in (r.get("topics") or "") or "pep" in list_name.lower()))
-        n += 1
+
+def import_sanctions(db: Session, list_name: str, src, filename: str = "", progress=None) -> int:
+    """يقبل ملف OpenSanctions «targets.simple.csv» أو ملفًا بسيطًا بأعمدة name,aliases,countries,program (CSV بأي ترميز أو Excel).
+
+    src: بايتات الملف أو مساره على القرص (للقوائم الكبيرة: يُقرأ صفًا صفًا). القائمة القديمة بالاسم نفسه تُحذف دفعة واحدة،
+    والجديدة تُدرج دفعات من 2000 صف. progress(done, total_bytes_or_rows) اختياري."""
+    from pathlib import Path
+
+    from sqlalchemy import delete, insert
+
+    from marsad.core import tables
+
+    try:
+        if isinstance(src, (bytes, bytearray)):
+            table, _ = tables.read_table(bytes(src), filename)
+            rows_iter, total = iter(table), len(table)
+        else:
+            rows_iter, info = tables.iter_file(Path(src), filename)
+            total = 0
+            if info.get("format") != "Excel":  # عدد الأسطر تقريبًا للنسبة المئوية (قراءة سريعة بلا تحليل)
+                with open(src, "rb") as fh:
+                    while chunk := fh.read(1024 * 1024):
+                        total += chunk.count(b"\n")
+                if info.get("encoding", "").startswith("UTF-16"):
+                    total = max(1, total)
+        header = next(rows_iter, None)
+    except tables.TableError as e:
+        raise CaseError(str(e)) from None
+    if not header:
+        raise CaseError("الملف فارغ.")
+    cols = {str(h).strip().lower(): i for i, h in enumerate(header)}
+    if "name" not in cols and "الاسم" in cols:
+        cols["name"] = cols["الاسم"]
+    if "name" not in cols:
+        found = "، ".join(f"«{h}»" for h in header if h)[:200]
+        raise CaseError(f"الملف يحتاج عمود name على الأقل. الأعمدة التي وجدناها: {found or 'لا شيء'}.")
+    db.execute(delete(SanctionEntry).where(SanctionEntry.list_name == list_name[:100]))
+
+    def get(r: list[str], k: str) -> str:
+        i = cols.get(k)
+        return r[i] if i is not None and i < len(r) else ""
+
+    pep_list = "pep" in list_name.lower()
+    n, batch = 0, []
+    try:
+        for r in rows_iter:
+            name = get(r, "name").strip()
+            if not name:
+                continue
+            aliases = [a.strip() for a in re.split(r"[;|]", get(r, "aliases")) if a.strip()]
+            topics = get(r, "sanctions") or get(r, "program")
+            batch.append({"list_name": list_name[:100], "ext_id": get(r, "id")[:120], "schema": get(r, "schema")[:30],
+                          "name": name[:400], "norm": normalize_ar(name)[:400],
+                          "aliases": "|".join(normalize_ar(a) for a in aliases)[:20000],
+                          "countries": get(r, "countries")[:200], "programs": topics[:5000],
+                          "is_pep": "role.pep" in get(r, "topics") or pep_list})
+            n += 1
+            if len(batch) >= SANCTION_CHUNK:
+                db.execute(insert(SanctionEntry), batch)
+                batch = []
+                if progress:
+                    progress(n, max(total, n + 1))
+    except tables.TableError as e:
+        raise CaseError(str(e)) from None
+    if batch:
+        db.execute(insert(SanctionEntry), batch)
     db.flush()
     return n
 

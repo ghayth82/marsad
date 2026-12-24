@@ -640,10 +640,37 @@ def import_preview(file: UploadFile | None = File(None), text: str = Form(""), _
 def import_file(bg: BackgroundTasks, file: UploadFile | None = File(None), text: str = Form(""),
                       actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
     recs, _ = _upload_records(file, text)
-    out = _import_rows(db, actor, recs)
-    _discover_soon(bg, out.pop("ids"))
-    db.commit()
-    return out
+    if len(recs) <= IMPORT_INLINE:
+        out = _import_rows(db, actor, recs)
+        _discover_soon(bg, out.pop("ids"))
+        db.commit()
+        return out
+    from marsad.core import jobs
+
+    def run(jdb, progress, *_a) -> dict:
+        u = jdb.get(User, actor.id)
+        total = {"added": 0, "skipped": 0, "errors": [], "results": [], "ids": []}
+        for k in range(0, len(recs), 100):  # دفعات: التقدّم يظهر، وما أُضيف يُحفظ أولًا بأول
+            part = _import_rows(jdb, u, recs[k:k + 100])
+            jdb.commit()
+            total["added"] += part["added"]
+            total["skipped"] += part["skipped"]
+            total["errors"] += part["errors"]
+            total["results"] += part["results"]
+            total["ids"] += part["ids"]
+            progress(min(k + 100, len(recs)), len(recs))
+        ids = total.pop("ids")
+        for sid in ids[:DISCOVER_NOW]:
+            if _claim(sid):
+                check_now_bg(sid, claimed=True)
+        total["errors"] = total["errors"][:500]
+        total["results"] = [r for r in total["results"] if r["status"] == "error"][:500]
+        return total
+
+    return jobs.start("sources.import", actor.id, run, title="استيراد قائمة المصادر")
+
+
+IMPORT_INLINE = 300  # قائمة أطول تُستورد في الخلفية مع نسبة التقدّم
 
 
 @router.post("/sources/seed")
@@ -676,7 +703,9 @@ def items(q: str = "", source_id: int | None = None, outlet_id: int | None = Non
     rows, total, how = search_mod.search(db, q, source_id=source_id, outlet_id=outlet_id, status=status,
                                          date_from=date_from, date_to=date_to, story_id=story_id,
                                          limit=min(limit, 200), offset=offset, by=by)
-    capped = bool(q.strip()) and total > search_mod.COUNT_CAP - 1  # Meilisearch يقف عند 1000، والقاعدة تعدّ حتى 1001
+    from marsad.text import normalize_ar as _norm
+
+    capped = bool(_norm(q).strip()) and total > search_mod.COUNT_CAP - 1  # Meilisearch يقف عند 1000، والقاعدة تعدّ حتى 1001
     return {"total": min(total, search_mod.COUNT_CAP) if capped else total, "total_capped": capped, "engine": how,
             "by": by, "items": [item_out(i) for i in rows]}
 

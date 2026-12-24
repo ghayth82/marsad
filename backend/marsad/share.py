@@ -127,6 +127,7 @@ def _store_file(db: Session, user: User, c: Claim, raw: bytes, filename: str, or
     try:
         m = media.ingest(db, raw, name, origin="share", url=origin_url, user_id=user.id, run=False)
         label = {"image": "صورة", "video": "فيديو", "audio": "تسجيل"}.get(m.kind, "ملف")
+        _note_seen(db, c, m)
         e = Evidence(claim_id=c.id, kind="file", title=f"{label} أُرسلت إلى المرصد: {name}"[:400], url=origin_url, sha256=m.sha256,
                      note="الأصل كما وصل؛ افحصه في المختبر", added_by=user.id,
                      data={"media_id": m.id, "media_kind": m.kind, **({"image_sha": m.sha256} if m.kind == "image" else {}),
@@ -139,6 +140,20 @@ def _store_file(db: Session, user: User, c: Claim, raw: bytes, filename: str, or
                      note="الأصل كما وصل", added_by=user.id, data={"download": True, "filename": name, **({"page_url": page_url} if page_url else {})})
     db.add(e)
     return e
+
+
+def _note_seen(db: Session, c: Claim, m) -> None:
+    """«شوهدت من قبل»: الملف المُرسل (أو صورة شبيهة جدًا به) دليل في شائعة سابقة؟ يُحفظ في البطاقة ليراه الصحفي."""
+    from marsad.labs import seen
+
+    try:
+        hits = seen.for_media(db, m, exclude_claim=c.id)
+    except Exception:  # noqa: BLE001 — التنبيه إضافة لا تمنع الاستقبال
+        return
+    if hits:
+        old = (c.meta or {}).get("seen_before_media", [])
+        keep = {h["claim_id"]: h for h in [*old, *hits]}
+        c.meta = {**(c.meta or {}), "seen_before_media": list(keep.values())[:10]}
 
 
 def _fetch_image(url: str) -> bytes | None:
