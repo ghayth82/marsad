@@ -200,7 +200,8 @@ def test_create_claim_cleans_and_keeps_original(admin):
     db = next(get_db())
     m = db.get(Claim, c["id"]).meta["intake"]
     db.close()
-    assert m["original"] == WA and m["whatsapp"]["sender"] == "أبو أحمد" and m["phones"]
+    # المرسل لا يبقى في الشائعة ولا في النص الأصلي المحفوظ: «المرسل 1»، ويُحفظ مشفّرًا وحده (قرار غيث D2)
+    assert m["original"] == WA.replace("أبو أحمد", "المرسل 1") and m["whatsapp"]["sender"] == "المرسل 1" and m["phones"]
     # بعد التنظيف أقل من 10 أحرف: رسالة واضحة
     r = admin.post("/api/claims", json={"text": "😱😱😱😱😱 <Media omitted> نعم"})
     assert r.status_code == 422 and "10 أحرف" in r.json()["detail"]
