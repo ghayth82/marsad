@@ -352,7 +352,7 @@ input[type="checkbox"],input[type="radio"]{width:20px;height:20px;margin:2px;fle
 .pane-card{gap:8px}
 .pane-bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;border-bottom:1px solid var(--bd);padding-bottom:8px}
 .claim-pane{min-width:0}
-.row.on{background:var(--sf2);border-radius:8px;box-shadow:inset -3px 0 0 var(--ac);padding-inline:10px 8px}
-[dir="ltr"] .row.on{box-shadow:inset 3px 0 0 var(--ac)}
+.pane-list .row.on{background:var(--acs);border-radius:8px;box-shadow:inset -3px 0 0 var(--ac);padding-inline:10px 8px}
+[dir="ltr"] .pane-list .row.on{box-shadow:inset 3px 0 0 var(--ac)}
 .split .pane-card{position:sticky;top:56px;max-height:calc(100vh - 150px);min-height:420px;overflow:auto}
 .split .card.side{max-width:none;flex:none}
