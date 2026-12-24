@@ -52,7 +52,7 @@ def pending(db: Session, limit: int = 100) -> list[dict]:
     return out
 
 
-def prepublish_hints(db: Session, kind: str, tid: int) -> list[dict]:
+def prepublish_hints(db: Session, kind: str, tid: int, existing: list[dict] | None = None) -> list[dict]:
     """تنبيهات أدوات المكتب في قائمة «قبل النشر»: حق الرد، والحدث الجاري (إعداد «كارثة»)، والمراجعة القانونية."""
     if kind != "claim":
         return []
@@ -67,6 +67,9 @@ def prepublish_hints(db: Session, kind: str, tid: int) -> list[dict]:
 
     if crisis.active_for_claim(db, c.id):
         out += [{"item": k, "text": t} for k, t in crisis.DISASTER_HINTS]
+    defam = any(h.get("item") == "defamation" for h in existing or [])
+    if legal.defamation_review_needed(db, c.id, defam):
+        out.append({"item": "defamation", "text": "النص يتهم شخصًا أو جهة: يمكنك طلب «مراجعة محامٍ» من «المخاطر القانونية» على بطاقة الشائعة قبل النشر (اختياري)."})
     held = legal.is_held(db, claim_id=c.id)
     if held:
         out.append({"item": "defamation", "text": "على هذه الشائعة «حفظ قانوني» مفتوح: راجع سجل المخاطر القانونية قبل النشر."})

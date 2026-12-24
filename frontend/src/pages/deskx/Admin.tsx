@@ -23,9 +23,11 @@ export function DeskAdmin() {
   useEffect(() => { if (w.data) setSrc(w.data.source); }, [w.data]);
   const tipUrl = `${location.origin}/public/tip`;
   useEffect(() => { if (pages?.tip_form) QRCode.toDataURL(tipUrl, { margin: 1, width: 280 }).then(setQr).catch(() => setQr("")); }, [pages?.tip_form, tipUrl]);
-  const savePages = (next: Pages) => submit(async () => {
-    try { setPages(await api<Pages>("/api/admin/public-pages", { method: "PUT", body: next })); setM({ k: "ok", t: "حُفظ." }); } catch (x) { setM({ k: "err", t: (x as Error).message }); }
-  });
+  const savePages = (key: keyof Pages, on: boolean) => {
+    setPages((cur) => (cur ? { ...cur, [key]: on } : cur));  // يظهر الاختيار فورًا، ويُعاد إن رفضه الخادم
+    api<Pages>("/api/admin/public-pages", { method: "PUT", body: { [key]: on } }).then(() => setM({ k: "ok", t: "حُفظ." }),
+      (x) => { setPages((cur) => (cur ? { ...cur, [key]: !on } : cur)); setM({ k: "err", t: (x as Error).message }); });
+  };
   const saveWeather = () => submit(async () => {
     try { await api("/api/admin/weather", { method: "PUT", body: { source: src, ...(key.trim() ? { era5_key: key.trim() } : {}) } }); setKey(""); setM({ k: "ok", t: "حُفظ مصدر الطقس." }); w.reload(); }
     catch (x) { setM({ k: "err", t: (x as Error).message }); }
@@ -36,10 +38,10 @@ export function DeskAdmin() {
         <h2>الصفحات العامة</h2>
         <LoadState l={p} what="الإعدادات" />
         {pages && <>
-          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={pages.verdict_pages} onChange={(e) => savePages({ ...pages, verdict_pages: e.target.checked })} />
+          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={pages.verdict_pages} onChange={(e) => savePages("verdict_pages", e.target.checked)} />
             صفحة «كيف تحققنا» لكل حكم منشور، والصفحة المتجددة للحدث الجاري</label>
           <span className="mu" style={{ fontSize: 13 }}>لا تُنشأ صفحة إلا حين يضغط المحرّر «انشر صفحة الحكم» على بطاقة الشائعة، برابط لا يُخمَّن، بعد فحص الخصوصية. لا تُنشر الشائعات المرتبطة بتحقيق سري.</span>
-          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={pages.tip_form} onChange={(e) => savePages({ ...pages, tip_form: e.target.checked })} />
+          <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={pages.tip_form} onChange={(e) => savePages("tip_form", e.target.checked)} />
             نموذج البلاغات العام (بديل مجاني حتى يجهز حساب واتساب للأعمال)</label>
           <span className="mu" style={{ fontSize: 13 }}>نص ورابط وصورة واحدة. حد للمحاولات من كل جهاز، وحقل خفي يصطاد البرامج الآلية، ولا ملفات تعريف ولا تتبّع. البلاغات تصل «أدوات التحقق ← البلاغات».</span>
           {pages.tip_form && <div className="row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>

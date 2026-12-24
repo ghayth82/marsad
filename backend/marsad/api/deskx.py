@@ -770,7 +770,6 @@ def public_verdict(token: str, db: Session = Depends(get_db)):
 
 @public.get("/public/live/{token}", include_in_schema=False)
 def public_live(token: str, db: Session = Depends(get_db)):
-    from marsad.core.branding import org_display_name
     from marsad.deskx import crisis, pages
     from marsad.models.deskx import CrisisEvent
 
@@ -779,7 +778,7 @@ def public_live(token: str, db: Session = Depends(get_db)):
     e = db.scalar(select(CrisisEvent).where(CrisisEvent.public_token == token[:64]))
     if e is None:
         raise HTTPException(404, "غير موجود")
-    return _html(crisis.public_html(db, e, _tz(db), org_display_name(db)))
+    return _html(crisis.public_html(db, e, _tz(db), pages._org(db)))
 
 
 @public.get("/public/tip", include_in_schema=False)

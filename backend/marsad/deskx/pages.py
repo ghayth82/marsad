@@ -93,9 +93,15 @@ code{{font-size:20px;font-weight:700;letter-spacing:1px}}</style></head><body>{b
 
 
 def _org(db: Session) -> str:
-    from marsad.core.branding import org_display_name
+    """اسم الجهة نفسه الذي يظهر في الردود والبطاقات (القالب المشترك)، وإلا الاسم المعروض."""
+    try:
+        from marsad.observatory.public_out import newsroom
 
-    return org_display_name(db)
+        return newsroom(db)["name"]
+    except (ImportError, KeyError):
+        from marsad.core.branding import org_display_name
+
+        return org_display_name(db)
 
 
 # ---------- صفحة الحكم ----------

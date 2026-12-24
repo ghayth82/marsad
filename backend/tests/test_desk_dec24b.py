@@ -462,3 +462,15 @@ def test_right_of_reply_reminder_and_prepublish_hint(admin):
     assert any(x["id"] == cid for x in admin.get("/api/desk/reply-pending").json()["claims"])
     admin.put(f"/api/claims/{cid}/standards", json={"contact_result": "no_reply", "contact_channel": "phone"})
     assert admin.get(f"/api/claims/{cid}/desk").json()["reply_right"]["needed"] is False
+
+
+def test_defamation_hint_suggests_lawyer_review_until_requested(admin):
+    cid = _claim(admin, "مدير الشركة متورط في اختلاس أموال الصندوق")
+    admin.post(f"/api/claims/{cid}/verdict", json={"label": "مضلل", "evidence_grade": "مؤشر قوي", "explanation": "لا دليل على اختلاس."})
+    pre = admin.get(f"/api/prepublish/claim/{cid}").json()
+    dfm = next(i for i in pre["items"] if i["key"] == "defamation")
+    assert any("مراجعة محامٍ" in h["text"] for h in dfm["hints"])
+    admin.post(f"/api/claims/{cid}/legal", data={"kind": "review", "title": "مراجعة", "review": "requested"})
+    pre = admin.get(f"/api/prepublish/claim/{cid}").json()
+    dfm = next(i for i in pre["items"] if i["key"] == "defamation")
+    assert not any("مراجعة محامٍ" in h["text"] for h in dfm["hints"])

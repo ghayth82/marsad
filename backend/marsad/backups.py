@@ -65,7 +65,10 @@ DB_GROUPS: dict[str, dict] = {
     "claims": {"label": "الشائعات والادعاءات", "hint": "الشائعات وأدلتها وأحكامها والتصحيحات",
                "tables": ["claims", "claim_items", "evidence", "verdicts", "corrections", "campaigns",
                           "claim_places", "verification_notes",
-                          "text_vectors", "partner_feeds", "partner_verdicts"]},  # متجهات المعنى وأحكام المراصد الشريكة
+                          "text_vectors", "partner_feeds", "partner_verdicts",  # متجهات المعنى وأحكام المراصد الشريكة
+                          # أدوات المكتب: المتحدثون، المخاطر القانونية، الحدث الجاري، صفحات «كيف تحققنا»
+                          "speaker_profiles", "speaker_links", "legal_risks", "crisis_events", "crisis_links", "crisis_entries",
+                          "verdict_pages"]},
     "labs": {"label": "فحوص الصور والفيديو والصوت", "hint": "سجل ما فُحص ونتائج كل فحص",
              "tables": ["media_files", "media_checks", "trusted_stamps"]},
     "tools": {"label": "أدوات التحقق", "hint": "الصفحات المحفوظة، البلاغات، الأرقام الرسمية",
@@ -99,6 +102,7 @@ FILE_GROUPS: dict[str, dict] = {
     "tools": {"label": SUBDIRS["tools"], "hint": "الصفحات المحفوظة ولقطاتها", "dirs": [SUBDIRS["tools"], "archive/snapshots"]},
     "foi": {"label": SUBDIRS["foi"], "hint": "ردود الجهات على طلبات المعلومات ومرفقاتها", "dirs": [SUBDIRS["foi"]]},
     "training": {"label": SUBDIRS["training"], "hint": "جداول درجات الصفوف المصدّرة", "dirs": [SUBDIRS["training"]]},
+    "legal": {"label": SUBDIRS["legal"], "hint": "نسخ الإنذارات والشكاوى (مشفّرة)", "dirs": [SUBDIRS["legal"]]},
 }
 
 

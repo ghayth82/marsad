@@ -198,7 +198,8 @@ function CrisisRoom({ id }: { id: number }) {
             {editor && x.status === "approved" && <button className="btn sm" onClick={() => act(() => api<Event>(`/api/crisis/entries/${x.id}/withdraw`, { method: "POST" }), "سُحب السطر.")}>اسحب</button>}
           </div>
         ))}
-        {editor && <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={e.public} onChange={(x) => act(() => api<Event>(`/api/crisis/${id}/public`, { method: "PUT", body: { public: x.target.checked } }))} />
+        {editor && <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={e.public} onChange={(x) => { const on = x.target.checked; setE({ ...e, public: on }); void act(async () => {
+          try { return await api<Event>(`/api/crisis/${id}/public`, { method: "PUT", body: { public: on } }); } catch (err) { setE({ ...e, public: !on }); throw err; } }); }} />
           الصفحة العامة مفعّلة</label>}
         {e.public && <span>الرابط العام: <a href={e.public_path} target="_blank" rel="noreferrer noopener" dir="ltr">{location.origin}{e.public_path}</a></span>}
       </section>
@@ -350,7 +351,7 @@ export function Field() {
       {can("claims.create") && <ClaimPicker value={claim} onChange={setClaim} label="أرفقها بالشائعة" />}
       {can("cases.create") && !claim && <label className="fld" style={{ maxWidth: 220 }}>أو رقم التحقيق<input className="inp" dir="ltr" inputMode="numeric" value={caseId} onChange={(e) => setCaseId(e.target.value.replace(/\D/g, ""))} /></label>}
       <label className="fld">ملاحظة (اختيارية)<input className="inp" value={note} onChange={(e) => setNote(e.target.value)} placeholder="ما الذي تراه؟ أين أنت بالضبط؟" /></label>
-      <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={useLoc} onChange={(e) => setUseLoc(e.target.checked)} />
+      <label className="row" style={{ gap: 6, flexDirection: "row", alignItems: "center" }}><input type="checkbox" checked={useLoc} onChange={(e) => setUseLoc(e.target.checked)} />
         أضف موقعي الآن (يسألك الهاتف عن الإذن، لهذه اللقطة فقط)</label>
       <label className="btn pri" style={{ alignSelf: "flex-start" }}>📷 التقط صورة أو فيديو
         <input type="file" accept="image/*,video/*" capture="environment" hidden onChange={(e) => { void take(e.target.files?.[0]); e.target.value = ""; }} aria-label="التقط صورة أو فيديو" /></label>
