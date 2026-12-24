@@ -26,7 +26,7 @@ class User(Base):
     # آخر خطوة زمنية (30 ثانية) قُبل رمزها: الرمز نفسه لا يُقبل مرتين
     totp_last_step: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
 
-    # مفتاح دفتر المصادر الخاص بالمستخدم (X25519): العام مكشوف، والخاص مغلّف بكلمة سرّه وبرمز الاسترداد،
+    # مفتاح دفتر المصادر الخاص بالمستخدم (X25519): العام مكشوف، والخاص مغلّف بكلمة مروره وبرمز الاسترداد،
     # فلا يقرأ الدفتر المدير ولا من يملك النسخ الاحتياطية (desk/vault.py)
     contacts_pub: Mapped[str | None] = mapped_column(Text, nullable=True)
     contacts_priv_pw: Mapped[str | None] = mapped_column(Text, nullable=True)

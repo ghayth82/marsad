@@ -1,6 +1,7 @@
 // «المساعد الذكي»: شاشة أولى بسيطة لغير التقنيين (مفتاح تشغيل وخياران كبيران وجرّب الآن)،
 // ثم «اسأل المساعد». كل ما هو تقني (عدة محركات ودمج، محرك لكل مهمة، العناوين، الأسعار، الدقة، المكتبة)
 // تحت «خيارات متقدمة». أي خلاف بين المحركات يُعرض دائمًا والقرار للصحفي.
+import { PasswordInput } from "../../ui/PasswordInput";
 import { askConfirm } from "../../ui/confirm";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Library, ProviderCard, type Catalog, type ProviderInfo } from "./Library";
@@ -228,7 +229,7 @@ function CloudSetup({ data, onDone }: { data: EnginesPayload; onDone: () => Prom
       </div>
       {current?.provider === provider && <span className="mu">مفعّل الآن بمفتاح ينتهي بـ {current.key_hint}. الصق مفتاحًا جديدًا لتغييره.</span>}
       <label className="fld">مفتاح {name}
-        <input className="inp" type="password" dir="ltr" autoComplete="off" value={key} placeholder="الصق المفتاح هنا"
+        <PasswordInput className="inp" dir="ltr" autoComplete="off" value={key} placeholder="الصق المفتاح هنا"
           onChange={(e) => setKey(e.target.value)}
           onPaste={(e) => { const t = e.clipboardData.getData("text"); if (t.trim()) { e.preventDefault(); setKey(t.trim()); check(t); } }} />
       </label>
@@ -512,7 +513,7 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
               )}
               {draft.provider !== "ollama" && (
                 <label className="fld">المفتاح {draft.id && <span className="mu">(اتركه فارغًا لإبقاء الحالي)</span>}
-                  <input className="inp" type="password" dir="ltr" autoComplete="off" value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} /></label>
+                  <PasswordInput className="inp" dir="ltr" autoComplete="off" value={draft.api_key} onChange={(e) => setDraft({ ...draft, api_key: e.target.value })} /></label>
               )}
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 <button type="button" className="btn sm" disabled={loadingModels || (draft.provider !== "ollama" && !draft.api_key && !draft.id)} onClick={fetchModels}>

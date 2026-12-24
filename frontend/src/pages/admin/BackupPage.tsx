@@ -1,4 +1,5 @@
 // النسخ الاحتياطي: باقات يختار فيها المدير ما يُنسخ ومكانه وموعده، واسترداد ما يختاره من أي نسخة.
+import { PasswordInput } from "../../ui/PasswordInput";
 import { askConfirm } from "../../ui/confirm";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
@@ -145,7 +146,7 @@ function Editor({ value, cat, onCancel, onSaved }: { value: typeof EMPTY & { id?
       <label className="chk"><input type="checkbox" aria-label="تشفير النسخ" checked={f.encrypt} onChange={(e) => setF({ ...f, encrypt: e.target.checked })} />
         تشفير النسخ بعبارة مرور (موصى به للقرص الخارجي: قد يضيع أو يُسرق)</label>
       {f.encrypt && <label className="fld">عبارة المرور{f.has_passphrase ? " (اتركها فارغة لإبقاء الحالية)" : ""}
-        <input className="inp" type="password" aria-label="عبارة المرور" value={f.passphrase} onChange={(e) => setF({ ...f, passphrase: e.target.value })} placeholder="8 أحرف على الأقل" />
+        <PasswordInput className="inp" aria-label="عبارة المرور" value={f.passphrase} onChange={(e) => setF({ ...f, passphrase: e.target.value })} placeholder="8 أحرف على الأقل" />
         <span className="mu" style={{ fontSize: 12 }}>احفظها في مكان آمن: بدونها لا تُفتح النسخ على جهاز آخر.</span></label>}
       {err && <div className="msg err" role="alert">{err}</div>}
       <div style={{ display: "flex", gap: 8 }}>
@@ -225,7 +226,7 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
       ))}
       {sel?.encrypted && !info && (
         <form onSubmit={(e) => { e.preventDefault(); open(sel, pass); }} style={{ display: "flex", gap: 8 }}>
-          <input className="inp" type="password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="عبارة مرور النسخة" aria-label="عبارة مرور النسخة" />
+          <PasswordInput className="inp" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="عبارة مرور النسخة" aria-label="عبارة مرور النسخة" />
           <button className="btn" disabled={!pass}>افتح</button>
         </form>
       )}
@@ -298,7 +299,7 @@ function BackupHealth({ pkgs, onEdit, reload }: { pkgs: Pkg[]; onEdit: (p: Pkg) 
       })}
       {reveal && !reveal.shown && (
         <form className="row" onSubmit={(e) => { e.preventDefault(); show(); }}>
-          <label className="fld f">كلمة مرورك (لعرض عبارة التشفير)<input className="inp" type="password" autoComplete="current-password" value={reveal.password} onChange={(e) => setReveal({ ...reveal, password: e.target.value })} /></label>
+          <label className="fld f">كلمة مرورك (لعرض عبارة التشفير)<PasswordInput className="inp" autoComplete="current-password" value={reveal.password} onChange={(e) => setReveal({ ...reveal, password: e.target.value })} /></label>
           <button className="btn sm pri" disabled={!reveal.password}>اعرض عبارة المرور</button>
           <button type="button" className="btn sm" onClick={() => setReveal(null)}>إلغاء</button>
         </form>

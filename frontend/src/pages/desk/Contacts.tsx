@@ -1,4 +1,5 @@
 // «دفتر المصادر»: المصادر البشرية لكل صحفي، مشفّرة وخاصة به ما لم يشاركها مع زميل بالاسم.
+import { PasswordInput } from "../../ui/PasswordInput";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, apiForm } from "../../api";
@@ -381,7 +382,7 @@ function Vault({ onChange }: { onChange: () => void }) {
           <b>دفتر مصادرك مقفل في هذه الجلسة.</b>
           <span>{mode === "recover" ? "تغيّرت كلمة مرورك (أعاد المدير تعيينها؟): اكتب رمز الاسترداد الذي حفظته، وكلمة مرورك الحالية." : mode === "start" ? "لمن فقد رمز الاسترداد: دفتر جديد فارغ. المصادر المشفّرة السابقة لا تُحذف، لكنها تبقى مقفلة ولا يفتحها أحد." : "اكتب كلمة مرورك لتفتحه."}</span>
           {mode === "recover" && <label className="fld">رمز الاسترداد<input className="inp" dir="ltr" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value)} placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX" /></label>}
-          <label className="fld">كلمة المرور{mode ? " الحالية" : ""}<input className="inp" type="password" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
+          <label className="fld">كلمة المرور{mode ? " الحالية" : ""}<PasswordInput className="inp" autoComplete="current-password" value={pw} onChange={(e) => setPw(e.target.value)} /></label>
           {mode === "start" && <label className="fld">اكتب «دفتر جديد» للتأكيد<input className="inp" value={confirm} onChange={(e) => setConfirm(e.target.value)} /></label>}
           <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <button className="btn sm pri" disabled={busy || !pw}>{mode === "recover" ? "افتح برمز الاسترداد" : mode === "start" ? "ابدأ دفترًا جديدًا" : "افتح الدفتر"}</button>

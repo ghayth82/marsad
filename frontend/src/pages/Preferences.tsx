@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PasswordInput } from "../ui/PasswordInput";
 import QRCode from "qrcode";
 import { useSearchParams } from "react-router-dom";
 import { api, DEFAULT_APPEARANCE, type Appearance, type Prefs } from "../api";
@@ -334,7 +335,7 @@ function Security({ onChange }: { onChange: () => Promise<void> }) {
               else run(async () => { await api("/api/me/totp/disable", { method: "POST", body: { password: guard.password, code: guard.code } }); setGuard(null); await onChange(); }, "أُوقف التحقق بخطوتين. يصلك تنبيه بذلك.");
             }}>
               <span className="mu">{guard.mode === "rebind" ? "لربط هاتف آخر" : "لإيقاف التحقق بخطوتين"}: اكتب كلمة مرورك والرقم الظاهر الآن في تطبيقك الحالي.</span>
-              <label className="fld">كلمة المرور<input className="inp" type="password" required value={guard.password} autoComplete="current-password" onChange={(e) => setGuard({ ...guard, password: e.target.value })} /></label>
+              <label className="fld">كلمة المرور<PasswordInput className="inp" required value={guard.password} autoComplete="current-password" onChange={(e) => setGuard({ ...guard, password: e.target.value })} /></label>
               <label className="fld">الرمز من التطبيق الحالي<input className="inp" dir="ltr" inputMode="numeric" required value={guard.code} autoComplete="one-time-code" onChange={(e) => setGuard({ ...guard, code: e.target.value })} /></label>
               <div style={{ display: "flex", gap: 6 }}>
                 <button className="btn sm pri">{guard.mode === "rebind" ? "تابع" : "أوقف التحقق بخطوتين"}</button>
@@ -349,8 +350,8 @@ function Security({ onChange }: { onChange: () => Promise<void> }) {
       )}
       <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => { e.preventDefault(); run(async () => { await api("/api/me/password", { method: "POST", body: pw }); setPw({ old: "", new: "" }); }, "تغيّرت كلمة المرور، وأُنهيت جلساتك على الأجهزة الأخرى."); }}>
         <h3>تغيير كلمة المرور</h3>
-        <label className="fld">الحالية<input className="inp" type="password" required value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} autoComplete="current-password" /></label>
-        <label className="fld">الجديدة<input className="inp" type="password" required minLength={10} value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} autoComplete="new-password" /></label>
+        <label className="fld">الحالية<PasswordInput className="inp" required value={pw.old} onChange={(e) => setPw({ ...pw, old: e.target.value })} autoComplete="current-password" /></label>
+        <label className="fld">الجديدة<PasswordInput className="inp" required minLength={10} value={pw.new} onChange={(e) => setPw({ ...pw, new: e.target.value })} autoComplete="new-password" /></label>
         <button className="btn">حفظ</button>
       </form>
     </section>

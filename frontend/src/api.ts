@@ -7,7 +7,7 @@ export class ApiError extends Error {
 }
 
 /** انتهت الجلسة أثناء العمل: تفتح الواجهة نافذة دخول فوق الصفحة نفسها فلا يضيع ما كُتب.
- * مسارات الدخول نفسها مستثناة (خطأ كلمة السر ليس انتهاء جلسة). */
+ * مسارات الدخول نفسها مستثناة (خطأ كلمة المرور ليس انتهاء جلسة). */
 export function sessionExpired(path: string) {
   const p = path.split("?")[0];
   if (p === "/api/me" || p.startsWith("/api/auth/") || p.startsWith("/api/setup") || p.startsWith("/api/invite")) return;

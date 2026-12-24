@@ -23,7 +23,7 @@ def _share_token(c, name="متصفح المكتب"):
     return r.json()
 
 
-# ---------- 1) لا استيلاء على حساب مفعّل برابط دعوة؛ «إعادة تعيين كلمة السر» صريحة ----------
+# ---------- 1) لا استيلاء على حساب مفعّل برابط دعوة؛ «إعادة تعيين كلمة المرور» صريحة ----------
 
 def test_reinvite_refused_for_active_user_and_old_links_die(admin, make_client):
     r = admin.post("/api/admin/users", json={"email": "sara@example.com", "roles": [{"key": "journalist"}]})
@@ -35,7 +35,7 @@ def test_reinvite_refused_for_active_user_and_old_links_die(admin, make_client):
     assert victim.post("/api/invite/accept", json={"token": second, "password": "sara-password-1"}).status_code == 200
     # الحساب مفعّل: لا رابط دعوة جديد
     r = admin.post(f"/api/admin/users/{uid}/invite")
-    assert r.status_code == 409 and "إعادة تعيين كلمة السر" in r.json()["detail"]
+    assert r.status_code == 409 and "إعادة تعيين كلمة المرور" in r.json()["detail"]
     # ولا يعمل أي رابط قديم على حساب له كلمة مرور
     db = _db()
     from marsad.auth import service as auth
@@ -69,7 +69,7 @@ def test_password_reset_ends_sessions_revokes_tokens_notifies_and_audits(admin, 
 
     assert db.get(ApiToken, tok["id"]).revoked_at is not None
     db.close()
-    # كلمة السر القديمة لا تعمل
+    # كلمة المرور القديمة لا تعمل
     assert make_client().post("/api/auth/login", json={"email": "j@example.com", "password": "user-password-1"}).status_code == 401
     # صاحب الحساب يختار كلمة جديدة ويجد التنبيه
     c = make_client()
@@ -77,7 +77,7 @@ def test_password_reset_ends_sessions_revokes_tokens_notifies_and_audits(admin, 
     notes = c.get("/api/me/notifications").json()
     assert any("أعاد" in str(n) and "جلساتك" in str(n) for n in notes["items"]), notes
     row = _audit(admin, "user.password_reset")[0]
-    assert "إعادة تعيين كلمة سر" in row["action_ar"] and row["actor"] == ADMIN["full_name"]
+    assert "إعادة تعيين كلمة مرور" in row["action_ar"] and row["actor"] == ADMIN["full_name"]
     assert any(d["label"] == "رموز إرسال أُلغيت" for d in row["details"])
 
 

@@ -98,7 +98,7 @@ ACTIONS: dict[str, str] = {
     "transparency.update": "تعديل صفحة الشفافية", "verdict.published_url": "إضافة رابط نشر الحكم",
     "transfer.export": "إخراج ملف نقل كامل",
     "transfer.download": "تنزيل ملف النقل (وحذفه من الخادم)",
-    "user.password_reset": "إعادة تعيين كلمة سر مستخدم (أُنهيت جلساته وأُلغيت رموز الإرسال)",
+    "user.password_reset": "إعادة تعيين كلمة مرور مستخدم (أُنهيت جلساته وأُلغيت رموز الإرسال)",
     "user.rename": "تعديل الاسم الظاهر",
     "login.success": "دخول", "login.failed": "محاولة دخول خاطئة", "login.totp_failed": "رمز تحقق بخطوتين خاطئ عند الدخول",
     "login.lockout": "قفل الدخول مؤقتًا من جهاز بعد محاولات خاطئة", "login.locked": "محاولة دخول أثناء القفل",

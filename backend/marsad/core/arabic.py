@@ -93,7 +93,7 @@ def tz_ar(zone: str | None) -> str:
 EXEC_EXT = {".exe", ".msi", ".bat", ".cmd", ".com", ".scr", ".pif", ".dll", ".sys", ".cpl", ".msc", ".jar", ".apk", ".app",
             ".dmg", ".pkg", ".deb", ".rpm", ".sh", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".hta", ".lnk",
             ".reg", ".elf", ".bin", ".run"}
-EXEC_MESSAGE = "هذا برنامج تنفيذي، ولا يُقبل حمايةً لجهازك وزملائك. إن كان دليلًا، اضغطه في ملف ZIP بكلمة سر وأخبر المسؤول التقني."
+EXEC_MESSAGE = "هذا برنامج تنفيذي، ولا يُقبل حمايةً لجهازك وزملائك. إن كان دليلًا، اضغطه في ملف ZIP بكلمة مرور وأخبر المسؤول التقني."
 
 
 def is_executable(raw: bytes, filename: str) -> bool:

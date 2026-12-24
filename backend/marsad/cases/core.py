@@ -638,7 +638,7 @@ def unreadable_message(kind: str, e: Exception) -> str:
     name = e.__class__.__name__.lower()
     low = str(e).lower()
     if "password" in low or "encrypt" in low:
-        return "الملف محمي بكلمة سر، فلم نستطع قراءته. افتحه وأزل كلمة السر ثم ارفعه ثانية."
+        return "الملف محمي بكلمة مرور، فلم نستطع قراءته. افتحه وأزل كلمة المرور ثم ارفعه ثانية."
     if kind == "pdf" or "pdfium" in name:
         return "ملف PDF تالف أو لا يُقرأ. افتحه على جهازك للتأكد منه، أو احفظه PDF من جديد ثم ارفعه."
     if kind == "docx" or kind == "xlsx" or "zip" in name or "package" in name:
@@ -656,7 +656,7 @@ def process_document(db: Session, c: Case, d: CaseDocument) -> CaseDocument:
     except CaseError as e:
         d.status, d.error = "failed", str(e)
         return d
-    except Exception as e:  # noqa: BLE001 — ملف تالف أو محمي بكلمة سر
+    except Exception as e:  # noqa: BLE001 — ملف تالف أو محمي بكلمة مرور
         import logging
 
         logging.getLogger(__name__).info("document %s unreadable: %r", d.id, e)

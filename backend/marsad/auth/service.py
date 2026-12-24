@@ -289,7 +289,7 @@ def disable_totp(db: Session, actor: User, user: User) -> None:
                             text=f"أوقف «{who}» التحقق بخطوتين لحسابك. فعّله من جديد من «تفضيلاتي». إن لم تطلب ذلك فأبلغ المسؤول. /me#security"))
 
 
-# ---------- الدعوات وإعادة تعيين كلمة السر ----------
+# ---------- الدعوات وإعادة تعيين كلمة المرور ----------
 
 def _close_invites(db: Session, user: User) -> None:
     """رابط جديد يُبطل كل رابط سابق لم يُستعمل (كما تقول الواجهة)."""
@@ -298,9 +298,9 @@ def _close_invites(db: Session, user: User) -> None:
 
 
 def create_invite(db: Session, actor: User, user: User, days: int = 7) -> str:
-    """رابط تفعيل لحساب لم تُختر له كلمة مرور بعد. الحساب المفعّل لا يُعاد تفعيله برابط: يُعاد تعيين كلمة سرّه صراحةً."""
+    """رابط تفعيل لحساب لم تُختر له كلمة مرور بعد. الحساب المفعّل لا يُعاد تفعيله برابط: يُعاد تعيين كلمة مروره صراحةً."""
     if user.password_hash:
-        raise AuthError("هذا الحساب مفعّل وله كلمة مرور. إن نسيها صاحبها فاستعمل «إعادة تعيين كلمة السر».")
+        raise AuthError("هذا الحساب مفعّل وله كلمة مرور. إن نسيها صاحبها فاستعمل «إعادة تعيين كلمة المرور».")
     _close_invites(db, user)
     token = secrets.token_urlsafe(32)
     db.add(Invite(token_hash=_hash_token(token), user_id=user.id, created_by=actor.id,
@@ -310,7 +310,7 @@ def create_invite(db: Session, actor: User, user: User, days: int = 7) -> str:
 
 
 def revoke_share_tokens(db: Session, user: User) -> int:
-    """يلغي رموز «أرسل إلى المرصد» الشخصية لهذا المستخدم نهائيًا (لا تعود إن فُعّل الحساب أو تغيّرت كلمة سرّه)."""
+    """يلغي رموز «أرسل إلى المرصد» الشخصية لهذا المستخدم نهائيًا (لا تعود إن فُعّل الحساب أو تغيّرت كلمة مروره)."""
     from marsad.models.org import ApiToken
 
     n = 0
@@ -322,7 +322,7 @@ def revoke_share_tokens(db: Session, user: User) -> int:
 
 
 def reset_password(db: Session, actor: User, user: User, days: int = 2) -> tuple[str, int]:
-    """«إعادة تعيين كلمة السر» بيد المدير: تُمسح كلمة السر الحالية، وتُنهى كل جلسات الحساب، وتُلغى رموز الإرسال،
+    """«إعادة تعيين كلمة المرور» بيد المدير: تُمسح كلمة المرور الحالية، وتُنهى كل جلسات الحساب، وتُلغى رموز الإرسال،
     ويُبلَّغ صاحب الحساب داخل البرنامج، ويُسجَّل ذلك باسم المدير صراحةً. يعيد (الرابط، عدد الرموز الملغاة).
     التحقق بخطوتين يبقى كما هو: من يفتح الرابط يحتاج رمز صاحب الحساب أيضًا."""
     from marsad.models.engines import Notification
@@ -336,7 +336,7 @@ def reset_password(db: Session, actor: User, user: User, days: int = 2) -> tuple
                   expires_at=utcnow() + timedelta(days=days)))
     who = actor.full_name or actor.email
     db.add(Notification(user_id=user.id, kind="account.password_reset",
-                        text=f"أعاد «{who}» تعيين كلمة سرّك، فأُنهيت جلساتك كلها"
+                        text=f"أعاد «{who}» تعيين كلمة مرورك، فأُنهيت جلساتك كلها"
                              + (f" وأُلغيت رموز الإرسال ({count_ar(n, TOKEN_W)})" if n else "")
                              + ". إن لم تطلب ذلك فأبلغ مسؤول البرنامج فورًا. /me"))
     record(db, actor, "user.password_reset", "user", str(user.id), None,
@@ -373,7 +373,7 @@ def change_password(db: Session, user: User, old: str, new: str, keep_token: str
     user.password_hash = hash_password(new)
     from marsad.desk import vault
 
-    vault.change_password(user, old, new)  # مفتاح دفتر المصادر يُغلَّف بكلمة السر الجديدة
+    vault.change_password(user, old, new)  # مفتاح دفتر المصادر يُغلَّف بكلمة المرور الجديدة
     keep = _hash_token(keep_token) if keep_token else None
     n = 0
     for st in db.scalars(select(SessionToken).where(SessionToken.user_id == user.id)):

@@ -593,7 +593,7 @@ def test_password_reset_then_recovery_code(admin, make_client):
     r = c.post("/api/me/vault/recover", json={"code": code.lower().replace("-", " "), "password": "brand-new-pass-9"})
     assert r.status_code == 200 and r.json()["state"] == "ready"
     assert c.get(f"/api/contacts/{cid}").json()["name"] == "مصدر حساس"
-    # الدخول التالي بكلمة السر الجديدة يفتحه مباشرة
+    # الدخول التالي بكلمة المرور الجديدة يفتحه مباشرة
     c2 = make_client()
     c2.post("/api/auth/login", json={"email": "r@example.com", "password": "brand-new-pass-9"})
     assert c2.get(f"/api/contacts/{cid}").json()["name"] == "مصدر حساس"
@@ -632,7 +632,7 @@ def test_start_over_keeps_old_contacts_locked(admin, make_client):
 
 
 def test_transfer_keeps_private_contacts_readable_by_owner(admin, make_client, tmp_path, monkeypatch):
-    """ملف النقل لا يعيد تشفير الدفتر الخاص (مفتاحه عند صاحبه): يفتحه صاحبه على الخادم الجديد بكلمة سرّه."""
+    """ملف النقل لا يعيد تشفير الدفتر الخاص (مفتاحه عند صاحبه): يفتحه صاحبه على الخادم الجديد بكلمة مروره."""
     from marsad import transfer
     from marsad.db import get_engine, init_engine, migrate
 

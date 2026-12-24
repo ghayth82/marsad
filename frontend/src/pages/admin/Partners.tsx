@@ -1,6 +1,7 @@
 // «المراصد الشريكة» و«المطابقة بالمعنى»: إعدادات المدير.
 // - الموجز الصادر: أحكامنا المعتمدة المنشورة فقط، مطفأ افتراضيًا، برمز يعطيه المدير للشريك بنفسه.
 // - الموجزات الواردة: أحكام الشركاء تظهر «حكم من مرصد شريك» ولا تصير حكمًا لنا.
+import { PasswordInput } from "../../ui/PasswordInput";
 import { askConfirm } from "../../ui/confirm";
 import { useState } from "react";
 import { api, apiForm } from "../../api";
@@ -56,7 +57,7 @@ export function Partners() {
           <form onSubmit={add} style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))" }}>
             <label className="fld">اسم المرصد<input className="inp" required minLength={2} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
             <label className="fld">رابط موجزه (اختياري)<input className="inp" dir="ltr" value={f.url} placeholder="https://" onChange={(e) => setF({ ...f, url: e.target.value })} /></label>
-            <label className="fld">رمزه (إن أعطاك واحدًا)<input className="inp" dir="ltr" type="password" autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} /></label>
+            <label className="fld">رمزه (إن أعطاك واحدًا)<PasswordInput className="inp" dir="ltr" autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} /></label>
             <div><button className="btn pri" disabled={busy}>أضف الشريك</button></div>
           </form>
           {msg && <div className={`msg ${msg.k}`} role="status">{msg.t}</div>}

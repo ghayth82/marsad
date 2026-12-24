@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { PasswordInput } from "../ui/PasswordInput";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, type Me } from "../api";
 import { DEFAULT_FRAME, Frame } from "../components/Frame";
@@ -80,8 +81,8 @@ export function Setup() {
       <form noValidate onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <label className="fld">الاسم<input className="inp" name="full_name" value={f.full_name} onChange={(e) => setF({ ...f, full_name: e.target.value })} autoComplete="name" /></label>
         <label className="fld">البريد<input className="inp" name="email" type="email" required dir="ltr" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} autoComplete="email" {...inv("email", errs)} /><FieldErr id="email" errs={errs} /></label>
-        <label className="fld">كلمة المرور (10 أحرف على الأقل)<input className="inp" name="password" type="password" required minLength={10} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>
-        <label className="fld">تأكيد كلمة المرور<input className="inp" name="confirm" type="password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" {...inv("confirm", errs)} /><FieldErr id="confirm" errs={errs} /></label>
+        <label className="fld">كلمة المرور (10 أحرف على الأقل)<PasswordInput className="inp" name="password" required minLength={10} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>
+        <label className="fld">تأكيد كلمة المرور<PasswordInput className="inp" name="confirm" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" {...inv("confirm", errs)} /><FieldErr id="confirm" errs={errs} /></label>
         {needCode && (
           <label className="fld">رمز الإعداد
             <input className="inp" name="setup_code" required dir="ltr" autoComplete="off" spellCheck={false} placeholder="XXXX-XXXX-XXXX-XXXX"
@@ -111,12 +112,13 @@ export function Login() {
     <AuthCard title="تسجيل الدخول" sub="مرصد التحقق">
       <form noValidate onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <label className="fld">البريد<input className="inp" name="email" type="email" required dir="ltr" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} autoComplete="username" {...inv("email", errs)} /><FieldErr id="email" errs={errs} /></label>
-        <label className="fld">كلمة المرور<input className="inp" name="password" type="password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="current-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>
+        <label className="fld">كلمة المرور<PasswordInput className="inp" name="password" required value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="current-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>
         {needTotp && (
           <label className="fld">رمز التحقق بخطوتين<input className="inp" inputMode="numeric" dir="ltr" autoFocus value={f.totp} onChange={(e) => setF({ ...f, totp: e.target.value })} autoComplete="one-time-code" /></label>
         )}
         {err && <div className="msg err" role="alert">{err}</div>}
         <button className="btn pri" disabled={busy}>دخول</button>
+        <span className="mu" style={{ fontSize: 14 }} data-forgot>نسيت كلمة المرور؟ اطلب من مدير البرنامج «إعادة تعيين كلمة المرور»، فيعطيك رابطًا جديدًا تختار به كلمة مرور أخرى.</span>
       </form>
     </AuthCard>
   );
@@ -147,8 +149,8 @@ export function AcceptInvite() {
     <AuthCard title="قبول الدعوة" sub="اكتب اسمك واختر كلمة مرورك، ثم واجهتك">
       <form noValidate onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <label className="fld">{learner ? "اسمك الكامل (يظهر في الشهادة وقوائم الصف)" : "اسمك الكامل (يراه زملاؤك)"}<input className="inp" name="full_name" value={f.full_name} maxLength={200} autoComplete="name" onChange={(e) => setF({ ...f, full_name: e.target.value })} /></label>
-        <label className="fld">كلمة المرور (10 أحرف على الأقل)<input className="inp" name="password" type="password" required minLength={10} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>
-        <label className="fld">تأكيد كلمة المرور<input className="inp" name="confirm" type="password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" {...inv("confirm", errs)} /><FieldErr id="confirm" errs={errs} /></label>
+        <label className="fld">كلمة المرور (10 أحرف على الأقل)<PasswordInput className="inp" name="password" required minLength={10} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>
+        <label className="fld">تأكيد كلمة المرور<PasswordInput className="inp" name="confirm" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" {...inv("confirm", errs)} /><FieldErr id="confirm" errs={errs} /></label>
         {needTotp && (
           <label className="fld">رمز التحقق بخطوتين (من تطبيقك)<input className="inp" inputMode="numeric" dir="ltr" autoFocus value={f.totp} onChange={(e) => setF({ ...f, totp: e.target.value })} autoComplete="one-time-code" /></label>
         )}

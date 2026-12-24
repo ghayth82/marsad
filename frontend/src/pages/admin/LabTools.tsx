@@ -1,4 +1,5 @@
 // «أدوات المختبر» في الإدارة: قائمة ثقة شهادات المصدر (C2PA)، والأدوات الاختيارية (كلها مطفأة حتى يفعّلها المدير).
+import { PasswordInput } from "../../ui/PasswordInput";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { fmtDateAr } from "../../lib/i18n";
@@ -93,7 +94,7 @@ export function LabToolsAdmin() {
           style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
           <input className="inp" style={{ flex: "1 1 120px" }} value={det.name} onChange={(e) => setDet({ ...det, name: e.target.value })} placeholder="الاسم" aria-label="اسم الكاشف" />
           <input className="inp" dir="ltr" style={{ flex: "2 1 200px" }} value={det.url} onChange={(e) => setDet({ ...det, url: e.target.value })} placeholder="https://…" aria-label="رابط الكاشف" />
-          <input className="inp" dir="ltr" type="password" style={{ flex: "1 1 140px" }} value={det.key} onChange={(e) => setDet({ ...det, key: e.target.value })} placeholder="المفتاح" aria-label="مفتاح الكاشف" autoComplete="off" />
+          <PasswordInput className="inp" dir="ltr" style={{ flex: "1 1 140px" }} value={det.key} onChange={(e) => setDet({ ...det, key: e.target.value })} placeholder="المفتاح" aria-label="مفتاح الكاشف" autoComplete="off" />
           <input className="inp" dir="ltr" style={{ flex: "1 1 120px" }} value={det.field} onChange={(e) => setDet({ ...det, field: e.target.value })} placeholder="حقل النسبة (اختياري)" aria-label="حقل النسبة" />
           <button className="btn sm" disabled={!det.name.trim() || !det.url.trim() || !det.key.trim()}>أضف</button>
         </form>

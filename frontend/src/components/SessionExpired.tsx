@@ -1,5 +1,6 @@
 // انتهت الجلسة أثناء العمل: نافذة دخول فوق الصفحة نفسها، فيبقى النص المكتوب والصفحة كما هما.
 // بعد الدخول يُعاد الطلب يدويًا (زر الحفظ مثلًا)؛ لا نعيده تلقائيًا كي لا يُنفَّذ شيء مرتين.
+import { PasswordInput } from "../ui/PasswordInput";
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { useSession } from "../session";
@@ -42,7 +43,7 @@ export function SessionExpired() {
         <h2 id="exp-h" style={{ margin: 0 }}>انتهت جلستك</h2>
         <span className="mu">ادخل من جديد لتكمل. ما كتبته في الصفحة باقٍ كما هو؛ بعد الدخول أعد الضغط على الزر الذي كنت تستعمله.</span>
         <label className="fld">البريد<input ref={first} className="inp" dir="ltr" type="email" autoComplete="username" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required /></label>
-        <label className="fld">كلمة السر<input className="inp" type="password" autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></label>
+        <label className="fld">كلمة المرور<PasswordInput className="inp" autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required /></label>
         {needTotp && <label className="fld">رمز التحقق الثنائي<input className="inp" dir="ltr" inputMode="numeric" value={f.totp} onChange={(e) => setF({ ...f, totp: e.target.value })} /></label>}
         {err && <div className="msg err" role="alert">{err}</div>}
         <div style={{ display: "flex", gap: 8 }}>

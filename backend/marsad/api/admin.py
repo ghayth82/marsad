@@ -206,11 +206,11 @@ def reinvite(user_id: int, actor: User = Depends(manage_users), db: Session = De
 
 @router.post("/users/{user_id}/password-reset")
 def password_reset(user_id: int, actor: User = Depends(manage_users), db: Session = Depends(get_db)):
-    """«إعادة تعيين كلمة السر» صراحةً: تُمسح كلمة السر وتُنهى الجلسات وتُلغى رموز الإرسال ويُبلَّغ صاحب الحساب،
-    ويُسجَّل باسم المدير. المدير لا يعيد تعيين كلمة سرّه هو من هنا (يغيّرها من «تفضيلاتي»)."""
+    """«إعادة تعيين كلمة المرور» صراحةً: تُمسح كلمة المرور وتُنهى الجلسات وتُلغى رموز الإرسال ويُبلَّغ صاحب الحساب،
+    ويُسجَّل باسم المدير. المدير لا يعيد تعيين كلمة مروره هو من هنا (يغيّرها من «تفضيلاتي»)."""
     user = _user(db, user_id)
     if user.id == actor.id:
-        raise HTTPException(409, "غيّر كلمة سرّك من «تفضيلاتي ← الأمان».")
+        raise HTTPException(409, "غيّر كلمة مرورك من «تفضيلاتي ← الأمان».")
     if not user.password_hash:
         raise HTTPException(409, "هذا الحساب لم يُفعَّل بعد؛ أنشئ «رابط دعوة جديد» بدلًا من ذلك.")
     token, n = auth.reset_password(db, actor, user)
@@ -501,7 +501,7 @@ class RevealIn(BaseModel):
 
 @router.post("/backup/packages/{pid}/passphrase")
 def backup_reveal(pid: str, body: RevealIn, actor: User = Depends(manage_system), db: Session = Depends(get_db)):
-    """يعرض عبارة مرور الباقة بعد كلمة سر المدير، ليحفظها خارج الجهاز. يُسجَّل في سجل العمليات."""
+    """يعرض عبارة مرور الباقة بعد كلمة مرور المدير، ليحفظها خارج الجهاز. يُسجَّل في سجل العمليات."""
     from marsad import backups
     from marsad.audit import record
 

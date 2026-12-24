@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { NetAwareError, useRecovered } from "../../ui/NetError";
 import { Link, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { api, apiForm, ApiError } from "../../api";
 import { DropZone, MEDIA_LIMITS } from "../../components/DropZone";
@@ -51,7 +52,10 @@ type Msg = { kind: "ok" | "err"; text: string; at: Where };
 function ActionMsg({ msg, at }: { msg: Msg | null; at: Where }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => { if (msg?.at === at && msg.kind === "err") ref.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" }); }, [msg, at]);
+  const back = useRecovered(msg, msg?.kind === "err" ? msg.text : "");
   if (!msg || msg.at !== at) return null;
+  // انقطع الاتصال ثم عاد: لا يبقى «تعذّر الاتصال» معروضًا كأن الحفظ فشل الآن
+  if (back) return <div ref={ref} className="msg ok" role="status" data-msg={at} data-net-back>عاد الاتصال. ما كتبته باقٍ؛ اضغط الزر مرة أخرى للحفظ.</div>;
   return <div ref={ref} className={`msg ${msg.kind}`} role={msg.kind === "err" ? "alert" : "status"} data-msg={at}>{msg.text}</div>;
 }
 
@@ -503,7 +507,8 @@ function AddEvidence({ cid, canLab, onDone, manual }: { cid: number; canLab: boo
         </form>
       )}
       {mode === "manual" && manual}
-      {err && <div className="msg err" role="alert">{err}</div>}
+      {err && <NetAwareError text={err} onClear={() => setErr("")}
+        onRetry={mode === "link" && url.trim() ? () => document.querySelector<HTMLFormElement>("form[data-ev-link]")?.requestSubmit() : undefined} />}
     </div>
   );
 }

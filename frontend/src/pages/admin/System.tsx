@@ -1,4 +1,5 @@
 import { C2paTrust, LabToolsAdmin } from "./LabTools";
+import { PasswordInput } from "../../ui/PasswordInput";
 import { askConfirm } from "../../ui/confirm";
 import { type Job, withJob } from "../../lib/jobs";
 import { useEffect, useState } from "react";
@@ -226,7 +227,7 @@ function PlatformRow({ p, providers, reload }: { p: Platform; providers: Record<
         <option value="">دون مزوّد</option>{Object.entries(providers).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
       </select>
       {prov && p.fields[prov].map((f) => (
-        <input key={f} className="inp" dir="ltr" type="password" autoComplete="off" value={creds[f] ?? ""} onChange={(e) => setCreds({ ...creds, [f]: e.target.value })}
+        <PasswordInput key={f} className="inp" dir="ltr" autoComplete="off" value={creds[f] ?? ""} onChange={(e) => setCreds({ ...creds, [f]: e.target.value })}
                placeholder={p.provider === prov && p.masked[f] ? `${FIELD_AR[f]} · محفوظ ${p.masked[f]}` : FIELD_AR[f]} aria-label={`${FIELD_AR[f]} ${p.ar}`} />
       ))}
       <div style={{ display: "flex", gap: 6 }}>
@@ -257,7 +258,7 @@ function TelegramBot() {
       <h2>تنبيهات تيليغرام</h2>
       {st.configured ? <span>البوت: <b dir="ltr">@{st.username}</b> <span className="mu">({st.masked})</span></span>
         : <span className="mu" style={{ fontSize: 12 }}>أنشئ بوتًا من @BotFather في تيليغرام والصق رمزه هنا. يربط كل مستخدم حسابه من «تفضيلاتي».</span>}
-      <input className="inp" dir="ltr" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="رمز البوت" aria-label="رمز البوت" />
+      <PasswordInput className="inp" dir="ltr" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="رمز البوت" aria-label="رمز البوت" />
       <div style={{ display: "flex", gap: 6 }}>
         <button className="btn sm" disabled={!token.trim()} onClick={() => save(token)}>حفظ وفحص</button>
         {st.configured && <button className="btn sm" onClick={() => save(null)}>إزالة</button>}
@@ -279,7 +280,7 @@ function FactCheckKey() {
       <h2>«هل تحقق منها أحد قبلي؟»</h2>
       {st.configured ? <span>مفعّل <span className="mu">({st.masked})</span></span>
         : <span className="mu" style={{ fontSize: 12 }}>يبحث في مواقع التحقق العالمية عن الشائعة نفسها. يحتاج مفتاحًا مجانيًا من Google (اطلبه من قسم التقنية: Google Cloud Console ← «Fact Check Tools API» ← مفتاح). بدونه يبحث البرنامج في سجله فقط.</span>}
-      <input className="inp" dir="ltr" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="مفتاح API" aria-label="مفتاح Google Fact Check" />
+      <PasswordInput className="inp" dir="ltr" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="مفتاح API" aria-label="مفتاح Google Fact Check" />
       <div style={{ display: "flex", gap: 6 }}>
         <button className="btn sm" disabled={!key.trim()} onClick={() => save(key)}>حفظ وفحص</button>
         {st.configured && <button className="btn sm" onClick={() => save(null)}>إزالة</button>}
@@ -329,7 +330,7 @@ function Transfer() {
       <span className="mu" style={{ fontSize: 12 }}>للانتقال إلى خادم أو جهاز آخر: كل الحسابات والمواد والأحكام والقضايا والتفضيلات والملفات في ملف واحد مشفّر كله بعبارة المرور. احفظ العبارة؛ دونها لا يُفتح الملف. يُحذف الملف من الخادم بعد تنزيله (أو بعد 24 ساعة إن لم يُنزَّل).</span>
       <details><summary className="mu" style={{ fontSize: 12, cursor: "pointer" }}>للمختصين: فتح الملف على الخادم الجديد</summary>
         <span className="mu" style={{ fontSize: 12 }}>على الخادم الجديد، قبل إنشاء أول حساب: <b dir="ltr">marsad import الملف</b></span></details>
-      <input className="inp" type="password" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="عبارة مرور (8 أحرف على الأقل)" aria-label="عبارة مرور ملف النقل" />
+      <PasswordInput className="inp" autoComplete="new-password" value={pass} onChange={(e) => setPass(e.target.value)} placeholder="عبارة مرور (8 أحرف على الأقل)" aria-label="عبارة مرور ملف النقل" />
       <button className="btn sm" disabled={busy || pass.length < 8} onClick={go}>{busy ? "يجري التصدير…" : "أنشئ ملف النقل"}</button>
       {err && <div className="msg err">{err}</div>}
       {r && !got && <div className="msg" role="status">{countAr(r.records, { one: "سجل", two: "سجلان", few: "سجلات", many: "سجلًا" })} و{countAr(r.files, W.file)} ({sizeAr(r.size)}) · <a href={`/api/admin/transfer/${r.name}`} onClick={() => setTimeout(() => setGot(true), 1500)}>تنزيل</a><br /><span className="mu" style={{ fontSize: 12 }}>{r.note}</span></div>}
