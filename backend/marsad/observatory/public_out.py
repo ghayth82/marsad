@@ -257,11 +257,16 @@ def review(db: Session, c, v=None, built: dict | None = None) -> dict:
     r = (c.meta or {}).get(REVIEW_KEY) or {}
     h = out_hash(built) if built else (out_hash(build(db, c, v)) if v is not None else "")
     reviewed = bool(r) and r.get("verdict_id") == (v.id if v else None) and r.get("hash") == h
-    needs = bool(open_) or (bool(flagged) and not reviewed)
+    from marsad.org.public_api import withheld_reasons
+
+    secret = withheld_reasons(db, [c]).get(c.id, "")
+    secret = "" if secret == "تذكر أشخاصًا عاديين" else secret  # السري والمرتبط بتحقيق: لا يخرج نص قبل تأكيد صريح
+    needs = bool(open_) or ((bool(flagged) or bool(secret)) and not reviewed)
     return {"names": names, "open": len(open_), "flagged": len(flagged), "reviewed": reviewed and not open_, "needs_review": needs,
-            "hash": h, "private_people": privacy.is_private(c),
+            "hash": h, "private_people": privacy.is_private(c), "secret": secret,
             "message": "" if not needs else ("في النص أسماء قد تكون لأشخاص عاديين. قرّر في كل اسم (استبدله أو أبقِه) ثم اضغط «راجعتُ الخصوصية»."
-                                             if open_ else "النص تغيّر بعد آخر مراجعة. راجعه ثم اضغط «راجعتُ الخصوصية».")}
+                                             if open_ else f"الشائعة {secret}: لا تخرج إلى الشركاء ولا النشرة. تأكد أن نشر الرد مقصود ثم اضغط «راجعتُ الخصوصية»."
+                                             if secret and not flagged else "النص تغيّر بعد آخر مراجعة. راجعه ثم اضغط «راجعتُ الخصوصية».")}
 
 
 def outputs(db: Session, c, link: str = "") -> dict:

@@ -125,6 +125,13 @@ def returns_in(db: Session, start: datetime, end: datetime) -> Counter:
     return n
 
 
+def _secret(db: Session, claims: list) -> set[int]:
+    """شائعات معلّمة سرية أو مرتبطة بتحقيق (أما «تذكر أشخاصًا عاديين» فتدخل بأسماء مجهّلة)."""
+    from marsad.org.public_api import withheld_reasons
+
+    return {cid for cid, why in withheld_reasons(db, claims).items() if why != "تذكر أشخاصًا عاديين"}
+
+
 def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict]:
     """أقسام المسودة وما بُنيت منه. الفترة [start, end).
 
@@ -134,6 +141,8 @@ def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict
 
     tz = _tz(db)
     verdicts = _latest_verdicts(db, start, end)
+    hidden = _secret(db, [c for c, _, _ in verdicts])  # السري والمرتبط بتحقيق لا يدخل النشرة العامة (J1)
+    verdicts = [x for x in verdicts if x[0].id not in hidden]
     new_count = db.scalar(select(func.count(Claim.id)).where(Claim.created_at >= start, Claim.created_at < end)) or 0
 
     apps = db.execute(select(ClaimItem.claim_id, ClaimItem.kind).where(ClaimItem.added_at >= start, ClaimItem.added_at < end)).all()
@@ -141,10 +150,12 @@ def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict
     returns_n = returns_in(db, start, end)
     spread_all = [(db.get(Claim, cid), n) for cid, n in spread_n.most_common() if n >= 2]
     spread_all = [(c, n) for c, n in spread_all if c is not None]
+    hidden |= _secret(db, [c for c, _ in spread_all])
+    spread_all = [(c, n) for c, n in spread_all if c.id not in hidden]
     spread = [(c, n) for c, n in spread_all if howwe.current(c) is not None]
     unverified = [(c, n) for c, n in spread_all if howwe.current(c) is None][:20]
     returned = [(db.get(Claim, cid), n) for cid, n in returns_n.most_common()]
-    returned = [(c, n) for c, n in returned if c is not None and howwe.current(c) is not None]
+    returned = [(c, n) for c, n in returned if c is not None and howwe.current(c) is not None and c.id not in _secret(db, [c])]
 
     active_ids = {c.id for c, _, _ in verdicts} | set(spread_n) | set(
         db.scalars(select(Claim.id).where(Claim.created_at >= start, Claim.created_at < end)))

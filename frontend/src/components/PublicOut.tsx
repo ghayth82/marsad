@@ -5,7 +5,7 @@ import { api } from "../api";
 
 export type PrivacyName = { text: string; why: string; suggestion: string; parts: string[]; decision: string };
 export type PublicPrivacy = { names: PrivacyName[]; open: number; flagged: number; reviewed: boolean; needs_review: boolean;
-  hash: string; private_people: boolean; message: string };
+  hash: string; private_people: boolean; message: string; secret?: string };
 
 const BY = ["مواطن", "مواطنة", "شخص"];
 
@@ -20,7 +20,7 @@ export function PrivacyGate({ cid, p, onChange }: { cid: number; p: PublicPrivac
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   if (p.private_people) return <span className="mu" data-privacy-gate="auto">الشائعة تذكر أشخاصًا عاديين: تُحذف أسماؤهم آليًا من كل ما يخرج.</span>;
-  if (!p.names.length) return null;
+  if (!p.names.length && !p.secret) return null;
   const act = async (fn: () => Promise<PublicPrivacy>) => {
     setErr(""); setBusy(true);
     try { onChange(await fn()); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }

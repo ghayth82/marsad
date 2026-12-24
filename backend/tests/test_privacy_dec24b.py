@@ -389,3 +389,21 @@ def test_reach_after_correction_lists_tips_bundles_article(admin, fake):  # noqa
     assert kinds["bundles"] and kinds["article"]["link"] == "https://fact.example.org/power"
     assert admin.post(f"/api/tips/{tip['id']}/reply/send", json={}).status_code == 200
     assert admin.get(f"/api/claims/{cid}/reach").json()["rows"][0]["done"] is True
+
+
+def test_confidential_claim_left_out_of_bulletin_and_needs_explicit_review(admin):
+    cid = _claim(admin, "سرّي: عقود شركة مقاولات مع البلدية بمبالغ مضاعفة", "الوثائق قيد التحقيق.")
+    from marsad.models.claims import Claim
+
+    db = db_session()
+    c = db.get(Claim, cid)
+    c.meta = {**(c.meta or {}), "confidential": True}
+    db.commit()
+    db.close()
+    b = admin.post("/api/observatory/bulletins", json={"force": True}).json()
+    assert cid not in (b.get("data") or {}).get("verdicts", [])
+    p = admin.get(f"/api/claims/{cid}/public-privacy").json()
+    assert p["needs_review"] and p["secret"] == "معلّمة سرية"
+    assert admin.get(f"/api/claims/{cid}/share-text").status_code == 422
+    admin.post(f"/api/claims/{cid}/public-privacy/confirm")
+    assert admin.get(f"/api/claims/{cid}/share-text").status_code == 200
