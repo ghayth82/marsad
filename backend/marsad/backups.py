@@ -57,7 +57,7 @@ DB_GROUPS: dict[str, dict] = {
                  "tables": ["users", "roles", "role_permissions", "role_templates", "user_roles", "user_permissions", "user_preferences",
                             "invites", "system_settings", "engines", "api_tokens", "webhooks", "audit_log"]},
     "monitor": {"label": "المصادر والأخبار", "hint": "المواقع والقنوات، والأخبار المرصودة ونسخها",
-                "tables": ["outlets", "sources", "items", "item_versions"]},
+                "tables": ["outlets", "sources", "items", "item_versions", "item_facets"]},  # item_facets: حساب مسبق يُعاد بناؤه
     "stories": {"label": "القصص والكيانات", "hint": "تجميع القصص، والأشخاص والجهات وتصريحاتهم ووعودهم",
                 "tables": ["stories", "entities", "entity_mentions", "statements", "promises"]},
     "claims": {"label": "الشائعات والادعاءات", "hint": "الادّعاءات وأدلتها وأحكامها والتصحيحات",

@@ -695,7 +695,7 @@ def seed(bg: BackgroundTasks, actor: User = Depends(manage_sources), db: Session
         r["outlet"], r["outlet_kind"] = r["name"], r["kind"]
         r["kind"] = "gdelt" if r["url"].startswith("gdelt:") else "page"  # يُصحَّح النوع عند أول فحص
         r["auto_discover"] = True
-    out = import_sources(ImportIn(rows=rows), BackgroundTasks(), actor, db)  # الخمسون تُفحص في دورة الرصد، لا دفعة واحدة الآن
+    out = import_sources(ImportIn(rows=rows), BackgroundTasks(), actor=actor, db=db)  # الخمسون تُفحص في دورة الرصد، لا دفعة واحدة الآن
     for s in db.scalars(select(Source).where(Source.kind == "page", Source.status == "new")):
         s.meta = {**(s.meta or {}), "auto_discover": True}
     db.commit()
