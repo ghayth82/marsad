@@ -101,6 +101,8 @@ def validate_answer(a: dict) -> dict:
     return {"label": a["label"], "grade": a["grade"], "key_points": kp, "explanation": (a.get("explanation") or "").strip()}
 
 
+_FUNCTION = {normalize_ar(w) for w in """في من على الى إلى عن مع أن إن ان لأن لان لم لن لا ما قد ثم كما بعد قبل التي الذي الذين هذا هذه
+ذلك تلك هو هي هم كان كانت أي اي حتى عند منذ خلال بين لكن بل أو او إذ إذا اذا لذلك لهذا بسبب حين""".split()}
 _WORD = re.compile(r"[ء-ي]+|[A-Za-z]+|\d+")
 _PRE = r"(?:و|ف)?(?:ب|ل|ك)?(?:ال|لل)?"
 _SUF = r"(?:ه|ها|هم|ات|ين|ون|ان|ي|ية|يه)?"
@@ -126,6 +128,10 @@ def reasoning_score(reasoning: str, key_points: list[str]) -> tuple[float, list[
         return 0.0, [], "التعليل قصير جدًا: اكتب جملتين تشرح فيهما ما وجدته ولماذا يدعم حكمك."
     if len(set(words)) < 0.5 * len(words):
         return 0.0, [], "التعليل يكرر الكلمات نفسها. اكتب جملًا تربط ما وجدته بالحكم."
+    # الجملة الحقيقية فيها روابط وحروف («في»، «لأن»، «و…»)؛ الكلمات المفتاحية المرصوصة تخلو منها
+    links = sum(1 for w in words if w in _FUNCTION or (len(w) > 3 and w[0] in "وف" and w[1:] not in _FUNCTION))
+    if links < max(2, round(0.12 * len(words))):
+        return 0.0, [], "التعليل كلمات متفرقة لا جمل. اكتب جملًا تربط ما وجدته بالحكم."
     hit, covered = [], 0
     for p in key_points:
         alts = [a for a in p.split("|") if a.strip()]
