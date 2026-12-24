@@ -10,7 +10,7 @@ export type ReturnMatch = { claim_id: number; text: string; label: string; evide
 
 /** نص الشريط: «يشبه ادّعاءً حُكم عليه قبل 45 يومًا (مفبرك)». */
 export function returnTitle(m: ReturnMatch): string {
-  return `يشبه ادّعاءً حُكم عليه قبل ${countAr(m.age_days, W.day)} (${m.label})`;
+  return `يشبه شائعة حُكم عليها قبل ${countAr(m.age_days, W.day)} (${m.label})`;
 }
 
 export function RumorReturn({ claimId, text }: { claimId?: number; text?: string }) {

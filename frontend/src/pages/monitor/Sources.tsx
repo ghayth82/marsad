@@ -5,7 +5,7 @@ import { matchAr } from "../../lib/arabic";
 import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
 import { apiDetail, ErrorBox, ResultList, SourceImportPreview, type DetailError, type ImportResult } from "../../components/SmartInput";
-import { countAr, durationAr, fmtDateTimeAr, W } from "../../lib/i18n";
+import { agoAr, countAr, durationAr, fmtDateTimeAr, W } from "../../lib/i18n";
 
 type Src = { id: number; url: string; kind: string; kind_ar: string; read_url: string; title: string; tags: string[]; check_minutes: number;
   active: boolean; status: "new" | "ok" | "error" | "paused"; last_checked_at: string | null; last_item_at: string | null; last_error: string; silent: boolean; checking?: boolean };
@@ -13,24 +13,21 @@ type Outlet = { id: number; name: string; kind: string; country: string; website
 // بلد الموقع يحدد توقيت وقت النشر الظاهر في صفحاته («21:45 بتوقيت مصر»)
 const COUNTRY_BY_TLD: Record<string, string> = { eg: "مصر", sa: "السعودية", ae: "الإمارات", qa: "قطر", kw: "الكويت", bh: "البحرين", om: "سلطنة عُمان",
   iq: "العراق", lb: "لبنان", sy: "سوريا", ps: "فلسطين", tr: "تركيا", ma: "المغرب", dz: "الجزائر", tn: "تونس", ly: "ليبيا", sd: "السودان" };
-const COUNTRIES = ["الأردن", "السعودية", "الإمارات", "قطر", "الكويت", "البحرين", "سلطنة عُمان", "العراق", "اليمن", "مصر", "لبنان",
-  "سوريا", "فلسطين", "تركيا", "المغرب", "الجزائر", "تونس", "ليبيا", "السودان", "بريطانيا", "فرنسا", "ألمانيا", "روسيا", "الولايات المتحدة"];
+import { COUNTRIES } from "../../lib/countries";
 
 type Disc = { url: string; kind: string; read_url: string; title: string; outlet_name: string; logo_url: string; social: { platform: string; url: string }[]; note?: string;
   duplicate?: { source_id: number; outlet_id: number; title: string; outlet: string } };
-const KIND_READ: Record<string, string> = { rss: "خلاصة الأخبار (RSS)", sitemap: "خريطة الموقع", page: "متابعة صفحة الموقع", telegram: "قناة تيليغرام", youtube: "قناة يوتيوب", social: "منصة تواصل" };
+const KIND_READ: Record<string, string> = { rss: "خلاصة الأخبار", sitemap: "خريطة الموقع", page: "متابعة صفحة الموقع", telegram: "قناة تيليغرام", youtube: "قناة يوتيوب", social: "منصة تواصل" };
 
 // الأسماء نفسها في التصدير ولوحة الرئيسية والتقارير: «متوقف» لخطأ، «موقوف يدويًا» لما أوقفه المحرر
 const STATUS: Record<Src["status"], [string, string]> = { ok: ["p-ok", "يعمل"], error: ["p-bad", "متوقف"], paused: ["p-n", "موقوف يدويًا"], new: ["p-warn", "بانتظار أول فحص"] };
+/** «تُقرأ من خلاصة الأخبار» بدل المصطلح التقني. */
+const readHow = (s: { kind: string; kind_ar: string }) => (s.kind === "rss" || s.kind === "sitemap" ? `تُقرأ من ${s.kind_ar}` : s.kind_ar);
 const PAGE = 300; // أول دفعة تظهر فورًا، والباقي يُحمَّل بعدها على دفعات
 const SHOW = 50; // ما يُرسم من القائمة في المرة الواحدة («عرض المزيد»)
 const PLATFORM: Record<string, string> = { facebook: "فيسبوك", instagram: "إنستغرام", x: "X", tiktok: "تيك توك", telegram: "تيليغرام", youtube: "يوتيوب" };
 const OUTLETS = { one: "جهة", two: "جهتان", few: "جهات", many: "جهة", fem: true };
-const ago = (iso: string | null) => {
-  if (!iso) return "—";
-  const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  return m < 1 ? "الآن" : m < 60 ? `قبل ${m} د` : m < 1440 ? `قبل ${Math.round(m / 60)} س` : `قبل ${Math.round(m / 1440)} يوم`;
-};
+const ago = (iso: string | null) => agoAr(iso);
 
 export function Sources() {
   const can = useCan();
@@ -128,16 +125,16 @@ export function OutletRow({ o, manage, initiallyOpen, run }: { o: Outlet; manage
     <details className="row" style={{ display: "block" }} open={initiallyOpen || undefined} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
       <summary style={{ cursor: "pointer", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
         <b>{o.name}</b>
-        {o.country ? <span className="mu">{o.country}</span> : <span className="pill p-warn" title="يُفترض توقيت الأردن لوقت النشر">البلد غير محدد</span>}
+        {o.country ? <span className="mu">{o.country}</span> : <span className="pill p-warn" title="يُفترض توقيت عمّان لوقت النشر">البلد غير محدد</span>}
         {o.tags.map((t) => <span key={t} className="pill p-n">{t}</span>)}
         <span className="mu">· {countAr(o.items, { ...W.item, zero: "لا أخبار بعد" })}</span>
-        {o.sources.map((s) => <span key={s.id} className={`pill ${s.status === "ok" ? "p-n" : STATUS[s.status][0]}`} title={`${s.kind_ar} · ${STATUS[s.status][1]}`}>{s.kind_ar}{s.status !== "ok" ? ` · ${STATUS[s.status][1]}` : ""}</span>)}
+        {o.sources.map((s) => <span key={s.id} className={`pill ${s.status === "ok" ? "p-n" : STATUS[s.status][0]}`} title={`${readHow(s)} · ${STATUS[s.status][1]}`}>{s.kind_ar}{s.status !== "ok" ? ` · ${STATUS[s.status][1]}` : ""}</span>)}
       </summary>
       {open && (<>
         {manage && (
           <label className="fld" style={{ maxWidth: 360, marginTop: 8 }}>بلد الموقع: يُقرأ وقت النشر الظاهر في صفحاته بتوقيته
             <select className="inp" aria-label={`بلد ${o.name}`} value={o.country || ""} onChange={(e) => run(() => api(`/api/outlets/${o.id}`, { method: "PUT", body: { name: o.name, kind: o.kind, country: e.target.value, website: o.website, tags: o.tags } }), `حُفظ بلد «${o.name}»: ${e.target.value || "غير محدد"}.`, o.id)}>
-              <option value="">غير محدد (يُفترض توقيت الأردن)</option>
+              <option value="">غير محدد (يُفترض توقيت عمّان)</option>
               {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
               {o.country && o.country !== "دولي" && !COUNTRIES.includes(o.country) && <option value={o.country}>{o.country}</option>}
               <option value="دولي">دولي</option>
@@ -149,7 +146,7 @@ export function OutletRow({ o, manage, initiallyOpen, run }: { o: Outlet; manage
             <thead><tr><th>المصدر</th><th>الحالة</th><th>آخر فحص</th><th>آخر خبر</th><th>التواتر</th>{manage && <th></th>}</tr></thead>
             <tbody>{o.sources.map((s) => (
               <tr key={s.id}>
-                <td>{s.kind_ar}<br /><a href={s.url} target="_blank" rel="noreferrer noopener" dir="ltr" className="mu">{s.url.length > 60 ? s.url.slice(0, 60) + "…" : s.url}</a></td>
+                <td>{readHow(s)}<br /><a href={s.url} target="_blank" rel="noreferrer noopener" dir="ltr" className="mu">{s.url.length > 60 ? s.url.slice(0, 60) + "…" : s.url}</a></td>
                 <td>{s.checking ? <span className="pill p-warn">جارٍ الفحص…</span> : <span className={`pill ${STATUS[s.status][0]}`}>{STATUS[s.status][1]}</span>}
                   {s.silent && <><br /><span className="pill p-warn">لا أخبار جديدة منذ مدة</span></>}
                   {s.last_error && <details className="mu" style={{ color: "var(--bad)", fontSize: 13 }}><summary>{s.status === "error" ? "لماذا توقف؟" : "آخر فحص لم ينجح"}</summary>{s.last_error}</details>}</td>
@@ -237,7 +234,7 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
           <label className="fld">بلد الموقع (لقراءة وقت النشر بتوقيته)
             <select className="inp" aria-label="بلد الموقع" value={country} onChange={(e) => setCountry(e.target.value)}>
               {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              <option value="دولي">دولي أو غير محدد (يُفترض توقيت الأردن)</option>
+              <option value="دولي">دولي أو غير محدد (يُفترض توقيت عمّان)</option>
             </select>
           </label>
           <label className="fld">وسوم (مفصولة بفاصلة)<input className="inp" value={tags} onChange={(e) => setTags(e.target.value)} placeholder="محلي، رسمي" /></label>

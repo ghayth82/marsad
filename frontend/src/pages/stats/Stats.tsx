@@ -143,8 +143,8 @@ function Verification({ d, pick, open }: P & { open: (t: string, m: Metric) => (
   return (
     <>
       <div className="g4">
-        <Kpi label="ادّعاءات ظهرت في الفترة" value={v.claims.n} onClick={open("ادّعاءات الفترة", v.claims)} />
-        <Kpi label="حُسمت بحكم معتمد" value={v.decided.n} sub={`بلا حكم بعد: ${v.pending.n}`} onClick={open("ادّعاءات محسومة", v.decided)} />
+        <Kpi label="شائعات ظهرت في الفترة" value={v.claims.n} onClick={open("شائعات الفترة", v.claims)} />
+        <Kpi label="حُسمت بحكم معتمد" value={v.decided.n} sub={`بلا حكم بعد: ${v.pending.n}`} onClick={open("شائعات محسومة", v.decided)} />
         <Kpi label="وسيط زمن التحقق" value={hrs(v.time_to_verdict_hours)}
           sub={v.time_to_verdict_hours.mean == null ? "من أول ظهور إلى اعتماد الحكم" : `المتوسط ${durationAr(v.time_to_verdict_hours.mean)} · من أول ظهور إلى الاعتماد`} />
         <Kpi label="شائعات عادت" value={v.returns.n} onClick={open("شائعات عادت", v.returns)} />
@@ -157,7 +157,7 @@ function Verification({ d, pick, open }: P & { open: (t: string, m: Metric) => (
       </div>
       <div className="cols">
         <section className="card grow"><h2>حسب الموضوع</h2>
-          <span className="mu">تصنيف بكلمات مفتاحية ثابتة؛ وسم الادّعاء اليدوي يسبقه.</span>
+          <span className="mu">تصنيف بكلمات مفتاحية ثابتة؛ وسم الشائعة اليدوي يسبقه.</span>
           <Bars rows={v.by_topic.map((x) => ({ key: x.key, n: x.n, drill: x.drill }))} onPick={pick} /></section>
         <section className="card side"><h2>الشائعات العائدة</h2>
           {!v.returns.top.length && <span className="mu">لم تعد شائعة في هذه الفترة.</span>}
@@ -176,7 +176,7 @@ function SpreadTab({ d, pick }: P) {
     <>
       <div className="cols">
         <section className="card grow"><h2>منحنى الانتشار</h2>
-          {!cur ? <span className="mu">لا ادّعاءات في هذه الفترة.</span> : (<>
+          {!cur ? <span className="mu">لا شائعات في هذه الفترة.</span> : (<>
             <Link to={`/claims/${cur.claim_id}`}><b>{cur.text}</b></Link>
             <Timeline points={cur.spread.points} marker={cur.spread.verdict_at} bucket={cur.spread.bucket} onPick={pick} />
             {cur.spread.effect ? (
@@ -255,7 +255,7 @@ function Team({ d, pick }: P) {
       </div>
       <section className="card"><h2>حجم العمل</h2><span className="mu">{t.note}</span>
         <div className="tw"><table>
-          <thead><tr><th>المستخدم</th><th>ادّعاءات سجّلها</th><th>أحكام اقترحها</th><th>أحكام اعتمدها</th><th>وسيط الزمن حتى اعتماد أحكامه</th></tr></thead>
+          <thead><tr><th>المستخدم</th><th>شائعات سجّلها</th><th>أحكام اقترحها</th><th>أحكام اعتمدها</th><th>وسيط الزمن حتى اعتماد أحكامه</th></tr></thead>
           <tbody>{t.people.map((p) => (
             <tr key={p.user_id}><td>{p.name}</td>
               <td><Num m={p.created} title={`سجّلها ${p.name}`} pick={pick} /></td>
@@ -282,7 +282,7 @@ function Impact({ d, open, qs, canExport }: { d: Data; open: (t: string, m: Metr
       </section>
       <div className="g4">
         <Kpi label="تحققات معتمدة" value={i.verified.n} onClick={open("تحققات معتمدة", i.verified)} />
-        <Kpi label="صحّحه ناشره بعد التحقق" value={pct(i.publisher_corrected.pct)} sub={`${countAr(i.publisher_corrected.n, { ...W.claim, zero: "لا ادّعاءات" })} · عُدّل أو حُذف ${countAr(i.publisher_corrected.items.n, { ...W.item, zero: "لا شيء" })}`} onClick={open("صحّحه ناشره", i.publisher_corrected)} />
+        <Kpi label="صحّحه ناشره بعد التحقق" value={pct(i.publisher_corrected.pct)} sub={`${countAr(i.publisher_corrected.n, { ...W.claim, zero: "لا شائعات" })} · عُدّل أو حُذف ${countAr(i.publisher_corrected.items.n, { ...W.item, zero: "لا شيء" })}`} onClick={open("صحّحه ناشره", i.publisher_corrected)} />
         <Kpi label="هبط انتشارها بعد التصحيح" value={i.spread_dropped.n} sub={`من الشائعات التي قيس انتشارها (${i.spread_measured.n}) · ${pct(i.spread_dropped.pct)}`} onClick={open("هبط انتشارها", i.spread_dropped)} />
         <Kpi label="أحكام غير «صحيح»" value={i.not_true.n} onClick={open("أحكام غير «صحيح»", i.not_true)} />
       </div>

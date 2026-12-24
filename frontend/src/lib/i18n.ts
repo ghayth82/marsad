@@ -42,7 +42,8 @@ export const W = {
   result: { one: "نتيجة", two: "نتيجتان", few: "نتائج", many: "نتيجة", fem: true },
   alert: { one: "تنبيه", two: "تنبيهان", few: "تنبيهات", many: "تنبيهًا" },
   day: { one: "يوم", two: "يومان", few: "أيام", many: "يومًا" },
-  claim: { one: "ادّعاء", two: "ادّعاءان", few: "ادّعاءات", many: "ادّعاءً" },
+  // «الشائعة» اسم ما يُسجَّل للتحقق في كل الشاشات (قرار 24 ديسمبر)؛ المفتاح claim كما هو
+  claim: { one: "شائعة", two: "شائعتان", few: "شائعات", many: "شائعة", fem: true },
   file: { one: "ملف", two: "ملفان", few: "ملفات", many: "ملفًا" },
   verdict: { one: "حكم", two: "حكمان", few: "أحكام", many: "حكمًا" },
   post: { one: "منشور", two: "منشوران", few: "منشورات", many: "منشورًا" },
@@ -56,6 +57,26 @@ export const W = {
   evidence: { one: "دليل", two: "دليلان", few: "أدلة", many: "دليلًا" },
   user: { one: "مستخدم", two: "مستخدمان", few: "مستخدمين", many: "مستخدمًا" },
 } satisfies Record<string, Forms>;
+
+/** المدة بعد «قبل» (مجرورة): «قبل دقيقة»، «قبل ساعتين»، «قبل 5 أيام»، «قبل 12 دقيقة». */
+export function agoCount(n: number, f: Forms): string {
+  const a = Math.abs(Math.trunc(n));
+  if (a === 1) return f.one;
+  if (a === 2) return f.two.replace(/ان$/, "ين");
+  return countAr(n, f);
+}
+
+/** «الآن»، «قبل 12 دقيقة»، «قبل ساعتين»، «قبل 5 أيام» من تاريخ مضى. */
+export function agoAr(iso: string | Date | null | undefined, now = Date.now()): string {
+  if (!iso) return "—";
+  const t = iso instanceof Date ? iso.getTime() : Date.parse(iso);
+  if (Number.isNaN(t)) return "—";
+  const m = Math.round((now - t) / 60000);
+  if (m < 1) return "الآن";
+  if (m < 60) return `قبل ${agoCount(m, W.minute)}`;
+  if (m < 1440) return `قبل ${agoCount(Math.round(m / 60), W.hour)}`;
+  return `قبل ${agoCount(Math.round(m / 1440), W.day)}`;
+}
 
 /** حجم الملف بأسلوب واحد في كل الشاشات: «8 كيلوبايت»، «35 ميغابايت»، «1.2 غيغابايت». */
 export function sizeAr(bytes: number | null | undefined): string {

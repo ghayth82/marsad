@@ -9,7 +9,7 @@ const SAMPLE = {
   sentences: [
     { t: "انشروها ليصل التحذير للجميع", ok: false, why: "طلب نشر، لا واقعة تُفحص." },
     { t: "الصورة لفيضان في وسط البلد اليوم، والماء وصل للطابق الأول", ok: true, why: "واقعة محددة بمكان وزمان: يمكن فحصها." },
-    { t: "عاجل!", ok: false, why: "كلمة تهويل، لا ادّعاء." },
+    { t: "عاجل!", ok: false, why: "كلمة تهويل، لا شائعة." },
   ],
   evidence: [
     { t: "البحث العكسي: الصورة نفسها منشورة في موقع إخباري عام 2019 عن فيضان في بلد آخر", grade: "قاطع", ok: true },
@@ -18,7 +18,7 @@ const SAMPLE = {
   ],
 };
 const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
-const STEPS = ["الادّعاء", "الأدلة", "شوهدت من قبل؟", "الحكم", "الرد الجاهز"];
+const STEPS = ["الشائعة", "الأدلة", "شوهدت من قبل؟", "الحكم", "الرد الجاهز"];
 
 export function FirstCheck() {
   const { me, savePrefs } = useSession();
@@ -41,14 +41,14 @@ export function FirstCheck() {
           <h2 style={{ flex: 1 }}>أول تحقق في 5 دقائق</h2>
           <span className="pill p-n" aria-label="الوقت المتبقي">{step < 5 ? `⏱ ${left}` : "انتهيت"}</span>
         </div>
-        <span className="mu">مثال جاهز يمرّ بأقسام بطاقة الادّعاء كلها. تجربة فقط: لا يُحفظ ادّعاء ولا يُنشر شيء.</span>
+        <span className="mu">مثال جاهز يمرّ بأقسام بطاقة الشائعة كلها. تجربة فقط: لا تُحفظ شائعة ولا يُنشر شيء.</span>
         <ol className="chips" style={{ listStyle: "none", padding: 0, display: "flex", gap: 6, flexWrap: "wrap" }} aria-label="الخطوات">
           {STEPS.map((s, i) => <li key={s} className={`chip${i === step ? " on" : ""}`} aria-current={i === step ? "step" : undefined}>{i + 1}. {s}</li>)}
         </ol>
       </section>
 
       {step === 0 && <section className="card" data-fc-step="1">
-        <h3>1. ما الادّعاء الذي يُفحص؟</h3>
+        <h3>1. ما الادّعاء المراد التحقق منه؟</h3>
         <div className="share-text" dir="auto">{SAMPLE.message}</div>
         <span className="mu">اختر الجملة التي فيها واقعة يمكن التحقق منها:</span>
         {SAMPLE.sentences.map((s, i) => <label key={i} className="chk"><input type="radio" name="fc-claim" checked={pick === i} onChange={() => setPick(i)} />{s.t}</label>)}
@@ -88,7 +88,7 @@ export function FirstCheck() {
       </section>}
 
       {step === 5 && <section className="card" data-fc-step="done">
-        <div className="msg ok" role="status">أحسنت! أكملت أول تحقق: ادّعاء، دليل قاطع، «شوهدت من قبل»، حكم، ورد جاهز.</div>
+        <div className="msg ok" role="status">أحسنت! أكملت أول تحقق: شائعة، دليل قاطع، «شوهدت من قبل»، حكم، ورد جاهز.</div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <Link className="btn pri" to="/training">إلى الدروس والتمارين</Link>
           <button className="btn" onClick={() => { setStep(0); setPick(null); setEv(null); setLabel(""); }}>أعد التجربة</button>

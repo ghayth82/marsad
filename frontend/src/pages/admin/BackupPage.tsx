@@ -125,7 +125,7 @@ function Editor({ value, cat, onCancel, onSaved }: { value: typeof EMPTY & { id?
       {f.builtin
         ? <span className="mu">تعمل وحدها من أول تشغيل. اختر ما يدخل فيها: قاعدة البيانات وحدها (الافتراضي)، أو معها الصور والوثائق والصفحات المؤرشفة. لا تُحذف؛ لإيقافها اجعل موعدها «يدوي فقط».</span>
         : <label className="fld">اسم الباقة<input className="inp" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="مثال: أسبوعي - كل شيء إلى القرص الخارجي" /></label>}
-      <span><b>ماذا تنسخ؟</b> <span className="mu">ما يعتمد عليه اختيارك يُضاف تلقائيًا (الادّعاءات تحتاج الأخبار التي تشير إليها، وكل شيء يحتاج الحسابات).</span></span>
+      <span><b>ماذا تنسخ؟</b> <span className="mu">ما يعتمد عليه اختيارك يُضاف تلقائيًا (الشائعات تحتاج الأخبار التي تشير إليها، وكل شيء يحتاج الحسابات).</span></span>
       <Checklist cat={cat} picked={f.items} onChange={(items) => setF({ ...f, items })} />
       <span className="mu" style={{ fontSize: 12 }}>لا يُنسخ: {cat.not_included}</span>
       <label className="fld">مكان الحفظ{f.builtin ? " (اتركه فارغًا: مجلد «النسخ الاحتياطي» في التخزين)" : ""}<input className="inp" dir="ltr" value={f.dest} onChange={(e) => setF({ ...f, dest: e.target.value })} placeholder="E:\" aria-label="مكان الحفظ" /></label>

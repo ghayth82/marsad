@@ -128,6 +128,12 @@ export function AcceptInvite() {
   const [params] = useSearchParams();
   const [f, setF] = useState({ full_name: "", password: "", confirm: "", totp: "" });
   const [needTotp, setNeedTotp] = useState(false);
+  // «يظهر في الشهادة وقوائم الصف» للمتدرّب وحده؛ الزميل الصحفي لا شهادة له ولا صف
+  const [learner, setLearner] = useState(false);
+  useEffect(() => {
+    const t = params.get("token");
+    if (t) api<{ learner: boolean }>("/api/invite/info", { method: "POST", body: { token: t } }).then((r) => setLearner(!!r.learner)).catch(() => {});
+  }, [params]);
   const { err, errs, busy, onSubmit } = useSubmit(async () => {
     try {
       setMe(await api<Me>("/api/invite/accept", { method: "POST", body: { token: params.get("token") ?? "", password: f.password, full_name: f.full_name, totp: f.totp || null } }));
@@ -140,7 +146,7 @@ export function AcceptInvite() {
   return (
     <AuthCard title="قبول الدعوة" sub="اكتب اسمك واختر كلمة مرورك، ثم واجهتك">
       <form noValidate onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-        <label className="fld">اسمك الكامل (يظهر في الشهادة وقوائم الصف)<input className="inp" name="full_name" value={f.full_name} maxLength={200} autoComplete="name" onChange={(e) => setF({ ...f, full_name: e.target.value })} /></label>
+        <label className="fld">{learner ? "اسمك الكامل (يظهر في الشهادة وقوائم الصف)" : "اسمك الكامل (يراه زملاؤك)"}<input className="inp" name="full_name" value={f.full_name} maxLength={200} autoComplete="name" onChange={(e) => setF({ ...f, full_name: e.target.value })} /></label>
         <label className="fld">كلمة المرور (10 أحرف على الأقل)<input className="inp" name="password" type="password" required minLength={10} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>
         <label className="fld">تأكيد كلمة المرور<input className="inp" name="confirm" type="password" required value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} autoComplete="new-password" {...inv("confirm", errs)} /><FieldErr id="confirm" errs={errs} /></label>
         {needTotp && (

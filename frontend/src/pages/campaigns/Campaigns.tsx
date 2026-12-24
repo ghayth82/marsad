@@ -4,10 +4,12 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
 import { Timeline } from "../../components/Charts";
 import { ExportMenu } from "../../components/ExportMenu";
-import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
+import { agoCount, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 import "../../styles/campaigns.css";
+
+const ACCOUNTS = { one: "حساب", two: "حسابان", few: "حسابات", many: "حسابًا" };
 import { hoursAr, kindsAr, pct, summary, type CampaignFull, type CampaignRow, type Settings } from "./campaignsLib";
 
 type List = { campaigns: CampaignRow[]; settings: Settings; limits: Record<keyof Settings, [number, number]>; note: string;
@@ -43,7 +45,7 @@ export function Campaigns() {
             <button type="button" className="btn sm pri" onClick={scan} disabled={scanning}>{scanning ? "نفحص…" : "افحص الحملات الآن"}</button>
           </div>
           <p className="mu" style={{ margin: "4px 0" }}>{d?.note ?? "مؤشر على نشر منسّق محتمل، لا حكم."}
-            {d && <> نبحث عن نص متقارب من {d.settings.min_accounts} حسابات أو جهات مختلفة فأكثر خلال {hoursAr(d.settings.window_hours)}. الفحص تلقائي كل عشر دقائق{d.last_scan ? `، وآخره ${fmtDateTimeAr(d.last_scan)}` : ""}.</>}</p>
+            {d && <> نبحث عن نص متقارب من {agoCount(d.settings.min_accounts, ACCOUNTS)} فأكثر (حسابات أو جهات مختلفة) خلال {hoursAr(d.settings.window_hours)}. الفحص تلقائي كل عشر دقائق{d.last_scan ? `، وآخره ${fmtDateTimeAr(d.last_scan)}` : ""}.</>}</p>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <input className="inp" style={{ flex: "1 1 180px", height: 36 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="بحث في النص أو الحسابات" aria-label="بحث في الحملات" />
             <select className="inp" style={{ width: 150, height: 36 }} value={status} onChange={(e) => setStatus(e.target.value)} aria-label="الحالة">
@@ -73,7 +75,7 @@ export function Campaigns() {
       </div>
       <div className="cmp-detail">
         {id ? <Detail id={id} onChanged={l.reload} /> : (
-          <section className="card"><h2>اختر مجموعة</h2><p className="mu">اختر مجموعة من القائمة لترى نصها وحساباتها وتوقيت نشرها، ثم قرّر: افتح ادّعاءً منها، أو علّمها «فُحصت»، أو «ليست حملة».</p></section>
+          <section className="card"><h2>اختر مجموعة</h2><p className="mu">اختر مجموعة من القائمة لترى نصها وحساباتها وتوقيت نشرها، ثم قرّر: افتح شائعة منها، أو علّمها «فُحصت»، أو «ليست حملة».</p></section>
         )}
       </div>
     </div>
@@ -127,18 +129,18 @@ function Detail({ id, onChanged }: { id: string; onChanged: () => unknown }) {
         ))}
       </ol>
       <h3 style={{ fontSize: 15, margin: "12px 0 4px" }}>قرارك</h3>
-      {c.claim_id ? <p>فُتح منها ادّعاء: <Link to={`/claims/${c.claim_id}`}>افتح بطاقة الادّعاء</Link></p> : null}
+      {c.claim_id ? <p>فُتحت منها شائعة: <Link to={`/claims/${c.claim_id}`}>افتح بطاقة الشائعة</Link></p> : null}
       {can("claims.create") ? (
         <>
           <label className="fld">ملاحظة (اختيارية)
             <textarea className="inp" rows={2} style={{ height: "auto", padding: 8 }} value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثال: الحسابات أُنشئت في اليوم نفسه، أو: نص وكالة أنباء نقلته المواقع" /></label>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 6 }}>
-            {!c.claim_id && <button type="button" className="btn pri" disabled={busy} onClick={toClaim}>افتح ادّعاءً منها</button>}
+            {!c.claim_id && <button type="button" className="btn pri" disabled={busy} onClick={toClaim}>افتح شائعة منها</button>}
             <button type="button" className="btn" disabled={busy} onClick={() => setStatus("reviewed")}>فُحصت</button>
             <button type="button" className="btn" disabled={busy} onClick={() => setStatus("dismissed")}>ليست حملة</button>
           </div>
         </>
-      ) : <p className="mu">القرار على المجموعة لمن يملك صلاحية «إنشاء ادّعاء».</p>}
+      ) : <p className="mu">القرار على المجموعة لمن يملك صلاحية «إنشاء شائعة».</p>}
       {msg && <div className={`msg ${msg.kind}`} role={msg.kind === "err" ? "alert" : "status"}>{msg.text}</div>}
       <span className="mu" style={{ display: "block", marginTop: 8 }}>اكتُشفت {fmtDateAr(c.detected_at)}{c.params.window_hours ? ` بنافذة ${hoursAr(c.params.window_hours)}` : ""}.</span>
     </section>

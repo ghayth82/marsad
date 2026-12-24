@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { fmtDateAr } from "../lib/i18n";
+import { countAr, fmtDateAr, W } from "../lib/i18n";
 import { LoadState, useLoad, useSubmit } from "../ui/LoadState";
 
 type Tok = { id: number; name: string; prefix: string; expires_at: string | null; revoked: boolean; expired: boolean; active: boolean;
@@ -47,10 +47,10 @@ export function ShareTokens() {
   return (
     <section className="card" aria-labelledby="share-h" id="send-to-marsad">
       <h2 id="share-h">أرسل إلى المرصد</h2>
-      <p className="mu">رمز شخصي تلصقه في إضافة المتصفح، فترسل منها أي صفحة أو صورة أو نص محدد إلى المرصد ليصير ادّعاءً ينتظر التحقق.
-        صلاحيته الوحيدة: {d?.scope ?? "إنشاء ادّعاء باسمك"}. يظهر مرة واحدة، ويمكنك إلغاؤه في أي وقت. <Link to="/help?topic=send-to-marsad">طريقة التثبيت</Link></p>
+      <p className="mu">رمز شخصي تلصقه في إضافة المتصفح، فترسل منها أي صفحة أو صورة أو نص محدد إلى المرصد لتصير شائعة تنتظر التحقق.
+        صلاحيته الوحيدة: {d?.scope ?? "إنشاء شائعة باسمك"}. يظهر مرة واحدة، ويمكنك إلغاؤه في أي وقت. <Link to="/help?topic=send-to-marsad">طريقة التثبيت</Link></p>
       {!d ? <LoadState l={l} what="رموزك" /> : !d.allowed ? (
-        <div className="msg warn">الإرسال إلى المرصد يحتاج صلاحية «إنشاء ادّعاء». اطلبها من المدير.</div>
+        <div className="msg warn">الإرسال إلى المرصد يحتاج صلاحية «إنشاء شائعة». اطلبها من المدير.</div>
       ) : (
         <>
           <form onSubmit={create} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end" }}>
@@ -58,7 +58,7 @@ export function ShareTokens() {
               <input className="inp" value={name} onChange={(e) => setName(e.target.value)} placeholder="مثل: متصفح المكتب" maxLength={120} /></label>
             <label className="fld">ينتهي بعد
               <select className="inp" value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="مدة الصلاحية">
-                {d.expiry_days.map((n) => <option key={n} value={n}>{DAYS[n] ?? `${n} يوم`}</option>)}
+                {d.expiry_days.map((n) => <option key={n} value={n}>{DAYS[n] ?? countAr(n, W.day)}</option>)}
               </select></label>
             <button className="btn pri" disabled={busy || !name.trim()}>{busy ? "لحظة…" : "أنشئ رمزًا"}</button>
           </form>

@@ -10,6 +10,7 @@ import { useCan } from "../../session";
 import { countAr, fmtDateTimeAr } from "../../lib/i18n";
 import "../../styles/assistant.css";
 import { AudioNav } from "../labs/AudioLab";
+import { Sealed } from "../../ui/Sealed";
 
 const fmt = (iso: string | null) => fmtDateTimeAr(iso);
 
@@ -17,9 +18,9 @@ export function Tools() {
   const can = useCan();
   const work = can("claims.create") || can("verdicts.propose") || can("verdicts.approve");
   const all = [
-    { to: "workflow", ar: "سير العمل", what: "رتّب الادّعاءات حسب مرحلتها، وتابع من يعمل على ماذا ومتى موعده.", ok: work },
-    { to: "tips", ar: "البلاغات", what: "استقبل ما يرسله الجمهور، وحوّل المهم منه إلى ادّعاء تتحقق منه.", ok: can("claims.create") },
-    { to: "figures", ar: "الأرقام الرسمية", what: "احفظ الأرقام الرسمية، وقارن بها أي رقم يرد في خبر أو ادّعاء.", ok: can("monitor.view") || can("claims.create") },
+    { to: "workflow", ar: "سير العمل", what: "رتّب الشائعات حسب مرحلتها، وتابع من يعمل على ماذا ومتى موعده.", ok: work },
+    { to: "tips", ar: "البلاغات", what: "استقبل ما يرسله الجمهور، وحوّل المهم منه إلى شائعة تتحقق منه.", ok: can("claims.create") },
+    { to: "figures", ar: "الأرقام الرسمية", what: "احفظ الأرقام الرسمية، وقارن بها أي رقم يرد في خبر أو شائعة.", ok: can("monitor.view") || can("claims.create") },
     { to: "promises", ar: "الوعود", what: "تابع وعود المسؤولين، ويذكّرك البرنامج حين يحين موعدها.", ok: can("monitor.view") || can("claims.create") },
     // التفريغ صار تحت «الصوت»؛ المسار باقٍ (روابط التنبيهات) ولا يظهر تبويبًا هنا
     { to: "transcripts", ar: "تفريغ التسجيلات", what: "حوّل تسجيل مؤتمر إلى نص، وأبرز الجمل التي فيها أرقام ووقائع.", ok: can("labs.use"), hidden: true },
@@ -44,7 +45,7 @@ export function Tools() {
             <span className="mu">اختر ما تريد فعله:</span>
             <ul className="tl-list">
               {can("claims.create") && <li><Link to="/mission" data-mission-link><b>وضع المهمة</b><span>خطوات مرقّمة لمهمة واحدة: تحقق من رسالة واتساب أو صورة، أو أرشف صفحة، حتى الرد الجاهز.</span></Link></li>}
-              {work && <li><Link to="/live-session"><b>جلسة مباشرة</b><span>تابع مؤتمرًا أو بثًا: الجمل التي تستحق التحقق تُبرز، وتسجّل أيًا منها ادّعاءً بتوقيته.</span></Link></li>}
+              {work && <li><Link to="/live-session"><b>جلسة مباشرة</b><span>تابع مؤتمرًا أو بثًا: الجمل التي تستحق التحقق تُبرز، وتسجّل أيًا منها شائعة بتوقيتها.</span></Link></li>}
               {tabs.map((t) => <li key={t.to}><Link to={`/tools/${t.to}`}><b>{t.ar}</b><span>{t.what}</span></Link></li>)}</ul>
           </section>) : <Navigate to="/" replace />} />
         <Route path="workflow" element={guard("workflow", <Board />)} />
@@ -65,7 +66,7 @@ function Msg({ m }: { m: { k: string; t: string } | null }) { return m ? <div cl
 
 type Tip = { id: number; code: string; text: string; urls: string[]; media_id: number | null; media_kind: string; status: string;
   claim_id: number | null; replied_at: string | null; reply_text: string; note: string; can_reply: boolean; received_at: string; matches?: number };
-const TIP_ST: Record<string, string> = { new: "جديد", claim: "صار ادّعاءً", answered: "رُدّ عليه", rejected: "مرفوض" };
+const TIP_ST: Record<string, string> = { new: "جديد", claim: "صار شائعة", answered: "رُدّ عليه", rejected: "مرفوض" };
 
 function Tips() {
   const nav = useNavigate();
@@ -97,13 +98,13 @@ function Tips() {
               {t.media_id && <div><Link to={`/${t.media_kind === "audio" ? "audio-lab" : "media-lab"}/${t.media_id}`}>افتح المرفق في المختبر ({t.media_kind === "image" ? "صورة" : t.media_kind === "video" ? "فيديو" : "صوت"})</Link></div>}
               {t.note && <div className="mu">{t.note}</div>}
               {t.status === "new" && <TipMatches tipId={t.id} count={t.matches ?? 0} canReply={t.can_reply} onSent={() => { setM({ k: "ok", t: `أُرسل الرد على ${t.code}.` }); load(); }} />}
-              {t.claim_id && <div><Link to={`/claims/${t.claim_id}`}>بطاقة الادّعاء</Link>{t.replied_at ? ` · رُدّ عليه ${fmt(t.replied_at)}` : ""}</div>}
+              {t.claim_id && <div><Link to={`/claims/${t.claim_id}`}>بطاقة الشائعة</Link>{t.replied_at ? ` · رُدّ عليه ${fmt(t.replied_at)}` : ""}</div>}
               {open === t.id && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>
-                  <label className="fld">نص الادّعاء<textarea className="inp" rows={2} value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} /></label>
+                  <label className="fld">نص الشائعة<textarea className="inp" rows={2} value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} /></label>
                   <label className="chk"><input type="checkbox" checked={form.reply} disabled={!t.can_reply} onChange={(e) => setForm({ ...form, reply: e.target.checked })} />أرسل النتيجة لصاحب البلاغ حين يُعتمد الحكم</label>
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                    <button className="btn sm pri" onClick={async () => { try { const r = await api<{ claim_id: number }>(`/api/tips/${t.id}/claim`, { method: "POST", body: { text: form.text, reply: form.reply } }); nav(`/claims/${r.claim_id}`); } catch (e) { setM({ k: "err", t: (e as Error).message }); } }}>حوّله إلى ادّعاء</button>
+                    <button className="btn sm pri" onClick={async () => { try { const r = await api<{ claim_id: number }>(`/api/tips/${t.id}/claim`, { method: "POST", body: { text: form.text, reply: form.reply } }); nav(`/claims/${r.claim_id}`); } catch (e) { setM({ k: "err", t: (e as Error).message }); } }}>حوّله إلى شائعة</button>
                   </div>
                   <label className="fld">أو ارفضه — سبب داخلي<input className="inp" value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} /></label>
                   <label className="fld">رد لصاحب البلاغ (اختياري)<input className="inp" value={form.reply_text} disabled={!t.can_reply} onChange={(e) => setForm({ ...form, reply_text: e.target.value })} /></label>
@@ -146,7 +147,7 @@ function Figures() {
     <div className="cols">
       <section className="card grow">
         <h2>جدول الأرقام الرسمية</h2>
-        <span className="mu">كل رقم يرد في ادّعاء أو خبر يُقارن بآخر قيمة للمؤشر نفسه هنا. المقارنة دليل تقرّه أنت، لا حكم.</span>
+        <span className="mu">كل رقم يرد في شائعة أو خبر يُقارن بآخر قيمة للمؤشر نفسه هنا. المقارنة دليل تقرّه أنت، لا حكم.</span>
         <div className="tw"><table>
           <thead><tr><th>المؤشر</th><th>القيمة</th><th>التاريخ</th><th>الجهة</th><th>الكلمات</th>{manage && <th />}</tr></thead>
           <tbody>{rows.map((r) => (
@@ -303,7 +304,7 @@ function Transcripts() {
               <span className="mu" dir="ltr" style={{ minWidth: 44 }}>{ts(s.start)}</span>
               <span className="f">{s.speaker && <b>{s.speaker}: </b>}{s.text}
                 {s.reasons.length > 0 && <div style={{ display: "flex", gap: 4, flexWrap: "wrap", marginTop: 4 }}>{s.reasons.map((r) => <span key={r} className="pill p-ac">{r}</span>)}</div>}</span>
-              {can("claims.create") && <button className="btn sm" onClick={async () => { const r = await api<{ claim_id: number }>(`/api/transcripts/${cur.media_id}/claim`, { method: "POST", body: { i: s.i } }); nav(`/claims/${r.claim_id}`); }}>حوّلها إلى ادّعاء</button>}
+              {can("claims.create") && <button className="btn sm" onClick={async () => { const r = await api<{ claim_id: number }>(`/api/transcripts/${cur.media_id}/claim`, { method: "POST", body: { i: s.i } }); nav(`/claims/${r.claim_id}`); }}>حوّلها إلى شائعة</button>}
             </div>
           ))}
         </>)}
@@ -342,13 +343,13 @@ function Archive() {
   return (
     <div className="cols">
       <section className="card grow">
-        <h2>الأرشيف الفوري</h2>
+        <h2>الأرشفة الفورية</h2>
         {!rows.length && <span className="mu">لم يُؤرشف رابط بعد.</span>}
         {rows.map((s) => (
           <div key={s.id} className="row">
             <span className="f"><a href={s.url} target="_blank" rel="noreferrer noopener">{s.title || s.url}</a><br />
-              {s.sha256 && <span className="mu" style={{ fontSize: 12 }} title="بصمة الملف (تثبت أنه لم يتغير)">بصمة الملف <span dir="ltr">{s.sha256.slice(0, 12)}…</span></span>}
-              <span className="mu"> · {fmt(s.created_at)}{s.claim_id ? <> · <Link to={`/claims/${s.claim_id}`}>الادّعاء</Link></> : null}</span>
+              <Sealed hash={s.sha256} />
+              <span className="mu"> · {fmt(s.created_at)}{s.claim_id ? <> · <Link to={`/claims/${s.claim_id}`}>الشائعة</Link></> : null}</span>
               {s.status !== "ok" && <div className="msg err" style={{ marginTop: 4 }}>{s.error}</div>}</span>
             {s.status === "ok" && <a className="btn sm" href={`/api/snapshots/${s.id}/html`}>النسخة</a>}
             {s.has_screenshot && <a className="btn sm" href={`/api/snapshots/${s.id}/screenshot`} target="_blank" rel="noreferrer">اللقطة</a>}
@@ -411,7 +412,7 @@ function Board() {
       </div>
       <section className="card">
         <h2>المهل بالساعات</h2>
-        <span className="mu">تبدأ المهلة حين يُسند الادّعاء لأحد. يصله تنبيه حين يبقى ربعها، ويصله مع المحرّرين تنبيه حين تنتهي.</span>
+        <span className="mu">تبدأ المهلة حين تُسند الشائعة لأحد. يصله تنبيه حين يبقى ربعها، ويصله مع المحرّرين تنبيه حين تنتهي.</span>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end" }}>
           {Object.entries(d.priorities).map(([k, ar]) => (
             <label key={k} className="fld" style={{ width: 120 }}>{ar}<input className="inp" type="number" min={0.25} step={0.25} value={sla[k]} disabled={!can("system.manage")}

@@ -45,7 +45,7 @@ export function ApprovalDesk() {
       setMsg({ k: "ok", t: `اعتُمد «${labelFull(p)}» على «${r.text.slice(0, 60)}».` }); await l.reload();
     } catch (x) {
       const pp = x instanceof ApiError && (x.data as { prepublish_required?: boolean } | null)?.prepublish_required;
-      setMsg({ k: "err", t: pp ? "قائمة «قبل النشر» لم تكتمل لهذا الادّعاء. افتح البطاقة وأكملها أو تجاوزها بسبب." : (x as Error).message, id: r.id });
+      setMsg({ k: "err", t: pp ? "قائمة «قبل النشر» لم تكتمل لهذه الشائعة. افتح البطاقة وأكملها أو تجاوزها بسبب." : (x as Error).message, id: r.id });
     }
   });
   const reject = (r: Row, p: Prop) => submit(async () => {
@@ -88,7 +88,7 @@ export function ApprovalDesk() {
       {!rows.length && <section className="card empty"><span>لا أحكام تنتظر اعتمادك الآن.</span></section>}
       {rows.map((r, i) => (
         <article key={r.id} ref={(el) => { refs.current[i] = el; }} tabIndex={-1} className={`card desk-row${i === sel ? " sel" : ""}`}
-          aria-label={`ادّعاء ${r.id}`} data-desk-row={r.id} onClick={() => setSel(i)}>
+          aria-label={`شائعة ${r.id}`} data-desk-row={r.id} onClick={() => setSel(i)}>
           <div className="desk-claim">
             <Link to={`/claims/${r.id}`} className="desk-title" dir="auto">«{r.text}»</Link>
             <span className="mu" style={{ fontSize: 13 }}>

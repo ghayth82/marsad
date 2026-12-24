@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
-import { countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
+import { W, agoCount, countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
 
 type Req = { id: number; code: string; kind: string; kind_ar: string; subject_name: string; subject_contact: string; identifiers: string[];
@@ -163,11 +163,11 @@ function Breaches({ rows, reload }: { rows: Breach[]; reload: () => unknown }) {
           <b>{b.title}</b><span className="mu">اكتُشفت {fmtDateTimeAr(b.discovered_at)}</span>
           <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
             {b.clocks.map((c) => <span key={c.hours} className={`pill ${c.met ? "p-ok" : c.late ? "p-bad" : "p-warn"}`}>
-              {c.hours} ساعة: {c.met ? "أُنجز" : c.late ? "فات الموعد" : `بقي ${Math.max(0, Math.round(c.left_hours))} ساعة`}</span>)}
+              {countAr(c.hours, W.hour)}: {c.met ? "أُنجز" : c.late ? "فات الموعد" : `بقي ${countAr(Math.max(0, Math.round(c.left_hours)), { ...W.hour, zero: "أقل من ساعة" })}`}</span>)}
           </div>
           {b.steps.map((s, i) => (
             <label key={s.key} className="chk"><input type="checkbox" checked={s.done} disabled={busy} onChange={(e) => tick(b, s.key, e.target.checked)} />
-              {i + 1}. {s.text}{s.within_hours ? ` (خلال ${s.within_hours} ساعة)` : ""}</label>
+              {i + 1}. {s.text}{s.within_hours ? ` (خلال ${agoCount(s.within_hours, W.hour)})` : ""}</label>
           ))}
         </div>
       ))}

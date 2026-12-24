@@ -28,7 +28,7 @@ export function Sandbox() {
       <div className="grow" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <section className="card" aria-labelledby="dr-h">
           <h2 id="dr-h">حالات تنتظر مراجعتك ({drafts.length})</h2>
-          <span className="mu" style={{ fontSize: 14 }}>نسخها محرّر من ادّعاءات معتمدة بزر «انسخ إلى التدريب». حُذفت منها الأسماء والهواتف والبريد والحسابات والروابط آليًا؛
+          <span className="mu" style={{ fontSize: 14 }}>نسخها محرّر من شائعات معتمدة بزر «انسخ إلى التدريب». حُذفت منها الأسماء والهواتف والبريد والحسابات والروابط آليًا؛
             راجعها لأن القواعد قد يفوتها اسم، ثم انشرها.</span>
           <LoadState l={l} what="التمارين" />
           {l.data && !drafts.length && <span className="mu">لا شيء ينتظر.</span>}

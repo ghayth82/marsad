@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
-import { createGuard, isNotFound, phaseOf } from "./LoadState";
+import { createGuard, isFem, isNotFound, phaseOf } from "./LoadState";
 
 describe("phaseOf", () => {
   it("التحميل ثم الخطأ ثم الجاهز", () => {
@@ -45,5 +45,16 @@ describe("createGuard", () => {
     const g = createGuard();
     await expect(g.run(async () => { throw new Error("x"); })).rejects.toThrow("x");
     expect(g.busy).toBe(false);
+  });
+});
+
+describe("«غير موجود» بجنس الاسم", () => {
+  it("المؤنث بتاء مربوطة: «القصة غير موجودة»، والمذكر كما هو", () => {
+    expect(isFem("القصة")).toBe(true);
+    expect(isFem("المجموعة")).toBe(true);
+    expect(isFem("المسودة")).toBe(true);
+    expect(isFem("الشائعة")).toBe(true);
+    expect(isFem("التحقيق")).toBe(false);
+    expect(isFem("الخبر")).toBe(false);
   });
 });

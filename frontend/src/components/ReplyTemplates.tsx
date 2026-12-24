@@ -28,7 +28,7 @@ export function ReplyTemplates({ cid, compact }: { cid: number; compact?: boolea
   return (
     <section className="card" aria-labelledby={`rt-h-${cid}`} data-reply-templates>
       <h2 id={`rt-h-${cid}`}>ردود جاهزة للنشر</h2>
-      <span className="mu">من الحكم المعتمد. راجعها قبل النشر؛ النشر بيدك.{r.private_people ? " الادّعاء يذكر أشخاصًا عاديين، فلا يظهر نصه." : ""}</span>
+      <span className="mu">من الحكم المعتمد. راجعها قبل النشر؛ النشر بيدك.{r.private_people ? " الشائعة تذكر أشخاصًا عاديين، فلا يظهر نصها." : ""}</span>
       <label className="fld">واتساب<textarea className="inp" rows={4} readOnly value={r.whatsapp} /></label>
       <button className="btn sm" onClick={() => copy("wa", r.whatsapp)}>انسخ نص واتساب</button>
       <label className="fld">إكس ({r.x_len} من 280 حرفًا)<textarea className="inp" rows={3} readOnly value={r.x} /></label>

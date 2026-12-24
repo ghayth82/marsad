@@ -20,7 +20,7 @@ export function Admin() {
     { to: "backup", label: "النسخ الاحتياطي", ok: can("system.manage") },
     { to: "health", label: "صحة النظام", ok: can("system.manage") },
     { to: "audit", label: "سجل العمليات", ok: can("audit.view") },
-    { to: "api", label: "الواجهة البرمجية", ok: can("api.manage") },
+    { to: "api", label: "ربط برامج أخرى", ok: can("api.manage") },
     { to: "transparency", label: "صفحة الشفافية", ok: can("users.manage") || can("system.manage") },
     { to: "privacy", label: "حماية البيانات الشخصية", ok: can("users.manage") || can("system.manage") },
     { to: "partners", label: "المراصد الشريكة والمطابقة", ok: can("users.manage") || can("system.manage") },

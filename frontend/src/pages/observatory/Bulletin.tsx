@@ -4,7 +4,7 @@ import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
-import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
+import { countAr, fmtDateAr, fmtDateTimeAr, W } from "../../lib/i18n";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
 import { blocks, boldParts, htmlToMd, mdToHtml } from "./format";
 
@@ -337,13 +337,13 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
         <label className="fld">«أهم شائعة» أول النشرة (اختياري)
           <select className="inp" value={b.pinned ?? ""} disabled={busy || dirty} onChange={(e) => pin(e.target.value ? Number(e.target.value) : null)}>
             <option value="">دون تثبيت</option>
-            {b.data!.verdicts!.map((v) => <option key={v} value={v}>الادّعاء رقم {v}</option>)}
+            {b.data!.verdicts!.map((v) => <option key={v} value={v}>الشائعة رقم {v}</option>)}
           </select></label>
       )}
-      {approved && (b.views || b.shares) ? <span className="mu">الصفحة العامة: {b.views ?? 0} مشاهدة · {b.shares ?? 0} مشاركة (عدّاد بسيط دون ملفات تعريف).</span> : null}
+      {approved && (b.views || b.shares) ? <span className="mu">الصفحة العامة: {countAr(b.views ?? 0, { one: "مشاهدة", two: "مشاهدتان", few: "مشاهدات", many: "مشاهدة", fem: true, zero: "لا مشاهدات" })} · {countAr(b.shares ?? 0, { one: "مشاركة", two: "مشاركتان", few: "مشاركات", many: "مشاركة", fem: true, zero: "لا مشاركات" })} (عدّاد بسيط دون ملفات تعريف).</span> : null}
       {canApprove && unverified.length > 0 && (
         <details className="tech">
-          <summary className="mu">{unverified.length === 1 ? "ادّعاء واحد انتشر" : `${unverified.length} ادّعاءات انتشرت`} ولم يصدر حكمه بعد، فلا يدخل النشرة</summary>
+          <summary className="mu">{unverified.length === 2 ? "شائعتان انتشرتا ولم يصدر حكمهما بعد، فلا تدخلان النشرة" : `${countAr(unverified.length, W.claim)} انتشرت ولم يصدر حكمها بعد، فلا تدخل النشرة`}</summary>
           <ul>{unverified.map((x) => <li key={x.id}><Link to={`/claims/${x.id}`} dir="auto">{x.text}</Link></li>)}</ul>
         </details>
       )}

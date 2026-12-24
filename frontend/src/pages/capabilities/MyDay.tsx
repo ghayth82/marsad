@@ -22,7 +22,7 @@ export function MyDay() {
         <ExportMenu href="/api/me/day" params={{ date }} title="سجل التسليم" label="سجل التسليم للمناوبة" formats={["docx", "print", "text"]} />
       </div>
       <LoadState l={l} what="سجل اليوم" />
-      {d && <span className="mu">{fmtDateAr(d.date)} · {countAr(d.total, { one: "عمل واحد", two: "عملان", few: "أعمال", many: "عملًا", zero: "لا أعمال" })} · {countAr(d.claims, { one: "ادّعاء", two: "ادّعاءان", few: "ادّعاءات", many: "ادّعاءً", zero: "لا ادّعاءات" })}</span>}
+      {d && <span className="mu">{fmtDateAr(d.date)} · {countAr(d.total, { one: "عمل واحد", two: "عملان", few: "أعمال", many: "عملًا", zero: "لا أعمال" })} · {countAr(d.claims, { one: "شائعة", two: "شائعتان", few: "شائعات", many: "شائعة", zero: "لا شائعات" })}</span>}
       {d && !d.groups.length && <span className="mu">لا شيء مسجّل في هذا اليوم.</span>}
       {d?.groups.map((g) => (
         <div key={g.key}>

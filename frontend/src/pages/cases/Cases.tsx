@@ -9,6 +9,8 @@ import { countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 import "../../styles/evidence.css";
 import { LoadState, NotFound, isNotFound, useLoad, useSubmit } from "../../ui/LoadState";
+import { Sealed } from "../../ui/Sealed";
+import { SplitPane, useMinWidth } from "../../ui/SplitPane";
 
 type TableReport = { rows: number; used: number; skipped: { sheet: number; row: number; reason: string; partial?: boolean }[]; duplicates?: number; duplicate_rows?: number[] };
 type Doc = { id: number; number: number; filename: string; kind: string; size: number; sha256: string; status: string; method: string;
@@ -21,7 +23,7 @@ type Rec = { id: number; kind: string; status: string; date: string | null; amou
 type Graph = { nodes: { id: string; name: string; kind: string; degree: number }[]; edges: { id: number; a: string; b: string; relation: string; status: string; sources: { doc: number; page: number; snippet: string }[] }[] };
 
 const KIND_AR: Record<string, string> = { pdf: "PDF", docx: "Word", xlsx: "Excel", image: "صورة", audio: "تسجيل", text: "نص" };
-const METHOD_AR: Record<string, string> = { text: "نص مباشر", ocr: "مسح ضوئي · استُخرج النص", mixed: "نص ومسح ضوئي", sawti: "تفريغ «صوتي»" };
+const METHOD_AR: Record<string, string> = { text: "نص قابل للنسخ", ocr: "مسح ضوئي · استُخرج النص", mixed: "نص ومسح ضوئي", sawti: "تفريغ «صوتي»" };
 const fmtD = (s: string | null | undefined) => fmtDateAr(s);
 const DOC = { one: "وثيقة", two: "وثيقتان", few: "وثائق", many: "وثيقة", fem: true };
 const ENT = { one: "اسم", two: "اسمان", few: "أسماء", many: "اسمًا" };
@@ -77,11 +79,11 @@ function CaseList() {
   return (
     <div className="cols">
       <section className="card grow">
-        <h2>التحقيقات</h2>
+        <h2>تحقيقاتي</h2>
         <span className="mu" style={{ fontSize: 12 }}>ترى التحقيقات التي أنت عضو فيها فقط، ولو كان غيرك مديرًا للبرنامج. {info && (info.encrypt_files
           ? "ملفات الوثائق مشفّرة على القرص بمفتاح خاص بكل تحقيق."
           : <>ملفات الوثائق محفوظة على القرص دون تشفير، فتُفتح من مجلد البيانات مباشرة.{info.can_change ? <> <Link to="/admin/settings">فعّل تشفيرها من الإعدادات</Link>.</> : " يستطيع المدير تفعيل تشفيرها."}</>)}</span>
-        <LoadState l={l} what="التحقيقات" />
+        <LoadState l={l} what="تحقيقاتي" />
         {l.data && !rows.length && <span className="mu">لا تحقيقات بعد. اكتب عنوان تحقيقك في «تحقيق جديد» لتفتح أول ملف.</span>}
         {rows.map((c) => (
           <div key={c.id} className="row">
@@ -272,6 +274,7 @@ function MapTab({ o, edit }: { o: Overview; edit: boolean }) {
 
 function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () => void }) {
   const { num } = useParams();
+  const wide = useMinWidth(1200);
   const nav = useNavigate();
   const [doc, setDoc] = useState<Doc | null>(null);
   const [msg, setMsg] = useState<{ t: string; err?: boolean } | null>(null);
@@ -285,8 +288,7 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
         + (r.added.length ? ". إن كان فيها جدول حركات، يظهر تحت الوثيقة ما أُخذ من صفوفه وما تُرك ولماذا." : ""), err: !r.added.length }); reload(); }
     catch (x) { setMsg({ t: (x as Error).message, err: true }); } finally { setBusy(false); }
   };
-  return (
-    <div className="cols">
+  const list = (
       <section className="card grow">
         <h2>الوثائق ({o.documents.length.toLocaleString("en-US")})</h2>
         {o.documents.map((d) => (
@@ -304,18 +306,25 @@ function DocsTab({ o, edit, reload }: { o: Overview; edit: boolean; reload: () =
         {msg && <div className={`msg ${msg.err ? "err" : ""}`} role="status">{msg.t}</div>}
         <span className="mu" style={{ fontSize: 12 }}>جدول حركات (Excel أو CSV) بأعمدة مثل التاريخ، الجهة، المستفيد، المبلغ، العملة: كل صف يصير حركة مال وحدثًا في الخط الزمني، بإحالة إلى الوثيقة. يُستخرج نص الوثائق الممسوحة ضوئيًا. كل ملف يُحفظ ببصمته، وكل فتح وتنزيل يُسجَّل في «سجل الوثائق».</span>
       </section>
-      {doc && (
-        <section className="card side" style={{ maxWidth: 560 }} aria-label="نص الوثيقة">
+  );
+  const viewer = doc && (
+        <section className={`card side${wide ? " pane-card" : ""}`} style={wide ? undefined : { maxWidth: 560 }} aria-label="نص الوثيقة">
           <div style={{ display: "flex", gap: 6 }}>
             <h2 style={{ flex: 1 }}>وثيقة {doc.number}</h2>
             <a className="btn sm" href={`/api/cases/${o.id}/documents/${doc.number}/file`}>تنزيل الأصل</a>
             <button className="btn sm" onClick={() => nav(`/cases/${o.id}/docs`)}>إغلاق</button>
           </div>
-          <span className="mu" dir="ltr" style={{ fontSize: 11, wordBreak: "break-all" }}>SHA-256 {doc.sha256}</span>
+          <Sealed hash={doc.sha256} />
           {doc.entities.length > 0 && <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{doc.entities.map((e) => <span key={e.name} className="pill p-n">{e.name}</span>)}</div>}
           {(doc.text ?? []).map((t, i) => <div key={i}><b className="mu" style={{ fontSize: 12 }}>{isTable(doc) ? (doc.kind === "xlsx" ? `ورقة ${i + 1}` : "الجدول") : `ص ${i + 1}`}</b><p style={{ whiteSpace: "pre-wrap", margin: "4px 0 10px" }}>{t}</p></div>)}
         </section>
-      )}
+  );
+  // ≥ 1200: «القائمة | الوثيقة» جنبًا إلى جنب بفاصل يُسحب (والعرض محفوظ، ونقرتان تعيدانه)
+  if (wide && viewer) return <SplitPane id="case-docs" first={list} second={viewer} defaultRatio={0.45} minFirst={360} minSecond={420} label="اسحب لتغيير عرض قائمة الوثائق والوثيقة" />;
+  return (
+    <div className="cols">
+      {list}
+      {viewer}
     </div>
   );
 }

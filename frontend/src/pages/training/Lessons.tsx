@@ -36,7 +36,7 @@ export function Lessons() {
                 {r.passed ? <span className="pill p-ok">نجحت · {r.best_first} من {r.total} من أول محاولة</span>
                   : r.completed_at ? <span className="pill p-warn">{r.can_retake ? "أعد الدرس الآن" : `أعده بعد ${fmtDateTimeAr(r.retake_at)}`}</span>
                   : r.solved ? <span className="pill p-warn">{r.solved} من {r.total}</span>
-                  : <span className="pill p-n">{r.minutes} دقائق</span>}
+                  : <span className="pill p-n">{countAr(r.minutes, W.minute)}</span>}
               </Link>
             </li>
           ))}

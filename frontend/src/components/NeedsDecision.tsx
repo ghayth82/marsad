@@ -30,7 +30,7 @@ export function NeedsDecision() {
       <h2>يحتاج قرارك</h2>
       {!d.total ? <span className="mu">لا شيء ينتظرك الآن.</span> : <span className="mu">{countAr(d.total, ITEM)} بانتظارك.</span>}
       {(d.pending.length + d.disagreements.length) > 0 && <Link className="btn sm pri" style={{ alignSelf: "flex-start" }} to="/claims/desk">افتح مكتب الاعتماد</Link>}
-      {sec("اقتراحات مختلفة على ادّعاء واحد", d.disagreements, (r) => `المقترح: ${(r.labels ?? []).join(" / ")} — اختر واحدًا`)}
+      {sec("اقتراحات مختلفة على شائعة واحدة", d.disagreements, (r) => `المقترح: ${(r.labels ?? []).join(" / ")} — اختر واحدًا`)}
       {sec("أحكام بانتظار اعتمادك", d.pending, (r) => `المقترح: ${(r.labels ?? []).join(" / ")}`)}
       {sec("تجاوزت مهلتها", d.overdue, (r) => `${r.assignee || "غير مُسند"} · ${r.priority_ar ?? ""} · المهلة ${r.due_at ? fmtDateTimeAr(r.due_at) : ""}`)}
     </section>

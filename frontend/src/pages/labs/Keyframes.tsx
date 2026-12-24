@@ -68,12 +68,12 @@ function FrameCard({ f, name, canAttach }: { f: Frame; name: string; canAttach: 
       {f.sha256 && <ReverseSearch sha={f.sha256} name={name} small />}
       {canAttach && (open ? (
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setRes(null); }} label="الادّعاء" />
+          <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setRes(null); }} label="الشائعة" />
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <button type="button" className="btn sm pri" disabled={!claim || busy} onClick={attach}>{busy ? "يُرفق…" : "أرفق"}</button>
             <button type="button" className="btn sm" onClick={() => setOpen(false)}>إلغاء</button>
           </div>
-          {res && <div className="msg ok" role="status">{res.already ? "اللقطة مرفقة بهذا الادّعاء من قبل." : "أُرفقت دليلًا."} <Link to={`/claims/${res.claim_id}`}>افتح البطاقة</Link></div>}
+          {res && <div className="msg ok" role="status">{res.already ? "اللقطة مرفقة بهذه الشائعة من قبل." : "أُرفقت دليلًا."} <Link to={`/claims/${res.claim_id}`}>افتح البطاقة</Link></div>}
           {err && <div className="msg err" role="alert">{err}</div>}
         </div>
       ) : <button type="button" className="btn sm" onClick={() => setOpen(true)}>أرفقها دليلًا</button>)}

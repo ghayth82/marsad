@@ -2,7 +2,7 @@ import { C2paTrust, LabToolsAdmin } from "./LabTools";
 import { type Job, withJob } from "../../lib/jobs";
 import { useEffect, useState } from "react";
 import { api, apiForm } from "../../api";
-import { W, countAr, fmtDateTimeAr, sizeAr } from "../../lib/i18n";
+import { W, agoCount, countAr, fmtDateTimeAr, sizeAr } from "../../lib/i18n";
 import { useCan } from "../../session";
 
 // داخل برنامج سطح المكتب: نافذة اختيار مجلد وإعادة تشغيل فورية
@@ -165,7 +165,7 @@ function Sanctions() {
     const f = new FormData(); f.append("list_name", name); f.append("file", file!);
     try {
       const r = await withJob(await apiForm<{ entries: number } | Job<{ entries: number }>>("/api/sanctions/import?background=1", f), setMsg);
-      setMsg(`استُوردت ${r.entries.toLocaleString("en-US")} جهة وشخصًا.`);
+      setMsg(`استُورد ${countAr(r.entries, { one: "اسم", two: "اسمان", few: "أسماء", many: "اسمًا" })} (جهات وأشخاص).`);
     }
     catch (x) { setMsg((x as Error).message); }
   };
@@ -277,7 +277,7 @@ function FactCheckKey() {
     <section className="card" aria-label="مفتاح Google Fact Check">
       <h2>«هل تحقق منها أحد قبلي؟»</h2>
       {st.configured ? <span>مفعّل <span className="mu">({st.masked})</span></span>
-        : <span className="mu" style={{ fontSize: 12 }}>يبحث في مواقع التحقق العالمية عن الادّعاء نفسه. يحتاج مفتاحًا مجانيًا من Google (اطلبه من قسم التقنية: Google Cloud Console ← «Fact Check Tools API» ← مفتاح). بدونه يبحث البرنامج في سجله فقط.</span>}
+        : <span className="mu" style={{ fontSize: 12 }}>يبحث في مواقع التحقق العالمية عن الشائعة نفسها. يحتاج مفتاحًا مجانيًا من Google (اطلبه من قسم التقنية: Google Cloud Console ← «Fact Check Tools API» ← مفتاح). بدونه يبحث البرنامج في سجله فقط.</span>}
       <input className="inp" dir="ltr" type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} placeholder="مفتاح API" aria-label="مفتاح Google Fact Check" />
       <div style={{ display: "flex", gap: 6 }}>
         <button className="btn sm" disabled={!key.trim()} onClick={() => save(key)}>حفظ وفحص</button>
@@ -431,7 +431,7 @@ export function SystemHealth() {
   const load = () => api<Health>("/api/admin/system-health").then(setH).catch((e) => setErr((e as Error).message));
   useEffect(() => { load(); }, []);
   if (!h) return <section className="card"><h2>صحة النظام</h2>{err ? <div className="msg err">{err}</div> : <p className="mu">يُحمَّل…</p>}</section>;
-  const worker = h.worker_age_s == null ? "لم يعمل بعد" : h.worker_age_s < 180 ? "يعمل" : `متوقف منذ ${Math.round(h.worker_age_s / 60)} دقيقة`;
+  const worker = h.worker_age_s == null ? "لم يعمل بعد" : h.worker_age_s < 180 ? "يعمل" : `متوقف منذ ${agoCount(Math.round(h.worker_age_s / 60), W.minute)}`;
   return (
     <div className="cols">
       <div className="grow">
@@ -440,7 +440,7 @@ export function SystemHealth() {
           {h.error && <div className="msg warn">{h.error}</div>}
           <div className="row"><span className="f">قاعدة البيانات</span><b>{h.db_bytes != null ? sizeAr(h.db_bytes) : "—"}</b></div>
           <div className="row"><span className="f">المهام في الخلفية (العامل)</span><span className={`pill ${h.worker_age_s != null && h.worker_age_s < 180 ? "p-ok" : "p-warn"}`}>{worker}</span></div>
-          {h.queue && <div className="row"><span className="f">مهام تنتظر</span><b>{h.queue.waiting}{h.queue.waiting ? ` (أقدمها منذ ${Math.round(h.queue.oldest_wait_s / 60)} دقيقة)` : ""}</b></div>}
+          {h.queue && <div className="row"><span className="f">مهام تنتظر</span><b>{h.queue.waiting}{h.queue.waiting ? ` (أقدمها منذ ${agoCount(Math.max(1, Math.round(h.queue.oldest_wait_s / 60)), W.minute)})` : ""}</b></div>}
           {h.disks.map((d) => (
             <div className="row" key={d.label}><span className="f">{d.label}<br /><bdi className="mu" dir="ltr" style={{ fontSize: 12 }}>{d.path}</bdi></span>
               <b>{d.free != null ? `${sizeAr(d.free)} حرة من ${sizeAr(d.total ?? 0)}` : "غير متاح"}</b></div>

@@ -24,7 +24,7 @@ export function Mission() {
     <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 860 }} data-mission={job}>
       <section className="card">
         <h2>وضع المهمة: {JOBS.find((j) => j.k === job)?.ar}</h2>
-        <span className="mu">خطوات مرقّمة لمهمة واحدة حتى النهاية. ما تسجّله هنا يُحفظ في بطاقة الادّعاء كالمعتاد.</span>
+        <span className="mu">خطوات مرقّمة لمهمة واحدة حتى النهاية. ما تسجّله هنا يُحفظ في بطاقة الشائعة كالمعتاد.</span>
         <div className="seg" role="group" aria-label="المهمة">
           {JOBS.map((j) => <button key={j.k} className={job === j.k ? "on" : ""} aria-pressed={job === j.k} onClick={() => setP({ job: j.k })} title={j.ar}>{j.short}</button>)}
         </div>
@@ -80,7 +80,7 @@ function ApprovalStep({ n, c, reload }: { n: number; c: ClaimState | null; reloa
       {!approved && <>
         <div className="msg warn" role="status">الحكم مسودة حتى يعتمده محرّر غير كاتبه (المراجعة الثنائية). الرد الجاهز يظهر هنا بعد الاعتماد.</div>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          {c && <Link className="btn" to={`/claims/${c.id}`}>افتح بطاقة الادّعاء{can("verdicts.approve") ? " للاعتماد" : ""}</Link>}
+          {c && <Link className="btn" to={`/claims/${c.id}`}>افتح بطاقة الشائعة{can("verdicts.approve") ? " للاعتماد" : ""}</Link>}
           <button className="btn sm" onClick={reload}>تحقّق من الاعتماد</button>
         </div>
       </>}
@@ -104,8 +104,8 @@ function ClaimStep({ n, text, setText, cid, setCid, placeholder }: { n: number; 
       {!cid && <button className="btn pri" disabled={text.trim().length < 10} onClick={async () => {
         setErr("");
         try { const r = await api<{ id: number }>("/api/claims", { method: "POST", body: { text } }); setCid(r.id); } catch (e) { setErr((e as Error).message); }
-      }}>سجّله ادّعاءً</button>}
-      {cid && <Link to={`/claims/${cid}`}>الادّعاء #{cid}</Link>}
+      }}>سجّلها شائعة</button>}
+      {cid && <Link to={`/claims/${cid}`}>الشائعة #{cid}</Link>}
       {err && <div className="msg err" role="alert">{err}</div>}
     </Step>
   );
@@ -177,7 +177,7 @@ function ArchiveFlow() {
   return (<>
     <Step n={1} title="الرابط الذي تريد حفظه قبل أن يُحذف" done={!!s}>
       <input className="inp" dir="ltr" value={url} disabled={!!s} placeholder="https://" onChange={(e) => setUrl(e.target.value)} aria-label="رابط الصفحة" />
-      <label className="fld">رقم الادّعاء الذي تثبته (اختياري)<input className="inp" inputMode="numeric" value={claim} disabled={!!s} onChange={(e) => setClaim(e.target.value.replace(/\D/g, ""))} /></label>
+      <label className="fld">رقم الشائعة التي تثبتها (اختياري)<input className="inp" inputMode="numeric" value={claim} disabled={!!s} onChange={(e) => setClaim(e.target.value.replace(/\D/g, ""))} /></label>
       <button className="btn pri" disabled={busy || !!s || !/^https?:\/\//.test(url)} onClick={async () => {
         setBusy(true); setErr("");
         try { setS(await api("/api/snapshots", { method: "POST", body: { url, claim_id: cid } })); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }

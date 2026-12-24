@@ -51,7 +51,7 @@ export function RumorMap() {
               </select></label>
             <label className="fld">ما يُعدّ
               <select className="inp" value={verdicts} onChange={(e) => { setVerdicts(e.target.value); setPick(null); }}>
-                {Object.entries(d?.verdict_filters ?? { false: "الكاذبة والمضللة", judged: "كل ما صدر حكمه", all: "كل الادّعاءات" }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                {Object.entries(d?.verdict_filters ?? { false: "الكاذبة والمضللة", judged: "كل ما صدر حكمه", all: "كل الشائعات" }).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
               </select></label>
           </div>
           {bad && <div className="msg err">تاريخ النهاية قبل البداية.</div>}
@@ -60,7 +60,7 @@ export function RumorMap() {
               {l.error && <LoadState l={l} what="الخريطة" />}
               <div className="ob-map" onMouseLeave={() => setTip(null)}>
                 <svg viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} role="img" aria-labelledby="mp-h mp-desc">
-                  <desc id="mp-desc">خريطة مبسّطة لمحافظات الأردن، كل محافظة ملوّنة بعدد الادّعاءات فيها. الجدول أدناه يعرض الأرقام نفسها.</desc>
+                  <desc id="mp-desc">خريطة مبسّطة لمحافظات الأردن، كل محافظة ملوّنة بعدد الشائعات فيها. الجدول أدناه يعرض الأرقام نفسها.</desc>
                   {GOVS.map((g) => {
                     const n = by.get(g.name)?.n ?? 0;
                     const on = pick === g.name;
@@ -98,11 +98,11 @@ export function RumorMap() {
                 {tip && <div role="status" className="ob-tip" style={{ left: tip.x + 12, top: tip.y + 12 }}>{tip.text}</div>}
               </div>
               <div className="ob-legend" aria-label="مفتاح الألوان">
-                <span><i style={{ background: shade(0, b.length) }} />لا ادّعاءات</span>
+                <span><i style={{ background: shade(0, b.length) }} />لا شائعات</span>
                 {b.map((x, i) => <span key={i}><i style={{ background: shade(i + 1, b.length) }} />{x.from === x.to ? x.from : `${x.from}–${x.to}`}</span>)}
               </div>
               <span className="mu">الأشكال مبسّطة وتقريبية للتوضيح، وليست حدودًا رسمية. {countAr(d.unknown.n, W.claim)} بلا محافظة محددة.
-                {d.verdicts === "false" ? " تُعدّ هنا الادّعاءات التي حُكم بأنها مفبركة أو مضللة؛ غيّر «ما يُعدّ» لترى غيرها." : ""} الادّعاء الذي يذكر أكثر من محافظة يُعدّ في كل واحدة منها.</span>
+                {d.verdicts === "false" ? " تُعدّ هنا الشائعات التي حُكم بأنها مفبركة أو مضللة؛ غيّر «ما يُعدّ» لترى غيرها." : ""} الشائعة التي تذكر أكثر من محافظة تُعدّ في كل واحدة منها.</span>
             </>
           )}
         </section>
@@ -110,8 +110,8 @@ export function RumorMap() {
           <section className="card" aria-labelledby="mp-t">
             <h2 id="mp-t">الأرقام في جدول</h2>
             <div className="tw"><table>
-              <caption className="sr-only">عدد الادّعاءات في كل محافظة</caption>
-              <thead><tr><th scope="col">المحافظة</th><th scope="col">عدد الادّعاءات</th><th scope="col">النسبة</th>{d.has_prev && <th scope="col">مقارنة بالفترة السابقة</th>}</tr></thead>
+              <caption className="sr-only">عدد الشائعات في كل محافظة</caption>
+              <thead><tr><th scope="col">المحافظة</th><th scope="col">عدد الشائعات</th><th scope="col">النسبة</th>{d.has_prev && <th scope="col">مقارنة بالفترة السابقة</th>}</tr></thead>
               <tbody>
                 {[...d.governorates].sort((a, z) => z.n - a.n).map((g) => (
                   <tr key={g.name}><th scope="row" style={{ fontWeight: 400, color: "var(--tx)" }}>
@@ -129,15 +129,15 @@ export function RumorMap() {
       <div className="side">
         <section className="card" aria-labelledby="mp-s">
           <h2 id="mp-s">{chosen ? chosen.name : "اختر محافظة"}</h2>
-          {!chosen && <span className="mu">انقر محافظة على الخريطة أو في الجدول لترى ادّعاءاتها.</span>}
-          {chosen && !chosen.n && <span className="mu">لا ادّعاءات في هذه الفترة.</span>}
+          {!chosen && <span className="mu">انقر محافظة على الخريطة أو في الجدول لترى شائعاتها.</span>}
+          {chosen && !chosen.n && <span className="mu">لا شائعات في هذه الفترة.</span>}
           {chosen && chosen.claims.map((c) => <div key={c.id} className="row"><Link className="f" to={`/claims/${c.id}`}>{c.text}</Link>{c.label && <span className="pill p-n">{c.label}</span>}</div>)}
           {chosen && chosen.n > chosen.claims.length && <span className="mu">وغيرها {countAr(chosen.n - chosen.claims.length, W.claim)}.</span>}
         </section>
         {d && (
           <section className="card" aria-labelledby="mp-tp">
             <h2 id="mp-tp">حسب الموضوع</h2>
-            {d.topics.filter((t) => t.n).length === 0 && <span className="mu">لا ادّعاءات في هذه الفترة.</span>}
+            {d.topics.filter((t) => t.n).length === 0 && <span className="mu">لا شائعات في هذه الفترة.</span>}
             {d.topics.filter((t) => t.n).sort((a, z) => z.n - a.n).map((t) => (
               <button key={t.name} type="button" className={`ob-topic${topic === t.name ? " on" : ""}`} onClick={() => setTopic(topic === t.name ? "" : t.name)} aria-pressed={topic === t.name}>
                 <span>{t.name}</span>
@@ -145,7 +145,7 @@ export function RumorMap() {
                 <b>{t.n}</b>
               </button>
             ))}
-            <span className="mu">المحافظة والموضوع يُقترحان من نص الادّعاء، ويغيّرهما الصحفي من بطاقة الادّعاء.</span>
+            <span className="mu">المحافظة والموضوع يُقترحان من نص الشائعة، ويغيّرهما الصحفي من بطاقة الشائعة.</span>
           </section>
         )}
         <MonthlyCard />
@@ -168,7 +168,7 @@ function MonthlyCard() {
       <label className="fld">الشهر<input className="inp" type="month" dir="ltr" value={month} onChange={(e) => setMonth(e.target.value)} /></label>
       <LoadState l={l} what="التصنيف" />
       {d && <>
-        <span className="mu">{countAr(d.total, W.claim)} في الشهر. اقتراح آلي من النص ونوع المصدر، يغيّره الصحفي في بطاقة الادّعاء.</span>
+        <span className="mu">{countAr(d.total, W.claim)} في الشهر. اقتراح آلي من النص ونوع المصدر، يغيّره الصحفي في بطاقة الشائعة.</span>
         {list("الموضوع العام", d.topics)}{list("نوع المصدر", d.sources)}{list("المنشأ", d.origins)}
         <ExportMenu href="/api/observatory/monthly/export" title="تصدير التصنيف الشهري" formats={["xlsx", "print", "csv"]} params={{ month }} />
       </>}

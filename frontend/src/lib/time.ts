@@ -17,6 +17,19 @@ export function fmtPublished(iso: string | null | undefined, dateOnly?: boolean,
   const label = `بتوقيت ${tz.published_tz_label ?? ""}`.trim();
   const mineTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const differs = fmtTimeAr(iso, tz.published_tz) !== fmtTimeAr(iso, mineTz);
-  const assumed = tz.published_tz_assumed && !compact ? " (بلد الموقع غير مسجّل؛ يُفترض توقيت الأردن)" : "";
+  const assumed = tz.published_tz_assumed && !compact ? " (بلد الموقع غير مسجّل؛ يُفترض توقيت عمّان)" : "";
   return `${there} ${label}${assumed}${differs ? ` (${fmtTimeAr(iso)} بتوقيت جهازك)` : ""}`;
+}
+
+/** وقت النشر في سطر واحد بلا أقواس متداخلة: النص الرئيسي، وملاحظات تُجمع في تلميح ⓘ واحد
+ * (وقت جهازك حين يختلف، وبلد الموقع غير المسجّل). */
+export function publishedParts(iso: string | null | undefined, dateOnly?: boolean, tz?: PubTz): { main: string; notes: string[] } {
+  if (!iso) return { main: "—", notes: [] };
+  if (dateOnly) return { main: fmtDateAr(iso, "UTC"), notes: ["الساعة غير معلنة"] };
+  if (!tz?.published_tz) return { main: fmtTime(iso), notes: [] };
+  const notes: string[] = [];
+  const mineTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (fmtTimeAr(iso, tz.published_tz) !== fmtTimeAr(iso, mineTz)) notes.push(`${fmtTimeAr(iso)} بتوقيت جهازك`);
+  if (tz.published_tz_assumed) notes.push("بلد الموقع غير مسجّل؛ يُفترض توقيت عمّان");
+  return { main: `${fmtDateTimeAr(iso, tz.published_tz)} ${`بتوقيت ${tz.published_tz_label ?? ""}`.trim()}`, notes };
 }

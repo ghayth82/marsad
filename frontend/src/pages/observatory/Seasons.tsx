@@ -174,11 +174,16 @@ export function ExpectedCard({ full = false }: { full?: boolean }) {
   const d = l.data;
   if (!d) return full ? <section className="card"><h2>متوقع هذا الأسبوع</h2><LoadState l={l} what="المواسم" /></section> : null;
   if (!full && !d.seasons.length) return null;
+  // الرئيسية: المواسم التي لا شائعات محكومة منها تُطوى في سطر واحد، ولا يظهر لها صف فارغ
+  const shown = full ? d.seasons : d.seasons.filter((s) => s.past.length > 0 || s.mentions?.rising);
+  const quiet = full ? [] : d.seasons.filter((s) => !shown.includes(s));
+  const SEASONS = { one: "موسم قادم", two: "موسمان قادمان", few: "مواسم قادمة", many: "موسمًا قادمًا" };
   return (
-    <section className="card ob-expected" aria-labelledby="ex-h" data-card="expected_week">
+    <section className={`card ob-expected${shown.length ? "" : " ob-quiet"}`} aria-labelledby="ex-h" data-card="expected_week">
       <h2 id="ex-h">متوقع هذا الأسبوع</h2>
       {!d.seasons.length && <span className="mu">لا مواسم متوقعة في الأيام السبعة القادمة.</span>}
-      {d.seasons.map((s) => (
+      {quiet.length > 0 && <span className="mu" data-quiet-seasons>{countAr(quiet.length, SEASONS)}: {quiet.map((s) => s.name).join("، ")}{shown.length ? "" : ". لا شائعات محكومة منها في السجل بعد."}</span>}
+      {shown.map((s) => (
         <div key={s.id} className="ob-season">
           <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
             <b style={{ flex: 1 }}>{s.name}</b>

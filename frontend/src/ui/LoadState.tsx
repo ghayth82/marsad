@@ -90,12 +90,16 @@ export function LoadError({ text, onRetry }: { text: string; onRetry: () => unkn
   );
 }
 
+/** المؤنث من الأسماء التي تُعرض في «غير موجود»: ما ينتهي بتاء مربوطة (القصة، المجموعة، المسودة، الشائعة). */
+export const isFem = (what: string) => /ة$/.test(what.trim());
+
 /** صفحة «غير موجود» لتفاصيل لا وجود لها (رقم خاطئ أو حُذف)، مع طريق للعودة. */
-export function NotFound({ what, back, backLabel }: { what: string; back: string; backLabel: string }) {
+export function NotFound({ what, back, backLabel, fem }: { what: string; back: string; backLabel: string; fem?: boolean }) {
+  const f = fem ?? isFem(what);
   return (
-    <section className="card" aria-label="غير موجود" data-notfound>
-      <h2>{what} غير موجود</h2>
-      <span className="mu">ربما حُذف، أو أن الرابط غير صحيح.</span>
+    <section className="card" aria-label={f ? "غير موجودة" : "غير موجود"} data-notfound>
+      <h2>{what} {f ? "غير موجودة" : "غير موجود"}</h2>
+      <span className="mu">{f ? "ربما حُذفت" : "ربما حُذف"}، أو أن الرابط غير صحيح.</span>
       <Link className="btn" to={back} style={{ alignSelf: "flex-start" }}>{backLabel}</Link>
     </section>
   );

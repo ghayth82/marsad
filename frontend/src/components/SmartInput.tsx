@@ -10,6 +10,7 @@ import { tooBig } from "./DropZone";
 import "../styles/intake.css";
 import { RumorReturn } from "./RumorReturn";
 import { SeenBefore, type SeenMatch } from "./SeenBefore";
+import { COUNTRIES } from "../lib/countries";
 
 /** بصمة SHA-256 لملف كبير يُرسل منه جزء للتعرّف فقط: «شوهدت من قبل» تحتاج بصمة الملف كله. */
 async function sha256Hex(f: File): Promise<string> {
@@ -89,6 +90,8 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
   const [busy, setBusy] = useState(false);
   const [res, setRes] = useState<ImportResult | null>(null);
   const [progress, setProgress] = useState("");
+  // بلد المواقع التي لا عمود «البلد» لها في الملف (يحدد توقيت وقت النشر)؛ ما في الملف يبقى كما هو
+  const [country, setCountry] = useState("الأردن");
   useEffect(() => {
     setP(null); setErr(null); setRes(null);
     if (!file && !text?.trim()) return;
@@ -101,7 +104,7 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
     setBusy(true); setErr(null);
     try {
       // النوع يُرسل إن كتبه المستخدم في الملف فقط؛ وإلا يكتشفه البرنامج عند الإضافة (RSS قبل الصفحة)
-      const rows = p.rows.filter((r) => !r.error && !r.duplicate).map((r) => ({ line: r.line, outlet: r.outlet, url: r.url, kind: r.kind_given ? r.kind : "", kind_given: !!r.kind_given, tags: r.tags, country: r.country }));
+      const rows = p.rows.filter((r) => !r.error && !r.duplicate).map((r) => ({ line: r.line, outlet: r.outlet, url: r.url, kind: r.kind_given ? r.kind : "", kind_given: !!r.kind_given, tags: r.tags, country: r.country || country }));
       const r = await withJob(await api<ImportResult | Job<ImportResult>>("/api/sources/import?background=1", { method: "POST", body: { rows } }), setProgress);
       setProgress(""); setRes(r); onDone(r); if (r.added) dataChanged();
     } catch (x) { setErr(x); } finally { setBusy(false); }
@@ -118,13 +121,22 @@ export function SourceImportPreview({ file, text, onDone, onCancel }: { file?: F
         {!p.info.has_header && <span className="pill p-n">بلا سطر عناوين</span>}
       </div>
       {cols.length > 0 && <span className="mu">فهمنا الأعمدة هكذا: {cols.map(([k, v]) => `${k} ← «${v}»`).join("، ")}</span>}
+      {p.rows.some((r) => !r.error && !r.duplicate && !r.country) && (
+        <label className="fld" style={{ maxWidth: 420 }}>بلد المواقع التي لم يُذكر بلدها في الملف
+          <select className="inp" value={country} onChange={(e) => setCountry(e.target.value)} aria-label="البلد الافتراضي للاستيراد">
+            {COUNTRIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            <option value="دولي">دولي أو غير محدد (يُفترض توقيت عمّان)</option>
+          </select>
+          <span className="mu" style={{ fontSize: 12.5 }}>البلد يحدد توقيت وقت النشر. ما فيه عمود «البلد» في الملف يبقى كما كُتب.</span>
+        </label>
+      )}
       <b>في الملف {countAr(p.total, W.source)}. جديدة: {p.new}{p.duplicates ? ` · مكررة: ${p.duplicates}` : ""}{p.errors ? ` · فيها خطأ: ${p.errors}` : ""}.</b>
       <div className="preview-table">
         <table>
-          <thead><tr><th>السطر</th><th>الجهة</th><th>الرابط</th><th>النوع</th><th>الحالة</th></tr></thead>
+          <thead><tr><th>السطر</th><th>الجهة</th><th>الرابط</th><th>النوع</th><th>البلد</th><th>الحالة</th></tr></thead>
           <tbody>{p.rows.map((r) => (
             <tr key={r.line} className={r.error ? "bad" : r.duplicate ? "dup" : ""}>
-              <td>{r.line}</td><td>{r.outlet || "—"}</td><td><bdi>{r.url || r.input || "—"}</bdi></td><td>{r.kind_label || "—"}</td>
+              <td>{r.line}</td><td>{r.outlet || "—"}</td><td><bdi>{r.url || r.input || "—"}</bdi></td><td>{r.kind_label || "—"}</td><td>{r.country || (!r.error && !r.duplicate ? <span className="mu">{country}</span> : "—")}</td>
               <td>{r.error || r.duplicate || "جديد"}</td>
             </tr>))}
           </tbody>
@@ -253,7 +265,7 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
     }
     const c = await api<{ id: number }>("/api/claims", { method: "POST", body: { text: body, ...(src?.item ? { item_id: src.item } : {}) } });
     if (src?.url && !src.item) {
-      await api(`/api/claims/${c.id}/evidence`, { method: "POST", body: { kind: "link", title: "رابط المصدر الذي ورد فيه الادّعاء", url: src.url } }).catch(() => {});
+      await api(`/api/claims/${c.id}/evidence`, { method: "POST", body: { kind: "link", title: "رابط المصدر الذي وردت فيه الشائعة", url: src.url } }).catch(() => {});
     }
     dataChanged();
     nav(`/claims/${c.id}`);
@@ -387,7 +399,7 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
           <span className="what">تعرّفنا عليه: <b>{det.label}</b></span>
           {det.kind === "url" && det.url && <bdi className="mu" dir="ltr">{det.url}</bdi>}
           {det.parsed && det.parsed.clean && det.kind === "text" && <>
-            <span className="mu">سيُحفظ نص الادّعاء هكذا (والأصل محفوظ معه):</span>
+            <span className="mu">سيُحفظ نص الشائعة هكذا (والأصل محفوظ معه):</span>
             <p className="smart-clean" dir="auto">{previewText(det.parsed.clean).text}</p>
             {previewText(det.parsed.clean).cut && <span className="mu" style={{ fontSize: 12 }}>تُعرض أول {PREVIEW_MAX.toLocaleString("en-US")} حرف فقط؛ النص كاملًا يُحفظ.</span>}
           </>}
@@ -413,29 +425,29 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
 
       {panel === "similar" && (
         <div className="msg warn similar-warn" role="alert">
-          <b>ادّعاء مشابه موجود: «{similar[0]?.text}»{similar[0]?.verdict ? ` (الحكم: ${similar[0].verdict})` : ""}</b>
+          <b>شائعة مشابهة موجودة: «{similar[0]?.text}»{similar[0]?.verdict ? ` (الحكم: ${similar[0].verdict})` : ""}</b>
           <div className="smart-actions">
-            <Link className="btn pri" to={similar[0]?.link ?? "/rumors"}>افتحه</Link>
+            <Link className="btn pri" to={similar[0]?.link ?? "/rumors"}>افتحها</Link>
             <button type="button" className="btn" disabled={!!busy}
-              onClick={() => run("rumor", () => pendingClaim ? createClaim(pendingClaim.text, true, pendingClaim) : createClaim(det?.text ?? text, true))}>سجّله رغم ذلك</button>
+              onClick={() => run("rumor", () => pendingClaim ? createClaim(pendingClaim.text, true, pendingClaim) : createClaim(det?.text ?? text, true))}>سجّلها رغم ذلك</button>
           </div>
           {similar.length > 1 && <span className="mu">وغيره: {similar.slice(1).map((s) => <Link key={s.id} to={s.link} style={{ marginInlineEnd: 8 }}>{s.text.slice(0, 60)}</Link>)}</span>}
         </div>
       )}
       {panel === "claim" && det?.url && (
-        <form className="smart-claim" aria-label="جملة الادّعاء" onSubmit={(e) => {
+        <form className="smart-claim" aria-label="جملة الشائعة" onSubmit={(e) => {
           e.preventDefault();
           const t = claimText.trim();
           if (t.length < 10) { setErr(new DetailError("اكتب الادّعاء جملة كاملة (10 أحرف على الأقل)، مثل: «الحكومة ترفع سعر الخبز غدًا».", 422)); return; }
           run("claim", () => createClaim(t, false, { url: det.url ?? "", item: claimItem }));
         }}>
-          <label className="fld">ما الادّعاء الذي تريد التحقق منه؟ اكتبه جملة واحدة كما ورد.
+          <label className="fld">ما الادّعاء المراد التحقق منه؟ اكتبه جملة واحدة كما ورد.
             <textarea className="inp" rows={2} value={claimText} onChange={(e) => setClaimText(e.target.value)} dir="auto"
               placeholder={titleBusy ? "نقرأ عنوان الخبر…" : "مثال: الحكومة ترفع سعر الخبز غدًا"} autoFocus /></label>
-          <span className="mu">{claimItem ? "الخبر مرصود عندنا؛ سيُربط الادّعاء به." : "الرابط يُحفظ في البطاقة رابطًا لمصدر الادّعاء."}
-            {claimText && !titleBusy ? " اقترحنا عنوان الخبر؛ عدّله ليكون الادّعاء نفسه." : ""}</span>
+          <span className="mu">{claimItem ? "الخبر مرصود عندنا؛ ستُربط الشائعة به." : "الرابط يُحفظ في البطاقة رابطًا لمصدر الشائعة."}
+            {claimText && !titleBusy ? " اقترحنا عنوان الخبر؛ عدّله ليكون الشائعة نفسها." : ""}</span>
           <div className="smart-actions">
-            <button type="submit" className="btn pri" disabled={!!busy || titleBusy}>{busy === "claim" ? "لحظة…" : "سجّل الادّعاء"}</button>
+            <button type="submit" className="btn pri" disabled={!!busy || titleBusy}>{busy === "claim" ? "لحظة…" : "سجّل الشائعة"}</button>
             <button type="button" className="btn" onClick={() => setPanel("")}>إلغاء</button>
           </div>
         </form>

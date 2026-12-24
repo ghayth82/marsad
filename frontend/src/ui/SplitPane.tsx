@@ -38,18 +38,22 @@ export function SplitPane({ id, first, second, defaultRatio = 0.5, minFirst = 32
 
   const save = useCallback((r: number) => { try { localStorage.setItem(KEY(id), String(r)); } catch { /* التخزين ممنوع: الحجم لهذه الجلسة */ } }, [id]);
 
+  /** المدى المسموح للنسبة بحيث تبقى كل لوحة فوق حدها الأدنى. */
+  const range = useCallback((): [number, number] => {
+    const w = box.current?.getBoundingClientRect().width ?? 0;
+    if (!w) return [0.15, 0.85];
+    return [Math.min(minFirst / w, 0.5), Math.max(1 - minSecond / w, 0.5)];
+  }, [minFirst, minSecond]);
+  const [bounds, setBounds] = useState<[number, number]>([0.15, 0.85]);
   /** يحصر النسبة بحيث تبقى كل لوحة فوق حدها الأدنى. */
   const fit = useCallback((r: number) => {
-    const w = box.current?.getBoundingClientRect().width ?? 0;
-    if (!w) return clamp(r, 0.15, 0.85);
-    const lo = Math.min(minFirst / w, 0.5);
-    const hi = Math.max(1 - minSecond / w, 0.5);
+    const [lo, hi] = range();
     return clamp(r, lo, hi);
-  }, [minFirst, minSecond]);
+  }, [range]);
 
-  useEffect(() => { setRatio((r) => fit(r)); }, [fit]);
+  useEffect(() => { setRatio((r) => fit(r)); setBounds(range()); }, [fit, range]);
   useEffect(() => {
-    const on = () => setRatio((r) => fit(r));
+    const on = () => { setRatio((r) => fit(r)); setBounds(range()); };
     addEventListener("resize", on);
     return () => removeEventListener("resize", on);
   }, [fit]);
@@ -101,8 +105,9 @@ export function SplitPane({ id, first, second, defaultRatio = 0.5, minFirst = 32
     <div ref={box} className={`split${dragging ? " dragging" : ""}${className ? ` ${className}` : ""}`} data-split={id}>
       <div className="split-pane" style={{ flexBasis: `calc(${ratio * 100}% - 5px)` }}>{first}</div>
       <div className="split-grip" role="separator" aria-orientation="vertical" aria-label={label} tabIndex={0}
-        aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}
-        title={`${label}. نقرتان تعيدان الحجم الافتراضي، والأسهم تحرّكه من لوحة المفاتيح.`}
+        aria-valuemin={Math.round(bounds[0] * 100)} aria-valuemax={Math.round(bounds[1] * 100)} aria-valuenow={pct}
+        aria-valuetext={`اللوحة الأولى ${pct}٪ من العرض. انقر مرتين لإعادة الحجم`} aria-description="انقر مرتين لإعادة الحجم"
+        title={`${label}. انقر مرتين لإعادة الحجم، والأسهم تحرّكه من لوحة المفاتيح.`}
         onPointerDown={onPointerDown} onDoubleClick={reset} onKeyDown={onKey} />
       <div className="split-pane" style={{ flex: "1 1 0" }}>{second}</div>
     </div>

@@ -65,7 +65,7 @@ def main() -> int:
         page.goto(f"{BASE}/sources")
         page.get_by_label("رابط المصدر").fill(url)
         page.get_by_role("button", name="افحص الرابط").click()
-        expect(page.get_by_text("طريقة القراءة: خلاصة الأخبار (RSS)")).to_be_visible()
+        expect(page.get_by_text("طريقة القراءة: خلاصة الأخبار")).to_be_visible()
         expect(page.get_by_label("اسم الجهة")).to_have_value("صحيفة المتصفح")
         page.get_by_label("وسوم (مفصولة بفاصلة)").fill("محلي")
         page.get_by_role("button", name="إضافة وبدء الرصد").click()

@@ -30,8 +30,10 @@ describe("العدد والمعدود", () => {
     expect(countAr(0, W.item)).toBe("لا أخبار");
     expect(countAr(0, W.post)).toBe("لا منشورات");
     expect(countAr(1, W.verdict)).toBe("حكم واحد");
-    expect(countAr(2, W.claim)).toBe("ادّعاءان");
-    expect(countAr(3, W.claim)).toBe("3 ادّعاءات");
+    expect(countAr(2, W.claim)).toBe("شائعتان");
+    expect(countAr(1, W.claim)).toBe("شائعة واحدة");
+    expect(countAr(11, W.claim)).toBe("11 شائعة");
+    expect(countAr(3, W.claim)).toBe("3 شائعات");
     expect(countAr(5, W.item)).toBe("5 أخبار");
     expect(countAr(7, W.day)).toBe("7 أيام");
     expect(countAr(11, W.post)).toBe("11 منشورًا");
@@ -80,5 +82,18 @@ describe("التاريخ يوم/شهر/سنة", () => {
     const now = new Date(2026, 2, 1, 10);
     expect(dayStart(0, now).getDate()).toBe(1);
     expect(dayStart(1, now).getMonth()).toBe(1); // آخر فبراير
+  });
+});
+
+import { agoAr, agoCount } from "./i18n";
+describe("«قبل» بالمعدود المجرور", () => {
+  it("قبل دقيقة، قبل ساعتين، قبل 5 أيام، قبل 12 دقيقة", () => {
+    const now = Date.parse("2026-12-24T12:00:00Z");
+    expect(agoAr(new Date(now - 12 * 60000), now)).toBe("قبل 12 دقيقة");
+    expect(agoAr(new Date(now - 2 * 3600000), now)).toBe("قبل ساعتين");
+    expect(agoAr(new Date(now - 5 * 86400000), now)).toBe("قبل 5 أيام");
+    expect(agoAr(new Date(now - 60000), now)).toBe("قبل دقيقة");
+    expect(agoAr(new Date(now - 10000), now)).toBe("الآن");
+    expect(agoCount(2, W.day)).toBe("يومين");
   });
 });

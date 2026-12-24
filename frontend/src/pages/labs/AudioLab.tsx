@@ -1,8 +1,10 @@
 // الشاشة 8: مختبر الصوت.
 import { useEffect, useState } from "react";
+import { isNotFound, NotFound } from "../../ui/LoadState";
 import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { api, apiForm } from "../../api";
 import { Checks, fileUrl, fmt, gradePill, gradeText, labPath, mmss, type Media, type Recent, UploadForm, Verdict } from "./common";
+import { Sealed } from "../../ui/Sealed";
 
 type Cmp = { similarity: number; offset_s: number; verdict: string; grade: string };
 
@@ -26,7 +28,13 @@ export function AudioLab() {
   const [cmp, setCmp] = useState<Cmp | null>(null);
   const [err, setErr] = useState("");
   useEffect(() => { api<Recent[]>("/api/labs/media?kind=audio").then(setRecent).catch(() => {}); }, [m?.id]);
-  useEffect(() => { setCmp(null); if (id) api<Media>(`/api/labs/media/${id}`).then(setM).catch(() => setM(null)); else setM(null); }, [id]);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    setCmp(null); setMissing(false);
+    if (!id) { setM(null); return; }
+    if (!/^\d+$/.test(id)) { setM(null); setMissing(true); return; }
+    api<Media>(`/api/labs/media/${id}`).then(setM).catch((e) => { setM(null); if (isNotFound(e)) setMissing(true); });
+  }, [id]);
   const splice = m?.checks.find((c) => c.check === "splice");
   const tr = m?.checks.find((c) => c.check === "transcript");
   const compare = async () => {
@@ -37,6 +45,7 @@ export function AudioLab() {
   const peaks: number[] = splice?.result.peaks ?? [];
   const max = Math.max(0.01, ...peaks);
 
+  if (missing) return <NotFound what="التسجيل" back="/audio-lab" backLabel="إلى الصوت" />;
   return (
     <div className="cols">
       <div className="grow">
@@ -59,7 +68,7 @@ export function AudioLab() {
                 <div key={p.t} className="mu" style={{ fontSize: 12 }}><span style={{ color: "var(--bad)" }}>■</span> نقطة قص محتملة عند {mmss(p.t)} ({p.reason})</div>
               ))}
               <audio src={fileUrl(m.sha256)} controls style={{ width: "100%" }} />
-              <p className="mu" style={{ fontSize: 12 }}>{mmss(m.duration)} · البصمة <span dir="ltr">{m.sha256.slice(0, 4)}…{m.sha256.slice(-3)}</span> · أُرشف {fmt(m.seen_at)}</p>
+              <div className="mu" style={{ fontSize: 12 }}>{mmss(m.duration)} · أُرشف {fmt(m.seen_at)} · <Sealed hash={m.sha256} /></div>
             </section>
             <section className="card">
               <h2>{tr?.result.available ? "تفريغ الكلام إلى نص" : "تفريغ الكلام إلى نص (غير مفعّل بعد)"}</h2>

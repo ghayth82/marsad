@@ -1,5 +1,6 @@
 // الاستيراد الكبير في الخلفية: الخادم يعيد {job} فورًا، والواجهة تسأل /api/jobs/{id} وتعرض «جارٍ الاستيراد: 40%».
 import { api } from "../api";
+import { countAr, W } from "./i18n";
 
 export type Job<T = unknown> = { job?: string; id: string; status: "running" | "done" | "error"; percent?: number; done?: number; total?: number;
   result?: T | null; error?: string; title?: string };
@@ -9,7 +10,7 @@ export const isJob = (x: unknown): x is Job => !!x && typeof x === "object" && t
 /** نص التقدّم: «جارٍ الاستيراد: 40%» أو «جارٍ الاستيراد: 12,000 صف» حين لا يُعرف العدد الكلي. */
 export function progressText(j: Job): string {
   if (j.total) return `جارٍ الاستيراد: ${Math.max(0, Math.min(99, j.percent ?? 0))}%`;
-  if (j.done) return `جارٍ الاستيراد: ${j.done.toLocaleString("en-US")} صف`;
+  if (j.done) return `جارٍ الاستيراد: ${countAr(j.done, W.row)}`;
   return "جارٍ الاستيراد…";
 }
 

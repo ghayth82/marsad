@@ -45,7 +45,7 @@ export function Users() {
           <h2>المستخدمون <span className="mu">({countAr(users.length, { one: "مستخدم", two: "مستخدمان", few: "مستخدمين", many: "مستخدمًا" })})</span></h2>
           <div className="tw wide">
             <table>
-              <thead><tr><th>الاسم</th><th>الأدوار</th><th>استثناءات</th><th>الحالة</th><th></th></tr></thead>
+              <thead><tr><th>الاسم</th><th>الأدوار</th><th>صلاحيات خاصة</th><th>الحالة</th><th></th></tr></thead>
               <tbody>
                 {users.map((u) => (
                   <tr key={u.id}>
@@ -87,7 +87,7 @@ function RolePicker({ roles, value, onChange }: { roles: Role[]; value: Record<s
               <span><b>{r.name_ar}</b> <span className="mu">{ROLE_WORDS[r.key] ?? r.description}</span></span>
             </label>
             {on && (
-              <label className="chk mu">حتى
+              <label className="chk mu">ينتهي الدور في (اختياري)
                 <input className="inp" type="date" style={{ height: 32, width: 150 }} value={toLocal(value[r.key])}
                   onChange={(e) => onChange({ ...value, [r.key]: fromLocal(e.target.value) })} aria-label={`انتهاء دور ${r.name_ar}`} />
               </label>

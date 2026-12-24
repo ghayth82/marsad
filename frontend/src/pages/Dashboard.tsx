@@ -71,7 +71,7 @@ export function Dashboard() {
           : <Empty t="لا قصص صاعدة في آخر 6 ساعات. تظهر هنا حين تنشر عدة مصادر عن الحدث نفسه." />;
       case "new_rumors":
         return d.new_rumors ? (<>
-          <b>{countAr(d.new_rumors.count, { ...W.claim, zero: "لا ادّعاءات" })} في 24 ساعة</b>
+          <b>{countAr(d.new_rumors.count, { ...W.claim, zero: "لا شائعات" })} في 24 ساعة</b>
           {d.new_rumors.returns.map((r) => <div key={r.id} className="row"><span className="pill p-bad">عادت</span><Link className="f" to={r.link}>{r.text}</Link></div>)}
           {d.new_rumors.items.map((r) => <div key={r.id} className="row"><Link className="f" to={r.link}>{r.text}</Link></div>)}
         </>) : <Empty t="لا صلاحية رصد." />;
@@ -112,10 +112,11 @@ export function Dashboard() {
   return (
     <>
       <SmartInput />
+      {/* «ابدأ من هنا» تحت صندوق الإدخال مباشرة حتى تكتمل خطواته، ثم تأتي البطاقات */}
+      <GetStarted onTour={() => nav("/?tour=1")} />
       {err && <LoadError text={`تعذّر تحديث بطاقات الرئيسية. ${err}`} onRetry={load} />}
       <NeedsDecision />
       {canSeasons && <ExpectedCard />}
-      <GetStarted onTour={() => nav("/?tour=1")} />
       {perms.has("claims.create") && <SendCard />}
       <Goals />
       {cards.length === 0 && <div className="card"><span className="mu">لوحتك فارغة. أضف بطاقات من «تفضيلاتي».</span></div>}
@@ -141,7 +142,7 @@ function SendCard() {
         <h2 id="send-h" style={{ flex: 1 }}>أرسل إلى المرصد من هاتفك أو متصفحك</h2>
         <button type="button" className="linkish" onClick={() => { localStorage.setItem("marsad.sendCard", "0"); setHidden(true); }}>إخفاء</button>
       </div>
-      <span>رأيت منشورًا أو صورة تحتاج تحققًا؟ من الهاتف: «مشاركة» ← «المرصد». ومن الحاسوب: انقر بالزر الأيمن ← «أرسل إلى المرصد». يصل ما ترسله إلى الإدخال الذكي أو ادّعاءً جديدًا باسمك.</span>
+      <span>رأيت منشورًا أو صورة تحتاج تحققًا؟ من الهاتف: «مشاركة» ← «المرصد». ومن الحاسوب: انقر بالزر الأيمن ← «أرسل إلى المرصد». يصل ما ترسله إلى الإدخال الذكي أو شائعة جديدةًا باسمك.</span>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <Link className="btn sm pri" to="/help?topic=send-to-marsad">كيف أفعّله؟</Link>
         <Link className="btn sm" to="/me">رمز الإرسال (تفضيلاتي)</Link>

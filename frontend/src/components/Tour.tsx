@@ -10,8 +10,10 @@ import { useDialog } from "../ui/useDialog";
 type Stop = { title: string; text: string; to?: string; go?: string };
 type Can = (p: string) => boolean;
 
-/** المحطات بحسب صلاحيات المستخدم. المحطة الأولى والأخيرة للجميع، وما بينهما مرقّم بترتيبه. */
-export function tourStops(can: Can): Stop[] {
+/** المحطات بحسب صلاحيات المستخدم. المحطة الأولى والأخيرة للجميع، وما بينهما مرقّم بترتيبه.
+ * firstRun: أول دخول (بعد إنشاء الحساب أو قبول الدعوة) بلا «جديد في البرنامج»، فكل شيء جديد عليه أصلًا.
+ * phone: المحطة الأخيرة تصف ما على الهاتف («المزيد» أسفل الشاشة) لا أزرار الشريط العلوي. */
+export function tourStops(can: Can, opts: { firstRun?: boolean; phone?: boolean } = {}): Stop[] {
   const mid: Stop[] = [];
   if (can("sources.manage")) {
     mid.push({ title: "أضف مصادرك", text: "من «الأخبار ← المصادر» الصق رابط موقع أو قناة، والبرنامج يتولى الباقي. أو أضف القائمة المقترحة (50 مصدرًا) بضغطة.", to: "/sources", go: "افتح المصادر" });
@@ -33,22 +35,37 @@ export function tourStops(can: Can): Stop[] {
     mid.push({ title: "تعلّم", text: "في «تعلّم» دروس قصيرة وتمارين مصحّحة تتعلم بها التحقق خطوة خطوة.", to: "/training", go: "افتح «تعلّم»" });
   }
   const numbered = mid.slice(0, 4); // ترقيم واحد فقط: «الخطوة 2 من 6» فوق العنوان
-  // «جديد»: ما أُضيف أخيرًا ولا يجده المستخدم وحده، بحسب صلاحياته
+  // المدير: ما يُعدّه مرة واحدة للفريق كله
+  const admin: Stop[] = [];
+  if (can("users.manage") && can("engines.manage")) {
+    admin.push({ title: "فعّل المساعد الذكي (اختياري)", text: "في «الإعدادات ← المساعد الذكي» اختر خدمة (مجانية على الجهاز أو بمفتاح)، فيقترح أحكامًا ويلخّص الأخبار. البرنامج يعمل كاملًا بدونه، والقرار للصحفي دائمًا.", to: "/engines", go: "افتح المساعد الذكي" });
+  }
+  if (can("users.manage") && can("data.export")) {
+    admin.push({ title: "صدّر أي قائمة من زر «تصدير»", text: "في رأس كل قائمة زر «تصدير»: Excel أو Word أو PDF أو نص للنسخ، مع الفترة التي تختارها. نسخة من كل تصدير تُحفظ في مجلدها.", to: "/reports", go: "افتح التقارير" });
+  }
+  // «جديد»: ما أُضيف أخيرًا ولا يجده المستخدم وحده، بحسب صلاحياته. لا يظهر في أول دخول
   const news: string[] = [];
-  if (can("claims.create")) news.push("«أرسل إلى المرصد» من هاتفك أو إضافة المتصفح: ما تراه يصل إلى الإدخال الذكي");
-  if (can("monitor.view")) news.push("«الحملات المنسّقة» و«المرصد العام» (النشرة الأسبوعية وخريطة الشائعات والمواسم)");
-  if (can("contacts.use") || can("foi.use")) news.push("«جهات الاتصال» و«طلبات المعلومات» في «التحقيقات»");
-  if (can("training.participate") || can("training.manage")) news.push("«تعلّم»: دروس قصيرة وتمارين وصفوف");
+  if (!opts.firstRun) {
+    if (can("claims.create")) news.push("«أرسل إلى المرصد» من هاتفك أو إضافة المتصفح: ما تراه يصل إلى الإدخال الذكي");
+    if (can("monitor.view")) news.push("«الحملات المنسّقة» و«المرصد العام» (النشرة الأسبوعية وخريطة الشائعات والمواسم)");
+    if (can("contacts.use") || can("foi.use")) news.push("«جهات الاتصال» و«طلبات المعلومات» في «التحقيقات»");
+    if (can("training.participate") || can("training.manage")) news.push("«تعلّم»: دروس قصيرة وتمارين وصفوف");
+  }
   const fresh: Stop[] = news.length ? [{ title: "جديد في البرنامج", text: news.join("؛ ") + ". تجد شرح كل واحدة في «الدليل».", to: "/help", go: "افتح الدليل" }] : [];
+  const help: Stop = opts.phone
+    ? { title: "المساعدة معك دائمًا", text: "الشريط أسفل الشاشة فيه الوجهات، وتحت عنوان كل صفحة تبويباتها (اسحبها جانبًا لترى بقيتها). في «المزيد» تجد «شرح هذه الشاشة» و«التلميحات» التي تعرّف كل شاشة بسطر، وتخفيها متى شئت. الجرس يجمع تنبيهاتك، والبحث في الأعلى يبحث في كل شيء." }
+    : { title: "المساعدة معك دائمًا", text: "القائمة على الجانب فيها وجهات قليلة، وتحت عنوان كل صفحة تبويباتها. زر المصباح في الأعلى يُظهر سطرًا يعرّف كل شاشة وشرحًا قصيرًا عند الوقوف على الأزرار، ويخفيه متى شئت. زر «؟» يشرح الشاشة التي أنت فيها، والجرس يجمع تنبيهاتك، والبحث في الأعلى يبحث في كل شيء (اضغط / للوصول إليه)." };
+  const total = numbered.length + admin.length + fresh.length + 2;
   return [
-    { title: "أهلًا بك في مرصد التحقق", text: `البرنامج يتابع المواقع والقنوات التي يختارها فريقك، ويحفظ ما تنشره، ويساعدك في التحقق من الأخبار والصور والتسجيلات. هذه جولة من ${countAr(numbered.length + fresh.length + 2, { one: "محطة", two: "محطتين", few: "محطات", many: "محطة", fem: true })} قصيرة، في دقيقة واحدة.` },
+    { title: "أهلًا بك في مرصد التحقق", text: `البرنامج يتابع المواقع والقنوات التي يختارها فريقك، ويحفظ ما تنشره، ويساعدك في التحقق من الأخبار والصور والتسجيلات. هذه جولة من ${countAr(total, { one: "محطة", two: "محطتين", few: "محطات", many: "محطة", fem: true })} قصيرة، في دقيقة واحدة.` },
     ...numbered,
+    ...admin,
     ...fresh,
-    { title: "المساعدة معك دائمًا", text: "القائمة على الجانب فيها وجهات قليلة، وتحت عنوان كل صفحة تبويباتها. زر المصباح في الأعلى يُظهر سطرًا يعرّف كل شاشة وشرحًا قصيرًا عند الوقوف على الأزرار، ويخفيه متى شئت. زر «؟» يشرح الشاشة التي أنت فيها، والجرس يجمع تنبيهاتك، والبحث في الأعلى يبحث في كل شيء (اضغط / للوصول إليه)." },
+    help,
   ];
 }
 
-export function Tour({ onClose }: { onClose: () => void }) {
+export function Tour({ onClose, firstRun, phone }: { onClose: () => void; firstRun?: boolean; phone?: boolean }) {
   const { me, savePrefs } = useSession();
   const can = useCan();
   const nav = useNavigate();
@@ -56,7 +73,7 @@ export function Tour({ onClose }: { onClose: () => void }) {
   const finish = () => { savePrefs({ tour_done: true } as Partial<Prefs>); onClose(); };
   const box = useDialog<HTMLDivElement>(finish);  // Esc يغلق الجولة (كـ«تخطَّ»)، والتركيز يبقى داخلها ثم يعود
   if (!me) return null;
-  const stops = tourStops(can);
+  const stops = tourStops(can, { firstRun, phone });
   const s = stops[Math.min(i, stops.length - 1)];
   const last = i >= stops.length - 1;
   return (

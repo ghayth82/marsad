@@ -1,6 +1,7 @@
 // الشاشة 7: مختبر الصور والفيديو. أولًا «من أين جاءت الصورة؟» (هل رأيناها من قبل، البحث العكسي، الإرفاق بالادّعاء)،
 // ثم الفحوص بجملة واحدة لكل فحص، والفنية منها خلف «تفاصيل فنية».
 import { useEffect, useState } from "react";
+import { isNotFound, NotFound } from "../../ui/LoadState";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { fmtDateTimeAr } from "../../lib/i18n";
@@ -12,6 +13,7 @@ import { type Attached, Checks, fileUrl, fmt, gradePill, gradeText, hasText, lab
   type Recent, UploadForm, useClaimPrefill, Verdict } from "./common";
 import { Keyframes } from "./Keyframes";
 import { PlaceTime } from "./PlaceTime";
+import { Sealed } from "../../ui/Sealed";
 
 const ENGINE_NAMES = ["Google Lens", "TinEye", "Yandex", "Bing", "غير ذلك"];
 
@@ -28,7 +30,7 @@ function FoundEarlier({ m, claim, onSaved }: { m: Media; claim: PickedClaim | nu
     try {
       const r = await api<{ grade?: string; text?: string; claim_id?: number }>(`/api/labs/media/${m.id}/found-earlier`,
         { method: "POST", body: { url: url.trim(), date: date.trim(), engine, ...(claim ? { claim_id: claim.id } : {}) } });
-      setMsg({ ok: true, text: r.claim_id ? `أُرفق دليلًا بالادّعاء #${r.claim_id} بدرجة «${r.grade}»: ${r.text}.` : "حُفظ مع الصورة. اختر ادّعاءً ليُرفق دليلًا به.", cid: r.claim_id });
+      setMsg({ ok: true, text: r.claim_id ? `أُرفق دليلًا بالشائعة #${r.claim_id} بدرجة «${r.grade}»: ${r.text}.` : "حُفظ مع الصورة. اختر شائعة ليُرفق دليلًا بها.", cid: r.claim_id });
       setUrl(""); setDate("");
       onSaved(await api<Media>(`/api/labs/media/${m.id}`));
     } catch (x) { setMsg({ ok: false, text: (x as Error).message }); } finally { setBusy(false); }
@@ -43,7 +45,7 @@ function FoundEarlier({ m, claim, onSaved }: { m: Media; claim: PickedClaim | nu
       ))}
       {!open ? <button type="button" className="btn sm" onClick={() => setOpen(true)}>وجدتُها منشورة قبل…</button> : (
         <form onSubmit={save} style={{ display: "flex", flexDirection: "column", gap: 6 }} aria-label="وجدتُها منشورة قبل">
-          <span className="mu" style={{ fontSize: 12 }}>الصق رابط المنشور الأقدم الذي وجدته وتاريخ نشره.{claim ? ` سيُرفق دليلًا بالادّعاء #${claim.id}.` : " اختر الادّعاء أعلاه ليُرفق دليلًا به."}</span>
+          <span className="mu" style={{ fontSize: 12 }}>الصق رابط المنشور الأقدم الذي وجدته وتاريخ نشره.{claim ? ` سيُرفق دليلًا بالشائعة #${claim.id}.` : " اختر الشائعة أعلاه ليُرفق دليلًا بها."}</span>
           <input className="inp" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…" aria-label="رابط المنشور الأقدم" required />
           <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <input className="inp" style={{ flex: "1 1 120px" }} value={date} onChange={(e) => setDate(e.target.value)} placeholder="يوم/شهر/سنة، مثل 15/3/2024" aria-label="تاريخ النشر" required />
@@ -90,7 +92,7 @@ function Origin({ m, claimId, tools, onChange }: { m: Media; claimId?: number; t
       </>}
       {!image && <span className="mu">ابحث عن أصل الفيديو بلقطاته المفتاحية أدناه: لكل لقطة «ابحث عن أصل الصورة».</span>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        <a className="btn sm" href="https://deepmind.google/models/synthid/" target="_blank" rel="noreferrer noopener" data-ext="synthid">افحص في SynthID Detector</a>
+        <a className="btn sm" href="https://deepmind.google/models/synthid/" target="_blank" rel="noreferrer noopener" data-ext="synthid" title="صفحة خارجية من Google: ترفع الصورة إليها بنفسك إن أردت؛ البرنامج لا يرسلها">افحص في SynthID Detector</a>
         <a className="btn sm" href="https://contentcredentials.org/verify" target="_blank" rel="noreferrer noopener" data-ext="c2pa-verify">تحقق من شهادة المحتوى (Content Credentials Verify)</a>
       </div>
       <span className="mu" style={{ fontSize: 12 }}>الصفحتان خارجيتان تفتحان في لسان جديد، ولا يُرفع إليهما شيء إلا إن رفعته أنت بيدك.</span>
@@ -107,13 +109,13 @@ function Origin({ m, claimId, tools, onChange }: { m: Media; claimId?: number; t
           {busy === "stamp" ? "يُختم…" : "اختم البصمة زمنيًا"}</button>
       )}
       {can("claims.create") && <>
-        <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setRes(null); }} label="اختر الادّعاء" />
-        <button className="btn pri" style={{ alignSelf: "flex-start" }} disabled={!claim} onClick={attach}>أرفق بالادّعاء</button>
+        <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setRes(null); }} label="اختر الشائعة" />
+        <button className="btn pri" style={{ alignSelf: "flex-start" }} disabled={!claim} onClick={attach}>أرفق بالشائعة</button>
       </>}
       {res && (
         <div className="msg ok" role="status">
-          {res.already ? `الملف مرفق بالادّعاء #${res.cid} من قبل، بدرجة «${res.grade_text}».` : `أُرفق بالادّعاء #${res.cid} بدرجة «${res.grade_text}».`}{" "}
-          <Link to={`/claims/${res.cid}`}>افتح بطاقة الادّعاء</Link>
+          {res.already ? `الملف مرفق بالشائعة #${res.cid} من قبل، بدرجة «${res.grade_text}».` : `أُرفق بالشائعة #${res.cid} بدرجة «${res.grade_text}».`}{" "}
+          <Link to={`/claims/${res.cid}`}>افتح بطاقة الشائعة</Link>
           {res.date_check && <div className={res.date_check.older ? "msg warn" : "mu"} style={{ marginTop: 6 }}>{res.date_check.text}</div>}
         </div>
       )}
@@ -137,7 +139,13 @@ export function MediaLab() {
   const [tools, setTools] = useState<LabTools | null>(null);
   useEffect(() => { labTools().then(setTools); }, []);
   useEffect(() => { api<Recent[]>("/api/labs/media").then((r) => setRecent(r.filter((x) => x.kind !== "audio"))).catch(() => {}); }, [m?.id]);
-  useEffect(() => { if (id) api<Media>(`/api/labs/media/${id}`).then(setM).catch(() => setM(null)); else setM(null); }, [id]);
+  const [missing, setMissing] = useState(false);
+  useEffect(() => {
+    setMissing(false);
+    if (!id) { setM(null); return; }
+    if (!/^\d+$/.test(id)) { setM(null); setMissing(true); return; }
+    api<Media>(`/api/labs/media/${id}`).then(setM).catch((e) => { setM(null); if (isNotFound(e)) setMissing(true); });
+  }, [id]);
   const check = (k: string) => m?.checks.find((c) => c.check === k);
   const ela = check("ela"), arch = check("archive"), ocr = check("ocr"), exif = check("exif");
   const gps: { lat: number; lon: number } | null = exif?.result.gps?.lat != null ? exif.result.gps : null;
@@ -147,6 +155,7 @@ export function MediaLab() {
   // الصوت مكانه مختبر الصوت: نحوّل إليه بدل رفض الملف
   const done = (x: Media) => nav(labPath(x, claimId), { state: x.reused ? { reused: true } : undefined });
 
+  if (missing) return <NotFound what="الملف" back="/media-lab" backLabel="إلى الصور والفيديو" />;
   return (
     <div className="cols">
       <div className="grow">
@@ -165,10 +174,10 @@ export function MediaLab() {
                 </div>
               )}
               {m.kind === "video" && <video src={fileUrl(m.sha256)} controls style={{ maxWidth: "100%", maxHeight: 420 }} />}
-              <p className="mu" style={{ fontSize: 12 }}>
-                {m.kind === "video" ? `${mmss(m.duration)} · ` : ""}{m.width}×{m.height} · البصمة: <span dir="ltr">{m.sha256.slice(0, 4)}…{m.sha256.slice(-3)}</span> · أُرشف {fmt(m.seen_at)}
-                {m.url ? <> · المصدر: <a href={m.url} target="_blank" rel="noreferrer noopener">رابط</a></> : " · رفع يدوي"}
-              </p>
+              <div className="mu" style={{ fontSize: 12 }}>
+                {m.kind === "video" ? `${mmss(m.duration)} · ` : ""}{m.width}×{m.height} · أُرشف {fmt(m.seen_at)}
+                {m.url ? <> · المصدر: <a href={m.url} target="_blank" rel="noreferrer noopener">رابط</a></> : " · رفع يدوي"} · <Sealed hash={m.sha256} />
+              </div>
               {reused && <div className="msg" role="note">هذا الملف نفسه فُحص من قبل، فعُرضت نتيجته المحفوظة.</div>}
               {ela?.result.heatmap && <label style={{ fontSize: 13 }}><input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} /> اعرض خريطة مواضع التعديل المحتملة (مؤشر فقط)</label>}
             </section>

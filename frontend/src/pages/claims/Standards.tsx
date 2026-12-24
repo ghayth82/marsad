@@ -80,12 +80,12 @@ export function IfcnPanel({ cid, why, prefill, contact, can, onDone }: { cid: nu
     catch (x) { setMsg({ k: "err", t: (x as Error).message }); }
   });
   return (
-    <section className="card" aria-label="لماذا اخترنا الادّعاء والتواصل مع صاحبه" data-ifcn>
-      <h2>لماذا اخترنا هذا الادّعاء؟</h2>
-      <span className="mu">يظهر في تقرير الادّعاء. مقترح من بيانات الانتشار؛ عدّله بكلماتك.</span>
-      <textarea className="inp" rows={2} dir="auto" value={text} disabled={!can} onChange={(e) => setText(e.target.value)} aria-label="لماذا اخترنا هذا الادّعاء" />
+    <section className="card" aria-label="لماذا اخترنا الشائعة والتواصل مع صاحبها" data-ifcn>
+      <h2>لماذا اخترنا هذه الشائعة؟</h2>
+      <span className="mu">يظهر في تقرير الشائعة. مقترح من بيانات الانتشار؛ عدّله بكلماتك.</span>
+      <textarea className="inp" rows={2} dir="auto" value={text} disabled={!can} onChange={(e) => setText(e.target.value)} aria-label="لماذا اخترنا هذه الشائعة" />
       {can && <button className="btn sm" style={{ alignSelf: "flex-start" }} disabled={busy || text.trim().length < 5} onClick={() => save({ why: text }, "حُفظ سبب الاختيار.")}>احفظ السبب</button>}
-      <h3>التواصل مع صاحب الادّعاء</h3>
+      <h3>التواصل مع صاحب الشائعة</h3>
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <label className="fld" style={{ flex: "1 1 140px" }}>التاريخ<input className="inp" type="date" disabled={!can} value={ct.date ?? ""} onChange={(e) => setCt({ ...ct, date: e.target.value })} /></label>
         <label className="fld" style={{ flex: "1 1 140px" }}>الوسيلة<select className="inp" disabled={!can} value={ct.channel ?? ""} onChange={(e) => setCt({ ...ct, channel: e.target.value })}>

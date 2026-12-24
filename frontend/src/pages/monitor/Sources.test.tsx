@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { OutletRow } from "./Sources";
 
 const o = { id: 7, name: "موقع تجريبي", kind: "news", country: "عمان", website: "", logo_url: "", tags: ["محلي"], items: 3,
-  sources: [{ id: 1, url: "https://x.test/rss", kind: "rss", kind_ar: "خلاصة الأخبار (RSS)", read_url: "", title: "", tags: [], check_minutes: 15,
+  sources: [{ id: 1, url: "https://x.test/rss", kind: "rss", kind_ar: "خلاصة الأخبار", read_url: "", title: "", tags: [], check_minutes: 15,
     active: false, status: "paused" as const, last_checked_at: null, last_item_at: null, last_error: "", silent: false }] };
 const run = async () => {};
 

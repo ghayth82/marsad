@@ -68,7 +68,7 @@ function Builder({ id }: { id: number }) {
             setF({ ...f, body: next }); setDirty(true);
             requestAnimationFrame(() => { if (el) { el.focus(); el.setSelectionRange(at + t.length, at + t.length); } });
           }} />}
-          <span className="mu" style={{ fontSize: 12 }}>اربط كل معلومة بدليلها: [وثيقة 3] أو [وثيقة 3 ص 2]، أو [مادة 120] لخبر مرصود، أو [دليل 7] لدليل في بطاقة ادّعاء. ضع المؤشر حيث تريد ثم اختر من «إدراج مصدر».</span>
+          <span className="mu" style={{ fontSize: 12 }}>اربط كل معلومة بدليلها: [وثيقة 3] أو [وثيقة 3 ص 2]، أو [مادة 120] لخبر مرصود، أو [دليل 7] لدليل في بطاقة شائعة. ضع المؤشر حيث تريد ثم اختر من «إدراج مصدر».</span>
           <label className="fld">أسئلة مفتوحة (سطر لكل سؤال)<textarea className="inp" rows={3} value={f.questions} disabled={!editable} onChange={(e) => { setF({ ...f, questions: e.target.value }); setDirty(true); }} /></label>
           <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
             {editable && <button className="btn pri" disabled={!dirty} onClick={save}>حفظ وفحص المصادر</button>}

@@ -3,7 +3,7 @@
 // - الموجزات الواردة: أحكام الشركاء تظهر «حكم من مرصد شريك» ولا تصير حكمًا لنا.
 import { useState } from "react";
 import { api, apiForm } from "../../api";
-import { fmtDateTimeAr } from "../../lib/i18n";
+import { countAr, fmtDateTimeAr, W } from "../../lib/i18n";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
 
 type Feed = { id: number; name: string; url: string; has_token: boolean; enabled: boolean; count: number; last_fetched_at: string | null; last_status: string };
@@ -43,7 +43,7 @@ export function Partners() {
           <h2 id="out-h">موجز أحكامنا للمراصد الشريكة</h2>
           <span className="mu">{d.outgoing.explain}</span>
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-            <span className={`pill ${d.outgoing.enabled ? "p-ok" : "p-n"}`}>{d.outgoing.enabled ? `مفتوح · ${d.outgoing.count ?? 0} حكمًا` : "مطفأ"}</span>
+            <span className={`pill ${d.outgoing.enabled ? "p-ok" : "p-n"}`}>{d.outgoing.enabled ? `مفتوح · ${countAr(d.outgoing.count ?? 0, W.verdict)}` : "مطفأ"}</span>
             {d.outgoing.enabled ? <button className="btn sm" disabled={busy} onClick={() => out(false)}>أطفئ الموجز</button>
               : <button className="btn sm pri" disabled={busy} onClick={() => out(true)}>افتح الموجز</button>}
             {d.outgoing.enabled && <button className="btn sm" disabled={busy} onClick={() => out(true, true)}>رمز جديد (يُبطل القديم)</button>}
@@ -94,7 +94,7 @@ export function SemanticPanel() {
       <label className="fld">النموذج<select className="inp" value={s.model} disabled={busy} onChange={(e) => save({ model: e.target.value })}>
         {s.models.map((m) => <option key={m.id} value={m.id}>{m.name} ({Math.round(m.size_gb * 1000)} ميغابايت){m.installed ? " · منزَّل" : ""}</option>)}</select></label>
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-        <span className={`pill ${s.ready ? "p-ok" : "p-n"}`}>{s.ready ? `تعمل · ${s.vectors.claim} ادّعاءً مفهرسًا` : s.reason}</span>
+        <span className={`pill ${s.ready ? "p-ok" : "p-n"}`}>{s.ready ? `تعمل · المفهرس: ${countAr(s.vectors.claim, W.claim)}` : s.reason}</span>
         {s.enabled && !s.ready && !s.external && <a className="btn sm" href="/engines">نزّله من «المساعد الذكي»</a>}
         {s.ready && <button className="btn sm" disabled={busy} onClick={() => run(async () => { l.setData(await api<Sem>("/api/semantic/index", { method: "POST" })); })}>فهرس الآن</button>}
       </div>

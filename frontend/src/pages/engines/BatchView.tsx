@@ -35,7 +35,7 @@ export function PlainAnswer({ batch }: { batch: Batch }) {
           {out.reasoning && <p><b>لماذا؟</b> {out.reasoning}</p>}
         </>
       ) : batch.task === "summarize" ? <p>{out.summary}</p>
-        : <p>وجد المساعد {out.claims?.length ?? 0} من الادّعاءات. راجعها أدناه واقبل ما تراه صحيحًا.</p>}
+        : <p>وجد المساعد {out.claims?.length ?? 0} من الشائعات. راجعها أدناه واقبل ما تراه صحيحًا.</p>}
       {split && (
         <div className="msg warn as-split">
           <b>المحركات لم تتفق.</b> {Object.entries(cmp.votes!).map(([k, v]) => `${k}: ${v}`).join(" · ")}. راجع جواب كل محرك أدناه؛ القرار لك.
@@ -94,7 +94,7 @@ export function BatchView({ id, engines }: { id: number; engines: EngineT[] }) {
         <section className="card">
           <h2>{taskName(b.task)} <span className="mu">· {b.mode === "multi" ? "مقارنة عدة محركات" : "المساعد"} · {fmtDateTimeAr(b.created_at)}
             {manage && b.total_cost_usd != null && <> · الكلفة: {moneyAr(b.total_cost_usd)}</>}</span></h2>
-          {b.input.claim && <div><span className="mu">الادّعاء</span><br /><b>«{b.input.claim}»</b></div>}
+          {b.input.claim && <div><span className="mu">الشائعة</span><br /><b>«{b.input.claim}»</b></div>}
           {b.input.text && <details><summary className="mu">النص الذي قرأه المساعد</summary><p style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{b.input.text}</p></details>}
           {running && <div className="msg warn" role="status">المساعد يقرأ ويفكر… قد يأخذ دقيقة على الجهاز.</div>}
           {!running && <PlainAnswer batch={b} />}

@@ -15,7 +15,7 @@ export function SendToMarsadHelp() {
         <li>افتح صفحة الإضافات: في Chrome اكتب <bdi dir="ltr">chrome://extensions</bdi>، وفي Edge <bdi dir="ltr">edge://extensions</bdi> في شريط العنوان.</li>
         <li>شغّل «وضع المطوّر»، ثم «تحميل إضافة غير مضغوطة» (Load unpacked) واختر المجلد.</li>
         <li>من <Link to="/me">تفضيلاتي</Link> ← «أرسل إلى المرصد» أنشئ رمزًا وانسخه، ثم الصقه في إعدادات الإضافة مع عنوان المرصد: <bdi dir="ltr">{location.origin}</bdi>.</li>
-        <li>انقر بالزر الأيمن على صفحة أو رابط أو صورة أو نص محدد، واختر «أرسل إلى المرصد». يصل ادّعاءً جديدًا باسمك، والأصل محفوظ معه.</li>
+        <li>انقر بالزر الأيمن على صفحة أو رابط أو صورة أو نص محدد، واختر «أرسل إلى المرصد». تصل شائعة جديدة باسمك، والأصل محفوظ معه.</li>
       </ol>
       <h3 style={{ fontSize: 15, margin: "10px 0 4px" }}>على الهاتف</h3>
       {installable && <button type="button" className="btn pri" style={{ alignSelf: "flex-start" }} onClick={() => installApp()}>ثبّت التطبيق على هذا الجهاز</button>}

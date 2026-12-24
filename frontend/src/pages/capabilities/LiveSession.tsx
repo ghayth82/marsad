@@ -37,7 +37,7 @@ function LiveSessionList() {
     <div className="cols">
       <section className="card grow" aria-labelledby="ls-h">
         <h2 id="ls-h">جلسة مباشرة</h2>
-        <span className="mu">تابع مؤتمرًا صحفيًا أو بثًا: الكلام يُفرَّغ جملًا، والجمل التي فيها ما يُفحص (رقم، نسبة، جهة رسمية، حكم مطلق) تُبرز، وتسجّل أي جملة ادّعاءً بتوقيتها.</span>
+        <span className="mu">تابع مؤتمرًا صحفيًا أو بثًا: الكلام يُفرَّغ جملًا، والجمل التي فيها ما يُفحص (رقم، نسبة، جهة رسمية، حكم مطلق) تُبرز، وتسجّل أي جملة شائعة بتوقيتها.</span>
         {l.data && !l.data.transcription.available && <div className="msg warn" role="status">{l.data.transcription.reason}</div>}
         <label className="fld">عنوان الجلسة<input className="inp" value={title} placeholder="مثلًا: المؤتمر الصحفي لوزارة الصحة" onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
@@ -111,7 +111,7 @@ function LiveSessionView({ id }: { id: number }) {
   };
   const toClaim = (g: Seg) => run(async () => {
     try { const r = await api<{ claim_id: number }>(`/api/live-sessions/${id}/segments/${g.id}/claim`, { method: "POST", body: {} });
-      setSegs((x) => x.map((y) => (y.id === g.id ? { ...y, claim_id: r.claim_id } : y))); setMsg({ k: "ok", t: `سُجّلت ادّعاءً (#${r.claim_id}).` }); }
+      setSegs((x) => x.map((y) => (y.id === g.id ? { ...y, claim_id: r.claim_id } : y))); setMsg({ k: "ok", t: `سُجّلت شائعة (#${r.claim_id}).` }); }
     catch (x) { setMsg({ k: "err", t: (x as Error).message }); }
   });
   const shown = onlyWorthy ? segs.filter((g) => g.worthy) : segs;
@@ -140,8 +140,8 @@ function LiveSessionView({ id }: { id: number }) {
             <span className="mu" dir="ltr" style={{ minWidth: 64 }}>{g.at}</span>
             <span className="f"><span dir="auto" style={g.worthy ? { fontWeight: 600 } : undefined}>{g.text}</span>
               {g.worthy && <span className="mu" style={{ display: "block", fontSize: 12 }}>يستحق التحقق: {g.why}</span>}</span>
-            {g.claim_id ? <Link className="btn sm" to={`/claims/${g.claim_id}`}>الادّعاء #{g.claim_id}</Link>
-              : <button className={`btn sm${g.worthy ? " pri" : ""}`} disabled={busy} onClick={() => toClaim(g)}>سجّله ادّعاءً</button>}
+            {g.claim_id ? <Link className="btn sm" to={`/claims/${g.claim_id}`}>الشائعة #{g.claim_id}</Link>
+              : <button className={`btn sm${g.worthy ? " pri" : ""}`} disabled={busy} onClick={() => toClaim(g)}>سجّلها شائعة</button>}
           </div>
         ))}
       </section>

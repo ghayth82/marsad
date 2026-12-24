@@ -33,6 +33,54 @@ function useSlashToSearch(ref: React.RefObject<HTMLInputElement | null>) {
   }, [ref]);
 }
 
+/** التبويبات الفرعية: على الشاشة الضيقة تُسحب جانبًا، وحافتها باهتة مع سهم ما دام بعدها المزيد. */
+function SubTabs({ sections, tab, label, en }: { sections: { path: string; ar: string; en: string }[]; tab: string | null; label: (x: { ar: string; en: string }) => string; en: boolean }) {
+  const ref = useRef<HTMLElement>(null);
+  const [more, setMore] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const check = () => setMore(el.scrollWidth - el.clientWidth - Math.abs(el.scrollLeft) > 4);
+    check();
+    el.addEventListener("scroll", check, { passive: true });
+    addEventListener("resize", check);
+    const on = el.querySelector<HTMLElement>("a.on");
+    on?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+    return () => { el.removeEventListener("scroll", check); removeEventListener("resize", check); };
+  }, [sections, tab]);
+  return (
+    <div className={`subtabs-wrap${more ? " has-more" : ""}`}>
+      <nav className="subtabs" ref={ref} aria-label={en ? "Sub-sections" : "الأقسام الفرعية"}>
+        {sections.map((s) => (
+          <Link key={s.path} to={s.path} className={s.path === tab ? "on" : ""} aria-current={s.path === tab ? "page" : undefined}>
+            {label(s)}
+          </Link>
+        ))}
+      </nav>
+      {more && <button type="button" className="subtabs-more" tabIndex={-1} aria-hidden="true"
+        onClick={() => ref.current?.scrollBy({ left: (en ? 1 : -1) * ref.current.clientWidth * 0.7, behavior: "smooth" })}>{en ? "›" : "‹"}</button>}
+    </div>
+  );
+}
+
+/** عنوان اللسان «الصفحة · مرصد التحقق»، وعند الانتقال إلى صفحة أخرى: التركيز إلى عنوانها ويُعلَن لقارئ الشاشة. */
+function useRouteAnnounce(title: string, pathname: string, h1: React.RefObject<HTMLHeadingElement | null>) {
+  const first = useRef(true);
+  const [said, setSaid] = useState("");
+  useEffect(() => { document.title = `${title} · مرصد التحقق`; }, [title]);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    setSaid(title);
+    // لا نسرق التركيز من حقل وضعت الصفحة المؤشر فيه بنفسها
+    const a = document.activeElement as HTMLElement | null;
+    const main = document.getElementById("main");
+    if (a && a !== document.body && main?.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+    h1.current?.focus({ preventScroll: true });
+  }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  return said;
+}
+
 export function Shell() {
   const { me, savePrefs } = useSession();
   const loc = useLocation();
@@ -50,7 +98,9 @@ export function Shell() {
   }, []);
   const [collapsed, setCollapsed] = useState(() => { try { return localStorage.getItem(COLLAPSE_KEY) === "1"; } catch { return false; } });
   const search = useRef<HTMLInputElement>(null);
+  const h1 = useRef<HTMLHeadingElement>(null);
   useSlashToSearch(search);
+  const announced = useRouteAnnounce(sectionTitle(loc.pathname, me?.preferences.language === "en"), loc.pathname, h1);
   const welcome = new URLSearchParams(loc.search).has("welcome") || new URLSearchParams(loc.search).has("tour");
   const tourDone = me?.preferences.tour_done;
   // الجولة تُفتح وحدها بعد إنشاء الحساب أو قبول الدعوة، أو بطلبها (?tour=1)
@@ -118,6 +168,8 @@ export function Shell() {
             <div className="more-group">
               <b>{en ? "Help" : "المساعدة"}</b>
               <button type="button" className="goal" onClick={() => { setMore(false); setHelp(true); }}>{en ? "Help for this screen" : "شرح هذه الشاشة"}</button>
+              <button type="button" className="goal" aria-pressed={ap.hints} onClick={() => setAp({ hints: !ap.hints })}>
+                {ap.hints ? (en ? "Hide hints" : "إخفاء التلميحات") : (en ? "Show hints" : "إظهار التلميحات")}</button>
               {!dests.slice(PHONE_SLOTS).some((d) => d.sections.some((x) => x.path === "/me")) &&
                 <Link to="/me" className="goal">{en ? "My preferences" : "تفضيلاتي"}</Link>}
             </div>
@@ -131,7 +183,7 @@ export function Shell() {
           <HistoryNav en={en} />
           <div className="top-title">
             <span className="crumb">{dest && dest.key !== "home" ? label(dest) : me.full_name || me.email}</span>
-            <h1>{sectionTitle(loc.pathname, en)}</h1>
+            <h1 ref={h1} tabIndex={-1}>{sectionTitle(loc.pathname, en)}</h1>
           </div>
           <form role="search" className="top-search" onSubmit={(e) => {
             e.preventDefault();
@@ -161,15 +213,8 @@ export function Shell() {
             aria-label={dark ? (en ? "Light mode" : "الوضع الفاتح") : (en ? "Dark mode" : "الوضع الداكن")}>{dark ? "☀" : "☾"}</button>
           <UserMenu />
         </header>
-        {dest && dest.sections.length > 1 && (
-          <nav className="subtabs" aria-label={en ? "Sub-sections" : "الأقسام الفرعية"}>
-            {dest.sections.map((s) => (
-              <Link key={s.path} to={s.path} className={s.path === tab ? "on" : ""} aria-current={s.path === tab ? "page" : undefined}>
-                {label(s)}
-              </Link>
-            ))}
-          </nav>
-        )}
+        {dest && dest.sections.length > 1 && <SubTabs sections={dest.sections} tab={tab} label={label} en={en} />}
+        <div className="sr-only" aria-live="polite" role="status">{announced}</div>
         <main className="body" id="main" tabIndex={-1}>
           {ap.hints && intro && <p className="page-intro">{intro[1]}</p>}
           <Outlet />
@@ -177,7 +222,7 @@ export function Shell() {
         </main>
       </div>
       <HintLayer on={ap.hints} />
-      {tour && <Tour onClose={() => setTour(false)} />}
+      {tour && <Tour onClose={() => setTour(false)} firstRun={!tourDone && !new URLSearchParams(loc.search).has("tour")} phone={phone} />}
     </Frame>
   );
 }

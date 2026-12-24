@@ -96,9 +96,9 @@ def main() -> int:
         page.get_by_label("نص الادّعاء").fill("وزاره التربيه تعلن تعطيل المدارس في كل المحافظات يوم 15/11 بسبب المنخفض")
         warn = page.get_by_role("alert").filter(has_text="ادّعاء مشابه موجود")
         expect(warn).to_be_visible()
-        expect(warn.get_by_role("button", name="سجّله رغم ذلك")).to_be_visible()
+        expect(warn.get_by_role("button", name="سجّلها رغم ذلك")).to_be_visible()
         page.screenshot(path=SHOTS / "B1-04-similar.png", full_page=True)
-        warn.get_by_role("link", name="افتحه").click()
+        warn.get_by_role("link", name="افتحها").click()
         expect(page).to_have_url(first)
 
         # 5) الرئيسية: رسالة واتساب ← «رسالة منسوخة من واتساب» ← التسجيل يحذّر من المشابه

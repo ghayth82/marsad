@@ -67,7 +67,7 @@ export function ClaimPlace({ cid }: { cid: number }) {
       {(p.places?.length ?? 0) > 1 && <span className="mu">يُعدّ في الخريطة في: {p.places!.join("، ")}.</span>}
       {edit && (
         <details>
-          <summary className="mu">محافظات أخرى يذكرها الادّعاء</summary>
+          <summary className="mu">محافظات أخرى تذكرها الشائعة</summary>
           <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
             {p.governorates.map((g) => (
               <label key={g} className="chk"><input type="checkbox" checked={(p.places ?? []).includes(g)} disabled={busy}

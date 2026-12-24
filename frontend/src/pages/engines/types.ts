@@ -9,6 +9,15 @@ export type EngineSettings = {
   multi_engine_ids: number[]; merge_engine_id: number | null; default_limit_usd: number; enabled: boolean;
 };
 export type Accuracy = { engine: string; task: string; task_name: string; agree: number; total: number; rate: number | null };
+/** حالة المساعد بصياغة واحدة في كل الشاشات: يعمل، أو متوقف، أو «غير جاهز: لم تُختر خدمة بعد» (يحتاج إعدادًا). */
+export type AssistantState = "ready" | "off" | "setup";
+export const ASSISTANT_SETUP = "غير جاهز: لم تُختر خدمة بعد";
+export const ASSISTANT_PILL: Record<AssistantState, [string, string]> = { ready: ["p-ok", "يعمل"], off: ["p-n", "متوقف"], setup: ["p-warn", "يحتاج إعدادًا"] };
+export function assistantState(d: { settings?: { enabled?: boolean }; engines: { enabled: boolean; local?: boolean; has_key?: boolean; provider?: string }[] }): AssistantState {
+  if (d.settings && d.settings.enabled === false) return "off";
+  return d.engines.some((e) => e.enabled && (e.local || e.has_key || e.provider === "fake")) ? "ready" : "setup";
+}
+
 export type EnginesPayload = { engines: EngineT[]; settings: EngineSettings; accuracy: Accuracy[] };
 
 export type Verdict = { label: string; evidence: string; reasoning: string; items: { type: string; value: string }[] };
@@ -40,8 +49,8 @@ export type Batch = {
 
 /** المهام بأسماء يفهمها غير التقني (المفتاح كما في الخادم). */
 export const TASKS = [
-  { key: "classify_verdict", name: "هل هذا الادّعاء صحيح؟", short: "اقتراح حكم على ادّعاء" },
-  { key: "extract_claims", name: "استخرج الادّعاءات من نص", short: "استخراج الادّعاءات" },
+  { key: "classify_verdict", name: "هل هذه الشائعة صحيحة؟", short: "اقتراح حكم على شائعة" },
+  { key: "extract_claims", name: "استخرج الشائعات من نص", short: "استخراج الشائعات" },
   { key: "summarize", name: "لخّص نصًا", short: "تلخيص" },
 ] as const;
 export const taskName = (k: string) => TASKS.find((t) => t.key === k)?.short ?? k;

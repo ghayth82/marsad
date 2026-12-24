@@ -33,7 +33,7 @@ export function FactCheckPanel({ cid, fc, can, onDone }: { cid: number; fc: Fact
           </div>
         ))}
         <h3>في سجل البرنامج</h3>
-        {!fc.local.length && <span className="mu">لا ادّعاء مشابه بحكم معتمد.</span>}
+        {!fc.local.length && <span className="mu">لا شائعة مشابهة بحكم معتمد.</span>}
         {fc.local.map((l) => <div key={l.claim_id} className="row"><Link className="f" to={l.link}>{l.text}</Link><span className="pill p-ac">{l.label}</span></div>)}
         <span className="mu" style={{ fontSize: 11 }}>آخر بحث: {fmtDateTimeAr(fc.checked_at)}</span>
       </>)}
@@ -225,14 +225,14 @@ export function ResultCard({ cid, extra }: { cid: number; extra?: (d: CardData, 
       {copied === "ok" && <div className="msg ok" role="status">نُسخ النص. الصقه في واتساب أو أي محادثة.</div>}
       {copied === "manual" && <div className="share-text" aria-label="نص المشاركة">{shareText(d, link)}</div>}
       {extra?.(d, link)}
-      <span className="mu">لون الحكم بمعناه: الأحمر للمفبرك والمضلل، الأخضر للصحيح، والكهرماني لما بينهما. لأحكام الادّعاءات المعتمدة فقط.</span>
+      <span className="mu">لون الحكم بمعناه: الأحمر للمفبرك والمضلل، الأخضر للصحيح، والكهرماني لما بينهما. لأحكام الشائعات المعتمدة فقط.</span>
     </section>
   );
 }
 
 /** «تقرير الادّعاء»: النص وأول ظهور والظهورات والأدلة بدرجاتها وروابطها والحكم وشرحه، بصيغة Word أو PDF. */
-export function ClaimReport({ cid, label = "تقرير الادّعاء" }: { cid: number; label?: string }) {
-  return <ExportMenu href={`/api/export/claim/${cid}`} title="تقرير الادّعاء" label={label} formats={["docx", "print", "text"]} />;
+export function ClaimReport({ cid, label = "تقرير الشائعة" }: { cid: number; label?: string }) {
+  return <ExportMenu href={`/api/export/claim/${cid}`} title="تقرير الشائعة" label={label} formats={["docx", "print", "text"]} />;
 }
 
 // ---------- سير العمل التحريري (البند 14) ----------
@@ -243,7 +243,7 @@ const PRI: Record<string, string> = { urgent: "عاجل", high: "مهم", normal
 export function reviewRule(r: { four_eyes: boolean; approvers: number }, assigned: boolean): string {
   const sole = r.approvers <= 1 ? " ولأن معتمِدًا واحدًا فقط في البرنامج الآن، يُسمح له باعتماد عمله مع تنبيه صريح." : "";
   if (r.four_eyes) return `قاعدة «المراجعة الثنائية» مفعّلة: من كتب الحكم لا يعتمده؛ يعتمده محرّر آخر.${sole}`;
-  if (assigned) return `الادّعاء في سير العمل: يعتمده مراجع ثانٍ غير كاتب الحكم.${sole}`;
+  if (assigned) return `الشائعة في سير العمل: يعتمد حكمها مراجع ثانٍ غير كاتب الحكم.${sole}`;
   return "قاعدة «المراجعة الثنائية» متوقفة: يستطيع كاتب الحكم اعتماده بنفسه. يفعّلها المدير من «الإدارة ← التخزين والإعدادات».";
 }
 
@@ -282,8 +282,8 @@ export function WorkflowPanel({ c, onDone }: { c: { id: number; status: string; 
       {["new", "assigned"].includes(c.status) && <button className="btn sm" onClick={() => act(() => api(`/api/claims/${c.id}/workflow/start`, { method: "POST" }), "بدأ التحقق.")}>ابدأ التحقق</button>}
       {editor && open && (
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          <input className="inp" style={{ flex: "1 1 140px" }} placeholder="لماذا لا يستحق التحقق؟" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="لماذا لا يستحق الادّعاء التحقق" />
-          <button className="btn sm danger" style={{ whiteSpace: "nowrap" }} disabled={reason.trim().length < 3} onClick={() => act(() => api(`/api/claims/${c.id}/workflow/dismiss`, { method: "POST", body: { reason } }), "أُغلق الادّعاء: لا يستحق التحقق.")}>أغلق الادّعاء: لا يستحق التحقق</button>
+          <input className="inp" style={{ flex: "1 1 140px" }} placeholder="لماذا لا تستحق التحقق؟" value={reason} onChange={(e) => setReason(e.target.value)} aria-label="لماذا لا تستحق الشائعة التحقق" />
+          <button className="btn sm danger" style={{ whiteSpace: "nowrap" }} disabled={reason.trim().length < 3} onClick={() => act(() => api(`/api/claims/${c.id}/workflow/dismiss`, { method: "POST", body: { reason } }), "أُغلقت الشائعة: لا تستحق التحقق.")}>أغلق الشائعة: لا يستحق التحقق</button>
         </div>
       )}
       {msg && <div className={`msg ${msg.k}`}>{msg.t}</div>}

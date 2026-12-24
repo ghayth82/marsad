@@ -4,6 +4,7 @@
 import { useId, useState } from "react";
 import { byUrlLinks, ENGINES } from "../lib/visual";
 import "../styles/visual.css";
+import { withoutShortcut } from "../lib/device";
 
 type Props = {
   /** رابط الصورة الأصلي إن كان عامًا (خبر، منشور، رابط وضعه الصحفي). */
@@ -67,7 +68,7 @@ export function ReverseSearch({ url, sha, name = "صورة", label = "ابحث �
                   انسخ الصورة أو نزّلها:{" "}
                   <button type="button" className="btn sm" onClick={doCopy} disabled={copy === "busy"}>{copy === "busy" ? "يُنسخ…" : "انسخ الصورة"}</button>{" "}
                   <a className="btn sm" href={local} download={fileName}>نزّل الصورة</a>
-                  {copy === "ok" && <span className="msg ok" role="status">نُسخت. الصقها في محرك البحث بـ Ctrl+V.</span>}
+                  {copy === "ok" && <span className="msg ok" role="status">{withoutShortcut("نُسخت. الصقها في محرك البحث بـ Ctrl+V.")}</span>}
                   {copy === "err" && <span className="msg warn" role="status">تعذّر النسخ في هذا المتصفح. نزّل الصورة ثم اسحبها إلى محرك البحث.</span>}
                 </li>
                 <li>افتح محرك البحث والصق الصورة فيه أو اسحبها إليه:</li>
@@ -76,7 +77,7 @@ export function ReverseSearch({ url, sha, name = "صورة", label = "ابحث �
                 {ENGINES.map((e) => (
                   <div key={e.key} className="row">
                     <a className="btn sm" href={e.upload} target="_blank" rel="noreferrer noopener" data-engine={e.key}>{e.name}</a>
-                    <span className="f mu">{e.howto}</span>
+                    <span className="f mu">{withoutShortcut(e.howto)}</span>
                   </div>
                 ))}
               </div>

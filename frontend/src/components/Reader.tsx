@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, type Prefs } from "../api";
 import { isNotFound, NotFound } from "../ui/LoadState";
-import { fmtPublished } from "../lib/time";
+import { publishedParts, type PubTz } from "../lib/time";
 import { fmtDateTimeAr } from "../lib/i18n";
 import { useCan, useSession } from "../session";
 import { useMinWidth } from "../ui/SplitPane";
@@ -105,7 +105,7 @@ function ItemActions({ it }: { it: Full }) {
       // خبر مرتبط بادّعاء من قبل: يُفتح الادّعاء الموجود، وتقول البطاقة ذلك
       nav(`/claims/${c.id}`, c.existing ? { state: { notice: c.message } } : undefined);
     } catch (e) {
-      setMsg({ ok: false, text: `لم يُسجَّل الادّعاء: ${(e as Error).message}. جرّب مرة أخرى، أو سجّله من «الشائعات».` });
+      setMsg({ ok: false, text: `لم تُسجَّل الشائعة: ${(e as Error).message}. جرّب مرة أخرى، أو سجّلها من «الشائعات».` });
     } finally { setBusy(false); }
   };
   const copy = async () => {
@@ -121,7 +121,7 @@ function ItemActions({ it }: { it: Full }) {
     <div className="reader-actions">
       {can("claims.create") && (
         <button className="btn sm pri" onClick={verify} disabled={busy}
-          data-hint="يسجّل عنوان الخبر ادّعاءً مرتبطًا به، ويفتح بطاقته لتجمع الأدلة وتقترح الحكم.">{busy ? "يُسجَّل…" : "تحقق من هذا الخبر"}</button>
+          data-hint="يسجّل عنوان الخبر شائعة مرتبطة به، ويفتح بطاقتها لتجمع الأدلة وتقترح الحكم.">{busy ? "يُسجَّل…" : "تحقق من هذا الخبر"}</button>
       )}
       <button className="btn sm" onClick={copy}>انسخ الرابط</button>
       {msg && <span className={`msg ${msg.ok ? "ok" : "err"}`} role="status">{msg.text}</span>}
@@ -144,8 +144,7 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
       <ItemActions it={it} />
       <span className="mu">
         {it.source_title}{it.author ? ` · ${it.author}` : ""}
-        {it.published_at ? ` · نُشر ${fmtPublished(it.published_at, it.published_date_only, it)}` : " · وقت النشر غير معلن"}
-        {it.published_at && it.published_source ? <span title="من أين قرأ البرنامج وقت النشر"> ({pubSourceText(it.published_source)})</span> : null}
+        {it.published_at ? <PublishedLine it={it} /> : " · وقت النشر غير معلن"}
         {" · "}رُصد {fmtDateTimeAr(it.captured_at)} ·{" "}
         <a href={it.url} target="_blank" rel="noreferrer noopener">الرابط الأصلي</a>
       </span>
@@ -177,6 +176,17 @@ export function ItemView({ id, compact }: { id: number; compact?: boolean }) {
 }
 
 /** مصدر وقت النشر بلغة الصحفي: «وقت النشر كما يعلنه الموقع» بدل «(الوقت من: ما يعلنه الموقع أو المنصة)». */
+/** «نُشر 24/11/2026، 9:45 م بتوقيت مصر ⓘ»: ما يوضّح الوقت (مصدره، ووقت جهازك، والبلد المفترض) في تلميح واحد بلا أقواس. */
+function PublishedLine({ it }: { it: { published_at: string | null; published_date_only?: boolean; published_source?: string | null } & PubTz }) {
+  const { main, notes } = publishedParts(it.published_at, it.published_date_only, it);
+  const all = [...notes, ...(it.published_source ? [pubSourceText(it.published_source)] : [])];
+  return (
+    <>{" · "}نُشر {main}
+      {all.length > 0 && <>{" "}<span className="info-tip" tabIndex={0} role="note" title={all.join(" · ")} aria-label={`عن وقت النشر: ${all.join("، ")}`}>ⓘ</span></>}
+    </>
+  );
+}
+
 export function pubSourceText(src: string): string {
   if (src.startsWith("ما يعلنه")) return "وقت النشر كما يعلنه الموقع";
   if (src === "وقت رصدنا") return "لم يُعلن وقت النشر؛ المعروض وقت رصدنا";
@@ -258,7 +268,10 @@ export function ReaderDrawer() {
   };
   return (
     <aside ref={ref} className={`reader-drawer${full ? " full" : ""}`} style={full ? undefined : { width: w }} aria-label="قارئ الخبر">
-      {!full && <div className="reader-grip" onPointerDown={drag} onKeyDown={key} tabIndex={0} role="separator" aria-orientation="vertical" aria-label="اسحب لتغيير عرض اللوحة" title="اسحب لتوسيع اللوحة أو تضييقها (أو الأسهم من لوحة المفاتيح)" />}
+      {!full && <div className="reader-grip" onPointerDown={drag} onKeyDown={key} onDoubleClick={() => { setW(560); try { localStorage.removeItem(W_KEY); } catch { /* */ } }}
+        tabIndex={0} role="separator" aria-orientation="vertical" aria-label="اسحب لتغيير عرض اللوحة"
+        aria-valuemin={360} aria-valuemax={Math.max(360, innerWidth - 80)} aria-valuenow={Math.round(w)} aria-valuetext={`عرض اللوحة ${Math.round(w)} نقطة. انقر مرتين لإعادة الحجم`}
+        title="اسحب لتوسيع اللوحة أو تضييقها (أو الأسهم من لوحة المفاتيح). انقر مرتين لإعادة الحجم" />}
       <ReaderInner id={id} full={full} setFull={setFull} close={close} />
     </aside>
   );

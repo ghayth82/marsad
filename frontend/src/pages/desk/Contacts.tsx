@@ -280,17 +280,17 @@ function LinksBox({ c, busy, onLink, onUnlink }: { c: Full; busy: boolean; onLin
   return (
     <section aria-labelledby="ln-h" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
       <h3 id="ln-h">استُشير في · مرتبط بـ</h3>
-      {!c.links.length && <span className="mu">لم يُربط بادّعاء أو شخص أو جهة بعد.</span>}
+      {!c.links.length && <span className="mu">لم يُربط بشائعة أو شخص أو جهة بعد.</span>}
       {c.links.map((x) => (
         <div key={x.id} className="row">
-          <span className="f"><span className="pill p-n">{x.kind === "claim" ? "استُشير في ادّعاء" : "شخص أو جهة"}</span> <Link to={x.path}>{x.title}</Link>{x.note && <span className="mu"> — {x.note}</span>}</span>
+          <span className="f"><span className="pill p-n">{x.kind === "claim" ? "استُشير في شائعة" : "شخص أو جهة"}</span> <Link to={x.path}>{x.title}</Link>{x.note && <span className="mu"> — {x.note}</span>}</span>
           <button className="btn sm" disabled={busy} onClick={() => onUnlink(x.id)} aria-label={`أزل الربط بـ ${x.title}`}>إزالة</button>
         </div>
       ))}
-      <ClaimPicker value={claim} onChange={setClaim} label="اربطه بادّعاء استُشير فيه" />
+      <ClaimPicker value={claim} onChange={setClaim} label="اربطه بشائعة استُشير فيها" />
       {claim && <>
-        <label className="fld">ماذا قال عن الادّعاء (اختياري)<input className="inp" value={note} onChange={(e) => setNote(e.target.value)} /></label>
-        <button className="btn sm pri" style={{ alignSelf: "flex-start" }} disabled={busy} onClick={async () => { await onLink("claim", claim.id, note); setClaim(null); setNote(""); }}>اربط بالادّعاء</button>
+        <label className="fld">ماذا قال عن الشائعة (اختياري)<input className="inp" value={note} onChange={(e) => setNote(e.target.value)} /></label>
+        <button className="btn sm pri" style={{ alignSelf: "flex-start" }} disabled={busy} onClick={async () => { await onLink("claim", claim.id, note); setClaim(null); setNote(""); }}>اربط بالشائعة</button>
       </>}
       <label className="fld">أو اربطه بشخص أو جهة<input className="inp" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="اكتب الاسم…" /></label>
       {ents.map((e) => (

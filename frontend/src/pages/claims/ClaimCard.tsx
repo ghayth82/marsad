@@ -23,6 +23,7 @@ import { ClaimPlace, HowWeVerified } from "./ObservatoryPanels";
 import { PREPUBLISH_STATE, openPrepublish, PrepublishPanel, PrepublishRecord, prepublishGate, prepublishRefused } from "../../components/Prepublish";
 import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
+import { ASSISTANT_PILL, ASSISTANT_SETUP, assistantState, type AssistantState } from "../engines/types";
 
 type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
 type Proposal = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string };
@@ -69,8 +70,14 @@ export function Claims() {
   );
 }
 
-function Card() {
-  const { id } = useParams();
+/** بطاقة الشائعة في لوحة بجانب القائمة («الشائعات» على الشاشة العريضة). */
+export function ClaimCardPane({ id }: { id: string }) {
+  return <div className="claim-pane"><Card id={id} /></div>;
+}
+
+function Card({ id: idProp }: { id?: string } = {}) {
+  const { id: idParam } = useParams();
+  const id = idProp ?? idParam;
   const can = useCan();
   const l = useLoad(() => api<Full>(`/api/claims/${id}`), [id], { notFound: true });
   const c = l.data;
@@ -102,8 +109,8 @@ function Card() {
     try { await fn(); await load(); setMsg({ kind: "ok", text: ok, at }); return true; }
     catch (e) { setMsg({ kind: "err", text: (e as Error).message, at }); return false; }
   };
-  if (l.notFound || !/^\d+$/.test(id ?? "")) return <NotFound what="الادّعاء" back="/rumors" backLabel="إلى الشائعات" />;
-  if (!c) return <LoadState l={l} what="الادّعاء" />;
+  if (l.notFound || !/^\d+$/.test(id ?? "")) return <NotFound what="الشائعة" back="/rumors" backLabel="إلى الشائعات" />;
+  if (!c) return <LoadState l={l} what="الشائعة" />;
   // بعد الاعتماد: الحكم ملخّصًا، ونموذج التصحيح خلف «صحّح الحكم»، وسير العمل تحت «المزيد»
   const approvedV = [...c.history].reverse().find((v) => v.status === "approved") ?? null;
   const approved = !!approvedV;
@@ -114,7 +121,7 @@ function Card() {
     <div className="cols">
       <div className="grow">
         <section className="card">
-          <span className="mu">الشائعات › ادّعاء #{c.id}{c.tip ? ` · من البلاغ ${c.tip}` : ""}{c.transcript ? " · من تفريغ تسجيل" : ""}</span>
+          <span className="mu">الشائعات › شائعة #{c.id}{c.tip ? ` · من البلاغ ${c.tip}` : ""}{c.transcript ? " · من تفريغ تسجيل" : ""}</span>
           <Presence path={`/claims/${c.id}`} editing={!!edit} />
           {edit ? (
             <form onSubmit={async (e) => {
@@ -123,12 +130,12 @@ function Card() {
                 try {
                   const r = await api<{ verdict_reopened?: boolean; message?: string }>(`/api/claims/${c.id}`, { method: "PUT", body: { text: edit.text, speaker: edit.speaker, base: { text: c.text, speaker: c.speaker } } });
                   setEdit(null); await load(); setMsg({ kind: "ok", text: "حُفظ.", at: "title" });
-                  if (r?.verdict_reopened) setReopened(r.message || "تغيّر نص الادّعاء بعد اعتماد حكمه، فأُعيد الحكم إلى المراجعة.");
+                  if (r?.verdict_reopened) setReopened(r.message || "تغيّر نص الشائعة بعد اعتماد حكمها، فأُعيد الحكم إلى المراجعة.");
                 }
                 catch (x) { setMsg({ kind: "err", text: (x as Error).message, at: "title" }); if (x instanceof ApiError && x.status === 409) await load(); }
               });
             }} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-              <label className="fld">نص الادّعاء<textarea className="inp" rows={2} dir="auto" value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} /></label>
+              <label className="fld">الادّعاء المراد التحقق منه<textarea className="inp" rows={2} dir="auto" value={edit.text} onChange={(e) => setEdit({ ...edit, text: e.target.value })} /></label>
               <label className="fld">القائل<input className="inp" value={edit.speaker} onChange={(e) => setEdit({ ...edit, speaker: e.target.value })} /></label>
               <div style={{ display: "flex", gap: 6 }}><button className="btn sm pri" disabled={saving}>{saving ? "يُحفظ…" : "حفظ"}</button><button type="button" className="btn sm" onClick={() => setEdit(null)}>إلغاء</button></div>
             </form>
@@ -375,7 +382,7 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
       {warning && <div className="msg warn" role="status" data-warning>{warning}</div>}
       <details className="mu" style={{ fontSize: 13 }} data-four-eyes-help><summary>ما «المراجعة الثنائية»؟</summary>
         حين يفعّلها المدير لا يعتمد كاتب الحكم حكمه بنفسه؛ يعتمده محرّر آخر. وإن كان في البرنامج معتمِد واحد فقط يُسمح له
-        باعتماد عمله مع تنبيه يُسجَّل. «ارفض الاقتراح وأعده للكاتب» يعيد الحكم المقترح إلى كاتبه بسببك؛ أما إغلاق الادّعاء
+        باعتماد عمله مع تنبيه يُسجَّل. «ارفض الاقتراح وأعده للكاتب» يعيد الحكم المقترح إلى كاتبه بسببك؛ أما إغلاق الشائعة
         لأنه لا يستحق التحقق فمن «سير العمل».</details>
       {rejecting && <RejectDialog p={rejecting} onCancel={() => setRejecting(null)} onConfirm={(note) => submit(async () => {
         setMsg(null);
@@ -506,7 +513,7 @@ function AttachResult({ m, a }: { m: Media; a: Attached }) {
     <div className="ev-result" role="status" aria-label="نتيجة الفحص">
       <div className="hd">
         {m.kind === "image" && <img className="ev-thumb" src={`/api/labs/files/${m.sha256}`} alt="" />}
-        <b>{a.already ? "الملف مرفق بهذا الادّعاء من قبل." : "فُحص الملف وأُرفق دليلًا."}</b>
+        <b>{a.already ? "الملف مرفق بهذه الشائعة من قبل." : "فُحص الملف وأُرفق دليلًا."}</b>
         <span className={`pill ${a.grade === "قاطع" ? "p-ok" : a.grade === "مؤشر قوي" ? "p-warn" : a.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{a.grade_text}</span>
       </div>
       {a.summary && <span>{a.summary}</span>}
@@ -528,7 +535,7 @@ type Suggestion = { label: string; evidence: string; reasoning: string };
 function EngineSuggest({ cid, onUse }: { cid: number; onUse: (o: Suggestion) => void }) {
   const key = `marsad.claimEngines.${cid}`;
   const [b, setB] = useState<Batch | null>(null);
-  const [ready, setReady] = useState<boolean | null>(null);
+  const [state, setState] = useState<AssistantState | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const timer = useRef<number | undefined>(undefined);
@@ -539,7 +546,7 @@ function EngineSuggest({ cid, onUse }: { cid: number; onUse: (o: Suggestion) => 
     }).catch(() => { localStorage.removeItem(key); setB(null); });
   };
   useEffect(() => {
-    api<{ engines: { enabled: boolean }[] }>("/api/engines").then((r) => setReady(r.engines.some((e) => e.enabled))).catch(() => setReady(null));
+    api<Parameters<typeof assistantState>[0]>("/api/engines").then((r) => setState(assistantState(r))).catch(() => setState(null));
     const last = Number(localStorage.getItem(key));
     if (last) poll(last);
     return () => window.clearTimeout(timer.current);
@@ -547,12 +554,13 @@ function EngineSuggest({ cid, onUse }: { cid: number; onUse: (o: Suggestion) => 
   const ask = async () => {
     setBusy(true); setErr("");
     try { const r = await api<{ batch_id: number }>(`/api/claims/${cid}/engines`, { method: "POST", body: {} }); localStorage.setItem(key, String(r.batch_id)); poll(r.batch_id); }
-    catch (x) { const m = (x as Error).message; if (m.includes("محرك")) setReady(false); setErr(m); }
+    catch (x) { const m = (x as Error).message; if (m.includes("محرك") || m.includes("غير جاهز")) setState("setup"); else if (m.includes("متوقف")) setState("off"); setErr(m); }
     finally { setBusy(false); }
   };
-  if (ready === false) {
+  if (state === "setup" || state === "off") {
     return (
-      <div className="msg warn" role="note">لم يُفعَّل المساعد الذكي بعد، فلا اقتراحات. الحكم يبقى لك في كل الأحوال.{" "}
+      <div className="msg warn" role="note"><span className={`pill ${ASSISTANT_PILL[state][0]}`}>{ASSISTANT_PILL[state][1]}</span>{" "}
+        {state === "off" ? "المساعد الذكي متوقف الآن" : `المساعد الذكي ${ASSISTANT_SETUP}`}، فلا اقتراحات. الحكم يبقى لك في كل الأحوال.{" "}
         <Link to="/engines">افتح «المساعد الذكي»</Link> (يفعّله المدير).</div>
     );
   }

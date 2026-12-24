@@ -17,11 +17,11 @@ export const SECTIONS: Section[] = [
   { path: "/rumors", ar: "الشائعات", en: "Rumors", any: CLAIM_PERMS, icon: "rumors" },
   { path: "/campaigns", ar: "الحملات المنسّقة", en: "Coordinated campaigns", any: ["monitor.view"], icon: "campaigns" },
   // بطاقة الادّعاء تُفتح من «الشائعات»؛ قائمة /claims تتحول إليها
-  { path: "/claims", ar: "الادّعاء", en: "Claim", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "claims", hidden: true },
+  { path: "/claims", ar: "الشائعة", en: "Claim", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "claims", hidden: true },
   { path: "/media-lab", ar: "الصور والفيديو", en: "Photos & video", any: ["labs.use"], icon: "media" },
   { path: "/audio-lab", ar: "الصوت", en: "Audio", any: ["labs.use"], icon: "audio" },
   { path: "/tools", ar: "أدوات التحقق", en: "Tools", any: ["claims.create", "monitor.view", "labs.use", "cases.create", "verdicts.propose", "verdicts.approve"], icon: "tools" },
-  { path: "/cases", ar: "التحقيق", en: "Investigation", any: ["cases.create"], icon: "cases" },
+  { path: "/cases", ar: "تحقيقاتي", en: "My investigations", any: ["cases.create"], icon: "cases" },
   { path: "/story-builder", ar: "بناء القصة", en: "Story builder", any: ["stories.write", "stories.approve"], icon: "write" },
   { path: "/entities", ar: "الأشخاص والجهات", en: "People & bodies", any: ["monitor.view"], icon: "entities" },
   { path: "/contacts", ar: "جهات الاتصال", en: "Contacts", any: ["contacts.use"], icon: "contacts" },

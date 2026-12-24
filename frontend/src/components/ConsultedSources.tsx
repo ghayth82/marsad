@@ -34,7 +34,7 @@ export function ConsultedSources({ claimId }: { claimId: number }) {
         <button className="btn sm" onClick={() => setAdding(!adding)} aria-expanded={adding}>اربط مصدرًا من جهات اتصالك</button>
       </div>
       <span className="mu" style={{ fontSize: 13 }}>تظهر هنا مصادرك وما شاركه زملاؤك معك فقط؛ لا يراها غيرك.</span>
-      {!rows.length && <span className="mu">لم تربط مصدرًا بشريًا بهذا الادّعاء.</span>}
+      {!rows.length && <span className="mu">لم تربط مصدرًا بشريًا بهذه الشائعة.</span>}
       {rows.map((r) => (
         <div key={r.link_id} className="row">
           <span className="f"><Link to={`/contacts/${r.contact_id}`}><b>{r.name}</b></Link><span className="mu"> {[r.title, r.org].filter(Boolean).join(" · ")}</span>{r.note && <><br /><span>{r.note}</span></>}</span>

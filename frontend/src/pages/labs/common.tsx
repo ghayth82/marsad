@@ -148,15 +148,15 @@ export function Verdict({ m, attach: withAttach = true, claimId }: { m: Media; a
       <span className={`pill ${gradePill(m.overall.grade)}`} style={{ fontSize: 15, height: 30, alignSelf: "flex-start" }}>{gradeText(m.overall.grade)}</span>
       {m.overall.because.length > 0 && <span className="mu">بناءً على: {m.overall.because.map((b) => m.checks.find((c) => c.check === b.check)?.label ?? b.check).join("، ")} (التفاصيل في «الفحوص»)</span>}
       <p className="mu" style={{ fontSize: 12 }}>لا تُصدر الأداة حكمًا قاطعًا دون دليل قاطع.{m.kind === "audio" ? "" : " خريطة مواضع التعديل والبيانات الوصفية مؤشرات فقط."}</p>
-      {withAttach && <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setRes(null); }} label="أرفق النتيجة دليلًا في ادّعاء" />}
+      {withAttach && <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setRes(null); }} label="أرفق النتيجة دليلًا في شائعة" />}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {withAttach && <button className="btn" disabled={!claim} onClick={attach}>أرفق بالادّعاء</button>}
+        {withAttach && <button className="btn" disabled={!claim} onClick={attach}>أرفق بالشائعة</button>}
         <a className="btn" href={`/api/labs/media/${m.id}/report`} target="_blank" rel="noreferrer">تقرير التحقق</a>
       </div>
       {res && (
         <div className="msg ok" role="status">
-          {res.already ? `الملف مرفق بالادّعاء #${res.cid} من قبل، بدرجة «${res.grade_text}».` : `أُرفق بالادّعاء #${res.cid} بدرجة «${res.grade_text}».`}{" "}
-          <Link to={`/claims/${res.cid}`}>افتح بطاقة الادّعاء</Link>
+          {res.already ? `الملف مرفق بالشائعة #${res.cid} من قبل، بدرجة «${res.grade_text}».` : `أُرفق بالشائعة #${res.cid} بدرجة «${res.grade_text}».`}{" "}
+          <Link to={`/claims/${res.cid}`}>افتح بطاقة الشائعة</Link>
           {res.date_check && <div className={res.date_check.older ? "msg warn" : "mu"} style={{ marginTop: 6 }}>{res.date_check.text}</div>}
         </div>
       )}

@@ -73,7 +73,7 @@ export function PlaceTime({ gps, taken, mediaId }: { gps: Gps; taken: string | n
   return (
     <form className="pt" onSubmit={run} aria-label="المكان والوقت">
       <span className="mu">متى يمكن أن تكون الصورة التُقطت؟ من مكانها وتاريخها واتجاه الظل وطوله نحسب موقع الشمس على جهازك (دون إنترنت).</span>
-      {gps && <span className="msg" role="note">المكان من بيانات الصورة. غيّره إن كان الادّعاء يذكر مكانًا آخر.</span>}
+      {gps && <span className="msg" role="note">المكان من بيانات الصورة. غيّره إن كانت الشائعة تذكر مكانًا آخر.</span>}
       <label className="fld">الصق رابط المكان من الخريطة، أو الإحداثيات
         <input className="inp" dir="ltr" value={paste} onChange={(e) => onPaste(e.target.value)} placeholder="https://www.google.com/maps/@31.95,35.93,15z" aria-label="رابط المكان أو الإحداثيات" />
       </label>
@@ -141,9 +141,9 @@ export function PlaceTime({ gps, taken, mediaId }: { gps: Gps; taken: string | n
           </details>
           {can("claims.create") && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 6 }}>
-              <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setAtt(null); }} label="أرفق الحساب دليلًا في ادّعاء" />
-              <button type="button" className="btn" disabled={!claim} onClick={attach} style={{ alignSelf: "flex-start" }}>أرفق بالادّعاء</button>
-              {att && <div className="msg ok" role="status">أُرفق الحساب دليلًا بدرجة «{r.grade_text}». <Link to={`/claims/${att.claim_id}`}>افتح بطاقة الادّعاء</Link></div>}
+              <ClaimPicker value={claim} onChange={(c) => { setClaim(c); setAtt(null); }} label="أرفق الحساب دليلًا في شائعة" />
+              <button type="button" className="btn" disabled={!claim} onClick={attach} style={{ alignSelf: "flex-start" }}>أرفق بالشائعة</button>
+              {att && <div className="msg ok" role="status">أُرفق الحساب دليلًا بدرجة «{r.grade_text}». <Link to={`/claims/${att.claim_id}`}>افتح بطاقة الشائعة</Link></div>}
               {attErr && <div className="msg err" role="alert">{attErr}</div>}
             </div>
           )}

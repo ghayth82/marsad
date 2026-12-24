@@ -62,7 +62,9 @@ export function Search() {
                   <Link to={h.link} className="clamp2">{h.title}</Link>
                   {(h.sub || h.at) && <span className="mu">{[h.sub, h.at ? fmtDateAr(h.at) : ""].filter(Boolean).join(" · ")}</span>}
                 </span>
-                {h.verdict && <span className={`pill ${labelPill(h.verdict.label)}`} data-verdict>{h.verdict.sublabel ? `${h.verdict.label} (${h.verdict.sublabel})` : h.verdict.label}{h.verdict.proposed ? " (مقترح)" : ""}</span>}
+                {h.verdict && <span className={`pill ${h.verdict.proposed ? "p-n" : labelPill(h.verdict.label)}`} data-verdict
+                  title={h.verdict.sublabel || undefined}>{h.verdict.label} · {h.verdict.proposed ? "حكم مقترح" : "حكم معتمد"}</span>}
+                {g.key === "claims" && !h.verdict && <span className="pill p-n" data-verdict>بلا حكم بعد</span>}
               </div>
             ))}
           </section>

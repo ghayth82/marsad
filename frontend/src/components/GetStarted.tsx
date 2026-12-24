@@ -25,7 +25,7 @@ export function GetStarted({ onTour }: { onTour: () => void }) {
   const steps = [
     can("sources.manage") && { done: g.sources > 0, text: "أضف أول مصدر تتابعه", to: "/sources", go: "أضف مصدرًا" },
     can("monitor.view") && { done: g.items > 0, text: "اقرأ أول خبر مرصود (اضغط أي خبر في «الرصد»)", to: "/live", go: "افتح الرصد" },
-    can("claims.create") && { done: g.claims > 0, text: "سجّل أول ادّعاء للتحقق منه", to: "/rumors", go: "سجّل ادّعاءً" },
+    can("claims.create") && { done: g.claims > 0, text: "سجّل أول شائعة", to: "/rumors", go: "سجّل شائعة" },
     can("labs.use") && { done: g.media > 0, text: "افحص أول صورة أو فيديو", to: "/media-lab", go: "افحص صورة" },
   ].filter(Boolean) as { done: boolean; text: string; to: string; go: string }[];
   if (!steps.length || steps.every((s) => s.done)) return null;

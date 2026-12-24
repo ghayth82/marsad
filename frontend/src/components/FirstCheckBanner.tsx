@@ -8,7 +8,7 @@ export function FirstCheckBanner() {
   return (
     <section className="card" aria-labelledby="fc-h" data-first-check-banner style={{ borderInlineStart: "4px solid var(--ac)" }}>
       <h2 id="fc-h">ابدأ بأول تحقق في 5 دقائق</h2>
-      <span className="mu">مثال جاهز يمرّ بك على بطاقة الادّعاء كلها: الادّعاء، الدليل، «شوهدت من قبل»، الحكم، والرد الجاهز. تجربة لا تُحفظ.</span>
+      <span className="mu">مثال جاهز يمرّ بك على بطاقة الشائعة كلها: الشائعة، الدليل، «شوهدت من قبل»، الحكم، والرد الجاهز. تجربة لا تُحفظ.</span>
       <div className="row" style={{ gap: 8 }}>
         <Link className="btn pri" to="/first-check">ابدأ الآن</Link>
         <button className="btn sm" onClick={() => void savePrefs({ first_check_done: true })}>لاحقًا</button>
