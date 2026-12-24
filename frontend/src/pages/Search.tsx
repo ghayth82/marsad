@@ -43,7 +43,7 @@ export function Search() {
       {err && <div className="msg err">{err}</div>}
       {res && !busy && res.groups.length === 0 && (
         <section className="card empty">
-          <span>لا نتائج لـ"{q}". جرّب كلمة أخرى.</span>
+          <span>لا نتائج لـ«{q}». جرّب كلمة أخرى.</span>
           <span className="mu">نصيحة: كلمة واحدة مميزة (اسم أو مكان) تعطي نتائج أكثر من جملة كاملة.</span>
         </section>
       )}

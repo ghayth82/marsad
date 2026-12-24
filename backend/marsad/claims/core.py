@@ -34,11 +34,14 @@ class ClaimError(Exception):
     pass
 
 
+SIG_VERSION = 2  # 2: العامية وعائلات الكلمات في البصمة (يُعاد حساب البصمات الأقدم عند أول استعمال)
+
+
 def claim_sig(c: Claim) -> dict:
     sig = (c.meta or {}).get("sig")
-    if not sig:
-        sig = signature(c.text, "")
-        c.meta = {**(c.meta or {}), "sig": sig}
+    if not sig or (c.meta or {}).get("sig_v") != SIG_VERSION:
+        sig = signature(c.text, "", canon=True)
+        c.meta = {**(c.meta or {}), "sig": sig, "sig_v": SIG_VERSION}
     return sig
 
 
@@ -53,7 +56,9 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
                  origin: str = "manual", tags: list[str] | None = None) -> Claim:
     from marsad.claims.parse import parse
 
-    info = parse(text or "") if origin != "auto" else None  # المرصود آليًا نصه من الخبر نفسه
+    if item is not None or origin == "auto":  # من خبر مرصود: دون «عاجل:» و«بالفيديو» في أوله
+        text = strip_headline(text or "")
+    info = parse(text or "")  # التنظيف نفسه للصق ولقارئ الأخبار وللمرصود آليًا (البادئة، دعوات النشر، الروابط، التواريخ)
     raw = " ".join((text or "").split())
     text = " ".join(info["clean"].split()) if info and info["clean"] else raw
     if len(text) < 10:
@@ -62,8 +67,13 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
         return dup  # ضغطتان متتاليتان أو طلبان متوازيان بالنص نفسه: شائعة واحدة
     seen = (item.published_at or item.captured_at) if item else (info and info["first_seen"]) or utcnow()
     meta = {}
-    if info and (text != raw or info["links"] or info["phones"] or info["dates"] or info["whatsapp"]):
-        meta["intake"] = {k: info.get(k) for k in ("original", "links", "phones", "dates", "amounts", "whatsapp", "removed")}
+    if info and item is not None:  # «بكرا» في خبر مرصود: من وقت نشره لا من الآن
+        from marsad.claims.parse import relative_dates
+
+        info["relative"] = relative_dates(info["clean"], seen)
+    if info and (text != raw or info["links"] or info["phones"] or info["dates"] or info["whatsapp"] or info.get("relative")):
+        meta["intake"] = {k: info.get(k) for k in ("original", "links", "phones", "dates", "amounts", "whatsapp", "removed",
+                                                   "relative", "forwarded_many")}
     c = Claim(text=text, norm=normalize_ar(text), speaker=speaker, origin=origin, tags=tags or [],
               created_by=user.id if user else None, first_item_id=item.id if item else None,
               first_seen_at=seen, story_id=item.story_id if item else None, meta=meta)
@@ -78,7 +88,39 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
         db.add(ClaimItem(claim_id=c.id, item_id=item.id, kind="first", score=1.0))
     record(db, user, "claim.create", "claim", str(c.id), None, {"text": text, "origin": origin})
     db.flush()
+    backfill_appearances(db, c, exclude=item.id if item else None)
     return c
+
+
+BACKFILL_WINDOW = timedelta(hours=72)
+
+
+def backfill_appearances(db: Session, c: Claim, exclude: int | None = None, scan: int = 600) -> int:
+    """عند التسجيل: الأخبار المرصودة في آخر 72 ساعة التي تنشر الشائعة نفسها تُربط ظهورًا سابقًا، فيصح «أول ظهور»
+    وشجرة الانتشار («ظهرت قبل ذلك في موقع باء»). النفي والتحقق المنشور لا يُعدّان ظهورًا؛ يُقترحان على البطاقة."""
+    since = (c.first_seen_at or utcnow()) - BACKFILL_WINDOW
+    sig = claim_sig(c)
+    n = 0
+    rows = db.scalars(select(Item).where(Item.captured_at >= since).order_by(Item.id.desc()).limit(scan))
+    for it in rows:
+        if it.id == exclude:
+            continue
+        s = cosine(sig, signature(it.title or "", it.text or "", canon=True))
+        if s < RETURN_ALERT:
+            continue
+        if is_denial(it):
+            _remember_counter(c, it)
+            continue
+        if add_appearance(db, c, it, s) is not None:
+            n += 1
+    return n
+
+
+def _remember_counter(c: Claim, it: Item) -> None:
+    """مادة تنفي الشائعة أو تحقق منشور من جهة أخرى: تُحفظ اقتراحًا («سبق التحقق»/«نفي») لا ظهورًا ولا شائعة جديدة."""
+    have = list((c.meta or {}).get("counter_items") or [])
+    if it.id not in have:
+        c.meta = {**(c.meta or {}), "counter_items": (have + [it.id])[-30:]}
 
 
 DUPLICATE_WINDOW = timedelta(seconds=10)
@@ -122,13 +164,15 @@ def similar_claims(db: Session, text: str, limit: int = 3, threshold: float = 0.
     """شائعات قريبة من النص (قبل تسجيله): تشابه الحروف بعد التوحيد، أو تطابق الكلمات."""
     from marsad.claims.parse import clean_text
 
-    t = normalize_ar(clean_text(text)[0])
+    from marsad.text import dialect_norm
+
+    t = dialect_norm(clean_text(text)[0])  # العامية بمقابلها: «تعطل الدوام بكرا» = «تعطيل الدوام غدا»
     if len(t) < 10:
         return []
     words = set(t.split())
     out = []
     for c in db.scalars(select(Claim).where(Claim.status != "archived").order_by(Claim.id.desc()).limit(scan)):
-        n = c.norm or normalize_ar(c.text)
+        n = dialect_norm(c.norm or c.text)
         cw = set(n.split())
         jac = len(words & cw) / len(words | cw) if words and cw else 0.0
         if jac < 0.2 and not (t in n or n in t):
@@ -176,7 +220,8 @@ def add_appearance(db: Session, c: Claim, item: Item, score: float, kind: str = 
 
 # نفي أو تصحيح أو تحقق: مادة تنقض الشائعة لا تعيد نشرها، فلا تُعدّ «عودة»
 DENIAL = re.compile(r"(نفي|تنفي|ينفي|نفت|نفى|غير صحيح|عار(ي)? عن الصح|لا صح[هة]|لا اساس|شائع[هة]|اشاع[هة]|حقيق[هة]|توضيح|"
-                    r"تحذر من|يحذر من|مضلل|مفبرك|زائف|كاذب|تكذيب|تصحيح)")
+                    r"تحذر من|يحذر من|مضلل|مفبرك|زائف|كاذب|تكذيب|تصحيح|غير دقيق|قديم (?:و)?يعود|يعود (?:الي|ل)(?:عام|سنه)|ليس حديث|"
+                    r"تبين ان|تبين انه|ما حقيقه|فبركه|مركب|معدل(?:ه)? رقميا|خارج سياق)")
 RETURN_ALERT_GAP = timedelta(days=7)  # تنبيه واحد لكل شائعة في الأسبوع مهما تكرر ظهورها
 
 
@@ -213,7 +258,7 @@ def is_return(c: Claim, v: Verdict | None, item: Item, now: datetime | None = No
 def match_item(db: Session, item: Item) -> list[dict]:
     """يقارن مادة جديدة بالشائعات المسجّلة. عودة شائعة مكشوفة (بعد 30 يومًا من حكمها، ولا تنفيها المادة) = تنبيه
     واحد للشائعة برابط التحقق السابق؛ ما عدا ذلك يُسجَّل ظهورًا عاديًا."""
-    sig = signature(item.title, item.text)
+    sig = signature(item.title, item.text, canon=True)
     out = []
     now = utcnow()
     from marsad import semantic
@@ -229,6 +274,10 @@ def match_item(db: Session, item: Item) -> list[dict]:
         debunked = bool(v and v.label in DEBUNKED)
         level = "alert" if s >= RETURN_ALERT else "suggest"
         returned = level == "alert" and is_return(c, v, item, now)
+        if level == "alert" and is_denial(item):  # نفي أو تحقق منشور عنها: اقتراح على البطاقة لا ظهور
+            _remember_counter(c, item)
+            out.append({"claim_id": c.id, "score": round(s, 3), "level": "counter", "debunked": debunked, "returned": False})
+            continue
         if level == "alert":
             ci = add_appearance(db, c, item, s, "return" if returned else "appearance")
             last = (c.meta or {}).get("return_alerted_at")
@@ -260,10 +309,45 @@ def auto_extract(db: Session, item: Item) -> list[Claim]:
         return []
     if is_denial(item):  # نفي رسمي أو تصحيح («الحكومة تنفي…»، جهة رسمية): يُعرض بيانًا رسميًا لا شائعة جديدة
         return []
-    first = re.split(r"(?<=[.!؟?])\s+|\n", (item.title or item.text).strip())[0][:400]
+    from marsad.claims.parse import clean_text
+
+    # بادئة «عاجل:» و«بالفيديو» ودعوات النشر لا تدخل نص الشائعة (كما في اللصق)
+    first = re.split(r"(?<=[.!؟?])\s+|\n", strip_headline(clean_text((item.title or item.text).strip())[0]))[0][:400]
     if len(first) < 15 or not (re.search(r"\d", first) or re.search(r"(صوره|فيديو|قرار|اعلن|تعلن|وفاه|مقتل|اغلاق|تعطيل|رفع|خفض)", normalize_ar(first))):
         return []
     return [create_claim(db, None, first, item, origin="auto")]
+
+
+_HEAD_PREFIX = re.compile(r"^\s*[\[(]?\s*(?:خبر\s+)?(?:عاجل|بالفيديو|بالصور|فيديو|شاهد|شاهدوا|هام|مهم|متداول|تداول|حصري|بالصوت)"
+                          r"(?:\s+(?:جدا|وهام))?\s*[\])]?\s*[:：\-–—|⭕️🔴🚨❗‼!.]+\s*")
+
+
+def strip_headline(text: str) -> str:
+    """«عاجل: …»، «بالفيديو | …»، «⭕️ شاهد: …» ← نص الخبر وحده (للشائعات المرصودة آليًا ومن قارئ الأخبار)."""
+    t = (text or "").strip().lstrip("⭕️🔴🚨❗‼ ")
+    for _ in range(3):
+        t2 = _HEAD_PREFIX.sub("", t, count=1)
+        if t2 == t or len(t2.strip()) < 10:
+            break
+        t = t2.strip()
+    return t
+
+
+def claim_sentence(title: str, text: str, limit: int = 300) -> str:
+    """جملة واحدة قابلة للتحقق من منشور أو خبر: العنوان (دون «عاجل:») إن كان جملة، وإلا أول جملة من النص.
+    لا عنوان مقصوص ثم النص كله ملصقًا به، ولا قطع في منتصف كلمة."""
+    t = strip_headline(" ".join((title or "").split()))
+    body = " ".join((text or "").split())
+    if body and t and normalize_ar(body).startswith(normalize_ar(t.rstrip("…. "))[:40]):
+        t = ""  # النص يبدأ بالعنوان نفسه (أو العنوان مقصوص منه): الجملة من النص
+    if len(t) < 15 or t.endswith("…"):
+        first = re.split(r"(?<=[.!؟?])\s+|\n", strip_headline(body))[0] if body else ""
+        t = first or t
+    t = t.strip()
+    if len(t) > limit:
+        cut = t[:limit]
+        t = cut[: cut.rfind(" ")] if " " in cut else cut
+    return t.rstrip(" ،,:;-–—")
 
 
 # ---------- الأحكام ----------
@@ -306,14 +390,45 @@ def _short(c: Claim) -> str:
     return t if len(t) <= 120 else t[:117] + "…"
 
 
+CONCLUSIVE_NEEDED = ("درجة «قاطع» تحتاج دليلًا قاطعًا له مصدر: رابط أو ملف أو مادة مؤرشفة أو نتيجة فحص من المختبر. "
+                     "أرفق الدليل وقدّره «قاطع»، أو اختر «مؤشر قوي».")
+SOURCELESS = ("درجة «قاطع» لدليل له مصدر يمكن الرجوع إليه: رابط أو ملف أو مادة مؤرشفة أو نتيجة فحص من المختبر. "
+              "ملاحظة مكتوبة دون مصدر تكون «مؤشر قوي» على الأكثر.")
+DERIVED_CAP = "نسخة معدّلة أو معاد ضغطها من ملف آخر: «مؤشر قوي» على الأكثر، لأن الأصل لم يُفحص."
+
+
+def sourced(e) -> bool:
+    """دليل يمكن الرجوع إلى مصدره: رابط أو مادة مرصودة أو ملف ببصمته أو نتيجة فحص من المختبر أو نسخة مؤرشفة."""
+    d = e.data or {}
+    return bool(e.url or e.item_id or e.file_path or e.sha256 or d.get("media_id") or d.get("snapshot_id") or d.get("image_sha"))
+
+
+def conclusive(e) -> bool:
+    """الدرجة «قاطع» تُكتسب ولا تُعلن: دليل قاطع له مصدر، وليس نسخة مشتقة (معاد ضغطها أو مصغّرة)."""
+    return (e.is_conclusive or e.grade == "قاطع") and sourced(e) and not (e.data or {}).get("derived")
+
+
+NO_NEW_EVIDENCE = ("لم يُضف دليل منذ الحكم السابق. التصحيح يحتاج عادةً دليلًا جديدًا؛ لاعتماده دونه اكتب السبب "
+                   "في خانة الملاحظة (خمسة أحرف على الأقل)، ويُحفظ مع اسمك.")
+
+
+def new_evidence_since(c: Claim, v: Verdict) -> bool:
+    """هل أُضيف دليل بعد اعتماد هذا الحكم؟"""
+    t = v.approved_at or v.created_at
+    if t is None:
+        return bool(c.evidence)
+    t = t if t.tzinfo else t.replace(tzinfo=utcnow().tzinfo)
+    return any(((e.added_at if e.added_at.tzinfo else e.added_at.replace(tzinfo=t.tzinfo)) > t) for e in c.evidence if e.added_at)
+
+
 def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, explanation: str,
                     engine_batch_id: int | None = None, correction_reason: str = "", sublabel: str = "") -> Verdict:
     if not has_permission(user, "verdicts.propose"):
         raise PermissionError_("لا تملك صلاحية اقتراح حكم")
     if label not in VERDICT_LABELS or grade not in EVIDENCE_GRADES:
         raise ClaimError("الحكم أو درجة الدليل غير معروفين")
-    if grade == "قاطع" and not any(e.is_conclusive or e.grade == "قاطع" for e in c.evidence):
-        raise ClaimError('درجة "قاطع" تحتاج دليلًا قاطعًا مرفقًا. أرفق الدليل أو اختر "مؤشر قوي"')
+    if grade == "قاطع" and not any(conclusive(e) for e in c.evidence):
+        raise ClaimError(CONCLUSIVE_NEEDED)
     if len(explanation.strip()) < 10:
         raise ClaimError("اكتب شرحًا للحكم")
     from marsad.claims import standards
@@ -323,10 +438,16 @@ def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, e
     except standards.StandardsError as e:
         raise ClaimError(str(e)) from None
     before = current_verdict(c)
-    if current_verdict(c, approved_only=True) is not None and len(correction_reason.strip()) < 5:
+    approved_before = current_verdict(c, approved_only=True)
+    if approved_before is not None and len(correction_reason.strip()) < 5:
         raise ClaimError("لهذه الشائعة حكم معتمد؛ تعديل حكمها تصحيح يُسجَّل علنًا، فاكتب سبب التصحيح")
+    vmeta: dict = {}
+    if approved_before is not None and not new_evidence_since(c, approved_before):
+        vmeta["no_new_evidence"] = True  # يظهر في المكتب والبطاقة، ويحتاج اعتماده سببًا مكتوبًا
+    if not c.evidence:
+        vmeta["no_evidence"] = True
     v = Verdict(claim_id=c.id, label=label, evidence_grade=grade, explanation=explanation.strip(),
-                author_id=user.id, engine_batch_id=engine_batch_id, sublabel=sublabel, meta={})
+                author_id=user.id, engine_batch_id=engine_batch_id, sublabel=sublabel, meta=vmeta)
     if correction_reason.strip():
         c.meta = {**(c.meta or {}), "pending_correction": {"verdict_id": None, "reason": correction_reason.strip()}}
     db.add(v)
@@ -344,6 +465,20 @@ def propose_verdict(db: Session, user: User, c: Claim, label: str, grade: str, e
     _notify(db, [u.id for u in approvers(db, "verdicts.approve")], "verdict.pending",
             f"⚖ حكم مقترح «{label}» ينتظر اعتمادك{extra}: «{_short(c)}»", c, skip=user.id)
     return v
+
+
+def self_block(db: Session, user: User, c: Claim, v: Verdict) -> str:
+    """سبب منع اعتماد المستخدم لاقتراحه هو (المراجعة الثنائية أو سير العمل)، يُقال مسبقًا لا بعد الضغط. "" إن جاز."""
+    from marsad.org import workflow
+    from marsad.rbac.service import FOUR_EYES_KEY, get_setting
+
+    if v.author_id is None or v.author_id != user.id or sole_approver(db, user, "verdicts.approve"):
+        return ""
+    if get_setting(db, FOUR_EYES_KEY, False):
+        return "قاعدة «المراجعة الثنائية» مفعّلة: لا تعتمد حكمًا اقترحته بنفسك؛ يعتمده محرّر آخر."
+    if workflow.in_workflow(c):
+        return "هذه الشائعة في سير العمل التحريري: يعتمد حكمها مراجع ثانٍ غير كاتبه."
+    return ""
 
 
 class ChoiceNeeded(ClaimError):
@@ -373,6 +508,8 @@ def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, not
     if not approve and len(note.strip()) < 3:
         raise ClaimError("اكتب سبب رفض الحكم المقترح؛ يصل السبب إلى من اقترحه")
     warning = None
+    if approve and (v.meta or {}).get("no_new_evidence") and len(note.strip()) < 5:
+        raise ClaimError(NO_NEW_EVIDENCE)
     if approve:
         warning = check_can_approve(db, user, v.author_id, "verdicts.approve")
         from marsad.org import workflow
@@ -479,7 +616,8 @@ def verdict_view(v: Verdict, notes: dict | None = None) -> dict:
     n = (notes or {}).get(str(v.id)) or {}
     return {"id": v.id, "label": v.label, "sublabel": v.sublabel or "", "evidence_grade": v.evidence_grade, "explanation": v.explanation,
             "status": v.status, "status_ar": VERDICT_STATUS_AR.get(v.status, v.status), "author_id": v.author_id,
-            "created_at": v.created_at.isoformat() if v.created_at else None, "note": n.get("note", "")}
+            "created_at": v.created_at.isoformat() if v.created_at else None, "note": n.get("note", ""),
+            "no_new_evidence": bool((v.meta or {}).get("no_new_evidence")), "no_evidence": bool((v.meta or {}).get("no_evidence"))}
 
 
 VERDICT_STATUS_AR = {"proposed": "بانتظار الاعتماد", "approved": "معتمد", "rejected": "مرفوض",
@@ -604,16 +742,41 @@ def claimreview(db: Session, c: Claim, *_old) -> dict | None:
     return standards.claimreview(db, c)
 
 
+_PUBLIC_BODY = re.compile(r"(وزاره|وزاري|وزير|الحكومه|حكومي|مديريه|دائره|امانه عمان|بلديه|الناطق|المتحدث|هيئه|مجلس|الامن العام|"
+                          r"مركز|محافظ|المؤسسه العامه|سلطه|نقابه|الجيش|القوات المسلحه|الديوان)")
+_NEG = re.compile(r"(نفي|تنفي|ينفي|نفت|نفى|غير صحيح|عار عن الصحه|عاريه عن الصحه|لا صحه|شائعه|اشاعه|لا اساس)")
+
+
 def official_suggestions(db: Session, c: Claim, limit: int = 5) -> list[dict]:
-    """بيانات رسمية محتملة تنفي الشائعة أو تؤكده: مواد من جهات رسمية أو مؤسسات، قريبة من النص."""
+    """بيانات رسمية محتملة تنفي الشائعة أو تؤكدها، قريبة من النص:
+    - مصدر أولي: مادة من جهة رسمية أو مؤسسة نفسها.
+    - مصدر ثانوي: خبر في أي موقع ينقل نفي جهة عامة مسمّاة («وزارة التربية تنفي…» في موقع إخباري)، يُرتَّب بعد الأولي.
+    - تحقق منشور: مادة من منصة تحقق أخرى، أو ما حُفظ عند الرصد نفيًا أو تحققًا عنها (counter_items)."""
     sig = claim_sig(c)
-    out = []
-    q = select(Item, Outlet).join(Outlet, Outlet.id == Item.outlet_id).where(Outlet.kind.in_(["official", "institution"]))
+    out: dict[int, dict] = {}
+    q = select(Item, Outlet).join(Outlet, Outlet.id == Item.outlet_id)
     if c.first_seen_at:
         q = q.where(Item.captured_at >= c.first_seen_at - timedelta(days=3))
-    for it, o in db.execute(q.limit(2000)).all():
-        s = cosine(sig, signature(it.title, it.text))
-        if s >= 0.2:
-            neg = bool(re.search(r"(نفي|تنفي|ينفي|غير صحيح|عار عن الصحه|لا صحه|شائعه|اشاعه)", normalize_ar(f"{it.title} {it.text[:800]}")))
-            out.append({"item_id": it.id, "title": it.title, "outlet": o.name, "score": round(s, 3), "denial": neg, "url": it.url})
-    return sorted(out, key=lambda x: (-x["denial"], -x["score"]))[:limit]
+    counters = set((c.meta or {}).get("counter_items") or [])
+    linked = {a.item_id for a in c.appearances if a.kind == "first"}
+    for it, o in db.execute(q.order_by(Item.id.desc()).limit(3000)).all():
+        if it.id in linked:
+            continue
+        txt = normalize_ar(f"{it.title} {(it.text or '')[:800]}")
+        neg = bool(_NEG.search(txt))
+        if not (o.kind in ("official", "institution", "factcheck") or it.id in counters or (neg and _PUBLIC_BODY.search(txt))):
+            continue  # فرز سريع قبل حساب البصمة
+        s = cosine(sig, signature(it.title or "", it.text or "", canon=True))
+        if s < 0.2 and it.id not in counters:
+            continue
+        if o.kind in ("official", "institution"):
+            tier, tier_ar = 0, "مصدر أولي: الجهة نفسها"
+        elif o.kind == "factcheck" or (it.id in counters and not neg):
+            tier, tier_ar = 2, "تحقق منشور من جهة أخرى"
+        elif neg and _PUBLIC_BODY.search(txt):
+            tier, tier_ar = 1, "نفي منقول عن جهة رسمية (مصدر ثانوي)"
+        else:
+            continue
+        out[it.id] = {"item_id": it.id, "title": it.title, "outlet": o.name, "score": round(s, 3), "denial": neg, "url": it.url,
+                      "tier": tier, "tier_ar": tier_ar, "primary": tier == 0}
+    return sorted(out.values(), key=lambda x: (x["tier"], -x["denial"], -x["score"]))[:limit]

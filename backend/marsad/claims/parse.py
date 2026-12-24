@@ -232,6 +232,53 @@ def clean_text(text: str) -> tuple[str, list[str]]:
     return t.strip(), removed
 
 
+_DAYS = {"السبت": 5, "الاحد": 6, "الأحد": 6, "الاثنين": 0, "الإثنين": 0, "الثلاثاء": 1, "الاربعاء": 2, "الأربعاء": 2,
+         "الخميس": 3, "الجمعة": 4, "الجمعه": 4}
+DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
+_REL = [  # (النمط، فرق الأيام)
+    (r"بعد\s+بكر[اةه]|بعد\s+غد[اٍ]?", 2),
+    (r"اول\s+امبارح|أول\s+امبارح|اول\s+امس|أول\s+أمس|قبل\s+امس", -2),
+    (r"بكر[اةه]|باكر|غد[اًٍ]?|الغد|غدوة|غدوه", 1),
+    (r"امبارح|مبارح|امس|أمس|البارح[ةه]", -1),
+    (r"اليوم|النهارد[اةه]|هاليوم", 0),
+]
+_NEXT = r"(?:الجاي|الجاية|الجايه|القادم|القادمة|المقبل|المقبلة|الياي)"
+_PREV = r"(?:الماضي|الماضية|اللي\s+فات|السابق)"
+
+
+def relative_dates(text: str, base: datetime | None) -> list[dict]:
+    """«بكرا» و«امبارح» و«الخميس الجاي» و«الأسبوع الجاي» محسوبة من وقت الرسالة (بتوقيت الأردن)، فتبقى مفهومة بعد أسبوع:
+    [{word, date (سنة-شهر-يوم)، text («الخميس 25/12/2026»)}]."""
+    from datetime import timedelta
+
+    if not text:
+        return []
+    b = (base or datetime.now(timezone.utc)).astimezone(LOCAL_TZ).date()
+    out: list[dict] = []
+    taken: list[tuple[int, int]] = []
+
+    def add(m, d, lead=""):
+        if any(m.start() < e and m.end() > s0 for s0, e in taken):
+            return
+        taken.append((m.start(), m.end()))
+        word = re.sub(r"^[وب](?=\S)", "", m.group(0)) if m.group(0)[:1] in "وب" and m.group(0)[1:2] in "اغبأم" else m.group(0)
+        out.append({"word": word, "date": d.isoformat(), "text": f"{lead}{DAYS_AR[d.weekday()]} {d.day}/{d.month}/{d.year}"})
+
+    for m in re.finditer(rf"(?<!\w)[وب]?(?:يوم\s+)?({'|'.join(_DAYS)})\s+({_NEXT}|{_PREV})(?!\w)", text):
+        wd = _DAYS[m.group(1)]
+        if re.fullmatch(_NEXT, m.group(2)):
+            delta = (wd - b.weekday()) % 7 or 7
+        else:
+            delta = -((b.weekday() - wd) % 7 or 7)
+        add(m, b + timedelta(days=delta))
+    for m in re.finditer(rf"(?<!\w)[وب]?(?:الاسبوع|الأسبوع)\s+({_NEXT})(?!\w)", text):
+        add(m, b + timedelta(days=(6 - b.weekday()) % 7 or 7), "الأسبوع الذي يبدأ ")  # الأسبوع في الأردن يبدأ الأحد
+    for rx, days in _REL:
+        for m in re.finditer(rf"(?<!\w)[وب]?(?:{rx})(?!\w)", text):
+            add(m, b + timedelta(days=days))
+    return out
+
+
 def parse(text: str) -> dict:
     """كل ما نفهمه من النص الملصوق. clean هو ما يُحفظ نصًا للادّعاء."""
     original = text or ""
@@ -248,9 +295,13 @@ def parse(text: str) -> dict:
     if links:  # الروابط تُحفظ منفصلة (روابطَ للمصدر)، ولا تبقى داخل جملة الادّعاء؛ الأصل محفوظ كما هو
         clean = strip_links(clean)
         removed.append("الروابط (محفوظة منفصلة)")
-    return {"original": original, "clean": clean, "links": links, "phones": extract_phones(clean),
+    first_seen = next((m["time"] for m in msgs if m["time"]), None)
+    # «Forwarded many times» علامة انتشار: تُحذف من النص وتبقى معلومة (لماذا اخترناها، إحصاء المنصات، أولوية التحقق)
+    fwd = bool(re.search(r"forwarded many times|(?:التوجيه|توجيهها|توجيهه)\s+(?:عدة|عده)\s+مرات|(?:التوجيه|توجيهها|توجيهه)\s+كثير|"
+                         r"معاد توجيهها\s+(?:عدة|عده|كثير)", original, re.I))
+    return {"forwarded_many": fwd, "original": original, "clean": clean, "links": links, "phones": extract_phones(clean),
             "dates": extract_dates(clean), "amounts": extract_amounts(clean), "whatsapp": wa, "removed": removed,
-            "first_seen": next((m["time"] for m in msgs if m["time"]), None)}
+            "relative": relative_dates(clean, first_seen), "first_seen": first_seen}
 
 
 def strip_links(text: str) -> str:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import re
 import json
 import os
 import shutil
@@ -24,6 +25,7 @@ from PIL import ExifTags, Image, ImageChops, ImageOps
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from marsad.core.arabic import count_ar, tz_ar
 from marsad.core.paths import data_file, ensure_storage
 from marsad.labs import keyframes
 from marsad.db import utcnow
@@ -453,12 +455,19 @@ def ocr_text(im: Image.Image, thorough: bool = True) -> str:
     return max(candidates, key=lambda t: len(t.split()))
 
 
+def readable(text: str) -> bool:
+    """نص مقروء فعلًا: أربعة أحرف على الأقل، وكلمة من ثلاثة أحرف أو أكثر (لا «Zz» ولا «wm)» من ضجيج الصورة)."""
+    letters = sum(ch.isalpha() for ch in text)
+    words = [w for w in re.findall(r"[^\W\d_]+", text) if len(w) >= 3]
+    return letters >= 4 and bool(words) and (len(words) >= 2 or len(words[0]) >= 4)
+
+
 def check_ocr(db: Session, m: MediaFile, im: Image.Image) -> None:
     if not shutil.which("tesseract"):
         _add(db, m, "ocr", "—", "قارئ النص (OCR) غير مثبّت", {})
         return
     text = " ".join(ocr_text(im).split())
-    if sum(ch.isalnum() for ch in text) < 2:  # «=» أو رموز متناثرة: ليست نصًا
+    if not readable(text):  # «Zz» أو «wm)» أو رموز متناثرة: ليست نصًا
         text = ""
     _add(db, m, "ocr", "—", (f"النص في الصورة: {text[:200]}" if text else "لا نص مقروء في الصورة"), {"text": text})
 
@@ -484,16 +493,29 @@ def check_archive(db: Session, m: MediaFile, claimed: datetime | None = None) ->
                 matches[root.id] = {"media_id": root.id, "distance": d, "seen_at": root.seen_at.isoformat(), "url": root.url,
                                     "item_id": root.source_item_id, "kind": root.kind, "exact": root.sha256 == m.sha256}
     rows = sorted(matches.values(), key=lambda x: x["seen_at"])
-    claimed = claimed or m.seen_at
-    older = [r for r in rows if datetime.fromisoformat(r["seen_at"]) < claimed]
-    if older:
+    from marsad.core.exports import fmt_dt
+    from marsad.reports.core import _tz
+
+    tz = _tz(db)
+    when = lambda iso: f"{fmt_dt(datetime.fromisoformat(iso), tz)} بتوقيت {tz_ar(tz.key)}"  # noqa: E731
+    ref = claimed or m.seen_at
+    older = [r for r in rows if datetime.fromisoformat(r["seen_at"]) < ref]
+    derived = bool(rows) and not any(r["exact"] for r in rows)  # شبيهة لا مطابقة: نسخة معاد ضغطها أو مصغّرة أو مقصوصة
+    if older and claimed is not None:
         o = older[0]
-        grade, summary = "قاطع", f"نسخة أقدم في أرشيفنا رُصدت في {o['seen_at'][:16].replace('T', ' ')} (UTC) — قبل التاريخ المدّعى"
+        grade, summary = "قاطع", f"نسخة أقدم في أرشيفنا رُصدت في {when(o['seen_at'])} — قبل التاريخ المدّعى"
+    elif older:
+        # لا تاريخ مدّعى: نعرف فقط أن نسخة رُصدت قبل هذا الرفع، وهذا لا يثبت أن الصورة قديمة
+        o = older[0]
+        grade, summary = "مؤشر", f"نسخة أقدم في أرشيفنا رُصدت في {when(o['seen_at'])}. أدخل التاريخ المدّعى لنقارن به."
     elif rows:
-        grade, summary = "مؤشر", f"{len(rows)} نسخة مشابهة في الأرشيف، ليست أقدم من التاريخ المدّعى"
+        grade, summary = "مؤشر", f"{count_ar(len(rows), ('نسخة', 'نسختان', 'نسخ', 'نسخة', True))} مشابهة في الأرشيف، ليست أقدم من التاريخ المدّعى"
     else:
         grade, summary = "لا يكفي", "لا نسخة مطابقة في أرشيفنا (جرّب البحث العكسي في المحركات العامة)"
-    _add(db, m, "archive", grade, summary, {"matches": rows[:20], "claimed": claimed.isoformat()})
+    if derived and rows:
+        summary += " · هذا الملف نسخة معدّلة أو معاد ضغطها، لا الأصل"
+    _add(db, m, "archive", grade, summary, {"matches": rows[:20], "claimed": claimed.isoformat() if claimed else None,
+                                            "derived": derived})
 
 
 def video_keyframes(db: Session, m: MediaFile, limit: int = 12, every: float | None = None) -> list[MediaFile]:

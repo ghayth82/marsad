@@ -16,7 +16,7 @@ from sqlalchemy import and_, event, func, select
 from sqlalchemy.orm import Session
 
 from marsad.models.monitoring import Item
-from marsad.text import normalize_ar, search_terms, stem_ar
+from marsad.text import normalize_ar, search_terms, stem_ar, term_variants
 
 INDEX = "items"
 RECENT_WINDOW = 5000  # نافذة الأخبار الأحدث التي يُبحث فيها أولًا عن الكلمات الشائعة
@@ -241,6 +241,19 @@ def rebuild_if_needed() -> None:
 BY = ("published", "captured")
 
 
+def term_match(cols, term: str):
+    """شرط بحث لكلمة واحدة: أي عمود يحتوي أي شكل من أشكالها (الجمع المكسّر، الجذع، العامية: term_variants)."""
+    from sqlalchemy import or_
+
+    cols = cols if isinstance(cols, (list, tuple)) else [cols]
+    return or_(*[c.contains(v, autoescape=True) for c in cols for v in term_variants(term)])
+
+
+def text_has(hay: str, term: str) -> bool:
+    """النسخة نفسها في بايثون: هل يحتوي النص الموحّد أحد أشكال الكلمة؟"""
+    return any(v in hay for v in term_variants(term))
+
+
 def item_when(by: str = "published"):
     """عمود الترتيب والتصفية بالزمن في القاعدة (له فهرس تعبيري في الترحيل 0020)."""
     return Item.captured_at if by == "captured" else func.coalesce(Item.published_at, Item.captured_at)
@@ -272,7 +285,7 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
             found = {i.id: i for i in db.scalars(select(Item).where(Item.id.in_(ids)))}
             return [found[i] for i in ids if i in found], total, "meili"
     terms = search_terms(nq)
-    text_conds = [Item.norm.contains(term, autoescape=True) for term in terms]
+    text_conds = [term_match(Item.norm, term) for term in terms]
     conds = []
     if source_id is not None:
         conds.append(Item.source_id == source_id)
@@ -301,7 +314,7 @@ def search(db: Session, q: str = "", *, source_id: int | None = None, outlet_id:
         # الاستعلام الفرعي المحدود حاجز: لا يستطيع المخطِّط دمج شرط النص فيه، فيُفحص النص في الخمسة آلاف وحدها
         recent = (select(Item.id, when.label("w"), Item.norm).where(*conds).order_by(*order)
                   .limit(RECENT_WINDOW).subquery())
-        hits = list(db.scalars(select(recent.c.id).where(*[recent.c.norm.contains(t, autoescape=True) for t in terms])
+        hits = list(db.scalars(select(recent.c.id).where(*[term_match(recent.c.norm, t) for t in terms])
                                .order_by(recent.c.w.desc(), recent.c.id.desc()).limit(need)))
         if len(hits) >= need:
             page = hits[offset:need]

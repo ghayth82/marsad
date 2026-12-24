@@ -202,7 +202,7 @@ def main() -> int:
         a = admin.request
         cid = a.post(f"{BASE}/api/claims", headers=H, data={"text": f"قال وزير المياه سليم الفارس إن المياه ستقطع شهرا، للاستفسار 0791234567 رقم {RUN}",
                                                              "speaker": "سليم الفارس"}).json()["id"]
-        a.post(f"{BASE}/api/claims/{cid}/evidence", headers=H, data={"kind": "check", "title": "بيان سلطة المياه ينفي القطع", "grade": "قاطع", "is_conclusive": True})
+        a.post(f"{BASE}/api/claims/{cid}/evidence", headers=H, data={"kind": "check", "title": "بيان سلطة المياه ينفي القطع", "grade": "قاطع", "url": "https://water.example/statement"})
         assert a.post(f"{BASE}/api/claims/{cid}/verdict", headers=H, data={"label": "مفبرك", "evidence_grade": "قاطع",
                                                                            "explanation": "الفارس لم يقل ذلك، وسلطة المياه نفته ببيان."}).ok
         editor_ctx.request.post(f"{BASE}/api/prepublish/claim/{cid}/override", headers=H, data={"reason": "تهيئة الفحص الآلي"})  # «قبل النشر» يفرضها الخادم

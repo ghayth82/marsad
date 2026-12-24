@@ -451,7 +451,7 @@ def rumor_returns(db: Session, text: str, exclude: int | None = None, now: datet
     if len(normalize_ar(text)) < 10:
         return []
     cutoff = now - timedelta(days=min_age_days)
-    sig = signature(text, "")
+    sig = signature(text, "", canon=True)  # مثل بصمة الشائعة المسجّلة
     sh = shingles(text)
     ids = db.scalars(select(Verdict.claim_id).where(Verdict.status == "approved", Verdict.approved_at <= cutoff).distinct()).all()
     out = []

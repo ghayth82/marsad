@@ -149,6 +149,9 @@ def store_entry(db: Session, src: Source, e: dict, fetch_full: bool = True) -> I
     return item
 
 
+COND_KEYS = ("etag", "last_modified")
+
+
 _SQLITE_CHECKS = __import__("threading").Lock()
 
 
@@ -215,19 +218,41 @@ def _check_source(db: Session, src: Source, fetch_full: bool = True, commit_ever
         return {"new": 0, "error": msg}
     if src.status == "error":
         db.add(Notification(kind="source.recovered", text=f"عاد رصد المصدر «{src.title or src.url}» للعمل."))
-    src.meta = {**(src.meta or {}), **{k: v for k, v in meta.items() if v}}
+    # علامة الطلب المشروط (ETag/Last-Modified) لا تُحفظ إلا بعد حفظ كل المواد: إن تعطّل الحفظ في منتصفه
+    # يعيد الفحص القادم قراءة الخلاصة كاملة، ولا يرد الموقع «لم يتغير» (304) فتضيع المواد الباقية بصمت.
+    cond = {k: meta[k] for k in COND_KEYS if meta.get(k)}
+    src.meta = {**(src.meta or {}), **{k: v for k, v in meta.items() if v and k not in COND_KEYS}}
     src.status, src.consecutive_errors, src.last_error, src.last_ok_at = "ok", 0, "", now
     if commit_every or per_entry:
         db.commit()  # تظهر الحالة فورًا قبل جلب المقالات
-    new = 0
+    new, failed, first_err = 0, 0, ""
+    src_id = src.id
     for e in entries:
-        if store_entry(db, src, e, fetch_full=fetch_full):
+        try:
+            stored = store_entry(db, src, e, fetch_full=fetch_full)
+        except Exception as err:  # noqa: BLE001 — مادة تعذّر حفظها لا توقف البقية؛ تُعاد في الفحص القادم
+            db.rollback()
+            src = db.get(Source, src_id)
+            failed += 1
+            first_err = first_err or err.__class__.__name__
+            continue
+        if stored:
             new += 1
             src.last_item_at = now
             if per_entry or (commit_every and new % commit_every == 0):
                 db.commit()  # تظهر المواد تباعًا في الفحص الطويل
         elif per_entry:
             db.commit()
+    if failed:
+        # لا تُحفظ علامة الطلب المشروط القديمة ولا الجديدة: الفحص القادم يقرأ كل شيء من جديد
+        src.meta = {k: v for k, v in (src.meta or {}).items() if k not in COND_KEYS}
+        from marsad.core.arabic import count_ar
+
+        src.last_error = (f"فُحص المصدر وحُفظ منه {count_ar(new, 'item', zero='لا شيء')}، وتعذّر حفظ {count_ar(failed, 'item')} ({first_err}). "
+                          "ستُعاد المحاولة تلقائيًا في الفحص القادم ولن يضيع شيء.")
+        return {"new": new, "error": src.last_error, "partial": True, "failed": failed}
+    if cond:
+        src.meta = {**(src.meta or {}), **cond}
     return {"new": new, "error": ""}
 
 

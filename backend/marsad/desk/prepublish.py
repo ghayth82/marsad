@@ -43,7 +43,7 @@ DEFAULT_ITEMS = [
     {"key": "no_private_names", "label": "لا تسمِّ ناشرًا فردًا",
      "hint": "لا نذكر اسم فرد عادي نشر الادّعاء أو شاركه (قانون الجرائم الإلكترونية 2023)؛ نصف المنشور لا صاحبه."},
     {"key": "truth_first", "label": "الحقيقة أولًا في العنوان",
-     "hint": "لا تكرّر الادّعاء الكاذب في العنوان؛ ابدأ بالحقيقة، ثم ما يُتداول، ثم الحقيقة مرة أخرى (truth sandwich)."},
+     "hint": "لا تكرّر الادّعاء الكاذب في العنوان؛ ابدأ بالحقيقة، ثم ما يُتداول، ثم الحقيقة مرة أخرى."},
 ]
 OTHER = "تنبيهات أخرى"
 
@@ -120,8 +120,37 @@ def _claim_material(db: Session, cid: int) -> dict | None:
             if mf is not None and not (mf.url or mf.source_item_id or e.url):
                 # اسم الملف لا ملخص فحصه (عنوان الدليل من المختبر ملخص بيانات الصورة كله)
                 images.append((e.data or {}).get("filename") or mf.filename or f"دليل #{e.id}")
+    # الأرقام الرسمية المطابقة للنص (جدول الأرقام الرسمية): رقم موجود هناك ليس «بلا مصدر»
+    try:
+        from marsad.tools import figures
+
+        for f in figures.match(db, c.text):
+            corpus.append(f"{f['official']:g}{'٪' if (f.get('unit') or '').strip() in ('٪', '%') else ''} {f['indicator']} {f.get('agency', '')}")
+    except Exception:  # noqa: BLE001 — جدول الأرقام تذكير إضافي؛ تعذّره لا يمنع بقية الفحص
+        pass
+    # النص العام (الشرح المقترح و«كيف تحققنا»): يُفحص للخصوصية وللحقيقة أولًا بمعزل عن الأدلة
+    public = [v.explanation for v in pending if v.explanation]
+    try:
+        from marsad.models.observatory import VerificationNote
+
+        n = db.scalar(select(VerificationNote).where(VerificationNote.claim_id == c.id).order_by(VerificationNote.id.desc()).limit(1))
+        if n is not None and (n.text or "").strip():
+            public.append(n.text)
+    except Exception:  # noqa: BLE001 — «كيف تحققنا» اختياري
+        pass
+    named = [e for e in c.evidence if e.kind != "note" and (e.url or e.item_id or e.file_path or e.sha256)]
+    secret = []
+    for e in c.evidence:
+        conf = (e.data or {}).get("confidential") or ""
+        if conf in ("described", "internal"):
+            secret += [x for x in [(e.data or {}).get("source_name", ""), *name_candidates(f"{e.title}\n{e.note}")] if x]
+    label = pending[-1].label if pending else (c.verdicts[-1].label if c.verdicts else "")
     return {"text": text, "hash_text": c.text, "corpus": "\n".join(x for x in corpus if x), "images": images,
-            "speaker": c.speaker or "", "linked_contacts": _contact_entities(db, "claim", cid)}
+            "speaker": c.speaker or "", "linked_contacts": _contact_entities(db, "claim", cid),
+            "public_text": "\n".join(public), "claim_text": c.text, "label": label, "named_sources": len(named),
+            "secondary_only": bool(named) and all((e.data or {}).get("source_level") == "secondary" for e in named),
+            "has_media": bool(images) or any((e.data or {}).get("media_id") or (e.data or {}).get("image_sha") for e in c.evidence),
+            "secret_names": secret}
 
 
 def _draft_material(db: Session, did: int) -> dict | None:
@@ -352,6 +381,61 @@ def hints(db: Session, kind: str, m: dict) -> list[dict]:
         out.append({"item": "reply", "text": "النص يتهم طرفًا: هل أُتيح له حق الرد، وذُكر رده أو امتناعه؟"})
     if re.search(r"«[^»]{3,}»|\"[^\"]{3,}\"", text) and kind == "claim" and not m["speaker"].strip():
         out.append({"item": "quotes", "text": "في النص اقتباس، ولم يُسجَّل القائل في الادّعاء: من قاله وبأي صفة؟"})
+    if kind == "claim":
+        out += _claim_public_hints(m)
+    return out
+
+
+FALSE_LABELS = {"مفبرك", "مضلل"}
+
+
+def _claim_public_hints(m: dict) -> list[dict]:
+    """تنبيهات على النص العام وحده (الشرح و«كيف تحققنا»)، بمعزل عن الأدلة: فرد عادي مسمّى، الحقيقة أولًا، مصدر واحد."""
+    from marsad.observatory import privacy
+
+    out: list[dict] = []
+    pub = m.get("public_text") or ""
+    if pub:
+        flagged = list(dict.fromkeys(h["text"] for h in privacy.scan(pub)))
+        if flagged:
+            out.append({"item": "no_private_names", "text": f"في الشرح أو «كيف تحققنا» اسم قد يكون لفرد عادي: {'، '.join(flagged[:6])}. "
+                                                              "صف المنشور لا صاحبه («نشر حساب على فيسبوك…»).", "values": flagged[:20]})
+        leaked = [x for x in dict.fromkeys(m.get("secret_names") or []) if x and normalize_ar(x) in normalize_ar(pub)]
+        if leaked:
+            out.append({"item": "privacy", "text": f"اسم مصدر سرّي أو داخلي ظهر في النص العام: {'، '.join(leaked[:4])}. "
+                                                   "استبدله بالوصف الذي اخترته للدليل.", "values": leaked[:10]})
+    if m.get("label") in FALSE_LABELS and pub:
+        claim_w = [w for w in normalize_ar(m.get("claim_text") or "").split() if len(w) > 2][:12]
+        first = normalize_ar(re.split(r"[.!؟?\n]", pub.strip(), maxsplit=1)[0]).split()[:12]
+        if claim_w and first and len(set(first) & set(claim_w)) >= max(3, int(0.6 * min(len(first), len(claim_w)))):
+            out.append({"item": "truth_first", "text": "أول جملة في الشرح تكرّر الادّعاء الكاذب. ابدأ بالحقيقة (ما ثبت)، ثم «ما يُتداول»، ثم الحقيقة مرة أخرى."})
+    n = m.get("named_sources")
+    if n == 1:
+        out.append({"item": "sources", "text": "الحكم يستند إلى مصدر واحد مسمّى. قاطِع العناصر الأساسية بمصدر ثانٍ إن أمكن."})
+    if m.get("secondary_only"):
+        out.append({"item": "sources", "text": "كل أدلتك مصادر ثانوية (أخبار تنقل عن الجهة). ابحث عن المصدر الأولي: بيان الجهة نفسها أو الوثيقة."})
+    return out
+
+
+# بنود لا تنطبق على كل محتوى: تُعرض «لا ينطبق (سُجّل آليًا)» ولا تُطلب للإكمال، ويمكن فتحها وتعليمها
+def not_applicable(kind: str, m: dict, hs: list[dict]) -> dict[str, str]:
+    if kind != "claim":
+        return {}
+    hit = {h["item"] for h in hs}
+    tn = normalize_ar(f"{m.get('text', '')}\n{m.get('public_text', '')}")
+    out = {}
+    if "minors" not in hit:
+        out["minors"] = "لا يذكر النص طفلًا أو قاصرًا أو عمرًا تحت 18"
+    if "victims" not in hit:
+        out["victims"] = "لا يذكر النص ضحية جريمة"
+    if not m.get("has_media") and "images" not in hit:
+        out["images"] = "لا صور ولا مقاطع في الأدلة"
+    if "defamation" not in hit and not re.search(r"(متهم|يتهم|اتهام|فساد|احتيال)", tn):
+        out["defamation"] = "لا اتهام لشخص أو جهة في النص"
+    if "reply" not in hit and not (m.get("speaker") or "").strip() and "defamation" in out:
+        out["reply"] = "لا طرف مُتهم ولا قائل مسجّل"
+    if "quotes" not in hit and not re.search(r"«[^»]{3,}»|\"[^\"]{3,}\"", f"{m.get('text', '')}\n{m.get('public_text', '')}"):
+        out["quotes"] = "لا اقتباس في النص"
     return out
 
 
@@ -422,7 +506,8 @@ def tick(db: Session, user: User, kind: str, tid: int, key: str, done: bool) -> 
 def complete(db: Session, user: User, kind: str, tid: int, m: dict) -> PrepublishCheck:
     st = settings(db)
     p = get_or_create(db, kind, tid)
-    left = [i["label"] for i in st["items"] if not (p.state or {}).get(i["key"], {}).get("done")]
+    na = not_applicable(kind, m, hints(db, kind, m))
+    left = [i["label"] for i in st["items"] if i["key"] not in na and not (p.state or {}).get(i["key"], {}).get("done")]
     if left:
         raise CheckError("بنود لم تُعلَّم بعد: " + "، ".join(left) + ". علّمها، أو اختر «تجاوز مع سبب».")
     p.outcome, p.reason, p.decided_by, p.decided_at = "completed", "", user.id, utcnow()
@@ -453,13 +538,15 @@ def view(db: Session, kind: str, tid: int, m: dict) -> dict:
     hs = hints(db, kind, m)
     from marsad.deskx.reply_right import prepublish_hints
 
-    hs += prepublish_hints(db, kind, tid)  # حق الرد، والحدث الجاري، والحفظ القانوني
+    hs += prepublish_hints(db, kind, tid, hs)  # حق الرد، والحدث الجاري، والحفظ والمراجعة القانونية
+    na = not_applicable(kind, m, hs)
     keys = {i["key"] for i in st["items"]}
     items = []
     for i in st["items"]:
         s = state.get(i["key"]) or {}
         items.append({**i, "done": bool(s.get("done")), "by": names.get(s.get("by"), "") if s.get("done") else "",
-                      "at": s.get("at") if s.get("done") else None, "hints": [h for h in hs if h["item"] == i["key"]]})
+                      "at": s.get("at") if s.get("done") else None, "hints": [h for h in hs if h["item"] == i["key"]],
+                      "na": na.get(i["key"], "")})
     other = [h for h in hs if h["item"] not in keys]
     stale = bool(p and p.outcome and p.text_hash and p.text_hash != text_hash(m["hash_text"]))
     outcome = (p.outcome if p else "") if not stale else ""

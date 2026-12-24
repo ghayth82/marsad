@@ -124,8 +124,10 @@ def main() -> int:
         page.get_by_role("tab", name="اكتب دليلًا").click()
         page.get_by_label("ما الذي وجدته وما الذي يثبته؟").fill("البصمة البصرية تطابق صورة منشورة في مارس 2024")
         page.get_by_label("نوع الدليل").select_option("check")
+        # «قاطع» يُكتسب: دليل له مصدر (رابط هنا)؛ دون رابط يبقى الخيار معطّلًا وسببه ظاهر
+        expect(page.get_by_label("درجة هذا الدليل", exact=True).locator("option[value='قاطع']")).to_be_disabled()
+        page.get_by_label("رابط الدليل (اختياري)").fill("https://archive.example/flood-2024")
         page.get_by_label("درجة هذا الدليل", exact=True).select_option("قاطع")
-        page.get_by_role("checkbox", name="دليل قاطع (نتيجة فحص)").check()
         page.get_by_role("button", name="إضافة دليل").click()
         expect(page.get_by_text("أُضيف الدليل.")).to_be_visible()
         expect(page.get_by_label("خطوات التحقق")).to_contain_text("الأدلة")  # ١ الأدلة ← ٢ الحكم ← ٣ قبل النشر ← ٤ الاعتماد
@@ -133,8 +135,8 @@ def main() -> int:
         page.get_by_label("وصف إضافي للحكم").select_option("مجتزأ / خارج السياق")  # يرجع إلى «مضلل» في الإحصاءات
         field(page, "درجة الدليل").locator("select").select_option("قاطع")
         field(page, "الشرح").locator("textarea").fill("الصورة من مارس 2024، وأُعيد نشرها على أنها من اليوم.")
-        page.get_by_role("button", name="اقتراح الحكم").click()
-        expect(page.get_by_text("بانتظار الاعتماد")).to_be_visible()
+        page.get_by_role("button", name="أرسل الحكم للاعتماد").click()
+        expect(page.locator("[data-verdict-sent]")).to_contain_text("بانتظار الاعتماد")  # النموذج يُطوى إلى ملخص
         expect(page.get_by_role("button", name="ارفض الاقتراح وأعده للكاتب")).to_be_visible()  # لا «رفض» ملتبس
         # الاعتماد قبل إكمال القائمة: تنفتح القائمة ويقف المؤشر على أول بند، والتنبيه يزول حين تُتجاوز
         page.get_by_role("button", name="اعتماد", exact=True).click()
@@ -159,7 +161,7 @@ def main() -> int:
         page.get_by_role("button", name="اعتماد", exact=True).click()
         expect(page.get_by_text("حكم معتمد")).to_be_visible()
         expect(page.locator("[data-verdict-done]")).to_contain_text("مضلل")  # بعد الاعتماد: الحكم ملخّصًا ونموذج التصحيح مطوي
-        expect(page.get_by_role("button", name="اقتراح تصحيح")).to_have_count(0)
+        expect(page.get_by_role("button", name="أرسل التصحيح للاعتماد")).to_have_count(0)
         expect(page.locator("[data-prepublish-record]")).to_contain_text("تجاوزها")  # سجل «قبل النشر» يبقى للقراءة
         page.get_by_role("tab", name="النشر").click()
         # ClaimReview برابط المقال المنشور فقط: دونه تنبيه، ومعه زر التنزيل (ولا عنوان داخلي في الملف)

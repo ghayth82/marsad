@@ -160,9 +160,19 @@ def match(db: Session, text: str) -> list[dict]:
         _, val, j = best
         diff = None if f.value == 0 else round(100 * (val - f.value) / abs(f.value), 1)
         snippet = " ".join(tokens[max(0, j - 6): j + 6])
+        pct = (f.unit or "").strip() in ("٪", "%", "بالمئة", "بالمائة", "في المئة", "نسبة مئوية")
+        points = round(val - f.value, 1) if pct else None  # نسبتان مئويتان: الفرق بالنقاط لا بالنسبة («30.8 نقطة»)
+        unit = "٪" if pct else (f" {f.unit}" if f.unit else "")
+        fmt = lambda x: f"{x:g}"  # noqa: E731
+        if pct:
+            diff_text = "مطابق" if abs(points) < 0.05 else f"فرق {fmt(abs(points))} نقطة {'أعلى' if points > 0 else 'أقل'}"
+        else:
+            diff_text = "مطابق" if diff is not None and abs(diff) < 0.5 else ("—" if diff is None else f"فرق {'+' if diff > 0 else ''}{fmt(diff)}٪")
         out.append({"figure_id": f.id, "indicator": f.indicator, "official": f.value, "unit": f.unit, "as_of": f.as_of,
                     "agency": f.agency, "url": f.url, "claimed": val, "diff_pct": diff, "snippet": snippet,
-                    "same": diff is not None and abs(diff) < 0.5})
+                    "diff_points": points, "diff_text": diff_text,
+                    "text": f"في الشائعة {fmt(val)}{unit} مقابل {fmt(f.value)}{unit} رسميًا ({'/'.join(reversed(f.as_of.split('-')))})",
+                    "same": (abs(points) < 0.05) if pct else (diff is not None and abs(diff) < 0.5)})
     return out
 
 

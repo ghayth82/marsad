@@ -9,17 +9,10 @@ import re
 
 from marsad.text import normalize_ar
 
-TOPICS: dict[str, list[str]] = {
-    "صحة": ["صحه", "مستشفي", "وباء", "فيروس", "لقاح", "دواء", "مرض", "طبيب", "كورونا", "اصابه", "اصابات", "علاج"],
-    "اقتصاد": ["اقتصاد", "اسعار", "سعر", "دينار", "دولار", "بطاله", "تضخم", "ضريبه", "رواتب", "راتب", "بنك", "استثمار",
-               "موازنه", "محروقات", "بنزين", "ديون", "تجاره"],
-    "تعليم": ["تعليم", "مدارس", "مدرسه", "جامعه", "جامعات", "طلاب", "طلبه", "توجيهي", "امتحان", "امتحانات", "معلمين"],
-    "سياسة": ["حكومه", "وزير", "وزاره", "برلمان", "نواب", "انتخابات", "رئيس الوزراء", "قانون", "مجلس"],
-    "أمن": ["امن", "شرطه", "اعتقال", "جريمه", "انفجار", "حادث", "قتل", "سرقه", "مخدرات", "الامن العام"],
-    "طقس وبيئة": ["طقس", "منخفض", "امطار", "ثلوج", "حراره", "زلزال", "سيول", "مياه", "جفاف", "بيئه"],
-    "رياضة": ["مباراه", "منتخب", "دوري", "كره القدم", "النشامي", "بطوله", "لاعب"],
-    "تقنية": ["انترنت", "تطبيق", "ذكاء اصطناعي", "اختراق", "هاكر", "منصه", "تقنيه", "رقمي"],
-}
+# الموضوعات هي قائمة بطاقة الشائعة نفسها (observatory/places.py)، فتتفق البطاقة والإحصاءات والخريطة والنشرة (24 ديسمبر)
+from marsad.observatory.places import LEGACY_TOPICS, TOPIC_WORDS  # noqa: E402
+
+TOPICS: dict[str, list[str]] = {k: list(v) for k, v in TOPIC_WORDS.items()}
 OTHER = "أخرى"
 
 GOVERNORATES: dict[str, list[str]] = {
@@ -55,17 +48,33 @@ def _has(norm: str, word: str) -> bool:
     return word in norm and _rx(word).search(norm) is not None
 
 
+def canonical(topic: str | None) -> str | None:
+    """اسم موضوع قديم أو موحّد ← الاسم الموحّد (للفلاتر والروابط المحفوظة قبل التوحيد)."""
+    if not topic:
+        return topic
+    t = topic.strip()
+    return t if t in TOPICS or t == OTHER else LEGACY_TOPICS.get(t, t)
+
+
 def topic_of(text: str, tags: list[str] | None = None) -> str:
+    """موضوع النص: وسم يدوي من القائمة (أو اسم قديم لها) يسبق، ثم الاقتراح الآلي نفسه الذي تعرضه البطاقة."""
     for t in tags or []:
-        if t in TOPICS:
-            return t
-    norm = normalize_ar(text)
-    best, score = OTHER, 0
-    for topic, words in _N_TOPICS.items():
-        s = sum(1 for w in words if _has(norm, w))
-        if s > score:
-            best, score = topic, s
-    return best
+        c = canonical(t)
+        if c in TOPICS:
+            return c
+    from marsad.observatory.places import suggest
+
+    return suggest(text or "")["topic"] or OTHER
+
+
+def claim_topic(db, cid: int, text: str, tags: list[str] | None = None) -> str:
+    """موضوع الشائعة كما في بطاقتها: ما اختاره الصحفي في «المكان والموضوع» إن حُفظ، وإلا الاقتراح الآلي."""
+    from marsad.models.observatory import ClaimPlace
+
+    p = db.get(ClaimPlace, cid)
+    if p is not None and p.topic:
+        return p.topic
+    return topic_of(text, tags)
 
 
 def governorates_in(norm: str) -> list[str]:

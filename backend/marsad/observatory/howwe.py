@@ -108,6 +108,12 @@ def _evidence_line(e) -> str:
     """جملة بسيطة بالعربية لكل دليل بحسب نوعه، بعنوانه وملاحظته معًا، وبما وجده المختبر فعلًا (لا جملة عامة)،
     دون أسماء ملفات ولا نص أجنبي ولا درجات الدليل، ودون نقطتين متتاليتين («اطّلعنا على: نسخة مؤرشفة: …»)."""
     d = e.data or {}
+    conf = d.get("confidential") or "public"
+    if conf == "internal":
+        return ""  # «داخلي فقط»: لا يدخل أي نص عام
+    if conf == "described":  # «يُوصف دون اسم»: الوصف الذي كتبه الصحفي بدل العنوان والملاحظة
+        desc = _plain(d.get("public_desc") or "مصدر طلب عدم ذكر اسمه")
+        return f"تواصلنا مع {desc.rstrip('.')}، وطلب عدم ذكر اسمه."
     title_raw = _plain(e.title or "")
     m = _TITLE_PREFIX.match(title_raw)
     title = _plain(title_raw[m.end():]) if m else title_raw
@@ -191,6 +197,14 @@ def template(db: Session, c: Claim, v: Verdict) -> str:
         it = db.get(Item, c.official_item_id)
         if it is not None and it.title and not _foreign(it.title):
             lines.append(f"وراجعنا البيان الرسمي «{_plain(it.title)[:160]}».")
+    prev = [x for x in c.verdicts if x.id != v.id and x.status == "approved" and (x.label, x.evidence_grade) != (v.label, v.evidence_grade)
+            and (x.approved_at or x.created_at) and (v.created_at is None or x.id < v.id)]
+    if prev:  # تصحيح: الحكم السابق وسببه، فلا يبدو الشرح متناقضًا («الوزارة نفت… النتيجة: صحيح جزئيًا»)
+        from marsad.models.org import Correction
+
+        k = db.scalar(select(Correction).where(Correction.claim_id == c.id).order_by(Correction.id.desc()).limit(1))
+        why = _plain((k.reason if k is not None else "") or "")
+        lines.append(f"كان حكمنا السابق «{prev[-1].label}»" + (f"، ثم {why.rstrip('.')}" if why else "") + "، فصحّحنا الحكم.")
     if v.approved_by and v.author_id and v.approved_by != v.author_id:
         lines.append("راجع محرّر ثانٍ الحكم وأدلته قبل اعتماده.")
     lines.append(f"النتيجة: «{v.label}»" + (" بدليل قاطع." if v.evidence_grade == "قاطع" else "."))

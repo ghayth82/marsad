@@ -128,7 +128,7 @@ export function HowWeVerified({ cid }: { cid: number }) {
       <span className="mu">شرح بسيط للجمهور، يُكتب من الأدلة وخطوات العمل. لا يدخل بطاقة النتيجة ولا النشرة ولا التقرير إلا بعد اعتماده.</span>
       <textarea className="inp" rows={6} value={text} disabled={!h.can_edit} onChange={(e) => setText(e.target.value)} aria-label="نص «كيف تحققنا»"
         style={{ height: "auto", padding: 10 }} />
-      <span className="mu">{SRC[h.source] ?? ""}{h.status === "approved" && ` · اعتمده ${h.approved_by} في ${fmtDateTimeAr(h.approved_at)}`}</span>
+      <span className="mu">{SRC[h.source] ?? ""}{h.status === "approved" && ` · المعتمِد: ${h.approved_by} في ${fmtDateTimeAr(h.approved_at)}`}</span>
       {h.status !== "approved" && !!h.privacy?.length && (
         <div className="msg warn" role="note">
           في الشرح أسماء قد تكون لأشخاص عاديين: {h.privacy.map((x) => <mark key={x.text} style={{ marginInlineEnd: 4 }}>{x.text}</mark>)}. استبدلها بـ«{h.privacy[0].suggestion}» أو «شخص»، أو أبقِها إن كانت لشخصية عامة.

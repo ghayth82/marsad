@@ -98,3 +98,41 @@ class Evidence(Base):
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     added_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     is_conclusive: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ClaimNote(Base):
+    """«ملاحظات داخلية» على الشائعة بين الصحفي والمحرّر (J2، 0029): لا تُصدَّر أبدًا، وتُسجَّل في السجل،
+    و@الاسم يصل تنبيهًا إلى صاحبه. kind: note | evidence_request («اطلب دليلًا إضافيًا» دون رفض رسمي)."""
+
+    __tablename__ = "claim_notes"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    claim_id: Mapped[int] = mapped_column(ForeignKey("claims.id", ondelete="CASCADE"), index=True)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    body: Mapped[str] = mapped_column(Text)
+    kind: Mapped[str] = mapped_column(String(20), default="note")
+    mentions: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+class Appeal(Base):
+    """سجل الاعتراضات على الأحكام وطلبات التصحيح (J2، 0029): من ومتى وبأي قناة، والمهلة المعلنة للرد، والنتيجة.
+    «مقبول» يفتح مسار التصحيح على البطاقة، و«مرفوض» بسبب مكتوب. يُعدّ في صفحة الشفافية والتقرير السنوي."""
+
+    __tablename__ = "claim_appeals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    claim_id: Mapped[int] = mapped_column(ForeignKey("claims.id", ondelete="CASCADE"), index=True)
+    complainant: Mapped[str] = mapped_column(String(300), default="")  # الاسم أو الصفة كما أرادها صاحب الاعتراض
+    contact: Mapped[str] = mapped_column(String(300), default="")  # وسيلة الرد؛ بيانات شخصية تُمحى مع السجل
+    channel: Mapped[str] = mapped_column(String(40), default="")
+    text: Mapped[str] = mapped_column(Text, default="")
+    received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+    due_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(12), default="open", index=True)  # open | upheld | rejected
+    outcome: Mapped[str] = mapped_column(Text, default="")
+    legal: Mapped[bool] = mapped_column(Boolean, default=False)  # إنذار أو شكوى قانونية
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

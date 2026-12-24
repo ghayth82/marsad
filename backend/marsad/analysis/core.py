@@ -34,8 +34,15 @@ STOP = set(normalize_ar("""في من على إلى الى عن مع أن ان إ
 
 # ---------- البصمات والتشابه ----------
 
-def _tokens(text: str) -> list[str]:
-    return [t for t in normalize_ar(text).split() if t not in STOP and len(t) > 1]
+def _tokens(text: str, canon: bool = False) -> list[str]:
+    toks = [t for t in normalize_ar(text).split() if t not in STOP and len(t) > 1]
+    if not canon:
+        return toks
+    from marsad.text import canon_word
+
+    # مطابقة الشائعات: العامية وعائلات الكلمات بشكل واحد («بكرا» ← «غدا»، «تعطل» ← «تعطيل»)، فتتطابق الشائعة بلهجتين.
+    # (تجميع القصص لا يستعمله: «انقطاع» و«قطع» في خبرين مختلفين حدثان مختلفان)
+    return [canon_word(t) for t in toks]
 
 
 def _stem(t: str) -> str:
@@ -53,12 +60,12 @@ def _stem(t: str) -> str:
     return t
 
 
-def signature(title: str, text: str, top: int = 300) -> dict[str, float]:
+def signature(title: str, text: str, top: int = 300, canon: bool = False) -> dict[str, float]:
     """بصمة مختصرة: كلمات مجردة + مقاطع حروف (3-4) من العنوان والمطلع، بأوزان العنوان أعلى."""
     feats: Counter = Counter()
     lead = " ".join(text.split()[:90])
     for part, w in ((title, 3.0), (lead, 1.0)):
-        toks = [_stem(t) for t in _tokens(part)]
+        toks = [_stem(t) for t in _tokens(part, canon)]
         for t in toks:
             feats["w:" + t] += 2 * w
             g = f"#{t}#"

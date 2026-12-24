@@ -26,7 +26,7 @@ PER_TYPE = 8
 
 
 def _contains(col, nq: str):
-    return [col.contains(t, autoescape=True) for t in search_terms(nq)]
+    return [search.term_match(col, t) for t in search_terms(nq)]
 
 
 def _by_ids(db: Session, model, ids: list[int]) -> list:
@@ -48,10 +48,8 @@ def _claims(db: Session, q: str, nq: str, limit: int) -> list[dict]:
     if hit is not None:
         rows = _by_ids(db, Claim, hit[0])
     else:
-        from sqlalchemy import or_
-
         # النص أو الأدلة أو الأحكام (نص البحث الموحّد للادّعاء)
-        conds = [or_(Claim.norm.contains(t, autoescape=True), Claim.search_norm.contains(t, autoescape=True)) for t in search_terms(nq)]
+        conds = [search.term_match([Claim.norm, Claim.search_norm], t) for t in search_terms(nq)]
         rows = db.scalars(select(Claim).where(*conds).order_by(Claim.created_at.desc()).limit(limit)).all()
     from marsad.claims.core import current_verdict
 
@@ -93,7 +91,7 @@ def _cases(db: Session, user: User, nq: str, limit: int) -> list[dict]:
 
     out = []
     for c, _access in core.user_cases(db, user):  # ما يحق له فتحه فقط
-        if all(t in normalize_ar(c.title or "") for t in search_terms(nq)):
+        if all(search.text_has(normalize_ar(c.title or ""), t) for t in search_terms(nq)):
             out.append({"id": c.id, "title": c.title, "sub": "", "at": c.updated_at.isoformat() if c.updated_at else None,
                         "link": f"/cases/{c.id}"})
         if len(out) >= limit:
@@ -113,7 +111,7 @@ def _sources(db: Session, nq: str, limit: int) -> tuple[list[dict], int]:
     for o in db.scalars(select(Outlet).order_by(Outlet.name)):
         srcs = by_outlet.get(o.id, [])
         hay = normalize_ar(" ".join([o.name or "", o.website or "", *[f"{x.title or ''} {x.url}" for x in srcs]]))
-        if not all(t in hay for t in terms):
+        if not all(search.text_has(hay, t) for t in terms):
             continue
         total += 1
         if len(out) < limit:

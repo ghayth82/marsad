@@ -50,9 +50,9 @@ def main() -> int:
         page.screenshot(path=SHOTS / "100-stats-mobile.png", full_page=True)
         page.set_viewport_size({"width": 1440, "height": 900})
         # الموضوع: «اقتصاد» يُبقي الادّعاء، و«صحة» يخفيه
-        page.get_by_label("الموضوع").select_option("اقتصاد")
+        page.get_by_label("الموضوع").select_option("الاقتصاد")
         expect(page.get_by_role("button", name="شائعات ظهرت في الفترة")).to_contain_text(str(
-            ctx.request.get(f"{BASE}/api/stats?days=7&topic=اقتصاد").json()["verification"]["claims"]["n"]))
+            ctx.request.get(f"{BASE}/api/stats?days=7&topic=الاقتصاد").json()["verification"]["claims"]["n"]))
         page.get_by_label("الموضوع").select_option("")
         for tab, heading in (("الانتشار", "ساعات الذروة في النشر"), ("المصادر", "المصادر"), ("الفريق", "حجم العمل"), ("الأثر", "الطريقة")):
             page.get_by_role("navigation", name="اللوحات").get_by_role("link", name=tab).click()

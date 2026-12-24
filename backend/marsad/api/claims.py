@@ -61,27 +61,45 @@ CLAIM_STATUSES = {"new", "assigned", "investigating", "proposed", "verdict", "di
 
 
 @router.get("/claims")
-def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = Depends(viewer), db: Session = Depends(get_db)):
+def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool = False, priority: str | None = None,
+           approved_today: bool = False, user: User = Depends(viewer), db: Session = Depends(get_db)):
+    """سجل الشائعات. فلاتر الفرز اليومي: «مسندة إليّ» (mine)، «عاجل» (priority=urgent)، «بانتظار الاعتماد» (status=proposed)،
+    «معتمدة اليوم» (approved_today، بتوقيت عمّان)."""
     from marsad import search
 
     limit = max(1, min(limit, 300))
     if status and status not in CLAIM_STATUSES:
         raise HTTPException(422, "حالة غير معروفة")
+    if priority and priority not in ("normal", "high", "urgent"):
+        raise HTTPException(422, "أولوية غير معروفة")
+    narrowed = mine or priority or approved_today
     hit = search.search_ids("claims", q, filters=[search.eq("status", status)] if status else None,
-                            sort=["created_ts:desc"], limit=limit) if q.strip() else None
+                            sort=["created_ts:desc"], limit=limit) if q.strip() and not narrowed else None
+
     def db_query(since=None):
         stmt = select(Claim).order_by(Claim.created_at.desc())
         if status:
             stmt = stmt.where(Claim.status == status)
+        if mine:
+            stmt = stmt.where(Claim.assignee_id == user.id)
+        if priority:
+            stmt = stmt.where(Claim.priority == priority)
+        if approved_today:
+            from datetime import datetime as _dt
+            from zoneinfo import ZoneInfo
+
+            from marsad.models.claims import Verdict
+
+            tz = ZoneInfo("Asia/Amman")
+            start = _dt.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
+            stmt = stmt.where(Claim.id.in_(select(Verdict.claim_id).where(Verdict.status == "approved", Verdict.approved_at >= start)))
         else:
             stmt = stmt.where(Claim.status != "triage")  # ما أرسله شريك لا يختلط بقائمة الصحفيين قبل فرزه
         if since is not None:
             stmt = stmt.where(Claim.created_at >= since)
         if q:
-            from sqlalchemy import or_
-
-            for t in search_terms(q):  # النص والقائل والأدلة والأحكام (تصنيفها وشرحها)
-                stmt = stmt.where(or_(Claim.norm.contains(t, autoescape=True), Claim.search_norm.contains(t, autoescape=True)))
+            for t in search_terms(q):  # النص والقائل والأدلة والأحكام، بكل أشكال الكلمة (مدرسة/مدارس، تعطيل/تعطل)
+                stmt = stmt.where(search.term_match([Claim.norm, Claim.search_norm], t))
         return list(db.scalars(stmt.limit(limit)))
 
     if hit is not None:  # Meilisearch: سريع مع أي عدد من الشائعات
@@ -90,8 +108,17 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = De
         # ما سُجّل للتو قد لا يكون فُهرس بعد (طابور الفهرسة مشغول): يُضاف من القاعدة في أول القائمة
         seen = {c.id for c in rows}
         fresh = [c for c in db_query(utcnow() - timedelta(minutes=10)) if c.id not in seen]
-        return [claim_row(c) for c in (fresh + rows)[:limit]]
-    return [claim_row(c) for c in db_query()]
+        return _with_names(db, [claim_row(c) for c in (fresh + rows)[:limit]])
+    return _with_names(db, [claim_row(c) for c in db_query()])
+
+
+def _with_names(db: Session, rows: list[dict]) -> list[dict]:
+    """اسم المُسند إليه على كل صف (يظهر بأحرفه الأولى في القائمة)."""
+    ids = {r["assignee_id"] for r in rows if r.get("assignee_id")}
+    names = {u.id: u.full_name or u.email.split("@")[0] for u in db.scalars(select(User).where(User.id.in_(ids or {-1})))}
+    for r in rows:
+        r["assignee"] = names.get(r.get("assignee_id"), "")
+    return rows
 
 
 class ClaimIn(BaseModel):
@@ -152,7 +179,7 @@ _register_standards(router)  # المسارات الثابتة (/claims/glossary
 
 
 @router.get("/claims/{cid}")
-def claim(cid: int, request: Request, _: User = Depends(viewer), db: Session = Depends(get_db)):
+def claim(cid: int, request: Request, user: User = Depends(viewer), db: Session = Depends(get_db)):
     c = db.get(Claim, cid) or _404()
     first = db.get(Item, c.first_item_id) if c.first_item_id else None
     official = db.get(Item, c.official_item_id) if c.official_item_id else None
@@ -170,11 +197,14 @@ def claim(cid: int, request: Request, _: User = Depends(viewer), db: Session = D
                           "added_by": e.added_by, "added_at": e.added_at.isoformat()} for e in c.evidence],
             "history": [_v(v, core.verdict_notes(c)) for v in c.verdicts],
             # كل الاقتراحات المنتظرة، وهل تختلف: الخلاف يُعرض على الصحفي والقرار له
-            "proposals": [core.verdict_view(v, core.verdict_notes(c)) for v in core.pending_verdicts(c)],
+            "proposals": [{**core.verdict_view(v, core.verdict_notes(c)), "blocked": core.self_block(db, user, c, v)}
+                          for v in core.pending_verdicts(c)],
             "disagreement": core.disagreement(c),
             "factcheck": (c.meta or {}).get("factcheck"), "tip": (c.meta or {}).get("tip"),
             "transcript": (c.meta or {}).get("transcript"),
             "seen_before_media": (c.meta or {}).get("seen_before_media", []),  # «شوهدت من قبل» لملف أُرسل إلى المرصد
+            # التواريخ النسبية («بكرا» أي الجمعة 25/12/2026) وعلامة «معاد توجيهها كثيرًا»؛ دون النص الأصلي ولا المرسل
+            "intake": {k: ((c.meta or {}).get("intake") or {}).get(k) for k in ("relative", "forwarded_many")},
             **_standards_view(db, c)}
 
 
@@ -257,7 +287,7 @@ def edit_claim(cid: int, body: ClaimEdit, user: User = Depends(create), db: Sess
     return out
 
 
-EVIDENCE_KINDS = ("note", "link", "item", "check", "official", "file")
+EVIDENCE_KINDS = ("note", "link", "item", "check", "official", "file", "document")
 
 
 class EvidenceIn(BaseModel):
@@ -299,16 +329,36 @@ class EvidenceIn(BaseModel):
 @router.post("/claims/{cid}/evidence")
 def add_evidence(cid: int, body: EvidenceIn, user: User = Depends(create), db: Session = Depends(get_db)):
     c = db.get(Claim, cid) or _404()
-    if body.kind not in ("note", "link", "item", "check", "official", "file"):
+    if body.kind not in EVIDENCE_KINDS:
         raise HTTPException(422, "نوع دليل غير معروف")
-    if body.is_conclusive and body.kind not in ("check", "file", "item"):
-        raise HTTPException(422, "الدليل القاطع يكون نتيجة فحص أو ملفًا أو مادة مؤرشفة")
-    e = Evidence(claim_id=c.id, added_by=user.id, **body.model_dump())
+    if body.grade and body.grade not in ("قاطع", "مؤشر قوي", "لا يكفي"):
+        raise HTTPException(422, "درجة الدليل: «قاطع» أو «مؤشر قوي» أو «لا يكفي».")
+    data = dict(body.data or {})
+    conf = data.get("confidential") or "public"
+    if conf not in CONFIDENTIAL:
+        raise HTTPException(422, "اختر: «يُذكر علنًا» أو «يُوصف دون اسم» أو «داخلي فقط».")
+    if conf == "described" and len(clean_input(data.get("public_desc", ""))) < 3:
+        raise HTTPException(422, "اكتب الوصف الذي يظهر للجمهور بدل الاسم («مصدر طبي في المستشفى»).")
+    if data.get("source_level") not in (None, "", "primary", "secondary"):
+        raise HTTPException(422, "نوع المصدر: «أولي» أو «ثانوي».")
+    e = Evidence(claim_id=c.id, added_by=user.id, **{**body.model_dump(), "data": data})
     if body.item_id:
         it = db.get(Item, body.item_id) or _404()
         e.title = e.title or it.title
         e.url = e.url or it.url
         e.sha256 = it.versions[-1].archive_sha256 if it.versions else ""
+    # درجة «قاطع» تُكتسب: دليل له مصدر، وليس نسخة مشتقة. خانة «دليل قاطع» القديمة تعني الدرجة نفسها
+    if body.is_conclusive and not e.grade:
+        e.grade = "قاطع"
+    if e.grade == "قاطع" and not core.sourced(e):
+        raise HTTPException(422, core.SOURCELESS)
+    if e.grade == "قاطع" and data.get("derived"):
+        raise HTTPException(422, core.DERIVED_CAP)
+    e.is_conclusive = e.grade == "قاطع"
+    if not data.get("source_level"):  # أولي أو ثانوي آليًا، ويعدّله الصحفي
+        lvl = source_level(db, e)
+        if lvl:
+            e.data = {**data, "source_level": lvl}
     db.add(e)
     if c.status == "new":
         c.status = "investigating"
@@ -317,6 +367,67 @@ def add_evidence(cid: int, body: EvidenceIn, user: User = Depends(create), db: S
     record(db, user, "evidence.add", "claim", str(cid), None, {"evidence_id": e.id, "kind": e.kind, "grade": e.grade})
     db.commit()
     return {"id": e.id}
+
+
+CONFIDENTIAL = {"public": "يُذكر علنًا", "described": "يُوصف دون اسم", "internal": "داخلي فقط"}
+
+
+def source_level(db: Session, e: Evidence) -> str:
+    """أولي: وثيقة أو ملف أو بيان الجهة نفسها أو مادة من موقعها الرسمي. ثانوي: خبر ينقل عنها. غير ذلك: يختاره الصحفي."""
+    if e.kind in ("file", "document"):
+        return "primary"
+    if e.kind == "official" and e.url:
+        return "primary"
+    if e.item_id:
+        it = db.get(Item, e.item_id)
+        o = db.get(Outlet, it.outlet_id) if it is not None else None
+        if o is not None:
+            return "primary" if o.kind in ("official", "institution") else "secondary"
+    return ""
+
+
+class EvidencePatch(BaseModel):
+    confidential: str | None = None
+    public_desc: str | None = Field(None, max_length=300)
+    source_level: str | None = None
+    grade: str | None = None
+
+
+@router.patch("/claims/{cid}/evidence/{eid}")
+def patch_evidence(cid: int, eid: int, body: EvidencePatch, user: User = Depends(create), db: Session = Depends(get_db)):
+    """سرية الدليل (يُذكر علنًا / يُوصف دون اسم / داخلي فقط)، ونوع مصدره (أولي/ثانوي)، ودرجته بالقاعدة نفسها."""
+    c = db.get(Claim, cid) or _404()
+    e = db.get(Evidence, eid)
+    if e is None or e.claim_id != c.id:
+        _404()
+    before = {"confidential": (e.data or {}).get("confidential", "public"), "source_level": (e.data or {}).get("source_level", ""),
+              "grade": e.grade}
+    data = dict(e.data or {})
+    if body.confidential is not None:
+        if body.confidential not in CONFIDENTIAL:
+            raise HTTPException(422, "اختر: «يُذكر علنًا» أو «يُوصف دون اسم» أو «داخلي فقط».")
+        desc = clean_input(body.public_desc if body.public_desc is not None else data.get("public_desc", ""))
+        if body.confidential == "described" and len(desc) < 3:
+            raise HTTPException(422, "اكتب الوصف الذي يظهر للجمهور بدل الاسم («مصدر طبي في المستشفى»).")
+        data["confidential"], data["public_desc"] = body.confidential, desc
+    if body.source_level is not None:
+        if body.source_level not in ("", "primary", "secondary"):
+            raise HTTPException(422, "نوع المصدر: «أولي» أو «ثانوي».")
+        data["source_level"] = body.source_level
+    if body.grade is not None:
+        if body.grade not in ("", "قاطع", "مؤشر قوي", "لا يكفي"):
+            raise HTTPException(422, "درجة الدليل: «قاطع» أو «مؤشر قوي» أو «لا يكفي».")
+        if body.grade == "قاطع" and not core.sourced(e):
+            raise HTTPException(422, core.SOURCELESS)
+        if body.grade == "قاطع" and data.get("derived"):
+            raise HTTPException(422, core.DERIVED_CAP)
+        e.grade, e.is_conclusive = body.grade, body.grade == "قاطع"
+    e.data = data
+    record(db, user, "evidence.update", "claim", str(cid), before,
+           {"evidence_id": e.id, "confidential": data.get("confidential", "public"), "source_level": data.get("source_level", ""),
+            "grade": e.grade})
+    db.commit()
+    return {"id": e.id, "grade": e.grade, "data": e.data}
 
 
 class VerdictIn(BaseModel):

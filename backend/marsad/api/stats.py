@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
+from marsad.analytics.topics import canonical as canonical_topic
 from marsad.analytics import core
 from marsad.core import exports
 from marsad.core.arabic import duration_ar
@@ -39,7 +40,7 @@ def _panels(db: Session, user: User, names, days, start, end, topic, platform, f
     if "team" in names and not has_permission(user, "stats.team"):
         raise HTTPException(403, "لوحة الفريق لمن يملك صلاحيتها")
     try:
-        out = core.cached_panels(db, names, days, start, end, topic or None, platform or None, fresh)
+        out = core.cached_panels(db, names, days, start, end, canonical_topic(topic) or None, platform or None, fresh)
     except ValueError:
         raise HTTPException(422, "التاريخ بصيغة 2026-11-01") from None
     if "team" in out["panels"] and not has_permission(user, "engines.manage"):

@@ -209,7 +209,13 @@ def why_prefill(db: Session, c: Claim) -> str:
                       .join(Source, Source.id == Item.source_id, isouter=True).where(ClaimItem.claim_id == c.id)).all()
     kinds_ar = {"telegram": "تيليغرام", "social": "مواقع التواصل", "youtube": "يوتيوب", "rss": "المواقع الإخبارية",
                 "sitemap": "المواقع الإخبارية", "page": "المواقع الإخبارية", "gdelt": "وسائل إعلام خارجية"}
+    intake = (c.meta or {}).get("intake") or {}
+    forwarded = bool(intake.get("forwarded_many"))
     if not rows:
+        if forwarded:
+            return "وصلتنا رسالة معاد توجيهها كثيرًا على واتساب، أي أنها منتشرة، وتمسّ الشأن العام، فاخترنا التحقق منها."
+        if intake.get("whatsapp"):
+            return "وصلتنا رسالة على واتساب تمسّ الشأن العام، فاخترنا التحقق منها قبل أن تنتشر."
         return "ادّعاء وصلنا مباشرة ويمسّ الشأن العام، فاخترنا التحقق منه قبل أن ينتشر."
     outlets = {o for o, _ in rows if o}
     platforms = sorted({kinds_ar.get(k or "", "") for _, k in rows} - {""})
@@ -217,6 +223,8 @@ def why_prefill(db: Session, c: Claim) -> str:
     if outlets:
         parts.append(f"في {count_ar(len(outlets), 'source')}")
     text = "اخترناه لأنه انتشر: " + " ".join(parts)
+    if forwarded and "واتساب" not in platforms:
+        platforms.append("واتساب (رسالة معاد توجيهها كثيرًا)")
     if platforms:
         text += f"، على {('، '.join(platforms[:-1]) + ' و' + platforms[-1]) if len(platforms) > 1 else platforms[0]}"
     return text + "، ويمسّ الشأن العام."

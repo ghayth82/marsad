@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session, lazyload
 
-from marsad.analytics.topics import OTHER, TOPICS, governorates_in, topic_of
+from marsad.analytics.topics import OTHER, TOPICS, claim_topic, governorates_in
 from marsad.db import utcnow
 from marsad.engines.prompts import VERDICT_LABELS
 from marsad.models import User
@@ -147,7 +147,7 @@ def claims_in(db: Session, start: datetime, end: datetime, topic: str | None = N
     _fill_platforms(db, [c.first_item_id for c in rows if c.origin != "tip"], cache)
     out = []
     for c in rows:
-        t, p = topic_of(c.text, c.tags), platform_of(db, c, cache)
+        t, p = claim_topic(db, c.id, c.text, c.tags), platform_of(db, c, cache)
         if topic and t != topic or platform and p != platform:
             continue
         out.append((c, t, p))
@@ -208,7 +208,7 @@ def _keep_many(db: Session, cids: list[int], topic: str | None, platform: str | 
         rows = db.execute(select(Claim.id, Claim.text, Claim.tags, Claim.origin, Claim.first_item_id).where(Claim.id.in_(ch))).all()
         _fill_platforms(db, [r.first_item_id for r in rows if r.origin != "tip"], cache)
         for r in rows:
-            if topic and topic_of(r.text, r.tags) != topic:
+            if topic and claim_topic(db, r.id, r.text, r.tags) != topic:
                 continue
             if platform and platform_of(db, r, cache) != platform:
                 continue

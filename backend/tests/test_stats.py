@@ -124,12 +124,12 @@ def test_case49_verification_dashboard(admin, data):
     t = v["time_to_verdict_hours"]
     assert t == {"median": 7.0, "mean": 7.0, "count": 2}  # 10 ساعات و4
     topics = {x["key"]: x["drill"]["ids"] for x in v["by_topic"]}
-    assert topics["صحة"] == [data["c1"]] and topics["اقتصاد"] == [data["c2"]] and topics["تعليم"] == [data["c3"]]
+    assert topics["الصحة"] == [data["c1"]] and topics["الاقتصاد"] == [data["c2"]] and topics["التعليم"] == [data["c3"]]
     plat = {x["key"]: x["drill"]["ids"] for x in v["by_platform"]}
     assert plat["تيليغرام"] == [data["c1"]] and set(plat["إدخال يدوي"]) == {data["c2"], data["c3"]}
     assert v["returns"]["drill"]["ids"] == [data["c4"]] and v["returns"]["top"][0]["times"] == 1
     # الفلاتر
-    f = get(admin, topic="صحة")["verification"]
+    f = get(admin, topic="صحة")["verification"]  # الاسم القديم يُقبل ويُقرأ «الصحة»
     assert f["claims"]["drill"]["ids"] == [data["c1"]] and f["returns"]["n"] == 0
     assert get(admin, platform="تيليغرام")["verification"]["claims"]["drill"]["ids"] == [data["c1"]]
     # كل رقم يفتح ما حُسب منه
@@ -221,9 +221,10 @@ def test_topics_and_governorates():
     from marsad.analytics.topics import governorates_in, topic_of
     from marsad.text import normalize_ar
 
-    assert topic_of("ارتفاع نسبة البطالة بين الشباب") == "اقتصاد"
+    assert topic_of("ارتفاع نسبة البطالة بين الشباب") == "الاقتصاد"
     assert topic_of("نص عام بلا موضوع واضح") == "أخرى"
-    assert topic_of("أي نص", ["رياضة"]) == "رياضة"
+    assert topic_of("أي نص", ["رياضة"]) == "الرياضة"  # الوسم القديم يُقرأ بالاسم الموحّد
+    assert topic_of("أي نص", ["الرياضة"]) == "الرياضة"
     assert governorates_in(normalize_ar("وصل الوفد إلى إربد والعقبة")) == ["إربد", "العقبة"]
     assert governorates_in(normalize_ar("كاربدان")) == []
 

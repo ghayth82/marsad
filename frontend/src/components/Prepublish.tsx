@@ -8,7 +8,7 @@ import { useSubmit } from "../ui/LoadState";
 import "../styles/desk.css";
 
 type Hint = { item: string; text: string; values?: string[] };
-type Item = { key: string; label: string; hint: string; done: boolean; by: string; at: string | null; hints: Hint[] };
+type Item = { key: string; label: string; hint: string; done: boolean; by: string; at: string | null; hints: Hint[]; na?: string };
 export type Check = {
   kind: string; target_id: number; mode: "confirm" | "warn"; disclaimer: string; items: Item[]; other_hints: Hint[]; hint_count: number;
   outcome: "" | "completed" | "override"; stale: boolean; reason: string; decided_by: string; decided_at: string | null; ready: boolean;
@@ -132,26 +132,53 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر", collaps
   }, [kind, id, load]);
   const post = (path: string, body?: unknown) => submit(async () => {
     setErr("");
+    await queue.current;  // ما بقي من علامات في الطريق يُحفظ أولًا
     try { const x = await api<Check>(`/api/prepublish/${kind}/${id}/${path}`, { method: "POST", body }); setC(x); publish(x); return true; }
     catch (x) { setErr((x as Error).message); return false; }
   });
+  // العلامات تُطبَّق فورًا وتُحفظ بالترتيب في طابور: لا تُعطَّل الخانات أثناء الحفظ، فلا تضيع ضغطة سريعة (B-3)
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const inflight = useRef(0);
+  const [saved, setSaved] = useState<Record<string, "saving" | "saved" | "error">>({});
+  const tick = (key: string, done: boolean) => {
+    setC((cur) => cur && { ...cur, items: cur.items.map((i) => (i.key === key ? { ...i, done } : i)) });
+    setSaved((m) => ({ ...m, [key]: "saving" }));
+    inflight.current += 1;
+    queue.current = queue.current.then(async () => {
+      try {
+        const x = await api<Check>(`/api/prepublish/${kind}/${id}/tick`, { method: "POST", body: { key, done } });
+        setSaved((m) => ({ ...m, [key]: "saved" }));
+        if (inflight.current === 1) { setC(x); publish(x); }  // آخر علامة في الطابور: الحالة كما في الخادم
+      } catch (x) {
+        setSaved((m) => ({ ...m, [key]: "error" }));
+        setErr(`لم تُحفظ علامة بند: ${(x as Error).message}`);
+        load();
+      } finally { inflight.current -= 1; }
+    });
+  };
   if (!c) return err ? <div className="msg warn">تعذّر تحميل قائمة «قبل النشر»: {err}</div> : null;
-  const allDone = c.items.every((i) => i.done);
+  const applicable = c.items.filter((i) => !i.na);
+  const allDone = applicable.every((i) => i.done);
+  const doneN = applicable.filter((i) => i.done).length;
   const state = c.outcome === "completed" ? <span className="pill p-ok">أُكملت</span>
     : c.outcome === "override" ? <span className="pill p-warn">تُجووزت بسبب</span>
-      : <span className="pill p-n">{c.items.filter((i) => i.done).length} من {c.items.length}</span>;
+      : <span className="pill p-n">{doneN} من {applicable.length}</span>;
   // مطوية على البطاقة ما لم تكن فيها تنبيهات آلية؛ وتنفتح وحدها حين يُطلب إكمالها قبل الاعتماد
   const isOpen = open ?? (collapsed ? c.hint_count > 0 && !c.ready : !c.ready);
-  const doneN = c.items.filter((i) => i.done).length;
-  // البنود ذات التنبيهات أولًا وتُعلَّم واحدًا واحدًا (لا «علّم الكل»)؛ على الهاتف تُطوى البنود بلا تنبيهات
-  const ordered = orderItems(c.items);
+  // البنود ذات التنبيهات أولًا وتُعلَّم واحدًا واحدًا (لا «علّم الكل»)؛ على الهاتف تُطوى البنود بلا تنبيهات.
+  // بنود لا تنطبق على هذا المحتوى (لا قاصر، لا صور…) تُجمع في «لا ينطبق» ولا تُطلب، وتبقى ظاهرة يمكن تعليمها
+  const ordered = orderItems(applicable);
   const flagged = ordered.filter((i) => i.hints.length);
   const plain = ordered.filter((i) => !i.hints.length);
+  const na = c.items.filter((i) => i.na);
   const row = (i: Item) => (
-    <div key={i.key} className="prepub-item" data-item={i.key} data-flagged={i.hints.length ? "1" : "0"}>
-      <label><input type="checkbox" checked={i.done} disabled={busy} onChange={(e) => post("tick", { key: i.key, done: e.target.checked })} />
-        <span>{i.label}{i.hint && <span className="mu" style={{ display: "block", fontWeight: 400, fontSize: 14 }}>{i.hint}</span>}</span></label>
-      {i.done && i.by && <span className="mu" style={{ fontSize: 12, marginInlineStart: 28 }}>علّمه {i.by} · {fmtDateTimeAr(i.at)}</span>}
+    <div key={i.key} className="prepub-item" data-item={i.key} data-flagged={i.hints.length ? "1" : "0"} data-na={i.na ? "1" : "0"}>
+      <label><input type="checkbox" checked={i.done} onChange={(e) => tick(i.key, e.target.checked)} />
+        <span>{i.label}{i.hint && <span className="mu" style={{ display: "block", fontWeight: 400, fontSize: 14 }}>{i.hint}</span>}
+          {i.na && <span className="mu" style={{ display: "block", fontWeight: 400, fontSize: 13 }}>لا ينطبق: {i.na}</span>}</span></label>
+      <span className="mu" style={{ fontSize: 12, marginInlineStart: 28 }} aria-live="polite" data-saved={saved[i.key] ?? ""}>
+        {saved[i.key] === "saving" ? "يُحفظ…" : saved[i.key] === "error" ? "لم يُحفظ" : saved[i.key] === "saved" ? "حُفظ" : ""}
+        {i.done && i.by && saved[i.key] !== "saving" ? `${saved[i.key] ? " · " : ""}علّمه ${i.by} · ${fmtDateTimeAr(i.at)}` : ""}</span>
       {i.hints.map((h, k) => <div key={k} className="prepub-hint" role="note">⚠ {h.text}</div>)}
     </div>
   );
@@ -171,9 +198,11 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر", collaps
           ? <details className="prepub-rest" open={plain.some((i) => !i.done) && !flagged.some((i) => !i.done)}>
               <summary>{`بنود بلا تنبيهات (${plain.filter((i) => i.done).length} من ${plain.length})`}</summary>{plain.map(row)}</details>
           : plain.map(row)}
+        {na.length > 0 && <details className="prepub-rest" data-prepublish-na>
+          <summary>{`لا ينطبق على هذا المحتوى (سُجّل آليًا): ${na.length}`}</summary>{na.map(row)}</details>}
         {c.other_hints.map((h, k) => <div key={k} className="prepub-hint" role="note">⚠ {h.text}</div>)}
         {err && <div className="msg err" role="alert">{err}</div>}
-        {!allDone && !overriding && <span className="mu" style={{ fontSize: 13 }} data-remaining>{remainingText(doneN, c.items.length)}، ثم اضغط «أكملتُ القائمة».</span>}
+        {!allDone && !overriding && <span className="mu" style={{ fontSize: 13 }} data-remaining>{remainingText(doneN, applicable.length)}، ثم اضغط «أكملتُ القائمة».</span>}
         {!overriding ? (
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
             <button type="button" className="btn sm pri" disabled={busy || !allDone || c.outcome === "completed"} onClick={() => post("complete")}>أكملتُ القائمة</button>

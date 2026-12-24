@@ -26,7 +26,7 @@
 .prepub.attn{border-color:var(--warn);box-shadow:0 0 0 3px var(--warns)}
 .prepub-item{display:flex;flex-direction:column;gap:2px;padding:6px 0;border-bottom:1px solid var(--bd)}
 .prepub-item:last-of-type{border-bottom:none}
-.prepub-item label{display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-weight:600}
+.prepub-item label{display:flex;gap:8px;align-items:flex-start;cursor:pointer;font-weight:600;min-height:44px;padding:4px 0}
 .prepub-item input[type=checkbox]{width:20px;height:20px;margin-top:4px;flex:0 0 auto}
 .prepub-hint{font-size:14px;background:var(--warns);color:var(--tx);border-radius:8px;padding:4px 8px;margin-inline-start:28px}
 .prepub-disclaimer{font-size:13px;color:var(--mu)}

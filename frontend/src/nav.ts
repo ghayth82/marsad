@@ -133,6 +133,7 @@ export function activeDestination(pathname: string, visible?: Destination[]): De
 }
 
 export function sectionTitle(pathname: string, en: boolean): string {
+  if (startsWith(pathname, "/claims/desk")) return en ? "Approval desk" : "مكتب الاعتماد";
   const tab = activeTab(pathname);
   const s = SECTIONS.find((x) => x.path === (startsWith(pathname, "/claims") ? "/claims" : tab))
     ?? (startsWith(pathname, "/help") ? SECTIONS.find((x) => x.path === "/help") : undefined)

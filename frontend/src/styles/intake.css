@@ -41,3 +41,4 @@
 .smart-links{display:flex;flex-direction:column;gap:2px;font-size:14px}
 .smart-links ul{margin:0;padding-inline-start:18px}
 .smart-links bdi{word-break:break-all}
+.pill.pill-wf{background:transparent;border:1px solid var(--bd);color:var(--tx);font-weight:500}  /* حالة سير العمل: إطار محايد لا يشبه ألوان الأحكام */
