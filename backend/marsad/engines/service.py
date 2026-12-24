@@ -142,10 +142,51 @@ def resolve_engines(db: Session, task: str, mode: str | None, engine_ids: list[i
     return mode, ids, merge
 
 
+PRIVACY_KEY = "privacy.cloud_case_data"  # True (الافتراضي): بيانات التحقيقات لا تُرسل إلى خدمات سحابية
+
+
+class NeedsReason(EngineError):
+    """إرسال بيانات شخصية إلى خدمة سحابية يحتاج سببًا يكتبه الصحفي (يُسجَّل)."""
+
+
+def block_cloud_personal(db: Session) -> bool:
+    return bool(get_setting(db, PRIVACY_KEY, True))
+
+
+def _privacy_route(db: Session, user: User, task: str, ids: list[int], merge: int | None,
+                   reason: str | None) -> tuple[list[int], int | None]:
+    """بيانات تحقيق أو مصادر أو بلاغات (قانون حماية البيانات الشخصية): النموذج المحلي أولًا.
+    - إن منع المدير الخدمات السحابية لهذه البيانات (الافتراضي): تُستعمل المحركات المحلية وحدها، وإن لم يوجد محلي يُرفض الطلب.
+    - وإن سمح: الإرسال إلى خدمة سحابية يحتاج سببًا يكتبه الصحفي، ويُسجَّل في سجل العمليات."""
+    rows = {e.id: e for e in db.scalars(select(Engine).where(Engine.id.in_(ids + ([merge] if merge else []))))}
+    cloud = [i for i in ids if i in rows and not rows[i].local]
+    merge_cloud = bool(merge and merge in rows and not rows[merge].local)
+    if not cloud and not merge_cloud:
+        return ids, merge
+    if block_cloud_personal(db):
+        local = [i for i in ids if i in rows and rows[i].local]
+        if not local:
+            other = db.scalar(select(Engine.id).where(Engine.local.is_(True), Engine.enabled.is_(True)).order_by(Engine.id))
+            if other is None:
+                raise EngineError("بيانات التحقيقات لا تُرسل إلى خدمات الذكاء الاصطناعي السحابية (خارج البلد) بقرار المدير. "
+                                  "فعّل نموذجًا محليًا مجانيًا من «الإعدادات ← المساعد الذكي»، فيعمل على هذا الجهاز وحده.")
+            local = [other]
+        return local, (merge if merge and not merge_cloud else None)
+    why = " ".join((reason or "").split())
+    if len(why) < 5:
+        names = "، ".join(rows[i].name for i in cloud) or (rows[merge].name if merge_cloud else "")
+        raise NeedsReason(f"هذا النص من تحقيق وقد يحوي بيانات شخصية، والمحرك «{names}» خدمة سحابية تعالجه خارج البلد. "
+                          "اكتب سبب الإرسال (يُحفظ في سجل العمليات)، أو استعمل نموذجًا محليًا.")
+    record(db, user, "engines.cloud_personal", "task", task, None, {"engines": cloud, "reason": why[:300]})
+    return ids, merge
+
+
 def create_batch(db: Session, user: User, task: str, data: dict, mode: str | None = None,
                  engine_ids: list[int] | None = None, merge_engine_id: int | None = None, *,
-                 case_id: int | None = None, private: bool = False) -> EngineBatch:
-    """case_id: الطلب من مادة قضية (يراه أعضاؤها وحدهم). private: يراه صاحبه وحده."""
+                 case_id: int | None = None, private: bool = False, personal: bool = False,
+                 cloud_reason: str | None = None) -> EngineBatch:
+    """case_id: الطلب من مادة قضية (يراه أعضاؤها وحدهم). private: يراه صاحبه وحده.
+    personal: نص من تحقيق أو دفتر المصادر أو البلاغات (يمر بقاعدة حماية البيانات: _privacy_route)."""
     if task not in prompts.PROMPTS:
         raise EngineError("مهمة غير معروفة")
     if not get_engine_settings(db).get("enabled", True):
@@ -153,6 +194,8 @@ def create_batch(db: Session, user: User, task: str, data: dict, mode: str | Non
     if not (str(data.get("text", "")).strip() or str(data.get("claim", "")).strip()):
         raise EngineError("لا يوجد نص للتحليل")
     mode, ids, merge = resolve_engines(db, task, mode, engine_ids, merge_engine_id)
+    if case_id or personal:
+        ids, merge = _privacy_route(db, user, task, ids, merge, cloud_reason)
     found = {e.id: e for e in db.scalars(select(Engine).where(Engine.id.in_(ids)))}
     missing = [i for i in ids if i not in found]
     if missing:

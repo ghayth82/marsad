@@ -295,16 +295,29 @@ def _claim_public(c: Claim) -> dict:
 
 @v1.get("/claims", summary="الادّعاءات (الأحدث أولًا)")
 def v1_claims(since: str | None = None, limit: int = 100, _: ApiToken = Depends(token("claims.read")), db: Session = Depends(get_db)):
-    q = select(Claim).order_by(Claim.created_at.desc()).limit(min(max(limit, 1), 500))
+    """لا تظهر هنا الادّعاءات المرتبطة بتحقيق ولا المعلّمة سرية (public_api.withheld)."""
+    limit = min(max(limit, 1), 500)
     s = _since(since)
-    if s:
-        q = q.where(Claim.created_at >= s)
-    return {"claims": [_claim_public(c) for c in db.scalars(q).all()]}
+    out, offset = [], 0
+    while len(out) < limit:
+        q = select(Claim).order_by(Claim.created_at.desc(), Claim.id.desc()).offset(offset).limit(limit * 2)
+        if s:
+            q = q.where(Claim.created_at >= s)
+        rows = db.scalars(q).all()
+        if not rows:
+            break
+        hide = public_api.withheld(db, rows)
+        out += [c for c in rows if c.id not in hide]
+        offset += len(rows)
+    return {"claims": [_claim_public(c) for c in out[:limit]]}
 
 
 @v1.get("/claims/{cid}", summary="ادّعاء واحد بحكمه المعتمد")
 def v1_claim(cid: int, _: ApiToken = Depends(token("claims.read")), db: Session = Depends(get_db)):
-    return _claim_public(_claim(db, cid))
+    c = _claim(db, cid)
+    if public_api.withheld(db, [c]):
+        raise HTTPException(404, "غير موجود")
+    return _claim_public(c)
 
 
 class V1ClaimIn(BaseModel):

@@ -223,7 +223,7 @@ def _rekey(old: Fernet, new_secret: str):
     new = Fernet(crypto.derive(new_secret))
 
     def f(token: str | None):
-        if not token:
+        if not token or token.startswith("u1:"):  # دفتر المصادر بالتشفير الخاص: مفتاحه عند صاحبه لا سر البرنامج
             return token
         try:
             return new.encrypt(old.decrypt(token.encode())).decode()

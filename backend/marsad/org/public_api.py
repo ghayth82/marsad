@@ -183,3 +183,25 @@ def webhook_view(db: Session, w: Webhook) -> dict:
     return {"id": w.id, "url": w.url, "events": w.events, "active": w.active, "created_at": w.created_at.isoformat(),
             "deliveries": [{"id": d.id, "event": d.event, "status": d.status, "attempts": d.attempts, "last_code": d.last_code,
                             "last_error": d.last_error, "created_at": d.created_at.isoformat()} for d in last]}
+
+
+# ---------- ما لا يخرج إلى الشركاء ----------
+
+CONFIDENTIAL_FLAGS = ("confidential", "private_people")  # في meta الادّعاء
+
+
+def withheld(db: Session, claims: list) -> set[int]:
+    """ادّعاءات لا تظهر في الواجهة العامة (/api/v1/claims): المرتبطة بتحقيق (دليل أو صفحة محفوظة من تحقيق)،
+    والمعلّمة سرية أو «تذكر أشخاصًا عاديين». تبقى كما هي داخل البرنامج."""
+    from sqlalchemy import select
+
+    from marsad.models.claims import Evidence
+    from marsad.models.tools import Snapshot
+
+    ids = [c.id for c in claims]
+    if not ids:
+        return set()
+    out = {c.id for c in claims if any((c.meta or {}).get(f) for f in CONFIDENTIAL_FLAGS)}
+    out |= set(db.scalars(select(Evidence.claim_id).where(Evidence.claim_id.in_(ids), Evidence.case_id.is_not(None))))
+    out |= set(db.scalars(select(Snapshot.claim_id).where(Snapshot.claim_id.in_(ids), Snapshot.case_id.is_not(None))))
+    return out

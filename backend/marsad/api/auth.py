@@ -27,6 +27,7 @@ def me_payload(db: Session, user: User) -> dict:
     return {
         "id": user.id, "email": user.email, "full_name": user.full_name,
         "totp_enabled": user.totp_enabled,
+        "totp_required": auth.is_required(db, user),
         "access": rbac.explain(user),
         "preferences": prefs.effective_preferences(db, user),
         "permission_labels": {k: v["ar"] for k, v in PERMISSIONS.items()},
@@ -36,9 +37,10 @@ def me_payload(db: Session, user: User) -> dict:
 # ---------- أول تشغيل ----------
 
 class SetupIn(BaseModel):
-    email: str
-    full_name: str = ""
-    password: str
+    email: str = Field(max_length=255)
+    full_name: str = Field("", max_length=200)
+    password: str = Field(max_length=1024)
+    setup_code: str = Field("", max_length=64)
 
 
 import threading  # noqa: E402
@@ -52,7 +54,11 @@ def setup_status(request: Request, db: Session = Depends(get_db)):
     """حالة البدء دون خطأ: هل يحتاج البرنامج إعدادًا، وهل في المتصفح جلسة صالحة (فلا تطلب الواجهة /api/me لتتلقى 401)."""
     from marsad.api.deps import SESSION_COOKIE, user_from_session
 
-    return {"needs_setup": db.scalar(select(func.count(User.id))) == 0, "mode": get_settings().mode,
+    from marsad.auth import setup_code
+
+    needs = db.scalar(select(func.count(User.id))) == 0
+    return {"needs_setup": needs, "mode": get_settings().mode,
+            "setup_code_required": needs and setup_code.required(),
             "signed_in": user_from_session(db, request.cookies.get(SESSION_COOKIE)) is not None}
 
 
@@ -60,19 +66,39 @@ def setup_status(request: Request, db: Session = Depends(get_db)):
 def setup(body: SetupIn, request: Request, response: Response, db: Session = Depends(get_db)):
     from sqlalchemy.exc import IntegrityError, OperationalError
 
+    from marsad.auth import setup_code
     from marsad.db import utcnow
     from marsad.models import SystemSetting
 
+    # على الخادم: رمز الإعداد الذي طبعه التثبيت وسجل الحاوية؛ على الجهاز: من الجهاز نفسه فقط
+    err = setup_code.check(body.setup_code, client_ip(request))
+    if err:
+        from marsad.audit import record
+
+        record(db, None, "setup.code_rejected", "ip", client_ip(request), ip=client_ip(request))
+        db.commit()
+        raise HTTPException(403, err)
     with _SETUP_LOCK:  # طلبان متزامنان في العملية نفسها: الثاني ينتظر ثم يجد المدير
         if db.scalar(select(func.count(User.id))) > 0:
             raise HTTPException(409, "البرنامج مُعدّ مسبقًا")
         # حجز الإعداد في القاعدة نفسها (مفتاح فريد): من عمليتين أو خادمين لا يُنشأ مديران
-        try:
-            db.add(SystemSetting(key=SETUP_CLAIM, value=utcnow().isoformat()))
-            db.flush()
-        except (IntegrityError, OperationalError):
-            db.rollback()
-            raise HTTPException(409, "البرنامج مُعدّ مسبقًا") from None
+        import time as _time
+
+        for attempt in range(5):
+            try:
+                db.add(SystemSetting(key=SETUP_CLAIM, value=utcnow().isoformat()))
+                db.flush()
+                break
+            except IntegrityError:
+                db.rollback()
+                raise HTTPException(409, "البرنامج مُعدّ مسبقًا") from None
+            except OperationalError:  # SQLite مشغول بكتابة أخرى لحظة البدء: ليس «مُعدّ مسبقًا»؛ يُعاد بعد لحظة
+                db.rollback()
+                if attempt == 4:
+                    raise
+                _time.sleep(0.2 * (attempt + 1))
+                if db.scalar(select(func.count(User.id))) > 0:
+                    raise HTTPException(409, "البرنامج مُعدّ مسبقًا") from None
         if db.scalar(select(func.count(User.id))) > 0:
             db.rollback()
             raise HTTPException(409, "البرنامج مُعدّ مسبقًا")
@@ -94,7 +120,13 @@ def _setup_admin(body: "SetupIn", request: Request, response: Response, db: Sess
     if rbac.get_setting(db, rbac.FOUR_EYES_KEY) is None:
         rbac.set_setting(db, rbac.FOUR_EYES_KEY, True, None)
     token = auth.create_session(db, user, client_ip(request), request.headers.get("user-agent", ""))
+    from marsad.desk import vault
+
+    vault.on_password(db, user, body.password, token)
     db.commit()
+    from marsad.auth import setup_code
+
+    setup_code.consume()
     _set_cookie(response, token)
     return me_payload(db, user)
 
@@ -102,9 +134,9 @@ def _setup_admin(body: "SetupIn", request: Request, response: Response, db: Sess
 # ---------- الدخول والخروج ----------
 
 class LoginIn(BaseModel):
-    email: str
-    password: str
-    totp: str | None = None
+    email: str = Field(max_length=255)
+    password: str = Field(max_length=1024)
+    totp: str | None = Field(None, max_length=12)
 
 
 @router.post("/auth/login")
@@ -113,7 +145,10 @@ def login(body: LoginIn, request: Request, response: Response, db: Session = Dep
         user = auth.authenticate(db, body.email, body.password, body.totp, client_ip(request))
     except auth.AuthError as e:
         raise HTTPException(401, str(e)) from None
-    token = auth.create_session(db, user, client_ip(request), request.headers.get("user-agent", ""))
+    token = auth.create_session(db, user, client_ip(request), request.headers.get("user-agent", ""), notify_new_device=True)
+    from marsad.desk import vault
+
+    vault.on_password(db, user, body.password, token)  # يفتح دفتر المصادر في هذه الجلسة
     db.commit()
     _set_cookie(response, token)
     return me_payload(db, user)
@@ -133,13 +168,15 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
 
 
 @router.get("/me")
-def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
+def me(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    auth.touch_session(db, request.cookies.get(SESSION_COOKIE))
+    db.commit()
     return me_payload(db, user)
 
 
 class PasswordIn(BaseModel):
-    old: str
-    new: str
+    old: str = Field(max_length=1024)
+    new: str = Field(max_length=1024)
 
 
 @router.post("/me/password")
@@ -153,15 +190,86 @@ def change_password(body: PasswordIn, request: Request, user: User = Depends(cur
     return {"ok": True, "other_sessions_ended": n}
 
 
+class TotpStartIn(BaseModel):
+    password: str | None = Field(None, max_length=1024)
+    code: str | None = Field(None, max_length=12)
+
+
 @router.post("/me/totp/start")
-def totp_start(user: User = Depends(current_user), db: Session = Depends(get_db)):
-    uri = auth.start_totp(user)
+def totp_start(body: TotpStartIn | None = None, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """ربط تطبيق المصادقة. إن كان مفعّلًا: إعادة الربط تحتاج كلمة المرور ورمز التطبيق الحالي، والقديم يبقى حتى التأكيد."""
+    body = body or TotpStartIn()
+    try:
+        uri = auth.start_totp(user, body.password, body.code)
+    except auth.AuthError as e:
+        raise HTTPException(403, str(e)) from None
     db.commit()
     return {"otpauth_uri": uri}
 
 
 class CodeIn(BaseModel):
-    code: str
+    code: str = Field(max_length=12)
+
+
+class TotpOffIn(BaseModel):
+    password: str = Field(max_length=1024)
+    code: str = Field(max_length=12)
+
+
+@router.post("/me/totp/disable")
+def totp_disable(body: TotpOffIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    try:
+        auth.disable_own_totp(db, user, body.password, body.code)
+    except auth.AuthError as e:
+        raise HTTPException(403, str(e)) from None
+    db.commit()
+    return me_payload(db, user)
+
+
+# ---------- الجلسات والأجهزة، وسجل الأمان ----------
+
+@router.get("/me/sessions")
+def my_sessions(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    return auth.sessions_of(db, user, request.cookies.get(SESSION_COOKIE))
+
+
+@router.delete("/me/sessions/{sid}")
+def end_my_session(sid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if not auth.end_session_by_id(db, user, sid):
+        raise HTTPException(404, "هذه الجلسة غير موجودة أو انتهت.")
+    db.commit()
+    return {"ok": True}
+
+
+@router.post("/me/sessions/end-others")
+def end_other_sessions(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    n = auth.end_other_sessions(db, user, request.cookies.get(SESSION_COOKIE))
+    db.commit()
+    return {"ended": n}
+
+
+SECURITY_ACTIONS = ("login.success", "login.failed", "login.totp_failed", "login.lockout", "login.account_slowed", "login.new_device",
+                    "totp.enabled", "totp.disabled", "totp.rebound", "password.changed", "user.password_reset", "invite.accepted",
+                    "session.ended", "session.ended_others",
+                    "vault.recovery_code", "vault.recovered", "vault.start_over")
+
+
+@router.get("/me/security-log")
+def my_security_log(limit: int = 100, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """سجل الأمان الخاص بي: الدخول ومحاولاته، التحقق بخطوتين، كلمة المرور، الجلسات، رموز الإرسال، ومفتاح الدفتر."""
+    from marsad import audit_view
+    from marsad.models import AuditLog
+
+    from sqlalchemy import and_, or_
+
+    rows = db.scalars(select(AuditLog).where(or_(and_(AuditLog.target_type == "user", AuditLog.target_id == str(user.id),
+                                                      AuditLog.action.in_(SECURITY_ACTIONS)),
+                                                 and_(AuditLog.actor_id == user.id,
+                                                      AuditLog.action.in_(("share.token.create", "share.token.revoke")))))
+                      .order_by(AuditLog.id.desc()).limit(max(1, min(limit, 500))))
+    return [{"at": r.at.isoformat(), "action": r.action,
+             "action_ar": audit_view.ACTIONS.get(r.action, r.action), "ip": r.ip,
+             "by_me": r.actor_id == user.id, "details": r.after or {}} for r in rows]
 
 
 @router.post("/me/totp/confirm")
@@ -175,8 +283,8 @@ def totp_confirm(body: CodeIn, user: User = Depends(current_user), db: Session =
 
 
 class AcceptIn(BaseModel):
-    token: str
-    password: str
+    token: str = Field(max_length=128)
+    password: str = Field(max_length=1024)
     full_name: str = Field("", max_length=200)
     totp: str | None = Field(None, max_length=12)
 
@@ -193,6 +301,9 @@ def accept_invite(body: AcceptIn, request: Request, response: Response, db: Sess
     if name:
         user.full_name = name  # الاسم الكامل كما يريد أن يظهر (في الشهادة وقوائم الصف)
     token = auth.create_session(db, user, client_ip(request), request.headers.get("user-agent", ""))
+    from marsad.desk import vault
+
+    vault.on_password(db, user, body.password, token)
     db.commit()
     _set_cookie(response, token)
     return me_payload(db, user)

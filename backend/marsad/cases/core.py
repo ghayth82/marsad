@@ -177,12 +177,10 @@ def encrypt_files(db: Session) -> bool:
 
 
 def case_folder(db: Session, c: Case) -> str:
-    """مجلد التحقيق باسمه؛ وإن تكرر الاسم في تحقيق أقدم أُلحق رقمه."""
-    from marsad.core import naming
-
-    name = naming.clean(c.title, 80) or f"تحقيق {c.id}"
-    twins = [o for o in db.scalars(select(Case).where(Case.id < c.id)) if (naming.clean(o.title, 80) or "") == name]
-    return f"{name} ({c.id})" if twins else name
+    """مجلد التحقيق برقمه لا بعنوانه: «قضية 0007». عنوان التحقيق قد يكشف موضوعه أو اسم شخص لمن يرى أسماء المجلدات
+    (نسخة على قرص خارجي، مشاركة الشاشة)، فيبقى داخل قاعدة البيانات وحدها. وثائق التحقيقات القديمة تبقى في مجلداتها
+    السابقة (باسم التحقيق) وتُقرأ من مساراتها المحفوظة؛ الوثائق الجديدة تُحفظ في مجلد الرقم."""
+    return f"قضية {c.id:04d}"
 
 
 def doc_name(number: int, filename: str, sha: str, when: datetime | None, encrypted: bool) -> str:

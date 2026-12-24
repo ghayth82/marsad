@@ -65,22 +65,40 @@ def clean(data: dict) -> dict:
             "reliability_reason": _clip(data.get("reliability_reason"), 1000), "notes": _clip(data.get("notes"), 5000)}
 
 
-def enc(obj) -> str:
+def enc(obj, ring=None, cid: int | None = None) -> str:
+    """بمفتاح المصدر (الخزنة الخاصة) إن وُجد؛ وإلا بسر البرنامج (مصدر لم يُنقل بعد إلى التشفير الخاص)."""
+    from marsad.desk import vault
+
+    dek = ring.dek(cid) if ring is not None and cid is not None else None
+    if dek is not None:
+        return vault.enc_with(dek, obj)
     return crypto.encrypt(json.dumps(obj, ensure_ascii=False))
 
 
-def dec(token: str, default=None):
+def dec(token: str, default=None, ring=None, cid: int | None = None):
     if not token:
         return default
+    from marsad.desk import vault
+
     try:
+        if token.startswith(vault.PREFIX):
+            return vault.dec_with(ring.dek(cid) if ring is not None and cid is not None else None, token)
         return json.loads(crypto.decrypt(token))
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, Exception):  # noqa: BLE001 — مفتاح غير متاح أو بيانات تالفة
         return default
 
 
-def data_of(c: Contact) -> dict:
-    d = dec(c.data_enc, None)
+LOCKED = {"name": "(مقفل: افتح دفترك)", "title": "", "org": "", "field": "", "methods": [], "reliability": None,
+          "reliability_reason": "", "notes": "", "unreadable": True, "locked": True}
+
+
+def data_of(c: Contact, ring=None) -> dict:
+    d = dec(c.data_enc, None, ring, c.id)
     if d is None:
+        from marsad.desk import vault
+
+        if c.data_enc.startswith(vault.PREFIX):
+            return dict(LOCKED)
         return {"name": "(تعذّر فك التشفير)", "title": "", "org": "", "field": "", "methods": [], "reliability": None,
                 "reliability_reason": "", "notes": "", "unreadable": True}
     return d
@@ -129,9 +147,9 @@ def names(db: Session, ids) -> dict[int, str]:
 
 
 def view(db: Session, user: User, c: Contact, full: bool = False,
-         shares: list | None = None, who: dict[int, str] | None = None, data: dict | None = None) -> dict:
+         shares: list | None = None, who: dict[int, str] | None = None, data: dict | None = None, ring=None) -> dict:
     """shares/who: محمّلة مسبقًا للقائمة كلها (استعلامان بدل استعلامين لكل مصدر). data: ما فُك تشفيره سلفًا."""
-    d = data if data is not None else data_of(c)
+    d = data if data is not None else data_of(c, ring)
     if shares is None:
         shares = list(db.scalars(select(ContactShare).where(ContactShare.contact_id == c.id)))
     out = {"id": c.id, **d, "reliability_ar": RELIABILITY.get(d.get("reliability") or 0, ""),
@@ -145,25 +163,25 @@ def view(db: Session, user: User, c: Contact, full: bool = False,
     else:  # صاحب المصدر وحده يعرف مع من شاركه
         out["shared_with"] = [{"id": s.user_id, "name": who.get(s.user_id, "")} for s in shares]
     if full:
-        out["links"] = links_view(db, c)
+        out["links"] = links_view(db, c, ring)
         logs = list(db.scalars(select(ContactLog).where(ContactLog.contact_id == c.id).order_by(ContactLog.at.desc()).limit(200)))
         lw = names(db, [x.user_id for x in logs])
         out["log"] = [{"id": x.id, "at": x.at.isoformat(), "method": x.method, "method_ar": LOG_METHODS.get(x.method, x.method),
-                       "note": dec(x.note_enc, ""), "by": lw.get(x.user_id, "")} for x in logs]
+                       "note": dec(x.note_enc, "", ring, c.id), "by": lw.get(x.user_id, "")} for x in logs]
     return out
 
 
-def view_many(db: Session, user: User, contacts: list[Contact], data: dict[int, dict] | None = None) -> list[dict]:
+def view_many(db: Session, user: User, contacts: list[Contact], data: dict[int, dict] | None = None, ring=None) -> list[dict]:
     ids = [c.id for c in contacts]
     by: dict[int, list] = {i: [] for i in ids}
     for k in range(0, len(ids), 500):
         for s in db.scalars(select(ContactShare).where(ContactShare.contact_id.in_(ids[k:k + 500]))):
             by[s.contact_id].append(s)
     who = names(db, [c.owner_id for c in contacts] + [s.user_id for v in by.values() for s in v])
-    return [view(db, user, c, shares=by[c.id], who=who, data=(data or {}).get(c.id)) for c in contacts]
+    return [view(db, user, c, shares=by[c.id], who=who, data=(data or {}).get(c.id), ring=ring) for c in contacts]
 
 
-def links_view(db: Session, c: Contact) -> list[dict]:
+def links_view(db: Session, c: Contact, ring=None) -> list[dict]:
     from marsad.models.analysis import Entity
     from marsad.models.claims import Claim
 
@@ -179,33 +197,41 @@ def links_view(db: Session, c: Contact) -> list[dict]:
             x = cl.get(r.target_id)
             title, path = ((x.text[:160] if x else "(حُذف)"), f"/claims/{r.target_id}")
         out.append({"id": r.id, "kind": r.kind, "target_id": r.target_id, "title": title, "path": path,
-                    "note": dec(r.note_enc, ""), "created_at": r.created_at.isoformat()})
+                    "note": dec(r.note_enc, "", ring, c.id), "created_at": r.created_at.isoformat()})
     return out
 
 
 # ---------- الكتابة ----------
 
-def create(db: Session, user: User, data: dict) -> Contact:
+def create(db: Session, user: User, data: dict, ring) -> Contact:
+    """مصدر جديد بمفتاح خاص به، مغلّف لصاحبه وحده (الخزنة: desk/vault.py). يحتاج الدفتر مفتوحًا."""
     d = clean(data)
-    c = Contact(owner_id=user.id, data_enc=enc(d))
+    dek = ring.new_contact_key()
+    c = Contact(owner_id=user.id, data_enc="")
     db.add(c)
     db.flush()
+    ring.grant(c.id, dek, user)
+    c.data_enc = enc(d, ring, c.id)
     return c
 
 
-def update(c: Contact, data: dict) -> None:
-    c.data_enc = enc(clean(data))
+def update(c: Contact, data: dict, ring) -> None:
+    from marsad.desk import vault
+
+    if c.data_enc.startswith(vault.PREFIX) and ring.dek(c.id) is None:
+        raise vault.VaultLocked("دفتر مصادرك مقفل في هذه الجلسة. افتحه بكلمة مرورك ثم أعد المحاولة.")
+    c.data_enc = enc(clean(data), ring, c.id)
     c.updated_at = utcnow()
 
 
-def add_log(db: Session, user: User, c: Contact, at: datetime | None, method: str, note: str) -> ContactLog:
+def add_log(db: Session, user: User, c: Contact, at: datetime | None, method: str, note: str, ring=None) -> ContactLog:
     at = at or utcnow()
     if at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
     if at > utcnow():
         raise ContactError("تاريخ التواصل في المستقبل. اختر تاريخ اليوم أو ما قبله.")
     lg = ContactLog(contact_id=c.id, user_id=user.id, at=at, method=method if method in LOG_METHODS else "other",
-                    note_enc=enc(_clip(note, 3000)) if note.strip() else "")
+                    note_enc=enc(_clip(note, 3000), ring, c.id) if note.strip() else "")
     db.add(lg)
     last = c.last_contacted_at
     if last is not None and last.tzinfo is None:
@@ -377,9 +403,12 @@ def parse(raw: bytes, filename: str) -> tuple[list[dict], dict]:
     return parse_table(raw, filename)
 
 
-def preview(db: Session, user: User, rows: list[dict]) -> list[dict]:
+def preview(db: Session, user: User, rows: list[dict], ring=None) -> list[dict]:
     """كل سطر: ما سيُحفظ، أو سبب رفضه، وهل يشبه مصدرًا في دفترك بالاسم نفسه."""
-    existing = {normalize_ar(data_of(c).get("name", "")) for c in db.scalars(select(Contact).where(Contact.owner_id == user.id))}
+    mine = list(db.scalars(select(Contact).where(Contact.owner_id == user.id)))
+    if ring is not None:
+        ring.preload([c.id for c in mine])
+    existing = {normalize_ar(data_of(c, ring).get("name", "")) for c in mine}
     seen: set[str] = set()
     out = []
     for r in rows[:MAX_IMPORT]:

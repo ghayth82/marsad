@@ -21,6 +21,16 @@ class User(Base):
 
     totp_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    # إعادة ربط التطبيق: السر الجديد ينتظر هنا حتى يُؤكَّد برمز منه، والقديم يبقى يعمل حتى ذلك
+    totp_pending_secret: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    # مفتاح دفتر المصادر الخاص بالمستخدم (X25519): العام مكشوف، والخاص مغلّف بكلمة سرّه وبرمز الاسترداد،
+    # فلا يقرأ الدفتر المدير ولا من يملك النسخ الاحتياطية (desk/vault.py)
+    contacts_pub: Mapped[str | None] = mapped_column(Text, nullable=True)
+    contacts_priv_pw: Mapped[str | None] = mapped_column(Text, nullable=True)
+    contacts_priv_rc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # بصمات الأجهزة التي دخل منها (تنبيه «دخول من جهاز جديد»)، آخر 20
+    known_devices: Mapped[list] = mapped_column(JSON, default=list)
 
     failed_logins: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
@@ -106,6 +116,9 @@ class SessionToken(Base):
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime)
     ip: Mapped[str] = mapped_column(String(64), default="")
     user_agent: Mapped[str] = mapped_column(String(300), default="")
+    last_seen_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # المفتاح الخاص لدفتر المصادر مغلّفًا بمفتاح مشتق من رمز الجلسة (في متصفح المستخدم وحده؛ القاعدة فيها بصمته فقط)
+    contacts_key: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
 class Invite(Base):

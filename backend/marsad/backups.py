@@ -74,7 +74,7 @@ DB_GROUPS: dict[str, dict] = {
     "engines_log": {"label": "سجل تشغيل المحركات", "hint": "ما شُغّل من مهام الذكاء الاصطناعي ونتائجه وقرارات الدمج",
                     "tables": ["engine_batches", "engine_runs", "engine_decisions", "merge_runs"]},
     "desk": {"label": "عمل الصحفي اليومي", "hint": "جهات الاتصال (مشفّرة)، طلبات المعلومات، قوائم «قبل النشر»، الترجمات",
-             "tables": ["contacts", "contact_shares", "contact_links", "contact_logs", "info_requests", "prepublish_checks",
+             "tables": ["contacts", "contact_keys", "contact_shares", "contact_links", "contact_logs", "info_requests", "prepublish_checks",
                         "translations"]},
     "reports": {"label": "التقارير والتنبيهات والتدريب", "hint": "الموجز والتقارير، التنبيهات وإرسالها، التمارين وإجاباتها، والصفوف والواجبات والدروس",
                 "tables": ["reports", "notifications", "alert_deliveries", "exercises", "submissions", "webhook_deliveries",

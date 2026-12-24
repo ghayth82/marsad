@@ -27,6 +27,19 @@ class Contact(Base):
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class ContactKey(Base):
+    """مفتاح المصدر (عشوائي) مغلّفًا بالمفتاح العام لكل من يحق له قراءته: صاحبه ومن شاركه معه."""
+
+    __tablename__ = "contact_keys"
+    __table_args__ = (UniqueConstraint("contact_id", "user_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    contact_id: Mapped[int] = mapped_column(ForeignKey("contacts.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    wrapped: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class ContactShare(Base):
     """مشاركة مصدر مع زميل بعينه (يراه ويسجّل تواصله، ولا يعدّله)."""
 

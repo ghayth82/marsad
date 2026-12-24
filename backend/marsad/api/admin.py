@@ -162,8 +162,8 @@ class RoleAssign(BaseModel):
 
 
 class UserIn(BaseModel):
-    email: str
-    full_name: str = ""
+    email: str = Field(max_length=255)
+    full_name: str = Field("", max_length=200)
     roles: list[RoleAssign]
 
 
@@ -290,6 +290,51 @@ def reset_totp(user_id: int, actor: User = Depends(manage_users), db: Session = 
     auth.disable_totp(db, actor, user)
     db.commit()
     return user_out(user)
+
+
+# ---------- سياسة الأمان ----------
+
+class Require2faIn(BaseModel):
+    roles: list[str] = Field(default_factory=list, max_length=50)
+
+
+@router.get("/settings/security")
+def get_security_policy(_: User = Depends(manage_users), db: Session = Depends(get_db)):
+    """سياسة اختيارية: أدوار يُلزم أصحابها بالتحقق بخطوتين، ومن منهم لم يفعّله بعد."""
+    roles = list(rbac.get_setting(db, auth.REQUIRE_2FA_KEY, []) or [])
+    missing = [user_out(u) for u in db.scalars(select(User).where(User.is_active.is_(True)))
+               if not u.totp_enabled and any(ur.role and ur.role.key in roles for ur in u.roles)]
+    return {"require_2fa_roles": roles, "missing": missing}
+
+
+@router.put("/settings/security")
+def put_security_policy(body: Require2faIn, actor: User = Depends(manage_users), db: Session = Depends(get_db)):
+    known = {r.key for r in db.scalars(select(Role))}
+    roles = sorted({r for r in body.roles if r in known})
+    rbac.set_setting(db, auth.REQUIRE_2FA_KEY, roles, actor)  # يُسجَّل في سجل العمليات «تغيير إعداد»
+    db.commit()
+    return get_security_policy(actor, db)
+
+
+class PrivacyIn(BaseModel):
+    block_cloud_case_data: bool
+
+
+@router.get("/settings/privacy")
+def get_privacy(_: User = Depends(manage_system), db: Session = Depends(get_db)):
+    """«لا تُرسل بيانات التحقيقات إلى خدمات سحابية» (مفعّل افتراضيًا: قانون حماية البيانات الشخصية)."""
+    from marsad.engines.service import block_cloud_personal
+
+    return {"block_cloud_case_data": block_cloud_personal(db)}
+
+
+@router.put("/settings/privacy")
+def put_privacy(body: PrivacyIn, actor: User = Depends(manage_system), db: Session = Depends(get_db)):
+    from marsad.engines.service import PRIVACY_KEY
+
+    rbac.set_setting(db, PRIVACY_KEY, body.block_cloud_case_data, actor)
+    db.commit()
+    return {"block_cloud_case_data": body.block_cloud_case_data}
 
 
 # ---------- الإعدادات ----------
@@ -784,3 +829,64 @@ def restore(body: RestoreIn, actor: User = Depends(require("system.manage")), db
     s.close()
     return {"restored": body.name, "records": sum(r["tables"].values()), "safety_copy": safety.name,
             "note": "استُعيدت البيانات. سجّل الدخول من جديد إن طُلب منك."}
+
+
+# ---------- صحة النظام ----------
+
+@router.get("/system-health")
+def system_health(_: User = Depends(manage_system), db: Session = Depends(get_db)):
+    """للمدير: حجم القاعدة وأكبر فهارسها، تأخر الطابور، أبطأ الطلبات خلال 24 ساعة، نبضة العامل، والمساحة الحرة."""
+    import shutil
+    from datetime import timezone
+
+    from sqlalchemy import text as _t
+
+    from marsad.core.paths import ensure_storage
+    from marsad.core.security_mw import slowest
+    from marsad.db import get_engine
+    from marsad.models import SystemSetting
+    from marsad.tasks import HEARTBEAT_KEY
+
+    eng = get_engine()
+    out: dict = {"dialect": eng.dialect.name, "db_bytes": None, "indexes": [], "tables": [], "queue": None}
+    try:
+        if eng.dialect.name == "postgresql":
+            out["db_bytes"] = db.execute(_t("SELECT pg_database_size(current_database())")).scalar()
+            out["indexes"] = [{"name": n, "table": t, "bytes": b} for n, t, b in db.execute(_t(
+                "SELECT indexrelname, relname, pg_relation_size(indexrelid) FROM pg_stat_user_indexes "
+                "ORDER BY 3 DESC LIMIT 10"))]
+            out["tables"] = [{"name": n, "bytes": b} for n, b in db.execute(_t(
+                "SELECT relname, pg_total_relation_size(relid) FROM pg_stat_user_tables ORDER BY 2 DESC LIMIT 10"))]
+            if db.execute(_t("SELECT to_regclass('procrastinate_jobs')")).scalar():
+                row = db.execute(_t("SELECT count(*), min(scheduled_at), min(e.at) FROM procrastinate_jobs j "
+                                    "LEFT JOIN LATERAL (SELECT min(at) AS at FROM procrastinate_events WHERE job_id = j.id) e ON true "
+                                    "WHERE j.status = 'todo'")).first()
+                oldest = row[2] if row else None
+                out["queue"] = {"waiting": row[0] if row else 0,
+                                "oldest_wait_s": int((datetime.now(timezone.utc) - oldest).total_seconds()) if oldest else 0}
+        else:
+            from pathlib import Path as _P
+
+            f = eng.url.database
+            out["db_bytes"] = _P(f).stat().st_size if f and _P(f).exists() else None
+    except Exception as e:  # noqa: BLE001 — صفحة تشخيص: لا تفشل كلها لأن رقمًا واحدًا تعذّر
+        out["error"] = str(e)[:200]
+        db.rollback()
+    hb = db.get(SystemSetting, HEARTBEAT_KEY)
+    out["worker_heartbeat"] = hb.value if hb else None
+    if hb and hb.value:
+        try:
+            out["worker_age_s"] = int((datetime.now(timezone.utc) - datetime.fromisoformat(hb.value)).total_seconds())
+        except ValueError:
+            out["worker_age_s"] = None
+    p = ensure_storage()
+    disks = []
+    for label, where in (("مجلد البيانات", p.root), ("مجلد النسخ الاحتياطي", p.backups)):
+        try:
+            u = shutil.disk_usage(where)
+            disks.append({"label": label, "path": str(where), "free": u.free, "total": u.total})
+        except OSError:
+            disks.append({"label": label, "path": str(where), "free": None, "total": None})
+    out["disks"] = disks
+    out["slowest"] = slowest()
+    return out

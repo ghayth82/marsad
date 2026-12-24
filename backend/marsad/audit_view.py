@@ -73,6 +73,12 @@ ACTIONS: dict[str, str] = {
     "stories.approve": "اعتماد مسودة قصة", "story.merge": "دمج قصتين", "story.move_item": "نقل خبر بين القصص",
     "tip.claim": "بلاغ صار ادّعاءً", "tip.reject": "رفض بلاغ",
     "totp.enabled": "تفعيل التحقق الثنائي", "totp.disabled": "إيقاف التحقق الثنائي",
+    "totp.rebound": "ربط التحقق بخطوتين بتطبيق جديد", "login.new_device": "دخول من جهاز جديد",
+    "login.account_slowed": "إبطاء الدخول إلى حساب بعد محاولات خاطئة من أجهزة مختلفة",
+    "session.ended": "إنهاء جلسة على جهاز", "session.ended_others": "إنهاء الجلسات على الأجهزة الأخرى",
+    "vault.recovery_code": "إنشاء رمز استرداد دفتر المصادر", "vault.recovered": "فتح دفتر المصادر برمز الاسترداد",
+    "vault.start_over": "بدء دفتر مصادر جديد (القديم مقفل)", "security.require_2fa": "سياسة التحقق بخطوتين الإلزامي",
+    "setup.code_rejected": "رمز إعداد خاطئ عند أول تشغيل", "engines.cloud_personal": "إرسال نص من تحقيق إلى خدمة ذكاء اصطناعي سحابية (بسبب مكتوب)",
     "training.grade": "تصحيح تمرين",
     "training.copy": "نسخ حالة معتمدة إلى التدريب", "training.review": "مراجعة تمرين منسوخ ونشره",
     "class.create": "إنشاء صف دراسي", "class.code": "تغيير رمز انضمام صف", "class.invite": "دعوة طالب إلى صف",
@@ -111,7 +117,8 @@ TARGET = {"claim": "ادّعاء", "user": "مستخدم", "role": "دور", "se
 
 SETTINGS = {"four_eyes": "قاعدة «المراجعة الثنائية»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
             "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي",
-            "backup.packages": "باقات النسخ الاحتياطي", "prepublish.settings": "قائمة «قبل النشر»", "foi.settings": "مهلة طلبات المعلومات", "rbac.known_permissions": "قائمة الصلاحيات المعروفة"}
+            "backup.packages": "باقات النسخ الاحتياطي", "prepublish.settings": "قائمة «قبل النشر»", "foi.settings": "مهلة طلبات المعلومات", "rbac.known_permissions": "قائمة الصلاحيات المعروفة",
+            "security.require_2fa_roles": "أدوار يلزمها التحقق بخطوتين", "privacy.cloud_case_data": "منع إرسال بيانات التحقيقات إلى خدمات سحابية"}
 
 KEYS = {"label": "الحكم", "grade": "درجة الدليل", "evidence_grade": "درجة الدليل", "status": "الحالة", "note": "ملاحظة",
         "reason": "السبب", "verdict_id": "رقم الحكم", "text": "النص", "value": "القيمة", "enabled": "مفعّل", "on": "مفعّل",

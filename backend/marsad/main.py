@@ -22,21 +22,27 @@ from marsad.rbac.service import seed_builtin_roles
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 MAX_REQUEST_BYTES = 650 * 1024 * 1024  # أكبر طلب: فيديو المختبر (600 ميغابايت) وهامش؛ تحقيقات: 500 ميغابايت للطلب الواحد
 TOO_LARGE = "الملفات أكبر من الحد المسموح في طلب واحد. ارفعها على دفعات أصغر."
+MAX_JSON_BYTES = 2 * 1024 * 1024  # طلب ليس رفع ملفات (نموذج، JSON): 2 ميغابايت تكفي أطول نص
+TOO_LARGE_JSON = "الطلب أكبر من المسموح (2 ميغابايت). إن كان نصًا طويلًا فقسّمه، وإن كان ملفًا فارفعه ملفًا."
 
 
 class BodyLimit:
     """يرفض الطلب الأكبر من الحد قبل قراءته كله: من Content-Length إن وُجد، وإلا بعدّ ما يصل."""
 
-    def __init__(self, app, limit: int = MAX_REQUEST_BYTES):
-        self.app, self.limit = app, limit
+    def __init__(self, app, limit: int = MAX_REQUEST_BYTES, json_limit: int = MAX_JSON_BYTES):
+        self.app, self.limit, self.json_limit = app, limit, json_limit
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
         headers = dict(scope.get("headers") or [])
         cl = headers.get(b"content-length", b"")
-        if cl.isdigit() and int(cl) > self.limit:
-            return await JSONResponse({"detail": TOO_LARGE}, status_code=413)(scope, receive, send)
+        ctype = headers.get(b"content-type", b"").split(b";")[0].strip().lower()
+        # رفع الملفات وحده يصل إلى الحد الكبير؛ ما عداه (دخول، نموذج، JSON) حدّه صغير: بريد بستين ميغابايت لا يصل
+        limit = self.limit if ctype in (b"multipart/form-data", b"application/octet-stream") else self.json_limit
+        message = TOO_LARGE if limit == self.limit else TOO_LARGE_JSON
+        if cl.isdigit() and int(cl) > limit:
+            return await JSONResponse({"detail": message}, status_code=413)(scope, receive, send)
         seen = 0
 
         async def counted():
@@ -44,10 +50,10 @@ class BodyLimit:
             msg = await receive()
             if msg["type"] == "http.request":
                 seen += len(msg.get("body", b""))
-                if seen > self.limit:
+                if seen > limit:
                     from fastapi import HTTPException
 
-                    raise HTTPException(413, TOO_LARGE)
+                    raise HTTPException(413, message)
             return msg
 
         return await self.app(scope, counted, send)
@@ -153,6 +159,10 @@ def _bootstrap() -> None:
     db = next(get_db())
     try:
         seed_builtin_roles(db)
+        from marsad.auth.setup_code import announce
+        from marsad.models import User as _U
+
+        announce(db.query(_U.id).first() is None)  # الخادم قبل الإعداد: رمز الإعداد في السجل
         from marsad.backups import ensure_daily
 
         ensure_daily(db)  # النسخة اليومية باقة قابلة للتعديل
@@ -240,12 +250,20 @@ async def lifespan(app: FastAPI):
 
 
 def create_app(static_dir: Path | None = None) -> FastAPI:
-    app = FastAPI(title="مرصد التحقق", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")
+    # توثيق الواجهة البرمجية الداخلية مغلق إلا لمن يطلبه صراحةً (MARSAD_API_DOCS=1)؛ الواجهة العامة: /api/api-access/openapi.json
+    docs = os.environ.get("MARSAD_API_DOCS") == "1"
+    app = FastAPI(title="مرصد التحقق", lifespan=lifespan, docs_url="/api/docs" if docs else None,
+                  openapi_url="/api/openapi.json" if docs else None, redoc_url=None)
     app.add_middleware(RetryWhenBusy)
     app.add_middleware(BodyLimit)
     from marsad.core.idempotency import Idempotency
 
     app.add_middleware(Idempotency)  # ضغطتان على زر واحد = طلب واحد (ترويسة Idempotency-Key من الواجهة)
+    from marsad.core.security_mw import HostAllowlist, SecurityHeaders, Timing
+
+    app.add_middleware(Timing)  # أبطأ الطلبات لصفحة «صحة النظام» (في الذاكرة)
+    app.add_middleware(SecurityHeaders)
+    app.add_middleware(HostAllowlist)  # الأخير يعمل أولًا: اسم مضيف غريب لا يصل إلى شيء
     app.add_exception_handler(OverflowError, _big_int)
 
     from sqlalchemy.exc import DataError

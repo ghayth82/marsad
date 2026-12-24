@@ -76,7 +76,7 @@ def test_encryption_at_rest_and_custody_chain(admin):
     db = next(get_db())
     d = db.query(CaseDocument).filter_by(case_id=cid).one()
     # الافتراضي (قرار غيث): الوثيقة مقروءة من ويندوز في «التحقيقات/اسم التحقيق» باسم يدل عليها
-    assert d.path.startswith("التحقيقات/قضية سرية/وثيقة 01 - note - ") and d.path.endswith(".txt")
+    assert d.path.startswith(f"التحقيقات/قضية {cid:04d}/وثيقة 01 - note - ") and d.path.endswith(".txt")
     assert d.sha256[:8] in d.path
     assert data_file(d.path).read_bytes() == secret.encode()
     # وما في قاعدة البيانات يبقى مشفّرًا

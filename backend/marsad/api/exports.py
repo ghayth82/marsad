@@ -592,7 +592,8 @@ def _case_out(db: Session, c, user: User, obj, fmt: str, label: str, detail: str
     ctx = ex.context(db)
     core.custody(db, c, user, "export", detail=f"{detail} ({fmt})")
     db.commit()
-    return ex.respond(obj, fmt, ctx, key="cases", label=label, title=c.title, folders=(core.case_folder(db, c),),
+    # اسم الملف برقم التحقيق لا بعنوانه (كمجلده): العنوان قد يكشف الموضوع لمن يرى أسماء الملفات
+    return ex.respond(obj, fmt, ctx, key="cases", label=label, title=core.case_folder(db, c), folders=(core.case_folder(db, c),),
                       save=not core.encrypt_files(db), autoprint=auto)
 
 

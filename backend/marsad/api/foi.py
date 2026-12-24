@@ -285,7 +285,11 @@ def download(rid: int, idx: int, user: User = Depends(use), db: Session = Depend
     path = data_file(a["path"])
     if not path.exists():
         raise HTTPException(404, "ملف المرفق غير موجود في مجلد البيانات؛ ربما نُقل أو حُذف من خارج البرنامج.")
-    return FileResponse(path, headers={**naming.attachment(a.get("name") or path.name), "X-Content-Type-Options": "nosniff"})
+    from marsad.core.security_mw import attachment_headers
+
+    # يُنزَّل دائمًا ملفًا (لا تُفتح صفحة HTML مرفقة داخل البرنامج)، ولا يُشغَّل فيه شيء
+    return FileResponse(path, media_type="application/octet-stream",
+                        headers=attachment_headers(naming.attachment(a.get("name") or path.name)))
 
 
 @router.delete("/{rid}")

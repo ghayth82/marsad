@@ -66,6 +66,15 @@ def authenticate(db: Session, email: str, password: str, totp_code: str | None =
         record(db, user if user is not None and target[0] == "user" else None, action, *target, ip=ip)
         if r["ip_blocked"]:
             record(db, None, "login.ip_throttled", "ip", ip[:64], ip=ip)
+        if r.get("acct_slowed") and user is not None:
+            record(db, None, "login.account_slowed", "user", str(user.id), ip=ip)
+        if user is not None and (r["locked"] or r.get("acct_slowed")) and throttle.should_notify(em):
+            from marsad.models.engines import Notification
+
+            db.add(Notification(user_id=user.id, kind="account.login_failures",
+                                text="محاولات دخول خاطئة كثيرة على حسابك"
+                                     + (f" (آخرها من {ip})" if ip else "")
+                                     + ". إن لم تكن أنت فغيّر كلمة مرورك وفعّل التحقق بخطوتين. /me#sessions"))
         db.commit()
         return generic
 
@@ -80,7 +89,7 @@ def authenticate(db: Session, email: str, password: str, totp_code: str | None =
     if user.totp_enabled:
         if not totp_code:
             raise AuthError("أدخل رمز التحقق بخطوتين")
-        if not pyotp.TOTP(user.totp_secret).verify(totp_code.strip(), valid_window=1):
+        if not pyotp.TOTP(user.totp_secret).verify(totp_code.strip()[:12], valid_window=1):
             user.failed_logins += 1
             fail("login.totp_failed", ("user", str(user.id)))
             raise AuthError("رمز التحقق بخطوتين غير صحيح")
@@ -94,12 +103,76 @@ def authenticate(db: Session, email: str, password: str, totp_code: str | None =
     return user
 
 
-def create_session(db: Session, user: User, ip: str = "", user_agent: str = "") -> str:
+def device_label(user_agent: str) -> str:
+    """وصف قصير للجهاز من ترويسة المتصفح: «Chrome على Windows»."""
+    ua = user_agent or ""
+    browser = next((n for k, n in (("Edg/", "Edge"), ("OPR/", "Opera"), ("Firefox/", "Firefox"), ("Chrome/", "Chrome"),
+                                   ("Safari/", "Safari"), ("python", "برنامج"), ("curl", "برنامج")) if k.lower() in ua.lower()), "متصفح")
+    osn = next((n for k, n in (("Windows", "Windows"), ("Android", "Android"), ("iPhone", "iPhone"), ("iPad", "iPad"),
+                               ("Mac OS", "Mac"), ("Linux", "Linux")) if k in ua), "")
+    return f"{browser} على {osn}" if osn else browser
+
+
+def _device_key(user_agent: str) -> str:
+    return hashlib.sha256(device_label(user_agent).encode()).hexdigest()[:16]
+
+
+def create_session(db: Session, user: User, ip: str = "", user_agent: str = "", notify_new_device: bool = False) -> str:
     token = secrets.token_urlsafe(32)
     db.add(SessionToken(token_hash=_hash_token(token), user_id=user.id,
                         expires_at=utcnow() + timedelta(hours=get_settings().session_hours),
-                        ip=ip[:64], user_agent=user_agent[:300]))
+                        ip=ip[:64], user_agent=user_agent[:300], last_seen_at=utcnow()))
+    key = _device_key(user_agent)
+    known = list(user.known_devices or [])
+    if key not in known:
+        if notify_new_device and known:  # أول دخول على الإطلاق ليس «جهازًا جديدًا»
+            from marsad.models.engines import Notification
+
+            db.add(Notification(user_id=user.id, kind="account.new_device",
+                                text=f"دخول إلى حسابك من جهاز جديد ({device_label(user_agent)}"
+                                     + (f"، من {ip[:64]}" if ip else "") + "). إن لم يكن أنت فأنهِ الجلسة من «الجلسات والأجهزة» "
+                                     "وغيّر كلمة مرورك. /me#sessions"))
+            record(db, user, "login.new_device", "user", str(user.id), None, {"device": device_label(user_agent)}, ip=ip)
+        user.known_devices = (known + [key])[-20:]
     return token
+
+
+def sessions_of(db: Session, user: User, current_token: str | None) -> list[dict]:
+    cur = _hash_token(current_token) if current_token else None
+    rows = db.scalars(select(SessionToken).where(SessionToken.user_id == user.id, SessionToken.expires_at > utcnow())
+                      .order_by(SessionToken.created_at.desc()))
+    return [{"id": st.id, "device": device_label(st.user_agent), "ip": st.ip, "created_at": st.created_at.isoformat(),
+             "last_seen_at": (st.last_seen_at or st.created_at).isoformat(), "expires_at": st.expires_at.isoformat(),
+             "current": st.token_hash == cur} for st in rows]
+
+
+def end_session_by_id(db: Session, user: User, sid: int) -> bool:
+    st = db.get(SessionToken, sid)
+    if st is None or st.user_id != user.id:
+        return False
+    db.delete(st)
+    record(db, user, "session.ended", "user", str(user.id), None, {"device": device_label(st.user_agent), "ip": st.ip})
+    return True
+
+
+def end_other_sessions(db: Session, user: User, keep_token: str | None) -> int:
+    keep = _hash_token(keep_token) if keep_token else None
+    n = 0
+    for st in db.scalars(select(SessionToken).where(SessionToken.user_id == user.id)):
+        if st.token_hash != keep:
+            db.delete(st)
+            n += 1
+    record(db, user, "session.ended_others", "user", str(user.id), None, {"count": n})
+    return n
+
+
+def touch_session(db: Session, token: str | None) -> None:
+    """آخر نشاط للجلسة (مرة كل خمس دقائق على الأكثر)."""
+    if not token:
+        return
+    st = db.scalar(select(SessionToken).where(SessionToken.token_hash == _hash_token(token)))
+    if st is not None and (st.last_seen_at is None or utcnow() - st.last_seen_at > timedelta(minutes=5)):
+        st.last_seen_at = utcnow()
 
 
 def user_from_session(db: Session, token: str | None) -> User | None:
@@ -126,23 +199,89 @@ def end_all_sessions(db: Session, user: User) -> None:
 
 # ---------- التحقق بخطوتين ----------
 
-def start_totp(user: User) -> str:
-    user.totp_secret = pyotp.random_base32()
-    user.totp_enabled = False
-    return pyotp.TOTP(user.totp_secret).provisioning_uri(name=user.email, issuer_name="Marsad")
+def _check_password(user: User, password: str | None) -> None:
+    try:
+        _ph.verify(user.password_hash or "", password or "")
+    except (VerifyMismatchError, InvalidHashError):
+        raise AuthError("كلمة المرور غير صحيحة") from None
+
+
+def _check_code(user: User, code: str | None) -> None:
+    if not code or not user.totp_secret or not pyotp.TOTP(user.totp_secret).verify(code.strip()[:12], valid_window=1):
+        raise AuthError("رمز التحقق بخطوتين الحالي غير صحيح")
+
+
+def start_totp(user: User, password: str | None = None, code: str | None = None) -> str:
+    """ربط تطبيق المصادقة. إن كان التحقق بخطوتين مفعّلًا فإعادة الربط تحتاج كلمة المرور ورمزًا من التطبيق الحالي،
+    والسر الحالي يبقى يعمل حتى يُؤكَّد الجديد (فلا يوقفه من وصل إلى جلسة مفتوحة وحدها)."""
+    if user.totp_enabled:
+        _check_password(user, password)
+        _check_code(user, code)
+    user.totp_pending_secret = pyotp.random_base32()
+    return pyotp.TOTP(user.totp_pending_secret).provisioning_uri(name=user.email, issuer_name="Marsad")
 
 
 def confirm_totp(db: Session, user: User, code: str) -> None:
-    if not user.totp_secret or not pyotp.TOTP(user.totp_secret).verify(code.strip(), valid_window=1):
+    secret = user.totp_pending_secret
+    if not secret and not user.totp_enabled:  # ربط بدأ قبل الترقية (السر في totp_secret)
+        secret = user.totp_secret
+    if not secret or not pyotp.TOTP(secret).verify(code.strip()[:12], valid_window=1):
         raise AuthError("الرمز غير صحيح؛ تأكد من وقت جهازك وحاول مجددًا")
+    again = user.totp_enabled
+    user.totp_secret = secret
+    user.totp_pending_secret = None
     user.totp_enabled = True
-    record(db, user, "totp.enabled", "user", str(user.id))
+    record(db, user, "totp.rebound" if again else "totp.enabled", "user", str(user.id))
+    if again:
+        from marsad.models.engines import Notification
+
+        db.add(Notification(user_id=user.id, kind="account.totp_changed",
+                            text="رُبط التحقق بخطوتين لحسابك بتطبيق جديد؛ التطبيق السابق لم يعد يعمل. إن لم تفعل ذلك فأبلغ المسؤول فورًا. /me#security"))
+
+
+def disable_own_totp(db: Session, user: User, password: str, code: str) -> None:
+    """إيقاف التحقق بخطوتين بيد صاحبه: كلمة المرور ورمز من التطبيق، ويُبلَّغ ويُسجَّل."""
+    if not user.totp_enabled:
+        raise AuthError("التحقق بخطوتين غير مفعّل")
+    if is_required(db, user):
+        raise AuthError("التحقق بخطوتين إلزامي لدورك؛ لا يمكن إيقافه. أعد ربطه بتطبيق آخر إن غيّرت هاتفك.")
+    _check_password(user, password)
+    _check_code(user, code)
+    user.totp_enabled = False
+    user.totp_secret = None
+    user.totp_pending_secret = None
+    record(db, user, "totp.disabled", "user", str(user.id))
+    from marsad.models.engines import Notification
+
+    db.add(Notification(user_id=user.id, kind="account.totp_changed",
+                        text="أُوقف التحقق بخطوتين لحسابك. إن لم تفعل ذلك فغيّر كلمة مرورك وأبلغ المسؤول فورًا. /me#security"))
+
+
+REQUIRE_2FA_KEY = "security.require_2fa_roles"
+
+
+def is_required(db: Session, user: User) -> bool:
+    """سياسة اختيارية: التحقق بخطوتين إلزامي لأدوار يحددها المدير (المدير والمحرّر مثلًا)."""
+    from marsad.rbac.service import get_setting
+
+    roles = set(get_setting(db, REQUIRE_2FA_KEY, []) or [])
+    if not roles:
+        return False
+    return any(ur.role and ur.role.key in roles for ur in user.roles)
 
 
 def disable_totp(db: Session, actor: User, user: User) -> None:
+    """إعادة تعيين التحقق بخطوتين بيد المدير (هاتف ضاع): يُبلَّغ صاحب الحساب."""
     user.totp_enabled = False
     user.totp_secret = None
+    user.totp_pending_secret = None
     record(db, actor, "totp.disabled", "user", str(user.id))
+    if actor is not None and actor.id != user.id:
+        from marsad.models.engines import Notification
+
+        who = actor.full_name or actor.email
+        db.add(Notification(user_id=user.id, kind="account.totp_changed",
+                            text=f"أوقف «{who}» التحقق بخطوتين لحسابك. فعّله من جديد من «تفضيلاتي». إن لم تطلب ذلك فأبلغ المسؤول. /me#security"))
 
 
 # ---------- الدعوات وإعادة تعيين كلمة السر ----------
@@ -211,7 +350,7 @@ def accept_invite(db: Session, token: str, password: str, totp_code: str | None 
     if user.totp_enabled:
         if not totp_code:
             raise AuthError("أدخل رمز التحقق بخطوتين من تطبيقك لتكمل")
-        if not pyotp.TOTP(user.totp_secret).verify(totp_code.strip(), valid_window=1):
+        if not pyotp.TOTP(user.totp_secret).verify(totp_code.strip()[:12], valid_window=1):
             raise AuthError("رمز التحقق بخطوتين غير صحيح")
     user.password_hash = hash_password(password)
     inv.used_at = utcnow()
@@ -227,6 +366,9 @@ def change_password(db: Session, user: User, old: str, new: str, keep_token: str
     except (VerifyMismatchError, InvalidHashError):
         raise AuthError("كلمة المرور الحالية غير صحيحة") from None
     user.password_hash = hash_password(new)
+    from marsad.desk import vault
+
+    vault.change_password(user, old, new)  # مفتاح دفتر المصادر يُغلَّف بكلمة السر الجديدة
     keep = _hash_token(keep_token) if keep_token else None
     n = 0
     for st in db.scalars(select(SessionToken).where(SessionToken.user_id == user.id)):

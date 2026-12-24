@@ -65,7 +65,10 @@ def main(argv: list[str] | None = None) -> int:
 
     from marsad.main import app
 
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info", access_log=False)
+    # لا وسيط أمام الخادم على الجهاز: ترويسة X-Forwarded-For من أي برنامج محلي لا تُصدَّق (وإلا تجاوز قفل الدخول
+    # بادّعاء عنوان آخر لكل محاولة). الخادم وحده خلف Caddy يقرؤها (Dockerfile).
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info", access_log=False,
+                proxy_headers=False, forwarded_allow_ips="")
     return 0
 
 

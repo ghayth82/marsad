@@ -79,6 +79,7 @@ def get_translation(kind: str, tid: int, user: User = Depends(current_user), db:
 
 class RunIn(BaseModel):
     target: str = "ar"
+    cloud_reason: str | None = None  # سبب إرسال نص من تحقيق إلى خدمة سحابية (إن سمح المدير بذلك)
 
 
 @router.post("/{kind}/{tid}")
@@ -112,7 +113,12 @@ def run(kind: str, tid: int, body: RunIn, bg: BackgroundTasks, user: User = Depe
         case_id = getattr(db.get(Evidence, tid), "case_id", None)
     try:
         b = engines.create_batch(db, user, "translate", {"text": original, "target": svc.TARGETS[target]},
-                                 case_id=case_id, private=True)
+                                 case_id=case_id, private=True, cloud_reason=body.cloud_reason)
+    except engines.NeedsReason as e:
+        from fastapi.responses import JSONResponse
+
+        db.rollback()
+        return JSONResponse({"detail": str(e), "needs_reason": True}, status_code=409)
     except engines.EngineError as e:
         raise HTTPException(422, f"تعذّرت الترجمة: {e}") from None
     t = Translation(kind=kind, target_id=tid, source_lang=lang, target_lang=target, original=original, batch_id=b.id,

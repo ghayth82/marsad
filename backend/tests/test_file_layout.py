@@ -166,7 +166,7 @@ def test_old_hashed_files_are_renamed_and_moved(admin):
     assert gzip.decompress(data_file(page_rel).read_bytes()) == raw
     assert m.path == f"الصور والفيديو/2026-11/صورة - مظاهرة - {ih[:8]} - 2026-11-20.jpg" and data_file(m.path).read_bytes() == img
     assert db.query(Evidence).one().file_path == m.path
-    assert d.path == f"التحقيقات/عقود التوريد/وثيقة 03 - عقد التوريد - {dh[:8]} - 2026-11-20.pdf"
+    assert d.path == f"التحقيقات/قضية {d.case_id:04d}/وثيقة 03 - عقد التوريد - {dh[:8]} - 2026-11-20.pdf"
     assert data_file(d.path).read_bytes() == doc  # مقروءة من ويندوز (الافتراضي)
     assert s.html_path == f"أدوات التحقق/صفحات محفوظة/2026-11/صفحة - بيان الوزارة - {sh[:8]} - 2026-11-20.html"
     # لا يبقى شيء في الأماكن القديمة، والمجلدات الفارغة أُزيلت

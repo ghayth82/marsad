@@ -287,8 +287,10 @@ def document_file(cid: int, num: int, user: User = Depends(current_user), db: Se
     name = core.dec(c, d.filename_enc, f"doc-{d.number}")
     from urllib.parse import quote
 
+    from marsad.core.security_mw import attachment_headers
+
     return Response(raw, media_type="application/octet-stream",
-                    headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "X-Content-Type-Options": "nosniff"})
+                    headers=attachment_headers({"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}"}))
 
 
 @router.post("/cases/{cid}/documents/{num}/reprocess")
