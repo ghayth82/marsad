@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session, lazyload
 
 from marsad.analytics.topics import OTHER, TOPICS, governorates_in, topic_of
@@ -118,6 +118,14 @@ def platform_of(db: Session, c: Claim, cache: dict) -> str:
     if c.first_item_id not in cache:
         _fill_platforms(db, [c.first_item_id], cache)
     return cache[c.first_item_id]
+
+
+@event.listens_for(Session, "after_flush")
+@event.listens_for(Session, "after_transaction_end")
+def _forget_memo(session, *_):
+    """ذاكرة الطلب الواحد تُنسى عند أي كتابة أو نهاية معاملة، فلا تُرى أرقام قديمة في جلسة طويلة."""
+    session.info.pop("stats_claims_in", None)
+    session.info.pop("stats_platforms", None)
 
 
 def _claims_q():

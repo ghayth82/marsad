@@ -243,3 +243,17 @@ def test_outlets_envelope_paging_and_ids(admin):
     assert sorted(o["id"] for o in one["outlets"]) == sorted(want) and one["total"] == 2
     assert isinstance(admin.get("/api/outlets").json(), list)  # دون envelope: الشكل القديم
     assert admin.get("/api/outlets", params={"ids": "x"}).status_code == 422
+
+
+def test_request_memo_forgotten_after_write(admin, data):  # noqa: F811
+    from marsad.analytics import core
+    from marsad.db import get_db
+    from marsad.models.claims import Claim
+
+    db = next(get_db())
+    s, e = core.period(30)
+    n = len(core.claims_in(db, s, e))
+    db.add(Claim(text="ادّعاء في الجلسة نفسها", first_seen_at=NOW - timedelta(hours=2)))
+    db.commit()
+    assert len(core.claims_in(db, s, e)) == n + 1
+    db.close()
