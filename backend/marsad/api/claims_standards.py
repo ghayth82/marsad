@@ -156,7 +156,7 @@ def register(router: APIRouter) -> None:
                 "due_at": c.due_at.isoformat() if c.due_at else None, "assignee": names.get(c.assignee_id, ""),
                 "disagreement": core.disagreement(c),
                 "proposals": [{**core.verdict_view(v, core.verdict_notes(c)), "author": names.get(v.author_id, ""),
-                               "self": v.author_id == user.id} for v in props],
+                               "self": v.author_id == user.id, "blocked": core.self_block(db, user, c, v)} for v in props],
                 "evidence": {"count": len(c.evidence), "grades": grades,
                              "top": [{"title": (e.title or "")[:200], "note": (e.note or "")[:200], "grade": e.grade, "kind": e.kind,
                                       "url": e.url} for e in sorted(c.evidence, key=lambda e: {"قاطع": 0, "مؤشر قوي": 1}.get(e.grade, 2))[:5]]},
@@ -246,6 +246,17 @@ def register(router: APIRouter) -> None:
         for k, label in TRANSPARENCY_FIELDS:
             if vals.get(k):
                 blocks += [("h", label), ("p", vals[k])]
+            if k == "complaints":  # سجل الاعتراضات: الأعداد فقط، دون أسماء أصحابها (J2)
+                from datetime import datetime as _dt
+
+                from marsad.core.arabic import count_ar
+                from marsad.editorial import core as editorial
+
+                sm = editorial.summary(db, _dt.now().year)
+                if sm["total"]:
+                    blocks.append(("kv", [("الاعتراضات هذا العام", str(sm["total"])), ("قُبلت فصُحّح الحكم", str(sm["upheld"])),
+                                          ("رُفضت بسبب مكتوب", str(sm["rejected"])), ("ما زالت مفتوحة", str(sm["open"])),
+                                          ("مدة الرد المعلنة", count_ar(sm["days"], "day"))]))
             if k == "methodology":
                 blocks.append(("h", "تعريف الأحكام"))
                 blocks.append(("kv", [(g["term"], f"{g['definition']} مثال: {g['example']}") for g in st.GLOSSARY if g["kind"] == "core"]))
