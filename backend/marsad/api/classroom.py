@@ -1163,7 +1163,7 @@ def certificate(request: Request, auto: bool = False, user: User = Depends(parti
                 todo.append(f"<li>{escape(d['title'])}: {st['best_first']} من {st['total']} من أول محاولة. أعد الدرس بأسئلة جديدة ({when}).</li>")
         if not any(p.completed_at for p in prog.values()):
             raise HTTPException(422, "أتمم درسًا واحدًا على الأقل لتظهر شهادتك.")
-        body = (f"<div class=\"need\" role=\"alert\"><b>لم تبلغ درجة النجاح في أي درس بعد.</b><br>"
+        body = (f"<div class=\"need\" role=\"alert\"><div class=\"brand\">مرصد التحقق</div><b>لم تبلغ درجة النجاح في أي درس بعد.</b><br>"
                 f"النجاح في الدرس: {lessons.PASS_MARK} من 3 أسئلة على الأقل من أول محاولة. من لم ينجح يعيد الدرس بعد 24 ساعة بأسئلة بديلة."
                 f"<ul>{''.join(todo)}</ul><a class=\"b\" href=\"/training/lessons\">إلى الدروس</a></div>")
         return _page("الشهادة لم تكتمل", body, ex.PRINT_CSP)

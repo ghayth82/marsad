@@ -80,7 +80,7 @@ DB_GROUPS: dict[str, dict] = {
                 "tables": ["reports", "notifications", "alert_deliveries", "exercises", "submissions", "webhook_deliveries",
                            "bulletins", "season_rules",
                            "training_classes", "class_members", "assignments", "assignment_answers", "lesson_progress",
-                           "weekly_challenges", "challenge_entries"]},
+                           "weekly_challenges", "challenge_entries", "certificates", "class_invites", "peer_reviews", "hint_uses"]},
 }
 # جداول لا تُنسخ: جلسات الدخول (تنتهي وحدها)
 SKIP_TABLES = {"sessions", "session_tokens", "alembic_version"}

@@ -832,7 +832,7 @@ function Challenge({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
           {c.is_teacher && d.open_scope && <div className="msg" role="note">هذا تمرين عام: يستطيع الطلاب فتحه في «التمارين» ورؤية حله قبل التحدي. اختر تمرينًا «للصفوف فقط» إن أمكن.</div>}
           <h3>{ch.title}</h3>
           {ch.instructions && <p>{ch.instructions}</p>}
-          <MaterialPanel e={ch} hintUrl={c.is_teacher ? undefined : `/api/classroom/challenges/${ch.challenge_id}/hint`} onHint={() => l.reload()} done={!!d.mine} />
+          <MaterialPanel e={ch} hintUrl={c.is_teacher ? undefined : `/api/classroom/challenges/${ch.challenge_id}/hint`} onHint={() => l.reload()} done={!!d.mine} label="مادة التحدي" />
           {!c.is_teacher && !d.mine && (
             <form className="answer-form" onSubmit={(e) => { e.preventDefault(); run(() => api(`/api/classroom/challenges/${ch.challenge_id}/answer`, { method: "POST", body: f }), "سُلّمت إجابتك."); }}>
               <label className="fld">الحكم<select className="inp" value={f.label} onChange={(x) => setF({ ...f, label: x.target.value })}><option value="">اختر…</option>{d.labels?.map((x) => <option key={x}>{x}</option>)}</select></label>

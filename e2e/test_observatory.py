@@ -63,7 +63,7 @@ def main() -> int:
         page.get_by_role("tab", name="العمل").click()  # «المزيد» في بطاقة الادّعاء
         place = page.get_by_role("region", name="المكان والموضوع")
         expect(place.get_by_label("المحافظة")).to_have_value("الزرقاء")
-        expect(place.get_by_label("الموضوع")).to_have_value("الخدمات")
+        expect(place.get_by_role("combobox", name="الموضوع", exact=True)).to_have_value("الخدمات")
         expect(place.get_by_text(re.compile("اقتراح من النص"))).to_be_visible()
         place.get_by_label("المحافظة").select_option("عمّان")
         expect(place.get_by_text("حددهما الصحفي.")).to_be_visible()
@@ -138,6 +138,9 @@ def main() -> int:
         page.goto(f"{BASE}/observatory/map")
         expect(page.get_by_label("من", exact=True)).to_have_value(re.compile(r"^\d{1,2}/\d{1,2}/\d{4}$"))  # يوم/شهر/سنة لا شهر/يوم
         expect(page.locator("svg text").filter(has_text=re.compile("^جرش \\d+$"))).to_have_count(1)  # الأسماء الصغيرة في عمود بخط إشارة
+        # الافتراضي: ما حُكم بأنه مفبرك أو مضلل؛ هنا كل الادّعاءات
+        expect(page.get_by_role("combobox", name="ما يُعدّ")).to_have_value("false")
+        page.get_by_role("combobox", name="ما يُعدّ").select_option("all")
         z = page.locator('path[data-gov="الزرقاء"]')
         expect(z).to_have_attribute("aria-label", re.compile("الزرقاء: ادّعاءان"))
         expect(page.locator('path[data-gov="إربد"]')).to_have_attribute("aria-label", re.compile("ادّعاء واحد"))
@@ -149,7 +152,7 @@ def main() -> int:
         expect(side.get_by_role("link", name=re.compile("انقطاع المياه عن الزرقاء"))).to_be_visible()
         table = page.get_by_role("region", name="الأرقام في جدول")
         expect(table.get_by_role("row", name=re.compile("الزرقاء 2"))).to_be_visible()
-        page.get_by_role("combobox", name="الموضوع").select_option("الاقتصاد")
+        page.get_by_role("combobox", name="الموضوع", exact=True).select_option("الاقتصاد")
         expect(z).to_have_attribute("aria-label", re.compile("الزرقاء: ادّعاء واحد"))
         page.screenshot(path=SHOTS / "G5-03-map.png", full_page=True)
 

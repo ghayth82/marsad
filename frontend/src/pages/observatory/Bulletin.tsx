@@ -55,7 +55,8 @@ export function BulletinPage() {
   const create = (force = false) => submit(async () => {
     setMsg(null); setExisting(null);
     try {
-      const b = await api<Full>("/api/observatory/bulletins", { method: "POST", body: force ? { force: true } : {} });
+      // «at»: ضغطة جديدة طلب جديد (منع التكرار يعيد رد الضغطة السابقة دقيقة كاملة)، فيظهر «توجد مسودة لهذا الأسبوع»
+      const b = await api<Full>("/api/observatory/bulletins", { method: "POST", body: { force, at: Date.now() } });
       await l.reload();
       nav(`/observatory/bulletin/${b.id}`);
       setMsg({ k: "ok", t: "أُنشئت مسودة من الأيام السبعة الماضية. راجعها وعدّلها قبل الاعتماد." });

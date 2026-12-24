@@ -12,8 +12,8 @@ export type ExerciseView = { id: number; material: Material; evidence_total?: nu
 const EVIDENCE = { one: "دليل", two: "دليلان", few: "أدلة", many: "دليلًا", zero: "لا أدلة" };
 
 /** المادة كما انتشرت، ثم ما كُشف من أدلة. hintUrl: يكشف الطالب الدليل التالي بنفسه (يكلّف نقاطًا). */
-export function MaterialPanel({ e, hintUrl, hintBody, onHint, done }: { e: ExerciseView; hintUrl?: string; hintBody?: object;
-  onHint?: (x: ExerciseView) => void; done?: boolean }) {
+export function MaterialPanel({ e, hintUrl, hintBody, onHint, done, label = "مادة التمرين" }: { e: ExerciseView; hintUrl?: string; hintBody?: object;
+  onHint?: (x: ExerciseView) => void; done?: boolean; label?: string }) {
   const [busy, guard] = useSubmit();
   const [err, setErr] = useState("");
   const ev = e.material.evidence ?? [];
@@ -25,7 +25,7 @@ export function MaterialPanel({ e, hintUrl, hintBody, onHint, done }: { e: Exerc
   return (
     <>
       <h3 style={{ fontSize: 15, margin: "8px 0 4px" }}>المادة كما انتشرت</h3>
-      <div className="card" style={{ background: "var(--sf2)", whiteSpace: "pre-wrap" }} aria-label="مادة التمرين">{e.material.text}</div>
+      <div className="card" style={{ background: "var(--sf2)", whiteSpace: "pre-wrap" }} aria-label={label}>{e.material.text}</div>
       {e.material.url && <a href={e.material.url} target="_blank" rel="noreferrer noopener">المادة الأصلية</a>}
       {(ev.length > 0 || hidden > 0) && (
         <>

@@ -58,7 +58,7 @@ def main() -> int:
         # 1) المدرّس ينشئ صفًا
         t.goto(f"{BASE}/training/classes")
         expect(t.get_by_role("navigation", name="أقسام التدريب")).to_be_visible()
-        t.get_by_label("اسم الصف").fill(f"التحقق الرقمي {RUN}")
+        t.get_by_role("textbox", name="اسم الصف", exact=True).fill(f"التحقق الرقمي {RUN}")
         t.get_by_role("button", name="إنشاء الصف").click()
         expect(t.get_by_role("heading", name=f"التحقق الرقمي {RUN}")).to_be_visible()
         code = t.locator(".join-code").inner_text().strip()
@@ -173,19 +173,26 @@ def main() -> int:
                     break
                 assert "ليس هذا" in txt, txt  # الخطأ الأول لا يكشف الجواب
                 hinted = True
-        expect(s.get_by_text("أكملت هذا الدرس", exact=False)).to_be_visible()
+        done_msg = s.get_by_text(re.compile("نجحت في هذا الدرس|أكملت الدرس، لكن النجاح"))
+        expect(done_msg).to_be_visible()
+        passed = "نجحت" in done_msg.inner_text()  # النجاح سؤالان من ثلاثة من أول محاولة (الترتيب خاص بكل طالب)
         s.screenshot(path=SHOTS / "g4-07-lesson-390.png", full_page=True)
         s.goto(f"{BASE}/training/lessons")
         with s.expect_popup() as pop:
-            s.get_by_role("link", name=re.compile("شهادة مشاركة")).click()
+            s.get_by_role("link", name=re.compile("شهادة مشاركة" if passed else "ما الذي ينقص شهادتي")).click()
         cert = pop.value
         cert.wait_for_load_state()
-        expect(cert.get_by_role("heading", name="شهادة مشاركة")).to_be_visible()  # درس واحد من ستة
-        expect(cert.get_by_text("أكمل درسًا واحدًا من أصل 6 دروس", exact=False)).to_be_visible()
-        expect(cert.get_by_text("من أول محاولة", exact=False)).to_be_visible()
-        # على الهاتف تُصغَّر الشهادة لتُرى كاملة دون تمرير أفقي
-        assert cert.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "الشهادة أعرض من الهاتف"
-        expect(cert.get_by_text("الطالب سامر")).to_be_visible()
+        if passed:
+            expect(cert.get_by_role("heading", name="شهادة مشاركة")).to_be_visible()  # درس واحد من ستة
+            expect(cert.get_by_text("بإتمام درس واحد بنجاح من أصل 6 دروس", exact=False)).to_be_visible()
+            expect(cert.get_by_text("من أول محاولة", exact=False)).to_be_visible()
+            expect(cert.get_by_text("MRS-", exact=False).first).to_be_visible()  # رقم تسلسلي يُتحقق منه
+            # على الهاتف تُصغَّر الشهادة لتُرى كاملة دون تمرير أفقي
+            assert cert.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2"), "الشهادة أعرض من الهاتف"
+            expect(cert.get_by_text("الطالب سامر")).to_be_visible()
+        else:  # التخمين لا يعطي شهادة: يظهر ما ينقص وموعد الإعادة
+            expect(cert.get_by_text("لم تبلغ درجة النجاح", exact=False)).to_be_visible()
+            expect(cert.get_by_text("أعد الدرس", exact=False)).to_be_visible()
         body = cert.content()
         assert "مرصد التحقق" in body and not re.search("مؤت[ةه]|معهد الإعلام|Mutah|Jordan Media", body)
         cert.screenshot(path=SHOTS / "g4-08-certificate.png", full_page=True)
@@ -251,36 +258,39 @@ def main() -> int:
         expect(t.locator("nav.nav").get_by_role("link", name="تعلّم")).to_be_visible()
         t.screenshot(path=SHOTS / "g4-14-teacher-home-1440.png", full_page=True)
 
-        # 12) دعوة بالبريد: الرابط يُنسخ، والطالب يكتب اسمه عند التفعيل، والمدرّس يرى الشارة قبل ذلك ورابطًا جديدًا
+        # 12) دعوة بالبريد: رد واحد لكل بريد، رابط يرسله المدرّس بنفسه، حساب جديد لنطاق يسمح به المدير، وموافقة الطالب
+        assert admin.request.put(f"{BASE}/api/classroom/settings/domains", headers=H, data={"domains": ["example.com"]}).ok
         t.goto(f"{BASE}/training/classes")
         t.get_by_role("link", name=f"التحقق الرقمي {RUN}").click()
         t.get_by_role("tab", name="الطلاب").click()
         t.get_by_role("textbox", name="البريد").fill(f"new{RUN}@example.com")
-        t.get_by_role("button", name="أضف إلى الصف").click()
+        t.get_by_role("button", name="ادعُ إلى الصف").click()
+        expect(t.get_by_text("سُجّلت الدعوة", exact=False)).to_be_visible()
         expect(t.get_by_role("button", name="انسخ الرابط")).to_be_visible()
-        expect(t.get_by_text("لم يفعّل حسابه بعد").first).to_be_visible()
-        first_link = t.get_by_label("رابط الدعوة").last.input_value()
-        t.get_by_role("button", name="أنشئ رابط دعوة جديدًا").click()
-        # الرابط الجديد يُبطل السابق: نأخذ الجديد (يظهر في صف الطالب)
-        expect(t.get_by_label("رابط الدعوة")).to_have_count(2)
-        link = next(v for v in (x.input_value() for x in t.get_by_label("رابط الدعوة").all()) if v != first_link)
-        assert "/invite?token=" in link
+        link = t.get_by_label("رابط الدعوة").last.input_value()
+        assert "/join?invite=" in link
         t.screenshot(path=SHOTS / "g4-15-students-1440.png", full_page=True)
         n = context(390, 844).new_page()
         n.goto(link)
+        n.wait_for_url(re.compile(r"/invite\?token="))
         n.get_by_label("اسمك الكامل", exact=False).fill("ريم الطالبة")
         n.get_by_label("كلمة المرور (10 أحرف على الأقل)").fill(PASS)
         n.get_by_label("تأكيد كلمة المرور").fill(PASS)
         n.get_by_role("button", name="متابعة").click()
         n.wait_for_url(re.compile(r"/(\?|$|me)"))
         assert n.request.get(f"{BASE}/api/me").json()["full_name"] == "ريم الطالبة"
+        n.goto(f"{BASE}/training/classes")
+        inv = n.get_by_role("region", name="دعوات")
+        expect(inv).to_contain_text(f"التحقق الرقمي {RUN}")
+        inv.get_by_role("button", name="اقبل").click()
+        expect(n.get_by_role("heading", name=f"التحقق الرقمي {RUN}")).to_be_visible()
         t.reload()
         t.get_by_role("tab", name="الطلاب").click()
         expect(t.get_by_text("ريم الطالبة")).to_be_visible()
 
         # 13) إعدادات الصف: الاسم والأرشفة؛ وطالب من خارج الصف يرى «ليس صفك»
         t.get_by_role("button", name="إعدادات الصف").click()
-        t.get_by_label("اسم الصف").fill(f"التحقق الرقمي {RUN} — الشعبة 1")
+        t.get_by_role("textbox", name="اسم الصف", exact=True).fill(f"التحقق الرقمي {RUN} — الشعبة 1")
         t.get_by_role("button", name="احفظ الاسم").click()
         expect(t.get_by_role("heading", name=f"التحقق الرقمي {RUN} — الشعبة 1")).to_be_visible()
         other = user(f"other{RUN}@example.com", "طالب آخر", "trainee", 390, 844).new_page()
