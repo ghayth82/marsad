@@ -28,8 +28,9 @@ export function PrivacyGate({ cid, p, onChange }: { cid: number; p: PublicPrivac
   const decide = (name: string, by: string) => act(() => api<PublicPrivacy>(`/api/claims/${cid}/public-privacy`, { method: "POST", body: { name, by } }));
   return (
     <div className={`msg ${p.needs_review ? "warn" : "ok"}`} role="group" aria-label="فحص الخصوصية" data-privacy-gate={p.needs_review ? "open" : "done"}>
-      <strong>فحص الخصوصية</strong>
-      <span>{p.needs_review ? p.message : "راجعتَ الخصوصية. النسخ والتنزيل متاحان."}</span>
+      <span><strong>فحص الخصوصية: </strong>{p.needs_review ? p.message : "راجعتَ الخصوصية. النسخ والتنزيل متاحان."}</span>
+      <details open={p.needs_review}>
+      <summary className="mu">{p.needs_review ? "الأسماء" : "الأسماء وقراراتك فيها"}</summary>
       <ul style={{ margin: 0, paddingInlineStart: 18, display: "flex", flexDirection: "column", gap: 6 }}>
         {p.names.map((n) => (
           <li key={n.text}>
@@ -46,6 +47,7 @@ export function PrivacyGate({ cid, p, onChange }: { cid: number; p: PublicPrivac
           </li>
         ))}
       </ul>
+      </details>
       {p.needs_review && <button type="button" className="btn sm pri" disabled={busy || p.open > 0} style={{ alignSelf: "flex-start" }}
         onClick={() => act(() => api<PublicPrivacy>(`/api/claims/${cid}/public-privacy/confirm`, { method: "POST" }))}>راجعتُ الخصوصية</button>}
       {p.open > 0 && <span className="mu">قرّر في كل اسم أولًا (استبدله أو أبقِه).</span>}
