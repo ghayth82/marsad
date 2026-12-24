@@ -428,7 +428,7 @@ def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, not
             event = "verdict.corrected"
         else:
             event = "verdict.approved"
-        public_api.emit(db, event, verdict_payload(c, v, previous if event == "verdict.corrected" else None))
+        public_api.emit_verdict(db, event, c, v, previous if event == "verdict.corrected" else None)  # المحجوب لا يخرج (J1)
     return v, warning
 
 

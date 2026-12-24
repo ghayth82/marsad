@@ -57,7 +57,7 @@ def claim_row(c: Claim) -> dict:
             "has_approved": core.current_verdict(c, approved_only=True) is not None}
 
 
-CLAIM_STATUSES = {"new", "assigned", "investigating", "proposed", "verdict", "dismissed", "archived"}
+CLAIM_STATUSES = {"new", "assigned", "investigating", "proposed", "verdict", "dismissed", "archived", "triage"}  # triage: من شريك، بانتظار الفرز
 
 
 @router.get("/claims")
@@ -73,6 +73,8 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = De
         stmt = select(Claim).order_by(Claim.created_at.desc())
         if status:
             stmt = stmt.where(Claim.status == status)
+        else:
+            stmt = stmt.where(Claim.status != "triage")  # ما أرسله شريك لا يختلط بقائمة الصحفيين قبل فرزه
         if since is not None:
             stmt = stmt.where(Claim.created_at >= since)
         if q:
@@ -84,7 +86,7 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, _: User = De
 
     if hit is not None:  # Meilisearch: سريع مع أي عدد من الشائعات
         found = {c.id: c for c in db.scalars(select(Claim).where(Claim.id.in_(hit[0])))}
-        rows = [found[i] for i in hit[0] if i in found]
+        rows = [found[i] for i in hit[0] if i in found and (status or found[i].status != "triage")]
         # ما سُجّل للتو قد لا يكون فُهرس بعد (طابور الفهرسة مشغول): يُضاف من القاعدة في أول القائمة
         seen = {c.id for c in rows}
         fresh = [c for c in db_query(utcnow() - timedelta(minutes=10)) if c.id not in seen]

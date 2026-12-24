@@ -180,10 +180,15 @@ def test_case54_public_tipline(admin, make_client, fake):
     from marsad.tools import tips
 
     db = next(get_db())
-    assert tips.answer_verdicts(db) == 1
-    db.commit()
+    # الافتراضي «بضغطة المحرّر» (قرار غيث D1): يُجهَّز الرد ولا يُرسل وحده
     assert tips.answer_verdicts(db) == 0
-    assert SENT[-1]["chat_id"] == 900 and "الحكم: مضلل" in SENT[-1]["text"]
+    db.commit()
+    q = admin.get("/api/tips/replies").json()
+    assert q["mode"] == "manual" and len(q["replies"]) == 1 and q["replies"][0]["reply"]["status"] == "pending"
+    assert admin.post(f"/api/tips/{photo['id']}/reply/send", json={}).status_code == 200
+    db.expire_all()
+    assert tips.answer_verdicts(db) == 0
+    assert SENT[-1]["chat_id"] == 900 and "مضلل" in SENT[-1]["text"]
     # بعد 90 يومًا يُمحى معرّف المحادثة ويبقى البلاغ
     assert tips.purge(db, now=datetime.now(timezone.utc) + timedelta(days=91)) == 2
     db.commit()

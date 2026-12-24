@@ -1,0 +1,311 @@
+"""كل ما يخرج من البرنامج إلى الجمهور أو الشركاء عن شائعة محكوم عليها يمر من هنا: قالب واحد وفحص خصوصية واحد.
+
+المخارج: نص المشاركة، ردّا واتساب وإكس، بطاقة النتيجة (المربعة والعمودية)، الحزمة الجاهزة، الرد على المبلّغ،
+ClaimReview، الواجهة البرمجية للشركاء وWebhook، موجز الشركاء.
+
+- الحقيقة أولًا (شطيرة الحقيقة): الحكم وسطر الحقيقة، ثم «يُتداول:» بنص قصير محايد، ثم إشعار التصحيح، ثم اسم الجهة والرابط.
+- `clean`: يحذف الهواتف والبريد والحسابات والهوية دائمًا (privacy.scrub)، ويطبّق قرارات المحرر في الأسماء
+  («استبدل» أو «أبقِه»)، ويجهّل الأسماء كلها إن عُلّمت الشائعة «تذكر أشخاصًا عاديين». في المخارج الآلية (auto=True:
+  الشركاء والرد الآلي) يُستبدل أيضًا كل اسم مُبرز لم يقرر فيه أحد.
+- `review`: الأسماء التي يُرجَّح أنها لأشخاص عاديين في نص الشائعة والشرح و«كيف تحققنا»، وهل راجعها المحرر. ما دام فيها
+  ما لم يُراجَع، لا يُنسخ نص ولا تُنزَّل بطاقة (كما في النشرة).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from marsad.observatory import privacy
+
+NAMES_KEY = "public_names"  # في meta الشائعة: {الاسم: البديل أو "keep"}
+REVIEW_KEY = "public_review"  # {"verdict_id", "hash", "by", "at"}
+NEUTRAL_ORG = "فريق التحقق"
+ORG_SETUP = "اكتب اسم جهتكم في «الإدارة ← الشفافية ← اسم الجهة في ClaimReview» ليظهر على الردود والبطاقات."
+X_LIMIT = 280
+WA_LIMIT = 700
+PREFIX = re.compile(r"^\s*(?:🔴|🚨|⚠️|‼️|❗)*\s*(?:خبر\s+)?(?:عاجل|هام|مهم|عاجل\s+جدا|عاجل جدًا|متداول|انتشر|للأمانة|منقول)\s*[:：\-–—!]+\s*")
+GRADE_PLAIN = {"قاطع": "أدلة حاسمة", "مؤشر قوي": "أدلة قوية", "مؤشر": "أدلة أولية", "لا يكفي": "الأدلة لا تكفي بعد"}
+
+
+class PrivacyPending(Exception):
+    """في النص أسماء لم يراجعها المحرر بعد."""
+
+
+def cut(t: str, n: int) -> str:
+    t = " ".join((t or "").split())
+    return t if len(t) <= n else (t[: n - 1].rsplit(" ", 1)[0] or t[: n - 1]) + "…"
+
+
+# ---------- الجهة ----------
+
+def newsroom(db: Session) -> dict:
+    """اسم غرفة الأخبار على المخارج العامة: من «الشفافية» (اسم الجهة في ClaimReview) أو اسم المؤسسة في الإعدادات.
+    إن لم يُكتب: «فريق التحقق» ومعه تنبيه لضبطه (لا يظهر اسم البرنامج كأنه اسم الجهة)."""
+    from marsad.claims import standards
+    from marsad.core.branding import clean_org
+    from marsad.rbac.service import get_setting
+
+    s = get_setting(db, standards.AUTHOR_KEY, {}) or {}
+    name = clean_org(s.get("name") or "") or clean_org(get_setting(db, "org.name", "") or "")
+    return {"name": name or NEUTRAL_ORG, "missing": not name, "setup": "" if name else ORG_SETUP}
+
+
+# ---------- الأسماء ----------
+
+def public_people(db: Session) -> frozenset[str]:
+    """أسماء الشخصيات العامة المسجّلة في «الأشخاص والجهات» (بصيغتها الموحّدة وأسمائها البديلة)."""
+    from marsad.models.analysis import Entity
+    from marsad.text import normalize_ar
+
+    out: set[str] = set()
+    for e in db.scalars(select(Entity).where(Entity.kind == "person", Entity.is_public.is_(True)).limit(5000)):
+        out.add(e.norm or normalize_ar(e.name))
+        out.update(normalize_ar(a) for a in (e.aliases or []) if a)
+    return frozenset(x for x in out if x and len(x) >= 3)
+
+
+def decisions(c) -> dict:
+    return dict((c.meta or {}).get(NAMES_KEY) or {})
+
+
+def clean(db: Session | None, c, text: str, *, auto: bool = False, allow: list[str] | tuple = (), public=None) -> str:
+    """نص يخرج للجمهور: دون أرقام وحسابات وروابط، وبقرارات المحرر في الأسماء. auto: يُجهَّل ما لم يُقرَّر فيه أيضًا."""
+    from marsad.text import public_text
+
+    t = privacy.scrub(public_text(text or "") if "\n" not in (text or "") else text or "", allow)
+    if c is None:
+        return " ".join(t.split()) if "\n" not in t else t
+    for name, by in sorted(decisions(c).items(), key=lambda x: -len(x[0])):
+        if by != "keep":
+            t = privacy.replace(t, name, by)
+    if privacy.is_private(c):
+        t = privacy.depersonalize(t)
+    elif auto:
+        keep = {k for k, v in decisions(c).items() if v == "keep"}
+        pub = public if public is not None else (public_people(db) if db is not None else frozenset())
+        for f in sorted(privacy.scan(t, pub), key=lambda x: -len(x["text"])):
+            if f["text"] not in keep:
+                t = privacy.replace(t, f["text"], f["suggestion"])
+    return t.strip()
+
+
+def neutral_claim(db: Session | None, c, n: int = 80, auto: bool = False) -> str:
+    """«ما يُتداول» قصيرًا ومحايدًا: دون «عاجل:» و«انشروها» والروابط والأرقام، وبحد n حرفًا."""
+    t = clean(db, c, c.text, auto=auto)
+    for _ in range(2):
+        t = PREFIX.sub("", t)
+    t = re.sub(r"\s*(?:انشروها|انشروا|شاركوها|شاركوا)\b.*$", "", t).strip(" -–—:،.")
+    return cut(t, n) if t else "ما يُتداول"
+
+
+def _how(db: Session, c, v) -> str:
+    from marsad.observatory.howwe import approved_text
+
+    return (approved_text(db, c, v) or "").strip()
+
+
+def truth(db: Session, c, v, auto: bool = False, n: int = 220) -> str:
+    """سطر الحقيقة: من شرح الحكم المعتمد (الجملة الأولى أو أكثر حتى n حرفًا)، وإلا من «كيف تحققنا» دون سطر الرصد والنتيجة."""
+    expl = " ".join((v.explanation or "").split())
+    if not expl:
+        how = _how(db, c, v)
+        keep = [x.strip() for x in how.split("\n") if x.strip() and not x.strip().startswith(("رصدنا", "النتيجة"))]
+        expl = " ".join(" ".join(keep).split())
+    t = clean(db, c, expl, auto=auto)
+    if not t:
+        return ""
+    if len(t) > n:
+        first = re.split(r"(?<=[.!؟])\s", t, maxsplit=1)[0]
+        t = first if 20 <= len(first) <= n else cut(t, n)
+    return t
+
+
+def texts_for_scan(db: Session, c, v) -> list[tuple[str, str]]:
+    """(الجزء، النص) بعد الحذف الآلي وقرارات «استبدل»: ما قد يخرج للجمهور من هذه الشائعة."""
+    out = [("نص الشائعة", c.text or "")]
+    if v is not None:
+        out += [("شرح الحكم", v.explanation or ""), ("كيف تحققنا", _how(db, c, v))]
+    rep = {k: b for k, b in decisions(c).items() if b != "keep"}
+    res = []
+    for part, t in out:
+        t = privacy.scrub(t)
+        for name, by in sorted(rep.items(), key=lambda x: -len(x[0])):
+            t = privacy.replace(t, name, by)
+        if t.strip():
+            res.append((part, t))
+    return res
+
+
+def suspects(db: Session, c, v) -> list[dict]:
+    """الأسماء المُبرزة في كل ما قد يخرج، مع قرار المحرر فيها إن وُجد: [{text, why, suggestion, parts, decision}]."""
+    if privacy.is_private(c):
+        return []  # كل الأسماء تُجهَّل آليًا
+    pub = public_people(db)
+    found: dict[str, dict] = {}
+    dec = decisions(c)
+    for part, t in texts_for_scan(db, c, v):
+        for f in privacy.scan(t, pub):
+            x = found.setdefault(f["text"], {"text": f["text"], "why": f["why"], "suggestion": f["suggestion"], "parts": [],
+                                             "decision": dec.get(f["text"], "")})
+            if part not in x["parts"]:
+                x["parts"].append(part)
+    for name, by in dec.items():  # ما قرر فيه المحرر ولم يعد يظهر (استُبدل) يبقى في القائمة لمعرفة ما جرى
+        if name not in found and by != "keep":
+            found[name] = {"text": name, "why": "استُبدل", "suggestion": by, "parts": [], "decision": by}
+    return list(found.values())
+
+
+# ---------- القالب الواحد ----------
+
+def _label(v) -> tuple[str, str]:
+    from marsad.claims.standards import label_text
+
+    return v.sublabel or v.label, label_text(v)
+
+
+def build(db: Session, c, v=None, link: str = "", auto: bool = True) -> dict:
+    """نصوص المخارج كلها من حكم معتمد بترتيب «الحقيقة أولًا». link: رابط إضافي يكتبه المحرر (اختياري).
+    auto (الافتراضي): كل اسم مُبرز لم يقرر فيه المحرر يُستبدل باقتراحه حتى في المعاينة، فلا يخرج اسم شخص عادي ولو نُسخ
+    النص يدويًا؛ «أبقِه» وحده يعيده."""
+    from marsad.claims.core import current_verdict
+    from marsad.claims.standards import correction_line, public_url_ok
+    from marsad.core.arabic import date_ar
+    from marsad.core.exports import context
+
+    v = v or current_verdict(c, approved_only=True)
+    if v is None:
+        raise ValueError("المخارج العامة لأحكام الشائعات المعتمدة فقط")
+    tz = context(db).tz
+    org = newsroom(db)
+    short, full = _label(v)
+    pub = (v.published_url or "").strip()
+    url = pub if public_url_ok(pub) else ""
+    extra = (link or "").strip()
+    links = [x for x in dict.fromkeys([url, extra]) if x]
+    fact = truth(db, c, v, auto=auto)
+    claim80 = neutral_claim(db, c, 80, auto)
+    claim140 = neutral_claim(db, c, 140, auto)
+    corr = correction_line(db, c, tz)
+    when = date_ar(v.approved_at.astimezone(tz)) if v.approved_at else ""
+    how = clean(db, c, _how(db, c, v), auto=auto)
+    tone = {"مفبرك": "🔴", "مضلل": "🔴", "صحيح": "🟢"}.get(v.label, "🟠")
+    head = f"*{full}*" + (f": {fact}" if fact else "")
+    share = [f"{tone} {head}", f"يُتداول: «{claim80}»"]
+    if corr:
+        share.append(corr)
+    if how and fact and how[:60] not in fact:
+        share.append(f"كيف تحققنا: {cut(how, 300)}")
+    share.append(f"{org['name']} · {when}" if when else org["name"])
+    share += links
+    wa = [head, f"يُتداول: «{claim80}»"] + ([corr] if corr else []) + [org["name"]] + links
+    wa_text = "\n".join(wa)
+    if len(wa_text) > WA_LIMIT:
+        wa_text = cut(wa_text, WA_LIMIT)
+    # إكس: الحكم والحقيقة أولًا، ثم ما يُتداول قصيرًا، ثم «(مُصحَّح بتاريخ …)» والرابط
+    corr_x = f"(مُصحَّح {date_ar(_corr_at(db, c, tz))})" if corr else ""
+    tail = " ".join(x for x in [corr_x, links[0] if links else ""] if x)
+    room = X_LIMIT - len(short) - len(tail) - 4
+    x_claim = f"يُتداول: «{neutral_claim(db, c, max(30, min(80, room // 3)), auto)}»"
+    x_fact = cut(fact, max(0, room - len(x_claim) - 2)) if fact else ""
+    x = " ".join(p for p in [f"{short}:", x_fact, x_claim, tail] if p)
+    if len(x) > X_LIMIT:
+        x = cut(x, X_LIMIT)
+    return {"label": short, "label_full": full, "sublabel": v.sublabel or "", "truth": fact, "claim": claim140,
+            "claim_short": claim80, "correction": corr, "org": org["name"], "org_missing": org["missing"], "org_setup": org["setup"],
+            "date": when, "link": url, "links": links, "how": how, "grade_plain": GRADE_PLAIN.get(v.evidence_grade, ""),
+            "share": "\n".join(share), "whatsapp": wa_text, "x": x, "x_len": len(x), "verdict_id": v.id,
+            "link_hint": "" if url else "أضف رابط المقال المنشور في «النشر ← رابط المقال» ليظهر في الردود والبطاقة."}
+
+
+def _corr_at(db: Session, c, tz):
+    from datetime import timezone
+
+    from marsad.claims.standards import correction_info
+
+    k = correction_info(db, c)
+    at = k["at"] if k["at"].tzinfo else k["at"].replace(tzinfo=timezone.utc)
+    return at.astimezone(tz)
+
+
+def out_hash(b: dict) -> str:
+    return hashlib.sha256("\n\x00".join([b["share"], b["whatsapp"], b["x"], b["truth"], b["claim"], b["how"]]).encode()).hexdigest()[:24]
+
+
+def review(db: Session, c, v=None, built: dict | None = None) -> dict:
+    """حالة فحص الخصوصية لمخارج هذه الشائعة: الأسماء، وما لم يُقرَّر فيه، وهل أكّد المحرر «راجعتُ الخصوصية» على النص الحالي."""
+    from marsad.claims.core import current_verdict
+
+    v = v or current_verdict(c, approved_only=True)
+    names = suspects(db, c, v) if v is not None else []
+    flagged = names  # ما أُبرز الآن وما قرر فيه المحرر من قبل: كلاهما يحتاج تأكيد «راجعتُ الخصوصية» على النص الحالي
+    open_ = [n for n in names if n["parts"] and not n["decision"]]
+    r = (c.meta or {}).get(REVIEW_KEY) or {}
+    h = out_hash(built) if built else (out_hash(build(db, c, v)) if v is not None else "")
+    reviewed = bool(r) and r.get("verdict_id") == (v.id if v else None) and r.get("hash") == h
+    needs = bool(open_) or (bool(flagged) and not reviewed)
+    return {"names": names, "open": len(open_), "flagged": len(flagged), "reviewed": reviewed and not open_, "needs_review": needs,
+            "hash": h, "private_people": privacy.is_private(c),
+            "message": "" if not needs else ("في النص أسماء قد تكون لأشخاص عاديين. قرّر في كل اسم (استبدله أو أبقِه) ثم اضغط «راجعتُ الخصوصية»."
+                                             if open_ else "النص تغيّر بعد آخر مراجعة. راجعه ثم اضغط «راجعتُ الخصوصية».")}
+
+
+def outputs(db: Session, c, link: str = "") -> dict:
+    """للواجهة: النصوص وحالة الخصوصية معًا."""
+    b = build(db, c, link=link)
+    return {**b, "privacy": review(db, c, built=build(db, c))}
+
+
+def require_reviewed(db: Session, c) -> None:
+    if review(db, c)["needs_review"]:
+        raise PrivacyPending("راجع الخصوصية أولًا: في النص أسماء قد تكون لأشخاص عاديين لم يُقرَّر فيها. افتح «النشر ← فحص الخصوصية».")
+
+
+def decide(db: Session, user, c, name: str, by: str) -> dict:
+    """قرار المحرر في اسم: «مواطن» أو «مواطنة» أو «شخص» (استبدال في كل المخارج) أو "keep" (يبقى) أو "" (يلغى القرار)."""
+    from marsad.audit import record
+    from marsad.text import clean_input
+
+    name = clean_input(name)[:120]
+    if len(name) < 2:
+        raise ValueError("الاسم غير صحيح")
+    if by not in (*privacy.REPLACEMENTS, "keep", ""):
+        raise ValueError("اختر: استبدله بـ«مواطن» أو «مواطنة» أو «شخص»، أو أبقِه")
+    d = decisions(c)
+    before = d.get(name, "")
+    if by:
+        d[name] = by
+    else:
+        d.pop(name, None)
+    meta = {**(c.meta or {}), NAMES_KEY: d}
+    meta.pop(REVIEW_KEY, None)  # أي قرار جديد يحتاج تأكيدًا جديدًا
+    c.meta = meta
+    record(db, user, "public.privacy_keep" if by == "keep" else "public.privacy_replace", "claim", str(c.id),
+           {"name": name, "decision": before}, {"name": name, "decision": by})
+    return review(db, c)
+
+
+def confirm(db: Session, user, c) -> dict:
+    """«راجعتُ الخصوصية»: يُحفظ على النص الحالي؛ أي تغيير بعده (حكم جديد، شرح جديد، قرار جديد) يطلب المراجعة من جديد."""
+    from marsad.audit import record
+    from marsad.claims.core import current_verdict
+    from marsad.db import utcnow
+
+    v = current_verdict(c, approved_only=True)
+    if v is None:
+        raise ValueError("لا حكم معتمد بعد")
+    r = review(db, c, v)
+    if r["open"]:
+        raise PrivacyPending("قرّر في كل اسم مُبرز أولًا (استبدله أو أبقِه).")
+    c.meta = {**(c.meta or {}), REVIEW_KEY: {"verdict_id": v.id, "hash": r["hash"], "by": user.id, "at": utcnow().isoformat()}}
+    record(db, user, "public.privacy_reviewed", "claim", str(c.id), None, {"verdict_id": v.id, "names": r["flagged"]})
+    return review(db, c, v)
+
+
+# ---------- للشركاء والمخارج الآلية ----------
+
+def partner_text(db: Session, c, text: str, public=None) -> str:
+    return clean(db, c, text, auto=True, public=public)

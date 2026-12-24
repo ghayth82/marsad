@@ -180,7 +180,9 @@ def reject(db: Session, user: User, tip: Tip, note: str = "", reply_text: str = 
         raise TipError("عولج هذا البلاغ من قبل")
     tip.status, tip.note, tip.handled_by = "rejected", note[:2000], user.id
     if reply_text.strip():
-        _send(db, tip, reply_text.strip())
+        from marsad.observatory import privacy
+
+        _send(db, tip, privacy.scrub(reply_text.strip()))  # لا رقم ولا حساب في أي رد يخرج من البرنامج
     record(db, user, "tip.reject", "tip", tip.code, {"status": "new"}, {"note": note})
     return tip
 
@@ -203,21 +205,144 @@ def _send(db: Session, tip: Tip, text: str) -> bool:
     return False
 
 
+# ---------- الرد على المبلّغ حين يُعتمد الحكم (قرار غيث D1) ----------
+# الإعداد: «بضغطة المحرّر» (الافتراضي) أو «تلقائيًا بعد فحص الخصوصية». في الحالتين يمر النص بالقالب الواحد
+# للمخارج العامة (public_out: الحقيقة أولًا، دون أرقام وحسابات، وبتجهيل الأسماء التي لم يُقرَّر فيها). وحين يُصحَّح
+# حكم بعد أن وصل الرد، يُجهَّز رد تصحيح للبلاغ نفسه: بضغطة في الوضع اليدوي، ويُرسل في الوضع التلقائي.
+
+REPLY_MODE = "tips.reply_mode"
+REPLY_MODES = {"manual": "بضغطة المحرّر", "auto": "تلقائيًا بعد فحص الخصوصية"}
+
+
+def reply_mode(db: Session) -> str:
+    m = get_setting(db, REPLY_MODE, "manual")
+    return m if m in REPLY_MODES else "manual"
+
+
+def set_reply_mode(db: Session, user: User, mode: str) -> str:
+    if mode not in REPLY_MODES:
+        raise TipError("اختر: بضغطة المحرّر أو تلقائيًا بعد فحص الخصوصية")
+    before = reply_mode(db)
+    set_setting(db, REPLY_MODE, mode, user)
+    record(db, user, "tip.reply_mode", "setting", REPLY_MODE, {"mode": before}, {"mode": mode})
+    return mode
+
+
+def reply_draft(db: Session, tip: Tip, c: Claim, v, kind: str = "result") -> str:
+    """نص الرد للمبلّغ من القالب الواحد: الحكم والحقيقة أولًا، ثم ما يُتداول قصيرًا، ثم الرابط واسم الجهة."""
+    from marsad.observatory import public_out
+
+    o = public_out.build(db, c, v, auto=True)
+    lines = ([f"تصحيح لنتيجة بلاغك {tip.code}:", o["correction"] or f"صار الحكم «{o['label_full']}»."] if kind == "correction"
+             else [f"نتيجة التحقق من بلاغك {tip.code}: {o['label_full']}"])
+    if o["truth"]:
+        lines.append(o["truth"])
+    lines.append(f"يُتداول: «{o['claim_short']}»")
+    lines += o["links"][:1]
+    lines.append(f"شكرًا لمساعدتك. — {o['org']}")
+    return "\n".join(lines)
+
+
+def _editors(db: Session) -> list[int]:
+    from marsad.rbac.service import approvers
+
+    return [u.id for u in approvers(db, "verdicts.approve")]
+
+
+def _notify_editors(db: Session, tip: Tip, text: str) -> None:
+    for uid in _editors(db):
+        db.add(Notification(user_id=uid, kind="tip.reply", text=f"{text}\n/tips?tab=replies"))
+
+
 def answer_verdicts(db: Session) -> int:
-    """يرد على أصحاب البلاغات التي اعتُمد حكم ادّعائها."""
+    """يجهّز الرد لأصحاب البلاغات التي اعتُمد حكمها أو صُحّح بعد الرد، ويرسله في الوضع التلقائي إن مرّ بفحص الخصوصية.
+    يعيد عدد ما أُرسل."""
+    from marsad.observatory import public_out
+
+    mode = reply_mode(db)
     n = 0
-    for tip in db.scalars(select(Tip).where(Tip.status == "claim", Tip.reply_on_verdict.is_(True), Tip.replied_at.is_(None))).all():
-        c = db.get(Claim, tip.claim_id) if tip.claim_id else None
+    rows = db.scalars(select(Tip).where(Tip.status.in_(("claim", "answered")), Tip.reply_on_verdict.is_(True),
+                                        Tip.claim_id.is_not(None))).all()
+    for tip in rows:
+        c = db.get(Claim, tip.claim_id)
         v = next((v for v in reversed(c.verdicts) if v.status == "approved"), None) if c else None
-        if not v:
+        if v is None:
             continue
-        expl = (v.explanation or "").strip()
-        text = (f"نتيجة التحقق من بلاغك {tip.code}:\n«{c.text[:300]}»\nالحكم: {v.label}"
-                + (f"\n{expl[:700]}" if expl else "") + "\nشكرًا لمساعدتك.")
-        if _send(db, tip, text):
-            tip.status = "answered"
-            n += 1
+        st = dict(tip.reply_state or {})
+        sent_v = st.get("sent_verdict_id")
+        if tip.replied_at is None and not sent_v:
+            kind = "result"
+        elif sent_v and sent_v != v.id and _changed(db, sent_v, v):
+            kind = "correction"
+        else:
+            continue
+        if st.get("verdict_id") == v.id and st.get("kind") == kind and st.get("status") in ("pending", "held", "skipped"):
+            if not (mode == "auto" and st.get("status") == "held"):
+                continue  # جاهز من قبل وينتظر المحرّر (أو قرر ألا يُرسل)
+        text = reply_draft(db, tip, c, v, kind)
+        st.update(kind=kind, verdict_id=v.id, text=text, status="pending", why="", at=utcnow().isoformat())
+        if mode == "auto":
+            pv = public_out.review(db, c, v)
+            if pv["needs_review"]:
+                if st.get("why") != "privacy":
+                    _notify_editors(db, tip, f"⏸ رد البلاغ {tip.code} ينتظر: في نص الحكم أسماء لم يراجعها أحد. راجعها في «النشر ← فحص الخصوصية».")
+                st.update(status="held", why="privacy")
+            elif _send(db, tip, text):
+                st.update(status="sent", sent_verdict_id=v.id, sent_at=utcnow().isoformat(), sent=[*st.get("sent", []), {"kind": kind, "verdict_id": v.id, "at": utcnow().isoformat(), "by": None}])
+                tip.status = "answered"
+                record(db, None, "tip.reply_sent", "tip", tip.code, None, {"kind": kind, "verdict_id": v.id, "auto": True})
+                n += 1
+            else:
+                st.update(status="held", why="send")
+        else:
+            _notify_editors(db, tip, f"✉ رد جاهز لصاحب البلاغ {tip.code} ({'تصحيح' if kind == 'correction' else 'نتيجة'}): راجعه وأرسله بضغطة.")
+        tip.reply_state = st
     return n
+
+
+def _changed(db: Session, old_id: int, v) -> bool:
+    from marsad.models.claims import Verdict
+
+    old = db.get(Verdict, old_id)
+    return old is None or (old.label, old.sublabel or "") != (v.label, v.sublabel or "")
+
+
+def send_reply(db: Session, user: User, tip: Tip, text: str | None = None) -> Tip:
+    """«أرسل»: المحرّر يرسل الرد الجاهز (أو نصه بعد تعديله). النص يمر بالحذف الآلي للأرقام والحسابات دائمًا."""
+    from marsad.observatory import privacy
+
+    st = dict(tip.reply_state or {})
+    if st.get("status") not in ("pending", "held", "skipped"):
+        raise TipError("لا رد جاهز لهذا البلاغ")
+    if not tip.chat_ref and tip.channel != "web":
+        raise TipError("لا يمكن الرد: مُحي معرّف محادثة المبلّغ بعد 90 يومًا")
+    body = privacy.scrub((text if text is not None and text.strip() else st.get("text", "")).strip())
+    if len(body) < 10:
+        raise TipError("نص الرد قصير جدًا")
+    if not _send(db, tip, body[:3500]):
+        raise TipError("تعذّر الإرسال عبر تيليغرام. تأكد من رمز البوت ثم أعد المحاولة.")
+    now = utcnow().isoformat()
+    st.update(status="sent", text=body, sent_verdict_id=st.get("verdict_id"), sent_at=now,
+              sent=[*st.get("sent", []), {"kind": st.get("kind"), "verdict_id": st.get("verdict_id"), "at": now, "by": user.id}])
+    tip.reply_state, tip.status = st, "answered"
+    record(db, user, "tip.reply_sent", "tip", tip.code, None, {"kind": st.get("kind"), "verdict_id": st.get("verdict_id"),
+                                                                "edited": bool(text and text.strip() and text.strip() != st.get("text"))})
+    return tip
+
+
+def skip_reply(db: Session, user: User, tip: Tip) -> Tip:
+    st = dict(tip.reply_state or {})
+    if st.get("status") not in ("pending", "held"):
+        raise TipError("لا رد جاهز لهذا البلاغ")
+    st["status"] = "skipped"
+    tip.reply_state = st
+    record(db, user, "tip.reply_skip", "tip", tip.code, None, {"kind": st.get("kind"), "verdict_id": st.get("verdict_id")})
+    return tip
+
+
+def reply_queue(db: Session) -> list[dict]:
+    rows = db.scalars(select(Tip).where(Tip.reply_state.is_not(None)).order_by(Tip.received_at.desc()).limit(300)).all()
+    return [view(t) for t in rows if (t.reply_state or {}).get("status") in ("pending", "held")]
 
 
 def purge(db: Session, now=None) -> int:
@@ -233,4 +358,14 @@ def view(t: Tip) -> dict:
     return {"id": t.id, "code": t.code, "text": t.text, "urls": t.urls, "media_id": t.media_id, "media_kind": t.media_kind,
             "status": t.status, "claim_id": t.claim_id, "reply_on_verdict": t.reply_on_verdict, "replied_at": t.replied_at.isoformat() if t.replied_at else None,
             "reply_text": t.reply_text, "note": t.note, "can_reply": t.chat_ref is not None or t.channel == "web", "received_at": t.received_at.isoformat(),
-            "matches": len([m for m in (t.matches or []) if m.get("kind") == "ours"])}
+            "matches": len([m for m in (t.matches or []) if m.get("kind") == "ours"]), "reply": _reply_view(t)}
+
+
+def _reply_view(t: Tip) -> dict | None:
+    st = t.reply_state or {}
+    if not st:
+        return None
+    why = {"privacy": "في نص الحكم أسماء لم يراجعها أحد", "send": "تعذّر الإرسال"}.get(st.get("why", ""), "")
+    return {"kind": st.get("kind"), "kind_ar": "تصحيح" if st.get("kind") == "correction" else "نتيجة", "status": st.get("status"),
+            "status_ar": {"pending": "جاهز للإرسال", "held": "متوقف", "sent": "أُرسل", "skipped": "لم يُرسل"}.get(st.get("status"), ""),
+            "text": st.get("text", ""), "why": why, "sent": st.get("sent", []), "verdict_id": st.get("verdict_id")}

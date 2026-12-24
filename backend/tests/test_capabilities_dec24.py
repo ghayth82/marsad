@@ -348,7 +348,8 @@ def test_reply_templates(admin):
     other = admin.post("/api/claims", json={"text": "ادّعاء دون حكم بعد يحتاج تحققًا"}).json()["id"]
     assert admin.get(f"/api/claims/{other}/replies").status_code == 422
     admin.put(f"/api/claims/{cid}/privacy", json={"private_people": True})
-    assert "ما يُتداول" in admin.get(f"/api/claims/{cid}/replies").json()["x"]
+    r = admin.get(f"/api/claims/{cid}/replies").json()  # أسماء الأشخاص العاديين تُجهَّل آليًا (القالب الواحد، 24 ديسمبر مساءً)
+    assert r["private_people"] and "يُتداول:" in r["x"]
 
 
 # ---------- 10. ماذا فعلتُ اليوم ----------

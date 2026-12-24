@@ -15,7 +15,7 @@ from datetime import datetime
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import PlainTextResponse, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from marsad.api.deps import current_user
@@ -24,7 +24,9 @@ from marsad.claims import core
 from marsad.claims import standards as st
 from marsad.db import get_db, utcnow
 from marsad.models import User
-from marsad.models.claims import Claim
+from marsad.models.claims import Claim, ClaimItem
+from marsad.models.monitoring import Item
+from marsad.models.tools import Tip
 from marsad.rbac.service import effective_permissions, get_setting, set_setting
 from marsad.text import clean_input
 
@@ -77,6 +79,11 @@ class AuthorIn(BaseModel):
     url: str = Field("", max_length=500)
 
 
+class PublicNameIn(BaseModel):
+    name: str = Field(..., max_length=120)
+    by: str = Field("", max_length=12)  # مواطن | مواطنة | شخص | keep | "" (إلغاء القرار)
+
+
 TRANSPARENCY_KEY = "transparency.page"
 TRANSPARENCY_FIELDS = [
     ("about", "من نحن"),
@@ -114,7 +121,7 @@ def register(router: APIRouter) -> None:
         return {"glossary": st.GLOSSARY, "sublabels": {k: list(v) for k, v in st.SUBLABELS.items()}}
 
     @router.get("/claims/approval-desk")
-    def approval_desk(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    def approval_desk(sort: str = "sla", user: User = Depends(current_user), db: Session = Depends(get_db)):
         """«مكتب الاعتماد»: كل حكم ينتظر، مع ملخص الأدلة وتنبيهات «قبل النشر» والشرح، الأقدم مهلةً أولًا."""
         _need(user, {"verdicts.approve"}, "مكتب الاعتماد للمحرّرين الذين يعتمدون الأحكام.")
         from marsad.desk import prepublish
@@ -133,7 +140,18 @@ def register(router: APIRouter) -> None:
             for e in c.evidence:
                 g = e.grade or "دون درجة"
                 grades[g] = grades.get(g, 0) + 1
+            outlets = {it.outlet_id for it in db.scalars(select(Item).join(ClaimItem, ClaimItem.item_id == Item.id)
+                                                         .where(ClaimItem.claim_id == c.id))}
+            tips = db.scalar(select(func.count(Tip.id)).where(Tip.claim_id == c.id)) or 0
+            prev = core.current_verdict(c, approved_only=True)
+            started = c.first_seen_at or c.created_at
             rows.append({
+                "age_from": started.isoformat() if started else None,
+                "reach": {"appearances": len(c.appearances), "outlets": len(outlets), "tips": tips},
+                "previous": None if prev is None else {"label": prev.label, "sublabel": prev.sublabel or "", "evidence_grade": prev.evidence_grade,
+                                                       "explanation": prev.explanation,
+                                                       "approved_at": prev.approved_at.isoformat() if prev.approved_at else None},
+                "correction_reason": ((c.meta or {}).get("pending_correction") or {}).get("reason", ""),
                 "id": c.id, "text": c.text, "speaker": c.speaker, "priority": c.priority,
                 "due_at": c.due_at.isoformat() if c.due_at else None, "assignee": names.get(c.assignee_id, ""),
                 "disagreement": core.disagreement(c),
@@ -147,7 +165,15 @@ def register(router: APIRouter) -> None:
                                                        "hints": [h["text"] for i in pv["items"] for h in i["hints"]][:6]
                                                        + [h["text"] for h in pv["other_hints"]][:2]},
             })
-        return {"rows": rows, "count": len(rows)}
+        pri = {"urgent": 0, "high": 1, "normal": 2}
+        far = "9999"
+        if sort == "reach":  # الأوسع انتشارًا أولًا
+            rows.sort(key=lambda r: (-(r["reach"]["appearances"] + 2 * r["reach"]["tips"]), r["due_at"] or far))
+        elif sort == "oldest":
+            rows.sort(key=lambda r: r["age_from"] or far)
+        else:  # المهلة أولًا، ثم الأولوية، ثم الانتشار
+            rows.sort(key=lambda r: (r["due_at"] or far, pri.get(r["priority"], 2), -r["reach"]["appearances"]))
+        return {"rows": rows, "count": len(rows), "sort": sort if sort in ("reach", "oldest") else "sla"}
 
     @router.get("/claims/export/claimreview/missing")
     def claimreview_missing(user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -368,11 +394,55 @@ def register(router: APIRouter) -> None:
         return ex.respond(Doc(title, blocks, {"name": f"بيان توضيحي {c.text[:40]}"}), fmt, ex.context(db), key="claims",
                           label="بيان توضيحي", title=c.text[:60])
 
+    # ---------- فحص الخصوصية لكل ما يخرج للجمهور (القالب الواحد) ----------
+
+    @router.get("/claims/{cid}/public-privacy")
+    def public_privacy(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, WORK)
+        from marsad.observatory import public_out
+
+        c = _claim(db, cid)
+        if core.current_verdict(c, approved_only=True) is None:
+            raise HTTPException(422, "لا حكم معتمد بعد.")
+        return public_out.review(db, c)
+
+    @router.post("/claims/{cid}/public-privacy")
+    def public_privacy_decide(cid: int, body: PublicNameIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, WORK)
+        from marsad.observatory import public_out
+
+        c = _claim(db, cid)
+        try:
+            r = public_out.decide(db, user, c, body.name, body.by)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        db.commit()
+        return r
+
+    @router.post("/claims/{cid}/public-privacy/confirm")
+    def public_privacy_confirm(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+        _need(user, WORK)
+        from marsad.observatory import public_out
+
+        c = _claim(db, cid)
+        try:
+            r = public_out.confirm(db, user, c)
+        except (ValueError, public_out.PrivacyPending) as e:
+            raise HTTPException(422, str(e)) from None
+        db.commit()
+        return r
+
     @router.get("/claims/{cid}/share-text")
     def share_text(cid: int, link: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)):
         _need(user, WORK)
         c = _claim(db, cid)
-        return PlainTextResponse(st.share_text(card_data(db, c), clean_input(link)[:200]))
+        from marsad.observatory import public_out
+
+        try:
+            public_out.require_reviewed(db, c)
+        except public_out.PrivacyPending as e:
+            raise HTTPException(422, str(e)) from None
+        return PlainTextResponse(card_data(db, c, clean_input(link)[:200])["share"])
 
     @router.post("/claims/{cid}/bundle")
     async def bundle(cid: int, request: Request, square: UploadFile | None = File(None), story: UploadFile | None = File(None),
@@ -387,8 +457,14 @@ def register(router: APIRouter) -> None:
         from marsad.core import exports as ex
         from marsad.core import naming
 
+        from marsad.observatory import public_out
+
+        try:
+            public_out.require_reviewed(db, c)
+        except public_out.PrivacyPending as e:
+            raise HTTPException(422, str(e)) from None
         ctx = ex.context(db)
-        d = card_data(db, c)
+        d = card_data(db, c, clean_input(link)[:200])
         files: list[tuple[str, bytes]] = []
         for up, nm in ((square, d["files"]["square"]), (story, d["files"]["story"])):
             if up is None:
@@ -397,7 +473,7 @@ def register(router: APIRouter) -> None:
             if len(raw) > 8 * 1024 * 1024 or not raw.startswith(b"\x89PNG"):
                 raise HTTPException(422, "صورة البطاقة غير صالحة (PNG حتى 8 م.ب).")
             files.append((nm, raw))
-        text = st.share_text(d, clean_input(link)[:200]).encode("utf-8")
+        text = d["share"].encode("utf-8")
         files.append((naming.file_name("نص المشاركة", c.text, hashlib.sha256(text).hexdigest(), v.approved_at, ".txt"), text))
         doc = ex.render(claim_doc(db, request, cid), "docx", ctx)
         files.append((ex.file_name("تقرير ادعاء", c.text[:60], "docx", ctx, doc), doc))
@@ -424,25 +500,24 @@ def register(router: APIRouter) -> None:
         return Response(raw, media_type="application/zip", headers=headers)
 
 
-def card_data(db: Session, c: Claim) -> dict:
-    """بيانات بطاقة النتيجة (كما في /claims/{cid}/card) ومعها التصنيف الفرعي وإشعار التصحيح."""
-    from marsad.core.arabic import date_ar
-    from marsad.core.branding import org_display_name
-    from marsad.core.exports import context
+def card_data(db: Session, c: Claim, link: str = "") -> dict:
+    """بيانات بطاقة النتيجة (كما في /claims/{cid}/card) من القالب الواحد للمخارج العامة (public_out): الحقيقة أولًا،
+    والشائعة قصيرة بعد «يُتداول:»، وإشعار التصحيح، واسم الجهة ورابط المقال، وحالة فحص الخصوصية."""
     from marsad.core import naming
-    from marsad.observatory.howwe import approved_text
+    from marsad.observatory import public_out
 
     v = next((v for v in reversed(c.verdicts) if v.status == "approved"), None)
     if v is None:
         raise HTTPException(422, "البطاقة لأحكام الشائعات المعتمدة فقط")
-    tz = context(db).tz
-    when = date_ar(v.approved_at.astimezone(tz)) if v.approved_at else ""
+    o = public_out.outputs(db, c, link)
     sha = hashlib.sha256(f"{c.id}|{v.id}|{v.label}|{v.explanation or ''}".encode()).hexdigest()
     names = {k: naming.file_name(f"بطاقة نتيجة {k_ar}", c.text, sha, v.approved_at, ".png")
              for k, k_ar in (("square", "مربعة"), ("story", "عمودية"))}
-    return {"claim": c.text, "label": v.label, "sublabel": v.sublabel or "", "label_full": st.label_text(v),
-            "grade": v.evidence_grade, "explanation": (v.explanation or "")[:280], "date": when, "org": org_display_name(db),
-            "files": names, "how": approved_text(db, c, v), "correction": st.correction_line(db, c, tz)}
+    return {"claim": o["claim"], "claim_short": o["claim_short"], "truth": o["truth"], "label": v.label, "sublabel": v.sublabel or "",
+            "label_full": o["label_full"], "grade": v.evidence_grade, "grade_plain": o["grade_plain"], "explanation": o["truth"],
+            "date": o["date"], "org": o["org"], "org_missing": o["org_missing"], "org_setup": o["org_setup"], "files": names,
+            "how": o["how"], "correction": o["correction"], "link": o["link"], "link_hint": o["link_hint"], "share": o["share"],
+            "privacy": o["privacy"]}
 
 
 def site_html(d, ctx) -> str:

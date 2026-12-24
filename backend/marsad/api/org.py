@@ -7,7 +7,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -177,12 +177,13 @@ class TokenIn(BaseModel):
     name: str
     scopes: list[str]
     expires_days: int | None = 365
+    daily_limit: int = Field(200, ge=1, le=5000)  # شائعات يرسلها الشريك في اليوم
 
 
 @router.post("/api-access/tokens")
 def new_token(body: TokenIn, user: User = Depends(manage), db: Session = Depends(get_db)):
     try:
-        t, raw = public_api.create_token(db, user, body.name, body.scopes, body.expires_days)
+        t, raw = public_api.create_token(db, user, body.name, body.scopes, body.expires_days, body.daily_limit)
     except public_api.ApiError_ as e:
         raise HTTPException(422, str(e)) from None
     db.commit()
@@ -197,6 +198,72 @@ def revoke_token(tid: int, user: User = Depends(manage), db: Session = Depends(g
     public_api.revoke(db, user, t)
     db.commit()
     return public_api.token_view(t)
+
+
+class LimitIn(BaseModel):
+    daily_limit: int = Field(..., ge=1, le=5000)
+
+
+@router.put("/api-access/tokens/{tid}/limit")
+def token_limit(tid: int, body: LimitIn, user: User = Depends(manage), db: Session = Depends(get_db)):
+    from marsad.audit import record
+
+    t = db.get(ApiToken, tid)
+    if t is None:
+        raise HTTPException(404, "غير موجود")
+    before = t.daily_limit
+    t.daily_limit = body.daily_limit
+    record(db, user, "api.token.limit", "api_token", str(t.id), {"daily_limit": before}, {"daily_limit": t.daily_limit})
+    db.commit()
+    return public_api.token_view(t)
+
+
+@router.get("/api-access/preview")
+def partner_preview(limit: int = 50, _: User = Depends(manage), db: Session = Depends(get_db)):
+    """«ما يخرج إلى الشركاء»: الأحكام المعتمدة الأخيرة كما تراها الواجهة البرمجية وWebhook وموجز الشركاء الآن،
+    وسبب حجب ما لا يخرج."""
+    from marsad.claims import standards
+    from marsad.observatory import public_out
+
+    q = (select(Claim).join(Verdict, Verdict.claim_id == Claim.id).where(Verdict.status == "approved")
+         .order_by(Verdict.approved_at.desc()).limit(min(max(limit, 1), 200)))
+    claims = list(dict.fromkeys(db.scalars(q).all()))
+    why = public_api.withheld_reasons(db, claims)
+    pub = public_out.public_people(db)
+    rows = []
+    for c in claims:
+        v = claims_core.current_verdict(c, approved_only=True)
+        if v is None:
+            continue
+        hidden = why.get(c.id, "")
+        fed = bool(not hidden and standards.public_url_ok(v.published_url or ""))
+        rows.append({"claim_id": c.id, "internal": c.text[:200], "label": v.label, "withheld": hidden,
+                     "api": not hidden, "webhooks": not hidden, "federation": fed,
+                     "federation_why": "" if fed or hidden else "لا رابط مقال منشور (الموجز يحمل ClaimReview فقط)",
+                     "payload": None if hidden else public_api.partner_payload(db, c, v, public=pub)})
+    return {"rows": rows, "fields": ["claim", "speaker", "label", "evidence_grade", "explanation", "approved_at", "first_seen_at", "correction"],
+            "note": "هذا ما يراه الشركاء الآن بالضبط. لا تخرج أسماء الصحفيين، وتُحذف الأرقام والحسابات، وتُجهَّل أسماء الأشخاص العاديين آليًا."}
+
+
+class TriageIn(BaseModel):
+    accept: bool
+    note: str = Field("", max_length=500)
+
+
+@router.post("/claims/{cid}/triage")
+def triage(cid: int, body: TriageIn, user: User = Depends(require("verdicts.approve")), db: Session = Depends(get_db)):
+    """شائعة أرسلها شريك («بانتظار الفرز»): يقبلها المحرّر فتدخل قائمة الصحفيين، أو يرفضها."""
+    from marsad.audit import record
+
+    c = _claim(db, cid)
+    if c.status != "triage":
+        raise HTTPException(422, "هذه الشائعة ليست بانتظار الفرز")
+    c.status = "new" if body.accept else "dismissed"
+    if not body.accept:
+        c.meta = {**(c.meta or {}), "dismiss_reason": body.note or "رُفضت عند الفرز"}
+    record(db, user, "claim.triage", "claim", str(c.id), {"status": "triage"}, {"status": c.status, "note": body.note})
+    db.commit()
+    return {"id": c.id, "status": c.status}
 
 
 class HookIn(BaseModel):
@@ -277,20 +344,33 @@ def v1_verdicts(since: str | None = None, limit: int = 100, _: ApiToken = Depend
     s = _since(since)
     if s:
         q = q.where(Verdict.approved_at >= s)
-    out = []
+    from marsad.observatory import public_out
+
+    rows = []
     for v in db.scalars(q).all():
         c = db.get(Claim, v.claim_id)
         if c is not None and claims_core.current_verdict(c, approved_only=True).id == v.id:
-            out.append(claims_core.verdict_payload(c, v))
-    return {"verdicts": out}
+            rows.append((c, v))
+    hide = public_api.withheld(db, [c for c, _ in rows])  # السري والمرتبط بتحقيق لا يخرج من هنا أيضًا (كما في /claims)
+    pub = public_out.public_people(db)
+    return {"verdicts": [public_api.partner_payload(db, c, v, public=pub) for c, v in rows if c.id not in hide]}
 
 
-def _claim_public(c: Claim) -> dict:
+def _claim_public(c: Claim, db: Session | None = None) -> dict:
+    """الشائعة كما يراها الشريك: النص والشرح والقائل بعد فحص الخصوصية الآلي، ومعها إشعار التصحيح."""
+    from marsad.observatory import public_out
+
     v = claims_core.current_verdict(c, approved_only=True)
-    return {"id": c.id, "text": c.text, "speaker": c.speaker, "status": c.status,
-            "first_seen_at": c.first_seen_at.isoformat() if c.first_seen_at else None, "created_at": c.created_at.isoformat(),
-            "verdict": None if v is None else {"label": v.label, "evidence_grade": v.evidence_grade, "explanation": v.explanation,
-                                               "approved_at": v.approved_at.isoformat() if v.approved_at else None}}
+    pt = (lambda t: public_out.partner_text(db, c, t)) if db is not None else (lambda t: t)
+    out = {"id": c.id, "text": pt(c.text), "speaker": pt(c.speaker) if c.speaker else "", "status": c.status,
+           "first_seen_at": c.first_seen_at.isoformat() if c.first_seen_at else None, "created_at": c.created_at.isoformat(),
+           "verdict": None if v is None else {"label": v.label, "evidence_grade": v.evidence_grade, "explanation": pt(v.explanation or ""),
+                                              "approved_at": v.approved_at.isoformat() if v.approved_at else None}}
+    if v is not None and db is not None:
+        corr = public_api.partner_payload(db, c, v).get("correction")
+        if corr:
+            out["verdict"]["correction"] = corr
+    return out
 
 
 @v1.get("/claims", summary="الادّعاءات (الأحدث أولًا)")
@@ -309,21 +389,21 @@ def v1_claims(since: str | None = None, limit: int = 100, _: ApiToken = Depends(
         hide = public_api.withheld(db, rows)
         out += [c for c in rows if c.id not in hide]
         offset += len(rows)
-    return {"claims": [_claim_public(c) for c in out[:limit]]}
+    return {"claims": [_claim_public(c, db) for c in out[:limit]]}
 
 
 @v1.get("/claims/{cid}", summary="ادّعاء واحد بحكمه المعتمد")
 def v1_claim(cid: int, _: ApiToken = Depends(token("claims.read")), db: Session = Depends(get_db)):
     c = _claim(db, cid)
-    if public_api.withheld(db, [c]):
+    if public_api.withheld(db, [c]) or c.status == "triage":
         raise HTTPException(404, "غير موجود")
-    return _claim_public(c)
+    return _claim_public(c, db)
 
 
 class V1ClaimIn(BaseModel):
-    text: str
-    speaker: str = ""
-    source_url: str = ""
+    text: str = Field(..., min_length=10, max_length=4000)
+    speaker: str = Field("", max_length=300)
+    source_url: str = Field("", max_length=1000)
 
 
 @v1.post("/claims", summary="إنشاء ادّعاء ليُتحقق منه", status_code=201)
@@ -332,10 +412,17 @@ def v1_create(body: V1ClaimIn, t: ApiToken = Depends(token("claims.write")), db:
     from marsad.models.claims import Evidence
 
     try:
+        public_api.take_quota(db, t)
+    except PermissionError as e:
+        code, msg = str(e).split("|", 1)
+        db.commit()
+        raise HTTPException(int(code), msg) from None
+    try:
         c = claims_core.create_claim(db, None, body.text, speaker=body.speaker, origin="api")
     except claims_core.ClaimError as e:
         raise HTTPException(422, str(e)) from None
     c.meta = {**(c.meta or {}), "api_token": t.name}
+    c.status = "triage"  # «بانتظار الفرز»: لا تدخل قائمة الصحفيين قبل أن يقبلها محرّر
     if body.source_url.startswith(("http://", "https://")):
         db.add(Evidence(claim_id=c.id, kind="link", title=f"المصدر كما أرسله {t.name}", url=body.source_url[:1000]))
     record(db, None, "api.claim.create", "claim", str(c.id), None, {"token": t.name})

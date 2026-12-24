@@ -38,14 +38,18 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def create_token(db: Session, actor: User, name: str, scopes: list[str], expires_days: int | None) -> tuple[ApiToken, str]:
+def create_token(db: Session, actor: User, name: str, scopes: list[str], expires_days: int | None,
+                 daily_limit: int = 200) -> tuple[ApiToken, str]:
     scopes = [s for s in dict.fromkeys(scopes) if s in SCOPES]
     if not scopes:
         raise ApiError_("اختر صلاحية واحدة على الأقل")
     if not name.strip():
         raise ApiError_("اسم الرمز مطلوب (مثل: نظام النشر)")
     raw = PREFIX + secrets.token_urlsafe(30)
+    if not 1 <= int(daily_limit or 0) <= 5000:
+        raise ApiError_("الحد اليومي بين 1 و5000 شائعة")
     t = ApiToken(name=name.strip()[:120], prefix=raw[:10], token_hash=_hash(raw), scopes=scopes, created_by=actor.id,
+                 daily_limit=int(daily_limit),
                  expires_at=utcnow() + timedelta(days=expires_days) if expires_days else None)
     db.add(t)
     db.flush()
@@ -83,7 +87,8 @@ def token_view(t: ApiToken) -> dict:
     exp = t.expires_at
     return {"id": t.id, "name": t.name, "prefix": t.prefix, "scopes": t.scopes, "expires_at": exp.isoformat() if exp else None,
             "revoked": t.revoked_at is not None, "expired": bool(exp and exp <= now), "last_used_at": t.last_used_at.isoformat() if t.last_used_at else None,
-            "uses": t.uses, "created_at": t.created_at.isoformat()}
+            "uses": t.uses, "created_at": t.created_at.isoformat(), "daily_limit": t.daily_limit if t.daily_limit is not None else 200,
+            "used_today": (t.quota or {}).get("n", 0) if (t.quota or {}).get("day") == now.date().isoformat() else 0}
 
 
 # ---------- Webhook ----------
@@ -205,3 +210,70 @@ def withheld(db: Session, claims: list) -> set[int]:
     out |= set(db.scalars(select(Evidence.claim_id).where(Evidence.claim_id.in_(ids), Evidence.case_id.is_not(None))))
     out |= set(db.scalars(select(Snapshot.claim_id).where(Snapshot.claim_id.in_(ids), Snapshot.case_id.is_not(None))))
     return out
+
+
+def withheld_reasons(db: Session, claims: list) -> dict[int, str]:
+    """لماذا تُحجب كل شائعة عن الشركاء، بكلمات واضحة (لمعاينة «ما يخرج إلى الشركاء»)."""
+    from sqlalchemy import select
+
+    from marsad.models.claims import Evidence
+    from marsad.models.tools import Snapshot
+
+    ids = [c.id for c in claims]
+    if not ids:
+        return {}
+    out: dict[int, str] = {}
+    for c in claims:
+        m = c.meta or {}
+        if m.get("confidential"):
+            out[c.id] = "معلّمة سرية"
+        elif m.get("private_people"):
+            out[c.id] = "تذكر أشخاصًا عاديين"
+    for cid in set(db.scalars(select(Evidence.claim_id).where(Evidence.claim_id.in_(ids), Evidence.case_id.is_not(None)))) | \
+            set(db.scalars(select(Snapshot.claim_id).where(Snapshot.claim_id.in_(ids), Snapshot.case_id.is_not(None)))):
+        out.setdefault(cid, "مرتبطة بتحقيق")
+    return out
+
+
+def partner_payload(db: Session, c, v, previous=None, public=None) -> dict:
+    """الحكم كما يخرج إلى الشركاء (الواجهة البرمجية وWebhook): دون أسماء الصحفيين، ونص الشائعة والشرح والقائل بعد فحص
+    الخصوصية الآلي (لا أرقام ولا حسابات، وتُجهَّل أسماء الأشخاص العاديين)، ومعه إشعار التصحيح إن صُحّح."""
+    from marsad.claims.standards import correction_info
+    from marsad.observatory import public_out
+
+    pub = public if public is not None else public_out.public_people(db)
+    out = {"claim_id": c.id, "claim": public_out.partner_text(db, c, c.text, pub),
+           "speaker": public_out.partner_text(db, c, c.speaker or "", pub) if c.speaker else "", "label": v.label,
+           "evidence_grade": v.evidence_grade, "explanation": public_out.partner_text(db, c, v.explanation or "", pub),
+           "approved_at": v.approved_at.isoformat() if v.approved_at else None,
+           "first_seen_at": c.first_seen_at.isoformat() if c.first_seen_at else None}
+    if previous is not None:
+        out["previous"] = {"label": previous.label, "evidence_grade": previous.evidence_grade}
+    k = correction_info(db, c)
+    if k is not None:
+        out["correction"] = {"at": k["at"].isoformat(), "before": k["before"], "after": k["after"]}
+    return out
+
+
+def emit_verdict(db: Session, event: str, c, v, previous=None) -> int:
+    """حدث الحكم إلى Webhook الشركاء، إلا إن كانت الشائعة محجوبة (سرية، مرتبطة بتحقيق، تذكر أشخاصًا عاديين):
+    حينها يُسجَّل «حُجب عن الشركاء» في سجل العمليات ولا يخرج شيء."""
+    why = withheld_reasons(db, [c]).get(c.id)
+    if why:
+        if db.scalar(select(Webhook.id).where(Webhook.active.is_(True)).limit(1)) is not None:
+            record(db, None, "partner.withheld", "claim", str(c.id), None, {"event": event, "why": why})
+        return 0
+    return emit(db, event, partner_payload(db, c, v, previous))
+
+
+# ---------- حصة الرمز ----------
+
+def take_quota(db: Session, t: ApiToken, n: int = 1) -> None:
+    """حد يومي لما يرسله رمز واحد (الافتراضي 200 شائعة في اليوم بتوقيت UTC)."""
+    day = utcnow().date().isoformat()
+    q = dict(t.quota or {})
+    used = q.get("n", 0) if q.get("day") == day else 0
+    limit = t.daily_limit if t.daily_limit is not None else 200
+    if used + n > limit:
+        raise PermissionError(f"429|تجاوز الرمز حده اليومي ({limit} شائعة). حاول غدًا أو اطلب من المدير رفع الحد.")
+    t.quota = {"day": day, "n": used + n}

@@ -241,13 +241,23 @@ def _resolve_checked(host: str, port: int) -> list:
     return addrs
 
 
+def _origin(url: str) -> tuple[str, str, int | None]:
+    p = urlparse(url)
+    return (p.scheme.lower(), (p.hostname or "").lower(), p.port or {"http": 80, "https": 443}.get(p.scheme.lower()))
+
+
 def _open(c: httpx.Client, url: str, headers: dict | None = None, max_bytes: int = MAX_BYTES) -> httpx.Response:
-    """GET يتبع إعادة التوجيه بنفسه (ويفحص كل عنوان)، ويتوقف إن تجاوز الحجم max_bytes دون أن يحمّل الباقي."""
+    """GET يتبع إعادة التوجيه بنفسه (ويفحص كل عنوان)، ويتوقف إن تجاوز الحجم max_bytes دون أن يحمّل الباقي.
+    حين ينتقل التوجيه إلى مصدر آخر (مخطط أو مضيف أو منفذ مختلف) لا تُرسل ترويسات الاعتماد (Authorization وCookie)،
+    كما تفعل httpx وrequests: رمز الشريك لا يصل أبدًا إلى عنوان لم يُعطَ له."""
+    origin = _origin(url)
     for _ in range(MAX_REDIRECTS + 1):
         check_address(url)
         with c.stream("GET", url, headers=headers) as r:
             if r.is_redirect and r.next_request is not None:
                 url = str(r.next_request.url)
+                if headers and _origin(url) != origin:
+                    headers = {k: v for k, v in headers.items() if k.lower() not in ("authorization", "cookie", "proxy-authorization")}
                 continue
             cl = r.headers.get("content-length", "")
             if cl.isdigit() and int(cl) > max_bytes:

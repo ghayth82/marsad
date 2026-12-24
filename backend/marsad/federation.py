@@ -88,6 +88,10 @@ def feed_items(db: Session, limit: int = MAX_ITEMS) -> list[dict]:
         cr["reviewRating"] = {"@type": "Rating", "alternateName": cr["reviewRating"].get("alternateName", "")}  # دون درجة رقمية
         cr.get("itemReviewed", {}).pop("author", None)  # اسم القائل لا يخرج إلى الشركاء
         cr["identifier"] = hashlib.sha256(f"{c.id}|{cr['url']}".encode()).hexdigest()[:24]
+        k = standards.correction_info(db, c)
+        if k is not None:  # الشريك يعرف أن الحكم صُحّح فيحدّث ما عنده (IFCN)
+            cr["correction"] = {"dateModified": k["at"].isoformat(), "previousRating": k["before"], "rating": k["after"]}
+            cr["dateModified"] = k["at"].isoformat()
         out.append(cr)
     return out
 
@@ -139,6 +143,8 @@ def add_feed(db: Session, actor, name: str, url: str = "", token: str = "") -> P
     if url:
         if not url.startswith(("https://", "http://")):
             raise FederationError("رابط الموجز يبدأ بـ https://")
+        if token.strip() and not url.startswith("https://"):
+            raise FederationError("مع رمز الشريك يجب أن يبدأ الرابط بـ https:// (رابط http يكشف الرمز لمن على الطريق)")
         from marsad.monitor.fetch import FetchError, check_address
 
         try:
@@ -182,6 +188,9 @@ def fetch_feed(db: Session, f: PartnerFeed) -> dict:
         raise FederationError("هذا الشريك بملف لا برابط: استورد ملفه من جديد")
     headers = {"Accept": "application/json"}
     if f.token_enc:
+        if not f.url.startswith("https://"):
+            f.last_fetched_at, f.last_status = utcnow(), "لم يُجلب: الرابط http والرمز محفوظ. غيّر الرابط إلى https://"
+            raise FederationError(f.last_status)
         headers["Authorization"] = f"Bearer {crypto.decrypt(f.token_enc)}"
     try:
         F.check_address(f.url)

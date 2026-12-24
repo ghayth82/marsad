@@ -137,6 +137,52 @@ def tip_reject(tid: int, body: TipRejectIn, user: User = Depends(require("claims
     return tips.view(t)
 
 
+# ---------- الرد على المبلّغ (قرار غيث D1) ----------
+
+@router.get("/tips/replies")
+def tip_replies(_: User = Depends(require("claims.create")), db: Session = Depends(get_db)):
+    """«ردود جاهزة للإرسال»: نتائج وتصحيحات تنتظر ضغطة المحرّر (أو متوقفة لفحص الخصوصية)."""
+    return {"replies": tips.reply_queue(db), "mode": tips.reply_mode(db), "modes": tips.REPLY_MODES}
+
+
+class TipReplyIn(BaseModel):
+    text: str | None = None
+
+
+@router.post("/tips/{tid}/reply/send")
+def tip_reply_send(tid: int, body: TipReplyIn, user: User = Depends(require("verdicts.approve")), db: Session = Depends(get_db)):
+    try:
+        t = tips.send_reply(db, user, _tip(db, tid), body.text)
+    except tips.TipError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
+    return tips.view(t)
+
+
+@router.post("/tips/{tid}/reply/skip")
+def tip_reply_skip(tid: int, user: User = Depends(require("verdicts.approve")), db: Session = Depends(get_db)):
+    try:
+        t = tips.skip_reply(db, user, _tip(db, tid))
+    except tips.TipError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
+    return tips.view(t)
+
+
+class ReplyModeIn(BaseModel):
+    mode: str
+
+
+@router.put("/tips/reply-mode")
+def tip_reply_mode(body: ReplyModeIn, user: User = Depends(require("system.manage")), db: Session = Depends(get_db)):
+    try:
+        m = tips.set_reply_mode(db, user, body.mode)
+    except tips.TipError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
+    return {"mode": m, "modes": tips.REPLY_MODES}
+
+
 # ---------- الأرقام الرسمية ----------
 
 @router.get("/figures")

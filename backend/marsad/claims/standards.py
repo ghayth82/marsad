@@ -169,8 +169,15 @@ def claimreview(db: Session, c: Claim, auth: dict | None = None) -> dict | None:
         item["firstAppearance"] = item["appearance"]
     item = {k: x for k, x in item.items() if x is not None}
     return {"@context": "https://schema.org", "@type": "ClaimReview", "url": v.published_url.strip(),
-            "datePublished": _iso(v.approved_at), "claimReviewed": c.text, "author": org, "reviewRating": rating,
+            "datePublished": _iso(v.approved_at), "claimReviewed": _public_claim(db, c), "author": org, "reviewRating": rating,
             "itemReviewed": item, "inLanguage": "ar"}
+
+
+def _public_claim(db: Session, c: Claim) -> str:
+    """نص الشائعة في ClaimReview: دون أرقام وحسابات، وبقرارات المحرر في الأسماء، ويُجهَّل ما لم يُقرَّر فيه (يخرج آليًا)."""
+    from marsad.observatory import public_out
+
+    return public_out.partner_text(db, c, c.text)
 
 
 def claimreview_status(db: Session, c: Claim) -> dict:
@@ -295,6 +302,9 @@ def statement(c: Claim) -> dict:
 # ---------- نص المشاركة (كما في البطاقة، للحزمة الجاهزة) ----------
 
 def share_text(d: dict, link: str = "") -> str:
+    """نص المشاركة. البيانات من card_data تحمل النص الجاهز من القالب الواحد (public_out)؛ يُستعمل كما هو."""
+    if d.get("share"):
+        return d["share"] + (f"\n{link}" if link and link not in d["share"] else "")
     tone = "🔴" if d["label"] in ("مفبرك", "مضلل") else "🟢" if d["label"] == "صحيح" else "🟠"
     claim = d["claim"] if len(d["claim"]) <= 240 else d["claim"][:237] + "…"
     lines = [f"{tone} *نتيجة التحقق: {d.get('label_full') or d['label']}*", f"«{claim}»"]

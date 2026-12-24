@@ -347,7 +347,18 @@ def replace_name(db: Session, user: User, b: Bulletin, name: str, by: str) -> in
     if n:
         update(db, user, b, None, secs)
         record(db, user, "bulletin.privacy_replace", "bulletin", str(b.id), None, {"by": by, "sections": n})
+    # يُحفظ القرار: كل قسم يُضاف بعده («أهم شائعة») يُطبَّق عليه، فلا يعود الاسم (s6 #1)
+    reps = [r for r in (b.data or {}).get("replacements", []) if r.get("name") != name] + [{"name": name, "by": by}]
+    b.data = {**(b.data or {}), "replacements": reps}
     return n
+
+
+def apply_replacements(b: Bulletin, text: str) -> str:
+    from marsad.observatory import privacy
+
+    for r in sorted((b.data or {}).get("replacements", []), key=lambda x: -len(x.get("name", ""))):
+        text = privacy.replace(text, r["name"], r["by"])
+    return text
 
 
 def approve(db: Session, user: User, b: Bulletin, ok: bool = True, privacy_checked: bool = False) -> str | None:
@@ -389,7 +400,7 @@ def pin(db: Session, user: User, b: Bulletin, claim_id: int | None) -> Bulletin:
         truth = truth_of(db, c, v)
         body = (f"الحقيقة: {truth}\n\nالمتداول: {_q(c.text, claim=c)}\n\nالحكم: **{v.label}**" if truth
                 else f"المتداول: {_q(c.text, claim=c)}\n\nالحكم: **{v.label}**")
-        secs.insert(0, {"key": "pinned", "title": "أهم شائعة هذا الأسبوع", "body": body})
+        secs.insert(0, {"key": "pinned", "title": "أهم شائعة هذا الأسبوع", "body": apply_replacements(b, body)})
         data["pinned"] = claim_id
     update(db, user, b, None, secs)
     b.data = data

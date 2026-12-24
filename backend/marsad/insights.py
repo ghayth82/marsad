@@ -127,35 +127,13 @@ def day_doc(db: Session, user, log: dict):
 
 # ---------- نصوص الرد الجاهزة ----------
 
-X_LIMIT = 280
-WA_LIMIT = 700
-
-
-def _cut(t: str, n: int) -> str:
-    t = " ".join((t or "").split())
-    return t if len(t) <= n else t[: n - 1].rsplit(" ", 1)[0] + "…"
-
-
 def reply_templates(db: Session, c) -> dict:
-    """ردود عامة جاهزة من حكم معتمد: واتساب (قصير) وإكس (280 حرفًا). دون تقييمات ودون أسماء أشخاص عاديين."""
-    from marsad.claims.core import current_verdict
-    from marsad.observatory.howwe import approved_text
+    """ردود عامة جاهزة من حكم معتمد: واتساب وإكس (280 حرفًا)، بالقالب الواحد للمخارج العامة (الحقيقة أولًا،
+    دون أرقام وحسابات، وبقرارات المحرر في الأسماء، ومعها إشعار التصحيح ورابط المقال المنشور). ومعها حالة فحص الخصوصية."""
+    from marsad.observatory import public_out
 
-    v = current_verdict(c, approved_only=True)
-    if v is None:
-        raise ValueError("الردود الجاهزة لأحكام الشائعات المعتمدة فقط")
-    label = v.sublabel or v.label
-    how = (approved_text(db, c, v) or "").strip()
-    reason = _cut(how or (v.explanation or ""), 220)
-    link = v.published_url if (v.published_url or "").startswith("https://") else ""
-    private = bool((c.meta or {}).get("private_people"))
-    claim = "ما يُتداول" if private else f"«{_cut(c.text, 160)}»"
-    wa = "\n".join(x for x in [f"*{label}*: {claim}", reason, link] if x)
-    room = X_LIMIT - len(label) - len(link) - 6
-    x_claim = "ما يُتداول" if private else f"«{_cut(c.text, max(40, room // 2))}»"
-    x_reason = _cut(reason, max(0, room - len(x_claim)))
-    x = " ".join(p for p in [f"{label}:", x_claim, x_reason, link] if p)
-    if len(x) > X_LIMIT:
-        x = _cut(x, X_LIMIT)
-    return {"label": label, "whatsapp": _cut(wa, WA_LIMIT) if len(wa) > WA_LIMIT else wa, "x": x, "x_len": len(x),
-            "link": link, "reason": reason, "draft": False, "private_people": private}
+    o = public_out.outputs(db, c)
+    return {"label": o["label"], "whatsapp": o["whatsapp"], "x": o["x"], "x_len": o["x_len"], "link": o["link"],
+            "link_hint": o["link_hint"], "reason": o["truth"], "correction": o["correction"], "org": o["org"],
+            "org_missing": o["org_missing"], "org_setup": o["org_setup"], "draft": False,
+            "private_people": o["privacy"]["private_people"], "privacy": o["privacy"]}
