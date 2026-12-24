@@ -72,6 +72,7 @@ def upgrade() -> None:
         sa.Column('full_name', sa.String(length=200), nullable=False),
         sa.Column('user_id', sa.Integer(), nullable=True),
         sa.Column('status', sa.String(length=16), nullable=False),
+        sa.Column('token', sa.String(length=64), nullable=False),
         sa.Column('created_by', sa.Integer(), nullable=True),
         sa.Column('created_at', _T, nullable=False),
         sa.Column('decided_at', _T, nullable=True),
@@ -84,6 +85,7 @@ def upgrade() -> None:
     op.create_index('ix_class_invites_email', 'class_invites', ['email'], unique=False)
     op.create_index('ix_class_invites_user_id', 'class_invites', ['user_id'], unique=False)
     op.create_index('ix_class_invites_status', 'class_invites', ['status'], unique=False)
+    op.create_index('ix_class_invites_token', 'class_invites', ['token'], unique=True)
 
     op.create_table(
         'peer_reviews',

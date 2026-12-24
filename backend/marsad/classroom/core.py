@@ -27,12 +27,36 @@ from marsad.reports import training
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # دون 0/O و1/I حتى لا يلتبس الرمز عند نقله
 CODE_LEN = 6
-AUTO_KINDS = ("verdict", "evidence")
+AUTO_KINDS = ("verdict", "evidence", "steps")
+# «حقق بنفسك»: خطوات يقوم بها الطالب بأدوات حقيقية على نسخة تدريبية، ويكتب ما وجده في كل خطوة
+INVESTIGATE_STEPS = {
+    "reverse": {"title": "ابحث عن الصورة بحثًا عكسيًا", "how": "افتح محركات البحث بالصور من الروابط، واكتب أقدم ظهور وجدته وتاريخه."},
+    "metadata": {"title": "اقرأ بيانات الصورة (EXIF)", "how": "اكشف بيانات الملف من «افحص البيانات»، واكتب ما يدل عليه تاريخ الالتقاط والجهاز."},
+    "sun": {"title": "احسب الشمس والظل", "how": "أدخل المكان والوقت المدّعى وطول الظل، واكتب هل يتفق الظل مع الوقت."},
+    "source": {"title": "اقرأ جانبيًا عن الناشر", "how": "ابحث عن الصفحة أو الموقع في تبويب جديد، واكتب من يقف وراءه."},
+    "official": {"title": "ارجع إلى المصدر الرسمي", "how": "ابحث في حسابات الجهة الرسمية وبياناتها، واكتب ما وجدته."},
+}
+MIN_STEP_WORDS = 4
 DEFAULT_RUBRIC = [
     {"key": "verdict", "name": "صحة الحكم", "max": 40, "auto": "verdict"},
     {"key": "evidence", "name": "درجة الدليل", "max": 20, "auto": "evidence"},
     {"key": "reasoning", "name": "التعليل", "max": 40, "auto": None},
 ]
+
+
+# معايير بديلة جاهزة: مبادئ الشبكة الدولية لتقصي الحقائق (الحياد، شفافية المصادر، شفافية المنهج، التصحيح)
+RUBRIC_TEMPLATES = {
+    "default": {"name": "الحكم والدليل والتعليل", "rubric": DEFAULT_RUBRIC},
+    "ifcn": {"name": "مبادئ التحقق المهني (الحياد والشفافية والتصحيح)", "rubric": [
+        {"key": "verdict", "name": "صحة الحكم", "max": 30, "auto": "verdict"},
+        {"key": "evidence", "name": "درجة الدليل", "max": 15, "auto": "evidence"},
+        {"key": "sources", "name": "شفافية المصادر: ذكر كل مصدر وكيف يصل إليه القارئ", "max": 20, "auto": None},
+        {"key": "method", "name": "شفافية المنهج: الخطوات التي اتُّبعت بالترتيب", "max": 15, "auto": None},
+        {"key": "fair", "name": "الحياد: عرض رواية صاحب الشأن دون انحياز", "max": 10, "auto": None},
+        {"key": "correct", "name": "الاستعداد للتصحيح: ما الذي يغيّر الحكم لو ظهر", "max": 10, "auto": None},
+    ]},
+}
+HINT_PCT = 5  # ٪ من درجة التمرين عن كل دليل يكشفه الطالب تلميحًا قبل أن يجيب
 
 
 class ClassError(ValueError):
@@ -63,6 +87,11 @@ def teaches(user: User, c: TrainingClass) -> bool:
 
 def member(db: Session, c: TrainingClass, user: User) -> ClassMember | None:
     return db.scalar(select(ClassMember).where(ClassMember.class_id == c.id, ClassMember.user_id == user.id))
+
+
+def is_staff(user: User) -> bool:
+    """حساب له صلاحيات غير التدريب (صحفي، محرر، مدرّس، مدير): يدخل الصف «مراقبًا» لا متدرّبًا يُصحَّح."""
+    return bool(effective_permissions(user) - {"training.participate"})
 
 
 def require_teacher(user: User, c: TrainingClass) -> None:
@@ -117,7 +146,7 @@ def join(db: Session, user: User, code: str) -> TrainingClass:
     if c.teacher_id == user.id:
         raise ClassError("أنت مدرّس هذا الصف.")
     if member(db, c, user) is None:
-        db.add(ClassMember(class_id=c.id, user_id=user.id))
+        db.add(ClassMember(class_id=c.id, user_id=user.id, role="observer" if is_staff(user) else "student"))
         db.flush()
     return c
 
@@ -125,14 +154,20 @@ def join(db: Session, user: User, code: str) -> TrainingClass:
 def add_member(db: Session, c: TrainingClass, user: User) -> bool:
     if member(db, c, user) is not None:
         return False
-    db.add(ClassMember(class_id=c.id, user_id=user.id))
+    db.add(ClassMember(class_id=c.id, user_id=user.id, role="observer" if is_staff(user) else "student"))
     db.flush()
     return True
 
 
-def members(db: Session, c: TrainingClass) -> list[tuple[ClassMember, User]]:
-    rows = db.execute(select(ClassMember, User).join(User, User.id == ClassMember.user_id)
-                      .where(ClassMember.class_id == c.id).order_by(User.full_name, User.email)).all()
+ROLES_AR = {"student": "متدرّب", "observer": "مراقب"}
+
+
+def members(db: Session, c: TrainingClass, role: str | None = "student") -> list[tuple[ClassMember, User]]:
+    """أعضاء الصف. الافتراضي المتدرّبون وحدهم (الدرجات والتحدي والتنبيهات)؛ role=None للجميع ومعهم المراقبون."""
+    q = select(ClassMember, User).join(User, User.id == ClassMember.user_id).where(ClassMember.class_id == c.id)
+    if role:
+        q = q.where(ClassMember.role == role)
+    rows = db.execute(q.order_by(User.full_name, User.email)).all()
     return [(m, u) for m, u in rows]
 
 
@@ -182,22 +217,64 @@ def rubric_total(rubric: list[dict]) -> float:
 
 
 def auto_scores(ex: Exercise, rubric: list[dict], response: dict) -> dict:
+    """التصحيح الآلي: الحكم الصحيح كاملًا، والحكم المجاور («صحيح جزئيًا» و«مضلل») نصفه؛ ودرجة الدليل كاملة أو صفر."""
+    from marsad.classroom.glossary import verdict_credit
+
     ans = ex.answer or {}
     out = {}
     for r in rubric:
         if r["auto"] == "verdict":
-            out[r["key"]] = r["max"] if response.get("label") == ans.get("label") else 0
+            out[r["key"]] = round(r["max"] * verdict_credit(response.get("label"), ans.get("label")), 2)
         elif r["auto"] == "evidence":
             out[r["key"]] = r["max"] if response.get("grade") == ans.get("grade") else 0
+        elif r["auto"] == "steps":
+            out[r["key"]] = round(r["max"] * steps_share(ex, response.get("steps") or {}), 2)
     return out
+
+
+def investigate_steps(ex: Exercise) -> list[str]:
+    return [k for k in ((ex.meta or {}).get("investigate") or []) if k in INVESTIGATE_STEPS]
+
+
+def clean_steps(ex: Exercise, steps) -> dict | None:
+    """ما سجّله الطالب في كل خطوة من «حقق بنفسك»: {مفتاح الخطوة: {"finding", "link"}}. None إن لم يكن التمرين من هذا النوع."""
+    from marsad.text import clean_input
+
+    keys = investigate_steps(ex)
+    if not keys:
+        return None
+    out = {}
+    for k in keys:
+        x = (steps or {}).get(k) if isinstance(steps, dict) else None
+        if isinstance(x, dict):
+            f = clean_input(x.get("finding", ""), multiline=True)[:2000]
+            link = clean_input(x.get("link", ""))[:500]
+            if f or link:
+                out[k] = {"finding": f, "link": link if link.startswith(("http://", "https://")) else ""}
+    return out
+
+
+def steps_share(ex: Exercise, steps: dict) -> float:
+    """نسبة الخطوات المطلوبة التي سجّل الطالب فيها ما وجده (أربع كلمات على الأقل)."""
+    keys = investigate_steps(ex)
+    if not keys:
+        return 0.0
+    done = sum(1 for k in keys if len(((steps or {}).get(k) or {}).get("finding", "").split()) >= MIN_STEP_WORDS)
+    return done / len(keys)
 
 
 def manual_keys(rubric: list[dict]) -> list[str]:
     return [r["key"] for r in rubric if not r["auto"]]
 
 
+def hint_penalty(a: AssignmentAnswer, rubric: list[dict]) -> float:
+    n = int((a.response or {}).get("hints") or 0)
+    return round(rubric_total(rubric) * HINT_PCT / 100 * n, 2) if n else 0.0
+
+
 def answer_total(a: AssignmentAnswer, rubric: list[dict]) -> float:
-    return round(sum(min(float(a.scores.get(r["key"], 0) or 0), r["max"]) for r in rubric), 2)
+    raw = sum(min(float(a.scores.get(r["key"], 0) or 0), r["max"]) for r in rubric)
+    return round(max(0.0, raw - hint_penalty(a, rubric)), 2)
 
 
 def is_graded(a: AssignmentAnswer, rubric: list[dict]) -> bool:
@@ -264,6 +341,8 @@ def save_assignment(db: Session, user: User, c: TrainingClass, data: dict, a: As
         db.add(a)
     a.title, a.instructions = title[:300], clean_input(data.get("instructions"), multiline=True)[:5000]
     a.exercise_ids, a.due_at = ids, due
+    if "peer_review" in data:
+        a.peer_review = bool(data.get("peer_review"))
     old_rubric = a.rubric or []
     a.rubric = rubric
     db.flush()
@@ -294,9 +373,17 @@ def graded_count(db: Session, a: Assignment) -> int:
                                                                  AssignmentAnswer.graded_at.is_not(None)))))
 
 
-def publish_assignment(db: Session, c: TrainingClass, a: Assignment) -> int:
+class PastDue(ClassError):
+    """موعد التسليم مضى: يُنبَّه المدرّس قبل النشر (ينشر إن أكّد)."""
+
+
+def publish_assignment(db: Session, c: TrainingClass, a: Assignment, confirm_past: bool = False) -> int:
     if a.published:
         return 0
+    if a.due_at and is_late(a) and not confirm_past:
+        from marsad.core.exports import context, fmt_dt
+
+        raise PastDue(f"موعد التسليم ({fmt_dt(a.due_at, context(db).tz)}) مضى، فسيُعدّ كل تسليم متأخرًا. غيّر الموعد، أو انشر كما هو.")
     a.published = True
     due = ""
     if a.due_at:
@@ -320,6 +407,8 @@ def is_late(a: Assignment, at: datetime | None = None) -> bool:
 
 
 def submit_answer(db: Session, user: User, a: Assignment, exercise_id: int, response: dict) -> AssignmentAnswer:
+    from marsad.text import clean_input
+
     if exercise_id not in (a.exercise_ids or []):
         raise ClassError("هذا التمرين ليس في الواجب")
     if response.get("label") not in VERDICT_LABELS or response.get("grade") not in EVIDENCE_GRADES:
@@ -336,7 +425,15 @@ def submit_answer(db: Session, user: User, a: Assignment, exercise_id: int, resp
         raise ClassError("صُحّحت إجابتك عن هذا التمرين ورأيت الحل النموذجي، فلا تُعدَّل.")
     if ans is not None and is_late(a):
         raise ClassError("انتهى موعد التسليم، فلا تُعدَّل الإجابة بعده.")
+    if len(reasoning) > 5000:
+        raise ClassError("التعليل أطول من 5000 حرف")
     resp = {"label": response["label"], "grade": response["grade"], "reasoning": reasoning}
+    hints = training.hints_used(db, user.id, exercise_id, "assignment", a.id)
+    if hints:
+        resp["hints"] = hints
+    steps = clean_steps(ex, response.get("steps"))
+    if steps is not None:
+        resp["steps"] = steps
     now = utcnow()
     if ans is None:
         ans = AssignmentAnswer(assignment_id=a.id, user_id=user.id, exercise_id=exercise_id)
@@ -404,6 +501,9 @@ def student_result(a: Assignment, answers: list[AssignmentAnswer]) -> dict:
     return {"status": status, "percent": pct, "late": late, "answered": len(answers), "total": n}
 
 
+from marsad.core.arabic import count_ar  # noqa: E402
+
+ASSIGNMENT_FORMS = ("واجب", "واجبان", "واجبات", "واجبًا", False)
 STATUS_AR = {"graded": "مصحّح", "regrade": "يُعاد التصحيح", "pending": "بانتظار التصحيح", "partial": "سلّم بعضه",
              "missing": "لم يسلّم", "zero": "لم يُسلَّم (صفر)"}
 
@@ -431,9 +531,19 @@ def gradebook(db: Session, c: TrainingClass) -> dict:
                          "status": "zero" if x["status"] == "missing" else x["status"], "unsubmitted": True}
             cells[a.id] = x
             if x["percent"] is not None:
-                counted.append(x["percent"])
-        rows.append({"user_id": u.id, "name": name_of(u), "email": u.email, "cells": cells,
-                     "average": round(sum(counted) / len(counted), 1) if counted else None})
+                counted.append((x["percent"], bool(x.get("unsubmitted"))))
+        pending = sum(1 for x in cells.values() if x["status"] in ("pending", "regrade") and x["percent"] is None)
+        avg = round(sum(p for p, _u in counted) / len(counted), 1) if counted else None
+        # المحتسب كله أصفار عن واجبات لم تُسلَّم وغيرها ينتظر التصحيح: «—» لا «0»، فالمعدل الحقيقي لم يتكوّن بعد
+        if counted and pending and all(u for _p, u in counted):
+            avg = None
+        note = ""
+        if avg is None and pending:
+            note = f"بانتظار تصحيح {count_ar(pending, ASSIGNMENT_FORMS)}"
+        elif counted and len(counted) < len(assignments):
+            note = f"{count_ar(len(counted), ASSIGNMENT_FORMS)} محتسب من {len(assignments)}" if len(counted) > 1 else f"واجب واحد محتسب من {len(assignments)}"
+        rows.append({"user_id": u.id, "name": name_of(u), "email": u.email, "cells": cells, "average": avg, "average_note": note,
+                     "counted": len(counted), "pending": pending})
     rows.sort(key=lambda r: (r["name"].casefold(), r["email"]))
     return {"assignments": [{"id": a.id, "title": a.title, "due_at": a.due_at.isoformat() if a.due_at else None} for a in assignments],
             "rows": rows}
@@ -473,12 +583,27 @@ def challenge_for(db: Session, c: TrainingClass, week: str | None = None) -> Wee
     if not candidates:
         return None
     used = set(db.scalars(select(WeeklyChallenge.exercise_id).where(WeeklyChallenge.class_id == c.id)))
-    fresh = [e for e in candidates if e.id not in used] or candidates
+    seen = seen_by_class(db, c)
+    fresh = [e for e in candidates if e.id not in used and e.id not in seen] or [e for e in candidates if e.id not in seen] \
+        or [e for e in candidates if e.id not in used] or candidates
     rnd = random.Random(int(hashlib.sha256(f"{c.id}:{week}".encode()).hexdigest()[:8], 16))
     ch = WeeklyChallenge(class_id=c.id, week=week, exercise_id=rnd.choice(fresh).id)
     db.add(ch)
     db.flush()
     return ch
+
+
+def seen_by_class(db: Session, c: TrainingClass) -> set[int]:
+    """تمارين رآها طلاب الصف: في واجبات الصف (المفتوحة والسابقة)، أو حلّوها في التمارين الحرة."""
+    from marsad.models.reports import Submission
+
+    seen: set[int] = set()
+    for ids in db.scalars(select(Assignment.exercise_ids).where(Assignment.class_id == c.id, Assignment.published.is_(True))):
+        seen.update(int(x) for x in ids or [])
+    uids = [u.id for _m, u in members(db, c)]
+    if uids:
+        seen.update(db.scalars(select(Submission.exercise_id).where(Submission.user_id.in_(uids)).distinct()))
+    return seen
 
 
 def set_challenge(db: Session, user: User, c: TrainingClass, exercise_id: int) -> WeeklyChallenge:
@@ -507,7 +632,10 @@ def enter_challenge(db: Session, user: User, ch: WeeklyChallenge, response: dict
         raise ClassError("اختر الحكم ودرجة الدليل من القائمة")
     ex = db.get(Exercise, ch.exercise_id)
     resp = {"label": response["label"], "grade": response["grade"], "reasoning": (response.get("reasoning") or "").strip()[:5000]}
-    score, _fb = training.grade(ex, resp)
+    hints = training.hints_used(db, user.id, ex.id, "challenge", ch.id)
+    if hints:
+        resp["hints"] = hints
+    score, _fb = training.grade(ex, resp, hints)
     e = ChallengeEntry(challenge_id=ch.id, user_id=user.id, response=resp, score=score)
     db.add(e)
     db.flush()
@@ -516,9 +644,10 @@ def enter_challenge(db: Session, user: User, ch: WeeklyChallenge, response: dict
 
 def leaderboard(db: Session, ch: WeeklyChallenge, viewer: User, limit: int = 20) -> list[dict]:
     """داخل الصف وحده. الاسم يظهر لمن اختار ذلك؛ غيره «مشارك»."""
-    shown = {m.user_id: m.show_name for m in db.scalars(select(ClassMember).where(ClassMember.class_id == ch.class_id))}
+    ms = list(db.scalars(select(ClassMember).where(ClassMember.class_id == ch.class_id, ClassMember.role == "student")))
+    shown = {m.user_id: m.show_name for m in ms}
     rows = db.execute(select(ChallengeEntry, User).join(User, User.id == ChallengeEntry.user_id)
-                      .where(ChallengeEntry.challenge_id == ch.id)
+                      .where(ChallengeEntry.challenge_id == ch.id, ChallengeEntry.user_id.in_(list(shown) or [0]))
                       .order_by(ChallengeEntry.score.desc(), ChallengeEntry.submitted_at)).all()
     out = []
     for rank, (e, u) in enumerate(rows, 1):
@@ -552,15 +681,16 @@ def copy_claim(db: Session, user: User, claim) -> Exercise:
     for x in ev:
         t = anon(" — ".join(p for p in (x.title, x.note) if p))
         if t:
-            lines.append(f"• {t}")
-    material = text + ("\n\nما وجده الفريق أثناء التحقق:\n" + "\n".join(lines) if lines else "")
+            lines.append(t)
+    # المادة كما انتشرت وحدها؛ ما وجده الفريق أدلة منفصلة يكشفها المدرّس خطوة بعد خطوة أو يكشفها الطالب تلميحًا بنقاط
     explanation = anon(v.explanation)
     conclusive = [anon(x.title) for x in ev if x.is_conclusive and x.title]
     summary = ("\n\nأقوى الأدلة: " + "؛ ".join(conclusive)) if conclusive else ""
     key_points = key_points_for(ev, v)
     ex = Exercise(title=("حالة: " + short_title(text))[:300], level="متوسط",
-                  instructions="ادّعاء تداوله الناس فعلًا، بعد حذف الأسماء والأرقام الخاصة. اقرأ المادة وما وجده الفريق، ثم احكم واختر درجة الدليل واكتب تعليلك.",
-                  material={"text": material}, published=False, scope="class", created_by=user.id,
+                  instructions="ادّعاء تداوله الناس فعلًا، بعد حذف أسماء الأشخاص العاديين والأرقام الخاصة. اقرأ المادة كما انتشرت، "
+                               "واكشف الأدلة حين تحتاجها (كل دليل تكشفه بنفسك يكلّف نقاطًا)، ثم احكم واختر درجة الدليل واكتب تعليلك.",
+                  material={"text": text, "evidence": lines}, published=False, scope="class", created_by=user.id,
                   answer={"label": v.label, "grade": v.evidence_grade, "key_points": key_points,
                           "explanation": (explanation + summary).strip()},
                   meta={"origin": "claim", "claim_id": claim.id, "replaced": anon.counts, "reviewed": False})
@@ -570,24 +700,25 @@ def copy_claim(db: Session, user: User, claim) -> Exercise:
 
 
 # مفاهيم التحقق: (عبارة تظهر للطالب والمدرّس، البدائل التي تُقبل في التعليل، ما يدل عليها في الأدلة)
+# البدائل عبارات بإملائها العادي (يُوحَّد الإملاء عند المطابقة)، لا جذوع عامة مثل «تاريخ» و«سابق» و«رسمي» وحدها.
 CONCEPTS = [
-    ("الرجوع إلى المصدر الرسمي", "مصدر رسمي|المصدر الرسمي|بيان|رسمي|الوزاره|الجهه|الناطق|المتحدث|نفت|نفى|نفي|تكذيب",
+    ("الرجوع إلى المصدر الرسمي", "مصدر رسمي|بيان رسمي|البيان|الناطق باسم|المتحدث باسم|نفت الوزارة|نفى|نفت|نفي رسمي|تكذيب",
      r"بيان|رسمي|الناطق|المتحدث|نفى|نفت|ينفي|تنفي|official"),
-    ("التواصل المباشر مع صاحب الشأن", "تواصل|اتصل|اتصال|سالنا|سؤال|هاتف|مقابله|راسلنا",
+    ("التواصل المباشر مع صاحب الشأن", "تواصلنا|تواصلت|اتصلنا|اتصلت|سألنا|سألت|راسلنا|راسلت|طلبنا تعليقًا|مقابلة",
      r"تواصل|اتصل|اتصال|هاتف|سألنا|راسلنا"),
-    ("البحث العكسي عن الصورة", "بحث عكسي|البحث العكسي|عكسي|بحث عن الصوره|محرك البحث بالصور",
+    ("البحث العكسي عن الصورة", "بحث عكسي|البحث بالصور|محرك البحث بالصور|أقدم نسخة|نسخة أقدم",
      r"عكسي|البحث بالصور"),
-    ("التحقق من تاريخ المادة الأصلي", "قديم|قديمه|تاريخ|ارشيف|سابق|منشور من قبل|اعاده نشر",
+    ("التحقق من تاريخ المادة الأصلي", "منشورة من قبل|نشرت من قبل|نسخة أقدم|صورة قديمة|فيديو قديم|في الأرشيف|تاريخ النشر|أول نشر|إعادة نشر|قبل سنوات",
      r"قديم|عام \d{4}|أرشيف|ارشيف|سابق|بتاريخ"),
-    ("التحقق من المكان", "مكان|موقع|خريطه|ليست في|بلد اخر|مكان اخر",
+    ("التحقق من المكان", "مكان آخر|بلد آخر|ليست في|ليس في|موقع التصوير|الموقع الجغرافي|الخريطة|اللافتات",
      r"مكان آخر|مكان اخر|من جبال|ليست في|ليس في|الموقع الجغرافي|خريطة"),
-    ("لا أثر للخبر في المصادر الموثوقة", "لا اثر|لم ينشر|لا يوجد|غياب|لم يرد|لا مصدر",
+    ("لا أثر للخبر في المصادر الموثوقة", "لا أثر|لم ينشر|لم تنشره|لا يوجد في|غياب التغطية|لم يرد في|لا مصدر موثوق",
      r"لا أثر|لا اثر|لم ينشر|لم تنشر|لا يوجد|لم يرد"),
-    ("مقارنة الرقم بالمصدر الأصلي", "رقم|نسبه|احصاء|احصائيه|بيانات|ارقام",
+    ("مقارنة الرقم بالمصدر الأصلي", "الرقم الرسمي|الإحصاءات|دائرة الإحصاءات|الأرقام الرسمية|النسبة الحقيقية|البيانات الرسمية",
      r"رقم|نسبة|إحصاء|احصاء|بيانات|٪|%"),
-    ("فحص الحساب الناشر", "حساب|ناشر|مجهول|الحساب|موثوق|سجل",
+    ("فحص الحساب الناشر", "الحساب الناشر|حساب مجهول|حساب جديد|حسابات حديثة|سجل الحساب|صاحب الصفحة",
      r"حساب|الإشاعات|الاشاعات|مجهول"),
-    ("جمع تصريح قديم أو مقتطع مع سياق جديد", "سياق|مقتطع|اقتطاع|جمع|خلط",
+    ("جمع تصريح قديم أو مقتطع مع سياق جديد", "خارج السياق|سياق آخر|مقتطع|مقطوع|اقتطاع|خلط بين",
      r"سياق|مقتطع|جمعت|خلط"),
 ]
 
@@ -600,7 +731,7 @@ def key_points_for(evidence: list, verdict) -> list[str]:
     blob = " ".join([verdict.explanation or "", *[f"{x.kind} {x.title or ''} {x.note or ''}" for x in evidence]])
     out = [f"{name}|{alts}" for name, alts, sig in CONCEPTS if re.search(sig, blob, re.I)]
     if not out:
-        out = ["ذكر الدليل الذي بُني عليه الحكم|دليل|مصدر|تحقق"]
+        out = ["ذكر الدليل الذي بُني عليه الحكم|الدليل|المصدر|وجدنا|وجدت"]
     return out[:4]
 
 

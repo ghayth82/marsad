@@ -158,7 +158,8 @@ class ClassInvite(Base):
     email: Mapped[str] = mapped_column(String(200), index=True)
     full_name: Mapped[str] = mapped_column(String(200), default="")
     user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
-    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending | admin | accepted | declined | created
+    status: Mapped[str] = mapped_column(String(16), default="pending", index=True)  # pending | admin | accepted | declined | cancelled
+    token: Mapped[str] = mapped_column(String(64), unique=True, index=True)  # رابط الدعوة الذي يرسله المدرّس بنفسه
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)

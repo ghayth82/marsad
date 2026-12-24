@@ -209,9 +209,13 @@ def _participant(user: User = Depends(current_user)) -> User:
     return user
 
 
-def _ex(e: Exercise, show_answer: bool) -> dict:
-    d = {"id": e.id, "title": e.title, "level": e.level, "instructions": e.instructions, "material": e.material, "published": e.published,
-         "labels": VERDICT_LABELS, "grades": EVIDENCE_GRADES}
+def _ex(e: Exercise, show_answer: bool, hints: int = 0) -> dict:
+    """المادة كما انتشرت، والأدلة التي كشفها الطالب تلميحًا (كل دليل يخصم 5 من 100)؛ كلها بعد الإجابة."""
+    text, ev = training.split_material(e.material)
+    k = len(ev) if show_answer else min(hints, len(ev))
+    d = {"id": e.id, "title": e.title, "level": e.level, "instructions": e.instructions,
+         "material": {**(e.material or {}), "text": text, "evidence": ev[:k]}, "evidence_total": len(ev), "evidence_hidden": len(ev) - k,
+         "hints": hints, "hint_cost": training.HINT_COST, "published": e.published, "labels": VERDICT_LABELS, "grades": EVIDENCE_GRADES}
     if show_answer:
         d["answer"] = e.answer
     return d
@@ -245,7 +249,20 @@ def exercise(eid: int, user: User = Depends(_participant), db: Session = Depends
         raise HTTPException(404, "غير موجود")
     subs = list(db.scalars(select(Submission).where(Submission.exercise_id == eid, Submission.user_id == user.id).order_by(Submission.id)))
     # الحل النموذجي بعد أول إجابة فقط (وللمدرّب دائمًا)
-    return {**_ex(e, _trainer(user) or bool(subs)), "submissions": [_sub(s) for s in subs]}
+    return {**_ex(e, _trainer(user) or bool(subs), training.hints_used(db, user.id, e.id, "practice")), "submissions": [_sub(s) for s in subs]}
+
+
+@router.post("/training/{eid}/hint")
+def hint(eid: int, user: User = Depends(_participant), db: Session = Depends(get_db)):
+    """يكشف الطالب الدليل التالي قبل أن يجيب (يخصم 5 من 100 في أول محاولة)."""
+    e = db.get(Exercise, eid)
+    if e is None or not e.published or (e.scope != "open" and not _trainer(user)):
+        raise HTTPException(404, "غير موجود")
+    if db.scalar(select(Submission.id).where(Submission.exercise_id == eid, Submission.user_id == user.id).limit(1)):
+        raise HTTPException(422, "أجبت عن هذا التمرين؛ الأدلة كلها ظاهرة مع الحل النموذجي.")
+    n, _ev = training.open_hint(db, user.id, e, "practice")
+    db.commit()
+    return _ex(e, False, n)
 
 
 class AnswerIn(BaseModel):

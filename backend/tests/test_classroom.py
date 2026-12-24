@@ -58,17 +58,28 @@ def test_teacher_role_class_join_and_permissions(admin, make_client):
 
 
 def test_invite_by_email_creates_trainee_only(admin, make_client):
+    """الدعوة بالبريد (مراجعة 24 ديسمبر): رد واحد لكل بريد، ولا حساب لبريد خارج النطاقات المسموح بها قبل موافقة المدير."""
     t, _ = _teacher(admin, make_client)
     c = _class(t)
     r = t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "new@example.com", "full_name": "سلمى"})
-    assert r.status_code == 200 and r.json()["status"] == "invited" and r.json()["invite_token"]
+    assert r.status_code == 200 and r.json()["status"] == "requested" and r.json()["invite"]["link"].startswith("/join?invite=")
+    assert "new@example.com" not in {u["email"] for u in admin.get("/api/admin/users").json()}  # لا حساب قبل موافقة المدير
+    pend = admin.get("/api/classroom/invites").json()["admin"]
+    assert [x["email"] for x in pend] == ["new@example.com"]
+    assert admin.post(f"/api/classroom/admin/invites/{pend[0]['id']}", json={"accept": True}).json()["status"] == "pending"
     users = {u["email"]: u for u in admin.get("/api/admin/users").json()}
     assert [x["key"] for x in users["new@example.com"]["roles"]] == ["trainee"]
     s = make_client()
-    assert s.post("/api/invite/accept", json={"token": r.json()["invite_token"], "password": "student-pass-1"}).status_code == 200
+    j = s.get("/api/classroom/join/" + r.json()["invite"]["link"].split("=", 1)[1]).json()
+    assert j["activate"]
+    assert s.post("/api/invite/accept", json={"token": j["activate"], "password": "student-pass-1"}).status_code == 200
+    assert s.get("/api/classroom/classes").json()["enrolled"] == []  # لا يُضاف إلى الصف دون موافقته
+    mine = s.get("/api/classroom/invites").json()["invites"]
+    assert len(mine) == 1 and s.post(f"/api/classroom/invites/{mine[0]['id']}/answer", json={"accept": True}).status_code == 200
     assert [x["id"] for x in s.get("/api/classroom/classes").json()["enrolled"]] == [c["id"]]
     invite_user(admin, make_client, "j@example.com", ["researcher"])
-    assert t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "j@example.com"}).status_code == 409
+    rj = t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "j@example.com"})
+    assert rj.status_code == 200 and rj.json()["status"] == "requested" and "name" not in rj.json()  # رد واحد، دون اسم
     assert t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "bad"}).status_code == 422
     assert any(a["action"] == "class.invite" for a in admin.get("/api/admin/audit").json())
 
@@ -146,8 +157,10 @@ def test_assignment_grading_gradebook_and_notifications(admin, make_client):
     assert x.status_code == 200 and "spreadsheetml" in x.headers["content-type"]
     ws = load_workbook(io.BytesIO(x.content)).active
     values = [[c.value for c in row] for row in ws.iter_rows()]
-    assert any("الواجب الأول (من 100)" in [str(v) for v in r] for r in values)
+    assert any("الواجب الأول: الدرجة من 100" in [str(v) for v in r] for r in values)
+    assert any("الواجب الأول: الحالة" in [str(v) for v in r] for r in values)  # الحالة في عمود منفصل، والدرجة رقم
     assert any(52.5 in r for r in values) and any("لم يسلّم" in r for r in values)
+    assert any("رقم الطالب" in [str(v) for v in r] for r in values) and any("الواجب الأول: صحة الحكم (من 100)" in [str(v) for v in r] for r in values)
     # طباعة الجدول: «عدد الطلاب» لا «عدد الصفوف»، والملاحظة تظهر
     pr = t.get(f"/api/classroom/classes/{c['id']}/gradebook/export", params={"fmt": "print"}).text
     assert "عدد الطلاب: 2" in pr and "عدد الصفوف" not in pr and "يُحسب في المعدل صفرًا" in pr
@@ -180,7 +193,9 @@ def test_late_submission_flag(admin, make_client):
     ids = _exercise_ids(t)
     past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
     a = t.post(f"/api/classroom/classes/{c['id']}/assignments", json={"title": "متأخر", "exercise_ids": ids[:1], "due_at": past}).json()
-    t.post(f"/api/classroom/assignments/{a['id']}/publish")
+    warn = t.post(f"/api/classroom/assignments/{a['id']}/publish")
+    assert warn.status_code == 409 and warn.json()["past_due"] and "مضى" in warn.json()["detail"]  # تنبيه قبل النشر
+    t.post(f"/api/classroom/assignments/{a['id']}/publish", json={"confirm_past": True})
     r = st.post(f"/api/classroom/assignments/{a['id']}/answers", json={"exercise_id": ids[0], "label": "مضلل", "grade": "قاطع"})
     assert r.status_code == 200 and r.json()["late"] is True
     # بعد الموعد لا تُعدَّل الإجابة (الحل النموذجي يظهر بعد الموعد)
@@ -205,7 +220,7 @@ def test_gradebook_counts_missing_past_due_as_zero_and_sorts_by_name(admin, make
     a2 = t.post(f"/api/classroom/classes/{c['id']}/assignments", json={"title": "انتهى", "exercise_ids": ids[:1], "rubric": rubric,
                                                                         "due_at": past}).json()
     for a in (a1, a2):
-        t.post(f"/api/classroom/assignments/{a['id']}/publish")
+        t.post(f"/api/classroom/assignments/{a['id']}/publish", json={"confirm_past": True})
     correct = t.get(f"/api/classroom/exercises/{ids[0]}").json()["answer"]
     st.post(f"/api/classroom/assignments/{a1['id']}/answers", json={"exercise_id": ids[0], "label": correct["label"], "grade": correct["grade"]})
     gb = t.get(f"/api/classroom/classes/{c['id']}/gradebook").json()
@@ -221,22 +236,21 @@ def test_gradebook_counts_missing_past_due_as_zero_and_sorts_by_name(admin, make
 def test_reinvite_link_and_activation_badge(admin, make_client):
     t, _ = _teacher(admin, make_client)
     c = _class(t)
+    admin.put("/api/classroom/settings/domains", json={"domains": ["example.com"]})
     r = t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "new@example.com"}).json()
-    uid = r["user_id"]
-    m = t.get(f"/api/classroom/classes/{c['id']}").json()["members"][0]
-    assert m["activated"] is False
     again = t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "new@example.com"}).json()
-    assert again["status"] == "reinvite" and again["invite_token"] and again["invite_token"] != r["invite_token"]
-    link = t.post(f"/api/classroom/classes/{c['id']}/members/{uid}/invite-link")
-    assert link.status_code == 200 and link.json()["invite_token"]
+    assert again["invite"]["id"] == r["invite"]["id"]  # الدعوة المفتوحة نفسها
     s = make_client()
-    ok = s.post("/api/invite/accept", json={"token": link.json()["invite_token"], "password": "student-pass-1", "full_name": "  سلمى   خالد "})
+    j = s.get("/api/classroom/join/" + r["invite"]["link"].split("=", 1)[1]).json()
+    ok = s.post("/api/invite/accept", json={"token": j["activate"], "password": "student-pass-1", "full_name": "  سلمى   خالد "})
     assert ok.status_code == 200 and ok.json()["full_name"] == "سلمى خالد"
+    inv = s.get("/api/classroom/invites").json()["invites"][0]
+    s.post(f"/api/classroom/invites/{inv['id']}/answer", json={"accept": True})
     m = t.get(f"/api/classroom/classes/{c['id']}").json()["members"][0]
+    uid = m["user_id"]
     assert m["activated"] is True and m["name"] == "سلمى خالد"
     assert t.post(f"/api/classroom/classes/{c['id']}/members/{uid}/invite-link").status_code == 422  # فعّل حسابه
-    assert t.post(f"/api/classroom/classes/{c['id']}/invite", json={"email": "new@example.com"}).json()["status"] == "already"
-    # مدرّس آخر لا يطلب رابطًا لطالب غير صفه، ولا لحساب له أدوار أخرى
+    # مدرّس آخر لا يطلب رابطًا لطالب غير صفه
     t2, _ = invite_user(admin, make_client, "t2@example.com", ["teacher"])
     assert t2.post(f"/api/classroom/classes/{c['id']}/members/{uid}/invite-link").status_code == 403
     # الاسم من التفضيلات
@@ -345,21 +359,32 @@ def test_sandbox_stays_out_of_real_data(admin, make_client):
     assert "برتقالي" not in stats.text
 
 
+def _qs(st, key):
+    """أسئلة الدرس كما يراها الطالب، مع أجوبتها (من الخادم نفسه)."""
+    from marsad.classroom import lessons
+    from marsad.db import get_db
+    from marsad.models import LessonProgress
+
+    me = st.get("/api/me").json()
+    db = next(get_db())
+    try:
+        p = db.query(LessonProgress).filter_by(user_id=me["id"], lesson_key=key).first()
+        return lessons.practice_for(lessons.get(key), me["id"], p)
+    finally:
+        db.close()
+
+
 def test_lessons_instant_feedback_progress_and_certificate(admin, make_client):
-    t, _ = _teacher(admin, make_client)
-    tok = t.post(f"/api/classroom/classes/{_class(t)['id']}/invite", json={"email": "s1@example.com"}).json()["invite_token"]
+    r = admin.post("/api/admin/users", json={"email": "s1@example.com", "full_name": "", "roles": [{"key": "trainee"}]})
     st = make_client()
-    assert st.post("/api/invite/accept", json={"token": tok, "password": "student-pass-1"}).status_code == 200  # دون اسم
+    assert st.post("/api/invite/accept", json={"token": r.json()["invite_token"], "password": "student-pass-1"}).status_code == 200
     ls = st.get("/api/classroom/lessons").json()
     assert [x["key"] for x in ls] == ["sift", "lateral", "images", "numbers", "quotes", "deepfakes"]
     assert st.get("/api/classroom/certificate").status_code == 422  # لا شهادة قبل أي درس
     d = st.get("/api/classroom/lessons/sift").json()
     assert d["explain"] and d["example"]["steps"] and all("answer" not in q and "why" not in q for q in d["practice"])
-    from marsad.classroom import lessons
-
-    full = lessons.get("sift")
-    assert {q["answer"] for d2 in lessons.all_lessons() for q in d2["practice"]} != {1}  # الخيار الصحيح ليس في موضع واحد دائمًا
-    for i, q in enumerate(full["practice"]):
+    qs = _qs(st, "sift")
+    for i, q in enumerate(qs):
         wrong = (q["answer"] + 1) % len(q["choices"])
         r = st.post("/api/classroom/lessons/sift/check", json={"question": i, "choice": wrong}).json()
         assert r["correct"] is False and "answer" not in r and "why" not in r and r["hint"]  # لا يُكشف الجواب من أول خطأ
@@ -369,45 +394,66 @@ def test_lessons_instant_feedback_progress_and_certificate(admin, make_client):
         else:
             r = st.post("/api/classroom/lessons/sift/check", json={"question": i, "choice": q["answer"]}).json()
             assert r["correct"] is True and r["why"]
-    assert r["completed"] is True
+    assert r["completed"] is True and r["passed"] is False  # 0 من 3 من أول محاولة: لم ينجح
     assert st.post("/api/classroom/lessons/sift/check", json={"question": 99, "choice": 0}).status_code == 404
     assert st.get("/api/classroom/lessons/nope").status_code == 404
     row = next(x for x in st.get("/api/classroom/lessons").json() if x["key"] == "sift")
-    assert row["completed_at"] and row["first_try"] == 0 and row["solved"] == row["total"] - 1
+    assert row["completed_at"] and row["first_try"] == 0 and row["solved"] == row["total"] - 1 and row["retake_at"]
+    # بالتخمين لا شهادة: تظهر الدروس التي يعيدها
+    html = st.get("/api/classroom/certificate").text
+    assert "لم تبلغ درجة النجاح" in html and "شهادة إتمام" not in html and "أعد الدرس" in html
+    for d2 in ("lateral", "images"):
+        for i, q in enumerate(_qs(st, d2)):
+            st.post(f"/api/classroom/lessons/{d2}/check", json={"question": i, "choice": q["answer"]})
     # الشهادة تطلب الاسم الكامل أولًا (لا بادئة البريد)
     html = st.get("/api/classroom/certificate").text
     assert "اكتب اسمك الكامل" in html and "s1" not in html
     st.put("/api/me/name", json={"full_name": "سلمى خالد"})
     html = st.get("/api/classroom/certificate").text
-    assert "شهادة مشاركة" in html and "سلمى خالد" in html and "منهج SIFT" in html and "مرصد التحقق" in html
-    assert "أكمل درسًا واحدًا من أصل 6 دروس" in html and "0 من 3 من أول محاولة" in html
-    for banned in ("مؤتة", "مؤته", "معهد الإعلام", "Mutah", "Jordan Media", "أتمّ"):
+    assert "شهادة مشاركة" in html and "سلمى خالد" in html and "القراءة الجانبية" in html and "مرصد التحقق" in html
+    assert "منهج SIFT" not in html  # لم ينجح فيه
+    assert "بإتمام درسين بنجاح من أصل 6 دروس" in html and "3 من 3 من أول محاولة" in html and "MRS-" in html
+    for banned in ("مؤتة", "مؤته", "معهد الإعلام", "Mutah", "Jordan Media", "أتمّ", "أكمل", "أكملت"):
         assert banned not in html
+    from marsad.classroom import lessons
+
     for d2 in lessons.all_lessons():
-        for i, q in enumerate(d2["practice"]):
+        if d2["key"] == "sift":
+            continue
+        for i, q in enumerate(_qs(st, d2["key"])):
             st.post(f"/api/classroom/lessons/{d2['key']}/check", json={"question": i, "choice": q["answer"]})
-    html = st.get("/api/classroom/certificate").text
-    assert "شهادة إتمام" in html and "أكمل جميع دروس التحقق التفاعلية" in html
+    assert "شهادة إتمام" not in st.get("/api/classroom/certificate").text  # درس واحد لم ينجح فيه بعد
     j, _ = invite_user(admin, make_client, "j@example.com", ["researcher"])
     assert j.get("/api/classroom/lessons").status_code == 403
 
 
 def test_lesson_files_are_valid():
+    """أسئلة الدروس بقواعد غيث: ثلاث صيغ على الأقل لكل سؤال، أربعة خيارات متقاربة الطول، بلا كلمات مطلقة تكشف الخطأ،
+    ولا تحفظات تكشف الصحيح، والصحيح ليس الأطول عادةً."""
     from marsad.classroom import lessons
 
     lessons._load.cache_clear()
+    allq = []
     for d in lessons.all_lessons():
         assert d["title"] and d["explain"] and d["steps"] and d["example"]["result"]
-        for q in d["practice"]:
-            lens = [len(c) for c in q["choices"]]
-            assert len(q["choices"]) == 4 and max(lens) - min(lens) <= 5, (d["key"], q["q"])  # خيارات متقاربة الطول
-            assert len(set(q["choices"])) == 4
-            for c in q["choices"]:  # لا كلمات مطلقة تكشف الخيار الخاطئ
-                assert not any(w in c for w in ("بالتأكيد", "دائمًا", "دائما", "أبدًا", "بلا أي شك", "تمامًا", "كليًا", "فقط")), c
-    # الصحيح ليس الأطول عادةً (يُعرف الجواب من طوله)
-    longest = sum(1 for d in lessons.all_lessons() for q in d["practice"]
-                  if len(q["choices"][q["answer"]]) == max(map(len, q["choices"])) and [len(c) for c in q["choices"]].count(max(map(len, q["choices"]))) == 1)
-    assert longest <= 4
+        for slot in d["practice"]:
+            assert len(slot["variants"]) >= 3, (d["key"], slot["concept"])
+            for q in slot["variants"]:
+                allq.append(q)
+                lens = [len(c) for c in q["choices"]]
+                assert len(q["choices"]) == 4 and max(lens) - min(lens) <= 5, (d["key"], q["q"])  # خيارات متقاربة الطول
+                assert len(set(q["choices"])) == 4
+                for c in q["choices"]:  # لا كلمات مطلقة تكشف الخيار الخاطئ
+                    assert not any(w in c for w in ("بالتأكيد", "دائمًا", "دائما", "أبدًا", "بلا أي شك", "تمامًا", "كليًا", "فقط", "إطلاقًا")), c
+                right = q["choices"][q["answer"]]
+                for w in ("قد لا", "قد يكون", "ربما", "وحده لا", "يستحق البحث", "الغياب وحده"):  # لا تحفظ يكشف الصحيح
+                    assert w not in right, right
+    assert len({q["q"] for q in allq}) == len(allq)  # لا سؤال مكرر
+    longest = sum(1 for q in allq if len(q["choices"][q["answer"]]) == max(map(len, q["choices"]))
+                  and [len(c) for c in q["choices"]].count(max(map(len, q["choices"]))) == 1)
+    assert longest <= len(allq) // 6
+    # «الغياب وحده لا يدل» فكرة واحدة لا تتكرر في كل درس
+    assert sum("غياب" in q["why"] for q in allq) <= 4
 
 
 def test_weekly_challenge_and_leaderboard(admin, make_client):

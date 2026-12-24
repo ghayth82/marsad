@@ -185,7 +185,7 @@ def test_case35_training_exercise_graded_with_model_solution(admin, make_client)
     r = st.post(f"/api/training/{ex['id']}/submit", json={"label": "مضلل", "grade": "قاطع",
                                                            "reasoning": "وجدنا نسخة أقدم في الأرشيف قبل اربع سنوات، ونشرة الأرصاد تقول لا أمطار."}).json()
     assert r["submission"]["score"] == pytest.approx(50 + 25 + 25 * 2 / 3, abs=0.1)
-    assert r["answer"]["label"] == "مضلل" and r["submission"]["feedback"]["missed"] == ["البيانات الوصفيه"]
+    assert r["answer"]["label"] == "مضلل" and r["submission"]["feedback"]["missed"] == ["غياب البيانات الوصفية لا يكفي"]
     again = st.get(f"/api/training/{ex['id']}").json()
     assert again["answer"]["explanation"] and len(again["submissions"]) == 1
     wrong = st.post(f"/api/training/{lst[1]['id']}/submit", json={"label": "صحيح", "grade": "لا يكفي", "reasoning": ""}).json()
