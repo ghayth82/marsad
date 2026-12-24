@@ -168,22 +168,78 @@ def end_other_sessions(db: Session, user: User, keep_token: str | None) -> int:
 
 
 def touch_session(db: Session, token: str | None) -> None:
-    """آخر نشاط للجلسة (مرة كل خمس دقائق على الأكثر)."""
+    """آخر نشاط للجلسة (مرة كل دقيقة على الأكثر). يُستدعى من نشاط المستخدم نفسه (الواجهة ترسله حين يكتب أو يضغط)،
+    لا من الطلبات الدورية في الخلفية، فالصفحة المفتوحة وحدها لا تُبقي الجلسة حيّة."""
     if not token:
         return
     st = db.scalar(select(SessionToken).where(SessionToken.token_hash == _hash_token(token)))
-    if st is not None and (st.last_seen_at is None or utcnow() - st.last_seen_at > timedelta(minutes=5)):
+    if st is not None and (st.last_seen_at is None or utcnow() - st.last_seen_at > timedelta(minutes=1)):
         st.last_seen_at = utcnow()
 
 
-def user_from_session(db: Session, token: str | None) -> User | None:
+# ---------- إنهاء الجلسة بعد عدم النشاط ----------
+
+IDLE_KEY = "security.idle"
+IDLE_DEFAULT = {"minutes": 60, "privileged_minutes": 30, "privileged_roles": ["admin", "editor"]}
+IDLE_MESSAGE = "انتهت الجلسة لعدم النشاط. ادخل من جديد لتكمل."
+_IDLE_CACHE: dict = {"at": 0.0, "value": None}
+
+
+def idle_policy(db: Session) -> dict:
+    """مدة عدم النشاط قبل إنهاء الجلسة (بالدقائق، 0 = لا تنتهي إلا بعد مدتها المطلقة)، وأقصر لأدوار حساسة."""
+    import time
+
+    if _IDLE_CACHE["value"] is not None and time.monotonic() - _IDLE_CACHE["at"] < 30:
+        return _IDLE_CACHE["value"]
+    from marsad.rbac.service import get_setting
+
+    v = {**IDLE_DEFAULT, **(get_setting(db, IDLE_KEY, {}) or {})}
+    _IDLE_CACHE.update(at=time.monotonic(), value=v)
+    return v
+
+
+def forget_idle_policy() -> None:
+    _IDLE_CACHE["value"] = None
+
+
+def idle_minutes(db: Session, user: User) -> int:
+    pol = idle_policy(db)
+    base = int(pol.get("minutes") or 0)
+    roles = set(pol.get("privileged_roles") or [])
+    priv = int(pol.get("privileged_minutes") or 0)
+    if priv and roles and any(ur.role and ur.role.key in roles for ur in user.roles):
+        return min(base, priv) if base else priv
+    return base
+
+
+class IdleExpired(Exception):
+    pass
+
+
+def session_state(db: Session, token: str | None) -> tuple[User | None, str]:
+    """(المستخدم، السبب): السبب «idle» إن انتهت الجلسة لعدم النشاط (تُحذف)، و«» غير ذلك."""
     if not token:
-        return None
+        return None, ""
     st = db.scalar(select(SessionToken).where(SessionToken.token_hash == _hash_token(token)))
     if st is None or st.expires_at <= utcnow():
-        return None
+        return None, ""
     user = db.get(User, st.user_id)
-    return user if user and user.is_active else None
+    if not (user and user.is_active):
+        return None, ""
+    mins = idle_minutes(db, user)
+    seen = st.last_seen_at or st.created_at
+    if mins and seen and utcnow() - seen > timedelta(minutes=mins):
+        db.delete(st)
+        try:
+            db.commit()
+        except Exception:  # noqa: BLE001 — حذف الجلسة المنتهية ليس شرطًا لرفضها
+            db.rollback()
+        return None, "idle"
+    return user, ""
+
+
+def user_from_session(db: Session, token: str | None) -> User | None:
+    return session_state(db, token)[0]
 
 
 def end_session(db: Session, token: str | None) -> None:

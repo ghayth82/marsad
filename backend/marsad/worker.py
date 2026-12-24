@@ -47,7 +47,9 @@ async def run(app=None, **options) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO)
+    from marsad.core import logs
+
+    logs.setup(None)  # المخرج القياسي (docker logs) دون أرقام هواتف أو بريد
     ensure_storage()
     init_engine()
     migrate()

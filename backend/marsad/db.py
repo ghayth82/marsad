@@ -104,10 +104,28 @@ def get_db() -> Iterator[Session]:
         db.close()
 
 
+MIGRATE_LOCK = 0x6D61727361640001  # «marsad» + 1: قفل استشاري واحد للترحيل في PostgreSQL
+
+
 def migrate() -> None:
-    """يطبّق الترحيلات حتى آخر إصدار. يُستدعى عند بدء كل خدمة."""
+    """يطبّق الترحيلات حتى آخر إصدار. يُستدعى عند بدء كل خدمة.
+
+    على الخادم يبدأ الخادم والعامل معًا: قفل استشاري في PostgreSQL يجعل واحدًا فقط يأخذ نسخة الأمان ويرحّل،
+    والآخر ينتظر ثم يجد القاعدة محدّثة فلا ينسخ ولا يرحّل مرة ثانية."""
     from marsad.migrate import upgrade
     from marsad.transfer import backup_before_migrate
 
-    backup_before_migrate(get_engine())  # ترحيل معلّق على قاعدة فيها بيانات: نسخة أمان أولًا
-    upgrade(get_engine())
+    eng = get_engine()
+    if eng.dialect.name != "postgresql":
+        backup_before_migrate(eng)  # ترحيل معلّق على قاعدة فيها بيانات: نسخة أمان أولًا
+        upgrade(eng)
+        return
+    with eng.connect() as lock:
+        lock.exec_driver_sql(f"SELECT pg_advisory_lock({MIGRATE_LOCK})")
+        lock.commit()
+        try:
+            backup_before_migrate(eng)
+            upgrade(eng)
+        finally:
+            lock.exec_driver_sql(f"SELECT pg_advisory_unlock({MIGRATE_LOCK})")
+            lock.commit()

@@ -87,9 +87,13 @@ INDEXES: dict[str, dict] = {
 def _setup(base: str, h: dict, kind: str = INDEX) -> None:
     if kind in _ready:
         return
-    httpx.post(f"{base}/indexes", headers=h, json={"uid": kind, "primaryKey": "id"}, timeout=10)
-    httpx.patch(f"{base}/indexes/{kind}/settings", headers=h, timeout=10, json=INDEXES[kind]["settings"])
-    _ready.add(kind)
+    r1 = httpx.post(f"{base}/indexes", headers=h, json={"uid": kind, "primaryKey": "id"}, timeout=10)
+    r2 = httpx.patch(f"{base}/indexes/{kind}/settings", headers=h, timeout=10, json=INDEXES[kind]["settings"])
+    if r1.status_code < 400 or r1.status_code == 409:  # «الفهرس موجود» ليس خطأ
+        r2.raise_for_status()
+        _ready.add(kind)  # لا يُحفظ «أُعدّ» إن فشل الإعداد: يُعاد في المرة التالية
+    else:
+        r1.raise_for_status()
 
 
 def index_docs(kind: str, objs: list) -> None:
@@ -99,7 +103,8 @@ def index_docs(kind: str, objs: list) -> None:
         return
     base, h = m
     _setup(base, h, kind)
-    httpx.post(f"{base}/indexes/{kind}/documents", headers=h, json=[INDEXES[kind]["doc"](o) for o in objs], timeout=30)
+    r = httpx.post(f"{base}/indexes/{kind}/documents", headers=h, json=[INDEXES[kind]["doc"](o) for o in objs], timeout=30)
+    r.raise_for_status()  # المتصل يسجّل الفشل؛ ما فات يلتقطه التوفيق الليلي (search_health.reconcile)
 
 
 def delete_docs(kind: str, ids: list[int]) -> None:

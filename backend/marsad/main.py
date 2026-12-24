@@ -347,6 +347,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
 
     app.include_router(auth.router)
     app.include_router(admin.router)
+    from marsad.api import reliability as reliability_api; app.include_router(reliability_api.router)  # noqa: E702 — الموثوقية (J3)
     app.include_router(engines.router)
     app.include_router(sources.router)
     app.include_router(analysis.router)

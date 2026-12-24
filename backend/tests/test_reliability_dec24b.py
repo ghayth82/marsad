@@ -327,3 +327,231 @@ def test_sqlite_source_checks_serialised(app_env, monkeypatch):
     for t in ts:
         t.join()
     assert live["max"] == 1
+
+
+# ---------- N4: فحص ما قبل التحديث ----------
+
+def test_preflight_blocks_update_with_clear_message(app_env):
+    from marsad import transfer
+    from marsad.core.paths import ensure_storage
+    from marsad.db import get_engine, init_engine, migrate
+
+    init_engine()
+    migrate()
+    with pytest.raises(transfer.PreflightError) as e:
+        transfer.preflight(get_engine(), free=10 * 1024 * 1024, ram=100 * 1024 * 1024)
+    assert "انسخ إلى قرص خارجي أولًا" in str(e.value) and "الذاكرة المتاحة" in str(e.value)
+    blocked = ensure_storage().logs / transfer.BLOCKED_FILE
+    assert blocked.exists()
+    assert transfer.preflight(get_engine(), free=50 * 1024**3, ram=8 * 1024**3)["need"] > 0
+    assert not blocked.exists()
+
+
+# ---------- I4: إنهاء الجلسة بعد عدم النشاط ----------
+
+def test_idle_session_expires_and_activity_keeps_it(admin):
+    from marsad.auth import service as auth
+    from marsad.db import get_db
+    from marsad.models import SessionToken
+
+    r = admin.get("/api/admin/settings/session").json()
+    assert r["minutes"] == 60 and r["privileged_minutes"] == 30 and "admin" in r["privileged_roles"]
+    assert admin.put("/api/admin/settings/session", json={"minutes": 3, "privileged_minutes": 0, "privileged_roles": []}).status_code == 422
+    r = admin.put("/api/admin/settings/session", json={"minutes": 60, "privileged_minutes": 20, "privileged_roles": ["admin", "nope"]}).json()
+    assert r["privileged_roles"] == ["admin"]
+    assert admin.post("/api/auth/active").json()["idle_minutes"] == 20
+
+    def age(minutes):
+        db = next(get_db())
+        for st in db.query(SessionToken):
+            st.last_seen_at = auth.utcnow() - timedelta(minutes=minutes)
+        db.commit()
+        db.close()
+
+    age(10)
+    assert admin.get("/api/admin/users").status_code == 200  # عشر دقائق: ما زالت حيّة
+    age(25)
+    r = admin.get("/api/admin/users")
+    assert r.status_code == 401 and "عدم النشاط" in r.json()["detail"]
+    assert admin.get("/api/me").status_code == 401  # حُذفت الجلسة
+
+
+def test_idle_zero_disables_and_background_polls_do_not_refresh(admin):
+    from marsad.auth import service as auth
+    from marsad.db import get_db
+    from marsad.models import SessionToken
+
+    admin.put("/api/admin/settings/session", json={"minutes": 0, "privileged_minutes": 0, "privileged_roles": []})
+    db = next(get_db())
+    for st in db.query(SessionToken):
+        st.last_seen_at = auth.utcnow() - timedelta(hours=5)
+    db.commit()
+    db.close()
+    assert admin.get("/api/admin/users").status_code == 200
+    admin.put("/api/admin/settings/session", json={"minutes": 60, "privileged_minutes": 0, "privileged_roles": []})
+    db = next(get_db())
+    seen = db.query(SessionToken).first().last_seen_at
+    db.close()
+    admin.get("/api/notifications")  # طلب دوري لا يحدّث آخر نشاط
+    db = next(get_db())
+    assert db.query(SessionToken).first().last_seen_at == seen
+    db.close()
+
+
+# ---------- I11 / s9: صحة النظام ----------
+
+def test_system_health_signals_and_warnings(admin, monkeypatch):
+    from marsad.core import security_mw
+
+    monkeypatch.setattr(security_mw, "slowest", lambda: [{"route": "POST /{path:path}", "count": 4, "p95_ms": 9, "max_ms": 9},
+                                                         {"route": "GET /api/claims", "count": 2, "p95_ms": 5, "max_ms": 6}])
+    h = admin.get("/api/admin/system-health").json()
+    assert {"memory", "stuck", "growth", "search", "backups", "warnings", "mode"} <= set(h)
+    assert [r["route"] for r in h["slowest"]] == ["GET /api/claims"]  # مسار الواجهة العام لا يُعرض
+    assert h["memory"]["rss"] and h["growth"]["samples"] == 1
+    # العامل لم يعمل: تنبيه بما يُفعل
+    assert any("المهام في الخلفية لا تعمل" in w["text"] and w["fix"] for w in h["warnings"])
+
+
+def test_search_lag_warning_and_rebuild(admin, monkeypatch):
+    from marsad import search, search_health
+
+    _claim(admin, "ادعاء في القاعدة وليس في الفهرس")
+    monkeypatch.setenv("MARSAD_MEILI_URL", "http://127.0.0.1:9")
+    monkeypatch.setattr(search_health, "index_count", lambda kind: 0)
+    h = admin.get("/api/admin/system-health").json()
+    claims = next(k for k in h["search"]["kinds"] if k["kind"] == "claims")
+    assert claims["lag"] >= 1 and any("فهرس البحث متأخر" in w["text"] for w in h["warnings"])
+    called = {}
+    monkeypatch.setattr(search, "rebuild", lambda db, kinds=None: called.setdefault("kinds", kinds) or {k: 1 for k in kinds})
+    from marsad.db import get_db
+
+    db = next(get_db())
+    r = search_health.reconcile(db)
+    db.close()
+    assert r["ok"] and "claims" in called["kinds"]
+
+
+def test_diagnostics_zip_has_scrubbed_logs_and_no_data(admin):
+    import io
+
+    from marsad.core.paths import ensure_storage
+
+    logs = ensure_storage().logs
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / "server.log").write_text("خطأ من المرسل 0791234567 و someone@example.com على المنفذ 8080\n", encoding="utf-8")
+    _claim(admin, "نص شائعة سري لا يظهر في التشخيص")
+    r = admin.get("/api/admin/system-health/diagnostics")
+    assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(r.content)) as z:
+        log = z.read("logs/server.log").decode()
+        everything = b"".join(z.read(n) for n in z.namelist()).decode()
+    assert "0791234567" not in log and "someone@example.com" not in log and "8080" in log
+    assert "نص شائعة سري" not in everything
+    assert any(x["action"] == "system.diagnostics" for x in admin.get("/api/admin/audit").json())
+
+
+def test_log_scrub_and_rotation(tmp_path):
+    import logging
+
+    from marsad.core import logs
+
+    assert logs.scrub("اتصل على +962 79 123 4567 أو a.b@x.jo؛ الطلب 404 في 12:30") == "اتصل على [رقم] أو [بريد]؛ الطلب 404 في 12:30"
+    h = logs.setup(tmp_path, level=logging.INFO)
+    try:
+        assert h.maxBytes == logs.MAX_BYTES and h.backupCount == logs.BACKUPS
+        logging.getLogger("marsad.test").warning("رقم المرسل %s", "0791234567")
+        h.flush()
+        assert "[رقم]" in (tmp_path / logs.FILE).read_text(encoding="utf-8")
+    finally:
+        logging.getLogger().removeHandler(h)
+
+
+def test_storage_card_shows_absolute_paths(admin):
+    from marsad.core.paths import ensure_storage
+
+    st = admin.get("/api/admin/storage").json()
+    assert st["data_path"] == str(ensure_storage().root.resolve()) and st["data_path"].startswith("/")
+
+
+# ---------- N1: جرّب الاسترداد في نسخة مؤقتة ----------
+
+def test_restore_drill_restores_into_temp_db(admin, monkeypatch):
+    monkeypatch.setenv("MARSAD_JOBS_INLINE", "1")
+    _claim(admin, "ادعاء يُسترد تجريبيًا")
+    assert admin.post("/api/admin/backup/packages/daily/drill").status_code == 422  # لا نسخة بعد
+    admin.post("/api/admin/backup/packages/daily/run")
+    r = admin.post("/api/admin/backup/packages/daily/drill").json()
+    assert r["status"] == "done" and r["result"]["ok"] is True, r["result"]
+    h = admin.get("/api/admin/backup/health").json()
+    d = next(p for p in h["packages"] if p["id"] == "daily")
+    assert d["last_drill_ok"] is True and d["last_drill_ok_at"] and "نسخة مؤقتة" in d["last_drill_message"]
+    from marsad.core.paths import ensure_storage
+
+    assert not list(ensure_storage().tmp.glob("marsad-drill-*"))  # لا يبقى شيء
+
+
+# ---------- s9-2: فتح ملف النقل من الواجهة ----------
+
+def _bundle(admin, tmp_path):
+    from marsad import transfer
+    from marsad.db import get_engine
+
+    _claim(admin, "شائعة تنتقل إلى الجهاز الجديد")
+    out = tmp_path / "move.marsad"
+    transfer.export_bundle(get_engine(), out, "عبارة النقل الطويلة")
+    return out
+
+
+def test_setup_screen_opens_transfer_file(admin, make_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("MARSAD_JOBS_INLINE", "1")
+    bundle = _bundle(admin, tmp_path)
+    # جهاز جديد: قاعدة فارغة
+    from marsad.db import get_engine
+
+    eng = get_engine()
+    from marsad import transfer
+
+    with eng.begin() as conn:
+        for t in reversed(transfer._tables()):
+            conn.execute(t.delete())
+    c = make_client()
+    assert c.get("/api/setup").json()["needs_setup"] is True
+    with open(bundle, "rb") as f:
+        bad = c.post("/api/setup/import", files={"file": ("move.marsad", f.read())}, data={"passphrase": "عبارة خاطئة تمامًا"})
+    assert bad.json()["status"] == "error" and "غير صحيحة" in bad.json()["error"]
+    with open(bundle, "rb") as f:
+        r = c.post("/api/setup/import", files={"file": ("move.marsad", f.read())}, data={"passphrase": "عبارة النقل الطويلة"}).json()
+    assert r["status"] == "done" and r["result"]["records"] > 0
+    assert c.get(f"/api/transfer-import/{r['job']}").json()["status"] == "done"
+    assert c.get("/api/setup").json()["needs_setup"] is False
+    # الحسابات من الملف: المدير يدخل بكلمة سرّه القديمة
+    assert c.post("/api/auth/login", json={"email": ADMIN["email"], "password": ADMIN["password"]}).status_code == 200
+    # بعد الإعداد لا يقبل الاستيراد العام
+    with open(bundle, "rb") as f:
+        again = c.post("/api/setup/import", files={"file": ("move.marsad", f.read())}, data={"passphrase": "عبارة النقل الطويلة"})
+    assert again.status_code == 409
+
+
+def test_admin_import_replaces_everything_after_safety_copy(admin, tmp_path, monkeypatch):
+    monkeypatch.setenv("MARSAD_JOBS_INLINE", "1")
+    bundle = _bundle(admin, tmp_path)
+    _claim(admin, "شائعة بعد الملف ستُستبدل")
+    data = {"passphrase": "عبارة النقل الطويلة", "password": ADMIN["password"], "confirm": "لا"}
+    with open(bundle, "rb") as f:
+        assert admin.post("/api/admin/transfer/import", files={"file": ("move.marsad", f.read())}, data=data).status_code == 422
+    with open(bundle, "rb") as f:
+        r = admin.post("/api/admin/transfer/import", files={"file": ("move.marsad", f.read())}, data={**data, "confirm": "استبدل"}).json()
+    assert r["status"] == "done" and r["safety_copy"].endswith(".marsad"), r
+    # الجلسات انتهت: يدخل من جديد بحسابات الملف
+    assert admin.get("/api/me").status_code == 401
+    assert admin.post("/api/auth/login", json={"email": ADMIN["email"], "password": ADMIN["password"]}).status_code == 200
+    texts = [c["text"] for c in admin.get("/api/claims").json()["items"]] if isinstance(admin.get("/api/claims").json(), dict) else []
+    assert not any("ستُستبدل" in t for t in texts)
+    assert any(b["name"] == r["safety_copy"] for b in admin.get("/api/admin/backups").json())
+
+
+def test_transfer_does_not_carry_login_sessions(admin, tmp_path):
+    from marsad import transfer
+
+    assert "sessions" not in {t.name for t in transfer._tables()}

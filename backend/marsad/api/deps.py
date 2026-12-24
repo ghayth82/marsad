@@ -3,7 +3,7 @@ from __future__ import annotations
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from marsad.auth.service import user_from_session
+from marsad.auth.service import user_from_session  # noqa: F401 — يستورده api/auth.py من هنا
 from marsad.db import get_db
 from marsad.models import User
 from marsad.rbac.service import effective_permissions
@@ -16,9 +16,11 @@ def client_ip(request: Request) -> str:
 
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
-    user = user_from_session(db, request.cookies.get(SESSION_COOKIE))
+    from marsad.auth.service import IDLE_MESSAGE, session_state
+
+    user, why = session_state(db, request.cookies.get(SESSION_COOKIE))
     if user is None:
-        raise HTTPException(401, "سجّل الدخول أولًا")
+        raise HTTPException(401, IDLE_MESSAGE if why == "idle" else "سجّل الدخول أولًا")
     return user
 
 

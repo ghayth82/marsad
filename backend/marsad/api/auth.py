@@ -167,6 +167,14 @@ def logout(request: Request, response: Response, db: Session = Depends(get_db)):
     return {"ok": True}
 
 
+@router.post("/auth/active")
+def still_active(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """الواجهة تبلغ أن المستخدم يعمل (كتب أو ضغط) مرة كل دقيقة على الأكثر؛ الجلسة لا تنتهي ما دام يعمل."""
+    auth.touch_session(db, request.cookies.get(SESSION_COOKIE))
+    db.commit()
+    return {"ok": True, "idle_minutes": auth.idle_minutes(db, user)}
+
+
 @router.get("/me")
 def me(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     auth.touch_session(db, request.cookies.get(SESSION_COOKIE))

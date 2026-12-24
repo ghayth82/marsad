@@ -346,3 +346,33 @@ def capabilities_tick(timestamp: int) -> dict:
     finally:
         db.close()
 
+
+
+# ---------- الموثوقية (J3) ----------
+
+@bp.periodic(cron="13 4 * * *", periodic_id="restore-drill")
+@bp.task(name="storage.restore_drill", queue=QUEUE_HEAVY)
+def restore_drill(timestamp: int) -> list:
+    """كل ليلة: الباقات المجدولة التي لم يُجرَّب استردادها منذ 28 يومًا تُسترد في نسخة مؤقتة (مرة في الشهر لكل باقة)."""
+    from marsad import backups
+    from marsad.db import get_db
+
+    db = next(get_db())
+    try:
+        return [backups.restore_drill(db, pid)["ok"] for pid in backups.drill_due(db)]
+    finally:
+        db.close()
+
+
+@bp.periodic(cron="47 3 * * *", periodic_id="search-reconcile")
+@bp.task(name="search.reconcile", queue=QUEUE_HEAVY)
+def search_reconcile(timestamp: int) -> dict:
+    """كل ليلة: فهرس بحث ينقصه ما في القاعدة (تعطّل Meilisearch أثناء الرصد) يُعاد بناؤه."""
+    from marsad import search_health
+    from marsad.db import get_db
+
+    db = next(get_db())
+    try:
+        return search_health.reconcile(db)
+    finally:
+        db.close()

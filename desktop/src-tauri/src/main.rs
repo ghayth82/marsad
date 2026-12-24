@@ -153,7 +153,26 @@ fn free_port(preferred: u16) -> u16 {
     TcpListener::bind(("127.0.0.1", 0)).and_then(|l| l.local_addr()).map(|a| a.port()).unwrap_or(preferred)
 }
 
+/// سجل أكبر من 10 ميغابايت يُدوَّر عند البدء: name → name.1 → … → name.5 (الأقدم يُحذف)، فلا يكبر بلا حد.
+/// سجل البرنامج نفسه (marsad.log) يدوّره الخادم أثناء العمل، ويحذف منه أرقام الهواتف والبريد.
+const LOG_MAX: u64 = 10 * 1024 * 1024;
+const LOG_KEEP: u32 = 5;
+
+fn rotate_log(dir: &Path, name: &str) {
+    let path = dir.join(name);
+    match fs::metadata(&path) {
+        Ok(m) if m.len() > LOG_MAX => {}
+        _ => return,
+    }
+    let _ = fs::remove_file(dir.join(format!("{name}.{LOG_KEEP}")));
+    for i in (1..LOG_KEEP).rev() {
+        let _ = fs::rename(dir.join(format!("{name}.{i}")), dir.join(format!("{name}.{}", i + 1)));
+    }
+    let _ = fs::rename(&path, dir.join(format!("{name}.1")));
+}
+
 fn log_file(dir: &Path, name: &str) -> Stdio {
+    rotate_log(dir, name);
     match OpenOptions::new().create(true).append(true).open(dir.join(name)) {
         Ok(f) => Stdio::from(f),
         Err(_) => Stdio::null(),
@@ -252,6 +271,7 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
         quiet_status(Command::new(&pg_ctl).arg("stop").arg("-D").arg(&pg_data).args(["-m", "fast", "-w"]));
     }
     let pg_port = free_port(54329);
+    rotate_log(&logs, "postgres.log");
     // لا نلتقط مخرجات pg_ctl: خادم القاعدة يرث الأنبوب ويبقيه مفتوحًا فيعلق الانتظار.
     // سجله في postgres.log.
     let started = hidden(
@@ -335,6 +355,12 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
     report("انتظار جاهزية البرنامج…");
     if !wait_health(&url, Duration::from_secs(120)) {
         stop(running);
+        // فحص ما قبل التحديث (مساحة القرص والذاكرة لنسخة الأمان) يكتب سببه هنا بلغة مفهومة
+        if let Ok(why) = fs::read_to_string(logs.join("update-blocked.txt")) {
+            if !why.trim().is_empty() {
+                return Err(why.trim().to_string());
+            }
+        }
         return Err(format!("لم يستجب الخادم. السجلات في:\n{}", logs.display()));
     }
     Ok(running)

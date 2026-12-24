@@ -67,8 +67,12 @@ def main(argv: list[str] | None = None) -> int:
 
     # لا وسيط أمام الخادم على الجهاز: ترويسة X-Forwarded-For من أي برنامج محلي لا تُصدَّق (وإلا تجاوز قفل الدخول
     # بادّعاء عنوان آخر لكل محاولة). الخادم وحده خلف Caddy يقرؤها (Dockerfile).
+    from marsad.core import logs
+    from marsad.core.paths import ensure_storage
+
+    logs.setup(ensure_storage().logs)  # ملف دوّار بحد أعلى ودون أرقام هواتف أو بريد (لا يكبر server.log بلا حد)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info", access_log=False,
-                proxy_headers=False, forwarded_allow_ips="")
+                proxy_headers=False, forwarded_allow_ips="", log_config=None)
     return 0
 
 

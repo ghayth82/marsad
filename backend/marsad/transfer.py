@@ -37,7 +37,7 @@ from marsad.core.arabic import RECORD, count_ar
 FORMAT = 3  # 3: جداول على قطع (ذاكرة محدودة) ومفتاح أقوى؛ 2: كل المحتوى مشفّر؛ 1: الإصدار الأول (الجداول نصًا)
 LEGACY_FORMATS = {1}
 READABLE_FORMATS = {2, 3}
-SKIP_TABLES = {"session_tokens", "alembic_version"}
+SKIP_TABLES = {"sessions", "session_tokens", "alembic_version"}  # جلسات الدخول لا تنتقل إلى جهاز آخر
 # مفاتيح مجلدات المحتوى (الأسماء على القرص من paths.SUBDIRS)؛ archive يشمل ملفات إصدارات سابقة لم تُرتَّب
 FILE_DIRS = ("archive", "uploads", "reports", "monitor", "media", "audio", "cases", "claims", "stories", "tools")
 # الحقول المشفّرة بالسر الرئيسي: (الجدول، العمود)، وإعدادات النظام بمفاتيحها
@@ -612,9 +612,73 @@ def backup_before_migrate(engine: Engine) -> Path | None:
                 return None
     except Exception:  # noqa: BLE001 — قاعدة جديدة أو بلا جدول الحسابات
         return None
+    preflight(engine)  # المساحة والذاكرة قبل نسخة الأمان: رسالة واضحة بدل توقف في منتصفها
     out = backup_now(engine)
     logging.getLogger(__name__).info("نسخة أمان قبل ترقية قاعدة البيانات من %s: %s", cur, out)
     return out
+
+
+class PreflightError(TransferError):
+    pass
+
+
+BLOCKED_FILE = "update-blocked.txt"
+MIN_FREE_RAM = 300 * 1024 * 1024  # النسخ على قطع: نحو 150 ميغابايت ذاكرة، ومعها مفتاح scrypt (128) وهامش
+
+
+def db_size(engine: Engine) -> int:
+    """حجم القاعدة بالبايت (تقدير لحجم نسخة الأمان قبل الضغط)."""
+    try:
+        if engine.dialect.name == "postgresql":
+            with engine.connect() as conn:
+                return int(conn.execute(text("SELECT pg_database_size(current_database())")).scalar() or 0)
+        f = engine.url.database
+        return Path(f).stat().st_size if f and Path(f).exists() else 0
+    except Exception:  # noqa: BLE001 — تقدير فقط
+        return 0
+
+
+def preflight(engine: Engine, free: int | None = None, ram: int | None = None) -> dict:
+    """«تحديث آمن»: قبل نسخة الأمان التي تسبق الترقية، هل في قرص النسخ مساحة تكفيها، وفي الجهاز ذاكرة تكفي؟
+    إن لم يكفِ: لا ترحيل ولا نسخ، ورسالة تقول ما الناقص وما العمل (يعرضها برنامج الجهاز بدل «لم يستجب الخادم»).
+    يُحفظ السبب في logs/update-blocked.txt ويُحذف حين يمر الفحص."""
+    import shutil as _sh
+
+    from marsad.core.arabic import size_ar
+
+    paths = ensure_storage()
+    need = int(db_size(engine) * 0.8) + 200 * 1024 * 1024  # النسخة مضغوطة؛ هامش للملف المؤقت
+    if free is None:
+        try:
+            free = _sh.disk_usage(paths.backups).free
+        except OSError:
+            free = None
+    if ram is None:
+        try:
+            import psutil
+
+            ram = psutil.virtual_memory().available
+        except Exception:  # noqa: BLE001
+            ram = None
+    problems = []
+    if free is not None and free < need:
+        problems.append(f"قرص النسخ الاحتياطي فيه {size_ar(free)} فارغة، ونسخة الأمان تحتاج نحو {size_ar(need)}.")
+    if ram is not None and ram < MIN_FREE_RAM:
+        problems.append(f"الذاكرة المتاحة {size_ar(ram)}، والنسخة تحتاج نحو {size_ar(MIN_FREE_RAM)}.")
+    blocked = paths.logs / BLOCKED_FILE
+    if problems:
+        msg = ("لم يُطبَّق التحديث بعد: قبل ترقية قاعدة البيانات يأخذ البرنامج نسخة أمان من بياناتك، ولا يكفي لها المكان.\n"
+               + "\n".join(problems)
+               + "\nما العمل: انسخ إلى قرص خارجي أولًا (صِل قرصًا واختر مكان النسخ الاحتياطي من «الإدارة ← التخزين والإعدادات» "
+                 "في الإصدار السابق)، أو أفرغ مساحة أو أغلق البرامج الأخرى، ثم شغّل البرنامج من جديد. بياناتك كما هي لم تتغيّر.")
+        try:
+            paths.logs.mkdir(parents=True, exist_ok=True)
+            blocked.write_text(msg, encoding="utf-8")
+        except OSError:
+            pass
+        raise PreflightError(msg)
+    blocked.unlink(missing_ok=True)
+    return {"need": need, "free": free, "ram": ram}
 
 
 def list_backups() -> list[Path]:

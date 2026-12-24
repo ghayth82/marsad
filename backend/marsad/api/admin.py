@@ -316,6 +316,34 @@ def put_security_policy(body: Require2faIn, actor: User = Depends(manage_users),
     return get_security_policy(actor, db)
 
 
+class IdleIn(BaseModel):
+    minutes: int = Field(ge=0, le=24 * 60)
+    privileged_minutes: int = Field(ge=0, le=24 * 60)
+    privileged_roles: list[str] = Field(default_factory=list, max_length=50)
+
+
+@router.get("/settings/session")
+def get_idle_policy(_: User = Depends(manage_users), db: Session = Depends(get_db)):
+    """إنهاء الجلسة بعد عدم النشاط: مدة للجميع، وأقصر لأدوار حساسة (المدير والمحرّر افتراضيًا). 0 = لا ينتهي بعدم النشاط."""
+    from marsad.config import get_settings
+
+    return {**auth.idle_policy(db), "absolute_hours": get_settings().session_hours}
+
+
+@router.put("/settings/session")
+def put_idle_policy(body: IdleIn, actor: User = Depends(manage_users), db: Session = Depends(get_db)):
+    known = {r.key for r in db.scalars(select(Role))}
+    for m in (body.minutes, body.privileged_minutes):
+        if 0 < m < 5:
+            raise HTTPException(422, "أقل مدة 5 دقائق (أو 0 لإيقاف الإنهاء بعدم النشاط)")
+    v = {"minutes": body.minutes, "privileged_minutes": body.privileged_minutes,
+         "privileged_roles": sorted({r for r in body.privileged_roles if r in known})}
+    rbac.set_setting(db, auth.IDLE_KEY, v, actor)  # يُسجَّل «تغيير إعداد»
+    db.commit()
+    auth.forget_idle_policy()
+    return get_idle_policy(actor, db)
+
+
 class PrivacyIn(BaseModel):
     block_cloud_case_data: bool
 
@@ -358,9 +386,17 @@ def put_four_eyes(body: FourEyesIn, actor: User = Depends(manage_users), db: Ses
 
 # ---------- التخزين ----------
 
+def _storage_view() -> dict:
+    """حالة التخزين ومعها المسار المطلق الفعلي (لا «‎./data»): الجواب نفسه في «التخزين» و«أين ملفاتي؟» و«صحة النظام»."""
+    from marsad.core.paths import ensure_storage
+
+    p = ensure_storage()
+    return {**storage_config.storage_status(), "data_path": str(p.root.resolve()), "backup_path": str(p.backups.resolve())}
+
+
 @router.get("/storage")
 def storage_status(_: User = Depends(manage_system)):
-    return storage_config.storage_status()
+    return _storage_view()
 
 
 class StorageIn(BaseModel):
@@ -380,7 +416,7 @@ def storage_request(body: StorageIn, actor: User = Depends(manage_system), db: S
 
     record(db, actor, "storage.request", "storage", "", None, cfg["pending"])
     db.commit()
-    return storage_config.storage_status()
+    return _storage_view()
 
 
 FOLDER_PURPOSE = {
@@ -672,7 +708,7 @@ def storage_cancel(actor: User = Depends(manage_system), db: Session = Depends(g
 
     record(db, actor, "storage.cancel", "storage")
     db.commit()
-    return storage_config.storage_status()
+    return _storage_view()
 
 
 # ---------- سجل التدقيق ----------
@@ -890,4 +926,7 @@ def system_health(_: User = Depends(manage_system), db: Session = Depends(get_db
             disks.append({"label": label, "path": str(where), "free": None, "total": None})
     out["disks"] = disks
     out["slowest"] = slowest()
+    from marsad import health
+
+    out.update(health.signals(db, out))  # الطوابير، العالق، الذاكرة، النمو، البحث، اختبار الاسترداد، والتنبيهات
     return out

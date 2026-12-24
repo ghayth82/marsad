@@ -1075,12 +1075,105 @@ def restore_test(db: Session, pid: str) -> dict:
     return {**r, "ok": not r["missing_files"], "message": msg}
 
 
+def restore_drill(db: Session, pid: str, progress=None) -> dict:
+    """«جرّب الاسترداد في نسخة مؤقتة»: آخر نسخة من الباقة تُسترد فعلًا في قاعدة SQLite مؤقتة بإصدار البرنامج الحالي،
+    ثم يُتحقق أن بنيتها مطابقة للنماذج وأن عدد صفوف كل جدول كما في النسخة. لا يمس البيانات الحقيقية، ويُحذف بعده.
+    يُشغَّل بالزر، وتلقائيًا مرة في الشهر للباقات المجدولة. النتيجة تظهر في «صحة النسخ»: «آخر اختبار استرداد ناجح»."""
+    import tempfile
+
+    from sqlalchemy import create_engine
+
+    from marsad.migrate import pending_diff, upgrade
+
+    pkg = next((r for r in packages(db) if r["id"] == pid), None)
+    if pkg is None:
+        raise BackupError("الباقة غير موجودة")
+    if not pkg.get("last_file") or not Path(pkg["last_file"]).exists():
+        raise BackupError("لا نسخة بعد لهذه الباقة. انسخ أولًا ثم جرّب الاسترداد.")
+    at = datetime.now(timezone.utc).isoformat()
+    pp = crypto.decrypt(pkg["passphrase_enc"]) if pkg.get("passphrase_enc") else None
+    tmpdir = Path(tempfile.mkdtemp(prefix="marsad-drill-", dir=ensure_storage().tmp))
+    eng = create_engine(f"sqlite:///{(tmpdir / 'drill.db').as_posix()}")
+    ok, problems, restored = False, [], 0
+    try:
+        @__import__("sqlalchemy").event.listens_for(eng, "connect")
+        def _fk(dbapi_conn, _):
+            dbapi_conn.isolation_level = None
+            dbapi_conn.execute("PRAGMA foreign_keys=ON")
+
+        @__import__("sqlalchemy").event.listens_for(eng, "begin")
+        def _begin(conn):
+            conn.exec_driver_sql("BEGIN")
+
+        if progress:
+            progress(1, 4)
+        upgrade(eng)
+        h = _header(Path(pkg["last_file"]))
+        dbs = [x for x in (h.get("items") or []) if x.startswith("db:")]
+        if progress:
+            progress(2, 4)
+        if dbs:
+            r = restore(eng, pkg["last_file"], dbs, "merge", pp, safety=False, reindex=False, with_files=False)
+            restored = sum(t["added"] + t["updated"] for t in r["tables"].values())
+        if progress:
+            progress(3, 4)
+        diff = pending_diff(eng)
+        if diff:
+            problems.append(f"بنية القاعدة بعد الاسترداد تختلف عن البرنامج في {count_ar(len(diff), ('موضع', 'موضعين', 'مواضع', 'موضعًا', False))}")
+        tables = _tables()
+        with eng.connect() as conn:
+            for tn, n in (h.get("tables") or {}).items():
+                if tn in tables:
+                    got = conn.execute(select(func.count()).select_from(tables[tn])).scalar() or 0
+                    if got < n:
+                        problems.append(f"الجدول {tn}: {got} من {n}")
+        ok = not problems
+    except BackupError as e:
+        problems.append(str(e))
+    except Exception as e:  # noqa: BLE001 — نتيجة الاختبار تُعرض للمدير بسببها، لا خطأ داخلي
+        log.warning("فشل اختبار الاسترداد في نسخة مؤقتة", exc_info=True)
+        problems.append(f"تعذّر الاسترداد: {e}")
+    finally:
+        eng.dispose()
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    msg = (f"استُرد {count_ar(restored, RECORD)} في نسخة مؤقتة وطابقت النسخة" if ok
+           else "لم ينجح الاسترداد التجريبي: " + "؛ ".join(problems[:5]))
+    _set_status(db, pid, last_drill_at=at, last_drill_ok=ok, last_drill_message=msg, **({"last_drill_ok_at": at} if ok else {}))
+    if not ok:
+        from marsad.models.engines import Notification
+
+        db.add(Notification(kind="backup.failed", text=f"اختبار الاسترداد للنسخة «{pkg['name']}» لم ينجح: {msg}"))
+        db.commit()
+    if progress:
+        progress(4, 4)
+    return {"ok": ok, "message": msg, "restored": restored, "problems": problems}
+
+
+def drill_due(db: Session) -> list[str]:
+    """باقات مجدولة لها نسخة ولم يُجرَّب استردادها منذ 28 يومًا."""
+    out = []
+    now = datetime.now(timezone.utc)
+    for p in packages(db):
+        if (p.get("schedule") or {}).get("kind", "manual") == "manual" or not p.get("last_file"):
+            continue
+        last = p.get("last_drill_at")
+        try:
+            if last and now - datetime.fromisoformat(last) < timedelta(days=28):
+                continue
+        except ValueError:
+            pass
+        out.append(p["id"])
+    return out
+
+
 def health(db: Session) -> dict:
     """بطاقة صحة النسخ: آخر نسخة، هل هي مشفّرة، آخر اختبار استرداد، والتنبيهات."""
     rows = []
     for p in packages(db):
         rows.append({k: p.get(k) for k in ("id", "name", "last_status", "last_run_at", "last_message", "last_test_at",
-                                           "last_test_ok", "last_test_message", "encrypt", "builtin")}
+                                           "last_test_ok", "last_test_message", "encrypt", "builtin", "last_drill_at",
+                                           "last_drill_ok", "last_drill_message", "last_drill_ok_at", "last_size")}
+                    | {"stale": is_stale(p)}
                     | {"scheduled": (p.get("schedule") or {}).get("kind", "manual") != "manual"})
     return {"packages": rows, "warnings": warnings(db)}
 
