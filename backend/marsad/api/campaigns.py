@@ -32,7 +32,10 @@ def _view(c: Campaign, full: bool = False) -> dict:
          "first_at": c.first_at.isoformat() if c.first_at else None, "last_at": c.last_at.isoformat() if c.last_at else None,
          "span_minutes": round(mins, 1), "span_text": core.span_text(mins, True), "similarity": c.similarity, "status": c.status,
          "status_ar": STATUS_AR.get(c.status, c.status), "claim_id": c.claim_id, "note": c.note,
-         "detected_at": c.detected_at.isoformat(), "kinds": sorted({x.get("kind") or "" for x in (c.items or [])} - {""})}
+         "detected_at": c.detected_at.isoformat(), "kinds": sorted({x.get("kind") or "" for x in (c.items or [])} - {""}),
+         # «شبه نسخ»: حسابات أعادت صياغة النص بكلمتين أو بالعامية
+         "tier": (c.params or {}).get("tier", "copy"), "tier_ar": core.TIER_AR.get((c.params or {}).get("tier", "copy"), ""),
+         "near_accounts": sorted({x.get("account") for x in (c.items or []) if x.get("near")} - {None})}
     if full:
         d["items"] = c.items or []
         d["params"] = c.params or {}

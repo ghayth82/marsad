@@ -105,7 +105,9 @@ function Detail({ id, onChanged }: { id: string; onChanged: () => unknown }) {
   return (
     <section className="card" aria-label={`المجموعة ${c.id}`} data-campaign={c.id}>
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-        <h2 style={{ flex: 1 }}>مجموعة #{c.id}</h2><span className={`pill ${PILL[c.status] ?? "p-n"}`}>{c.status_ar}</span>
+        <h2 style={{ flex: 1 }}>مجموعة #{c.id}</h2>
+        {(c.tier === "near" || (c.near_accounts?.length ?? 0) > 0) && <span className="pill p-warn" title="أعادت حسابات صياغة النص بكلمتين أو بالعامية">حسابات متقاربة{c.tier !== "near" && c.near_accounts?.length ? ` (${c.near_accounts.length})` : ""}</span>}
+        <span className={`pill ${PILL[c.status] ?? "p-n"}`}>{c.status_ar}</span>
       </div>
       <div className="msg warn">{c.note_ar}</div>
       <h3 style={{ fontSize: 15, margin: "10px 0 4px" }}>النص المشترك</h3>
@@ -119,7 +121,7 @@ function Detail({ id, onChanged }: { id: string; onChanged: () => unknown }) {
       <ol style={{ paddingInlineStart: 20, margin: 0 }}>
         {c.items.map((x) => (
           <li key={x.id} style={{ marginBottom: 4 }}>
-            <b><bdi>{x.account}</bdi></b> · <span className="mu">{fmtDateTimeAr(x.time)} · تشابه {pct(x.similarity)}</span><br />
+            <b><bdi>{x.account}</bdi></b> · <span className="mu">{fmtDateTimeAr(x.time)} · {x.near ? "شبه نسخ: كلمات مشتركة" : "تشابه"} {pct(x.similarity)}</span><br />
             <a href={x.url} target="_blank" rel="noreferrer noopener" style={{ overflowWrap: "anywhere" }}>{x.title || "المنشور"}</a>
           </li>
         ))}

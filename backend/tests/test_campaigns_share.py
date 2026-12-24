@@ -54,7 +54,12 @@ def test_detect_clusters_by_window_and_accounts():
     posts = [Post(i, f"acct{i}", "x", "social", BASE[:80], f"https://x/{i}", t0 + timedelta(minutes=20 * i), BASE + " " + "!" * i) for i in range(5)]
     posts.append(Post(50, "acct0", "x", "social", "", "u", t0 + timedelta(minutes=5), BASE))  # الحساب نفسه مرة ثانية
     posts.append(Post(60, "late", "x", "social", "", "u", t0 + timedelta(hours=30), BASE))  # خارج النافذة
-    posts += [Post(100 + i, f"n{i}", "x", "social", "", "u", t0 + timedelta(minutes=i), f"خبر عادي رقم {i} عن الطقس والأمطار المتوقعة في شمال المملكة اليوم") for i in range(5)]
+    ordinary = ["أمطار متوقعة في شمال المملكة اليوم مع انخفاض درجات الحرارة ورياح نشطة",  # أخبار مختلفة فعلًا (لا شبه نسخ)
+                "افتتاح معرض الكتاب السنوي في العاصمة بمشاركة دور نشر عربية وأجنبية كثيرة",
+                "فوز المنتخب الوطني لكرة السلة في مباراة ودية أقيمت مساء أمس على أرضه",
+                "ارتفاع أعداد زوار البتراء خلال الشهر الماضي مقارنة بالعام السابق بحسب الوزارة",
+                "بدء التسجيل في برنامج تدريب الشباب على المهارات الرقمية للعام المقبل في المحافظات"]
+    posts += [Post(100 + i, f"n{i}", "x", "social", "", "u", t0 + timedelta(minutes=i), ordinary[i]) for i in range(5)]
     out = detect(posts, window_hours=6, min_accounts=3, similarity=0.6)
     assert len(out) == 1
     c = out[0]
@@ -62,6 +67,25 @@ def test_detect_clusters_by_window_and_accounts():
     assert set(c["accounts"]) == {f"acct{i}" for i in range(5)} and 60 not in c["item_ids"]
     assert detect(posts, window_hours=6, min_accounts=6) == []  # الحد الأدنى للحسابات
     assert len(detect(posts, window_hours=0.5, min_accounts=2)) >= 1 and not detect(posts, window_hours=0.2, min_accounts=3)
+
+
+def test_near_copy_tier_catches_two_word_edits_and_dialect():
+    """«شبه نسخ»: تغيير كلمتين أو صياغة بالعامية يُلحق بمجموعة النسخ («حسابات متقاربة»)، أو يكوّن مجموعة وحده."""
+    from marsad.campaigns import Post, detect
+
+    t0 = NOW - timedelta(hours=3)
+    base = "عاجل الحكومة تقرر رفع أسعار الخبز في جميع المحافظات اعتبارا من يوم الأحد القادم شاركوا الخبر قبل حذفه"
+    texts = [base, base + " !!", "#عاجل " + base, base.replace("جميع المحافظات", "كل المحافظات").replace("الأحد", "السبت"),
+             "الحكومة قررت ترفع سعر الخبز بكل المحافظات من الأحد الجاي انشروا قبل ما ينحذف"]
+    posts = [Post(i + 1, f"acc{i}", "o", "social", "", "u", t0 + timedelta(minutes=7 * i), t) for i, t in enumerate(texts)]
+    out = detect(posts, 6, 3, 0.6)
+    assert len(out) == 1 and set(out[0]["item_ids"]) == {1, 2, 3, 4, 5}
+    assert "acc4" in out[0]["near_accounts"] and any(x.get("near") for x in out[0]["items"])
+    para = ["الحكومة قررت ترفع سعر الخبز بكل المحافظات من الأحد الجاي انشروا قبل ما ينحذف",
+            "عاجل الحكومة تقرر رفع أسعار الخبز في جميع المحافظات من الأحد القادم",
+            "خبر عاجل: قرار حكومي برفع سعر الخبز في المحافظات كلها اعتبارا من الأحد القادم"]
+    out = detect([Post(20 + i, f"b{i}", "o", "social", "", "u", t0 + timedelta(minutes=5 * i), t) for i, t in enumerate(para)], 6, 3, 0.6)
+    assert len(out) == 1 and out[0]["tier"] == "near"
 
 
 def test_detect_scales_to_100k_posts():

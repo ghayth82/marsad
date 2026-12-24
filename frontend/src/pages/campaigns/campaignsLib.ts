@@ -6,8 +6,8 @@ export const POSTS: Forms = { one: "منشور", two: "منشوران", few: "م
 
 export type CampaignRow = { id: number; text: string; accounts: string[]; accounts_count: number; size: number; first_account: string;
   first_at: string | null; last_at: string | null; span_minutes: number; span_text: string; similarity: number; status: string;
-  status_ar: string; claim_id: number | null; note: string; detected_at: string; kinds: string[] };
-export type CampaignItem = { id: number; account: string; outlet: string; kind: string; title: string; url: string; time: string; similarity: number };
+  status_ar: string; claim_id: number | null; note: string; detected_at: string; kinds: string[]; tier?: "copy" | "near"; tier_ar?: string; near_accounts?: string[] };
+export type CampaignItem = { id: number; account: string; outlet: string; kind: string; title: string; url: string; time: string; similarity: number; near?: boolean };
 export type CampaignFull = CampaignRow & { items: CampaignItem[]; timeline: { t: string; items: number; sources: number; ids: number[] }[];
   params: Partial<Settings>; note_ar: string };
 export type Settings = { window_hours: number; min_accounts: number; similarity: number; lookback_hours: number };

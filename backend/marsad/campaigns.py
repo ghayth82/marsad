@@ -71,6 +71,62 @@ def clamp(s: dict) -> dict:
     return out
 
 
+# ---------- «شبه نسخ»: إعادة صياغة خفيفة ----------
+# حملة تغيّر كلمتين أو تكتب بالعامية لا تبلغ حد تشابه القطع الثلاثية؛ فتُقارن هنا مفرداتها المهمة بعد توحيدها.
+NEAR_MIN = 0.6  # نسبة الكلمات المشتركة إلى مفردات النص الأقصر
+NEAR_MIN_WORDS = 6
+NEAR_DF_MAX = 60  # كلمة في أكثر من هذا العدد من المواد عامة لا تُستعمل للمقارنة
+_STOP = {normalize_ar(w) for w in """في من على الى إلى عن مع ان أن إن قد لا لم لن ما هذا هذه ذلك التي الذي الذين هو هي هم كان كانت
+كل بعد قبل عند حتى او أو ثم بل لكن يا اي أي و ف عاجل شاهد انشر انشروا شارك شاركوا قبل حذفه ينحذف الخبر خبر""".split()}
+# كلمات عامية ← فصيحة (تقريب): «الجاي» = «القادم»، «بدها» = «تريد»…
+_DIALECT = {normalize_ar(a): normalize_ar(b) for a, b in (
+    ("الجاي", "القادم"), ("الجايه", "القادمه"), ("جاي", "قادم"), ("بدها", "تريد"), ("بده", "يريد"), ("هسا", "الان"), ("هلق", "الان"),
+    ("هيك", "هكذا"), ("كتير", "كثير"), ("منيح", "جيد"), ("زي", "مثل"), ("مش", "ليس"), ("ترفع", "رفع"),
+    ("زياده", "رفع"), ("قررت", "تقرر"), ("قرار", "تقرر"), ("اسعار", "سعر"), ("سعر", "سعر"), ("المحافظات", "محافظ"),
+    ("محافظات", "محافظ"))}
+
+
+def near_words(text: str) -> set[str]:
+    out = set()
+    for w in words(text):
+        w = _DIALECT.get(w, w)
+        if len(w) < 3 or w in _STOP or w.isdigit():
+            continue
+        for suf in ("ات", "ون", "ين", "ها", "هم", "ه", "ي"):
+            if w.endswith(suf) and len(w) - len(suf) >= 3:
+                w = w[: -len(suf)]
+                break
+        out.add(_DIALECT.get(w, w))
+    return out
+
+
+def near_groups(posts: list[Post], window: timedelta) -> list[list[int]]:
+    """مكوّنات المواد المتقاربة في المفردات (بمؤشرات في posts)، من كل المواد: يُلحق بها شبه النسخ بمجموعات النسخ أو يكوّن مجموعة."""
+    ws = {i: near_words(posts[i].text) for i in range(len(posts))}
+    idx = [i for i in ws if len(ws[i]) >= NEAR_MIN_WORDS]
+    inv: dict[str, list[int]] = defaultdict(list)
+    for i in idx:
+        for w in ws[i]:
+            inv[w].append(i)
+    pairs: dict[tuple[int, int], int] = defaultdict(int)
+    for w, lst in inv.items():
+        if len(lst) > NEAR_DF_MAX or len(lst) < 2:
+            continue
+        for x in range(len(lst)):
+            for y in range(x + 1, len(lst)):
+                pairs[(lst[x], lst[y])] += 1
+    dsu = _DSU(len(posts))
+    for (a, b), shared in pairs.items():
+        if shared < 3 or posts[a].account == posts[b].account or abs(posts[a].when - posts[b].when) > window:
+            continue
+        if shared / min(len(ws[a]), len(ws[b])) >= NEAR_MIN:
+            dsu.union(a, b)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in idx:
+        groups[dsu.find(i)].append(i)
+    return [g for g in groups.values() if len(g) > 1]
+
+
 # ---------- البصمة ----------
 
 def words(text: str) -> list[str]:
@@ -230,7 +286,48 @@ def detect(posts: list[Post], window_hours: float = 6, min_accounts: int = 3, si
                 i = k + 1
             else:
                 i += 1
+    # الطبقة الثانية: «شبه نسخ» (حسابات متقاربة): إعادة صياغة بكلمتين أو بالعامية. تُلحق بمجموعة النسخ القريبة،
+    # أو تكوّن مجموعة وحدها إن بلغت حساباتها الحد
+    pos = {p.id: i for i, p in enumerate(posts)}
+    owner = {pos[i]: k for k, c in enumerate(out) for i in c["item_ids"] if i in pos}
+    for g in near_groups(posts, window):
+        anchors = {owner[i] for i in g if i in owner}
+        rest = sorted((i for i in g if i not in owner), key=lambda i: (posts[i].when, posts[i].id))
+        if not rest:
+            continue
+        if anchors:
+            c = out[min(anchors)]
+            base = near_words(c["text"])
+            for i in rest:
+                p = posts[i]
+                if p.when - c["first_at"] > window * 2:
+                    continue
+                nw = near_words(p.text)
+                c["items"].append({"id": p.id, "account": p.account, "outlet": p.outlet, "kind": p.kind, "title": p.title[:200], "url": p.url,
+                                   "time": p.when.isoformat(), "similarity": round(len(base & nw) / max(1, min(len(base), len(nw))), 2),
+                                   "near": True})
+                c["item_ids"].append(p.id)
+                if p.account not in c["accounts"]:
+                    c["accounts"].append(p.account)
+                c["last_at"] = max(c["last_at"], p.when)
+                c["near_accounts"] = sorted({*c.get("near_accounts", []), p.account})
+            c["items"] = sorted(c["items"], key=lambda x: (x["time"], x["id"]))[:200]
+            continue
+        ps = [posts[i] for i in rest]
+        if len({p.account for p in ps}) < min_accounts or ps[-1].when - ps[0].when > window * 2:
+            continue
+        base = near_words(ps[0].text)
+        c = _cluster(ps, [minhash(shingles(p.text) or {0}) for p in ps])
+        for it, p in zip(c["items"], ps):  # التشابه هنا نسبة المفردات المشتركة، لا بصمة القطع
+            nw = near_words(p.text)
+            it["similarity"], it["near"] = round(len(base & nw) / max(1, min(len(base), len(nw))), 2), True
+        c["similarity"] = min(x["similarity"] for x in c["items"][1:]) if len(c["items"]) > 1 else 1.0
+        c["tier"], c["near_accounts"] = "near", list(c["accounts"])
+        out.append(c)
     return sorted(out, key=lambda c: (-len(c["accounts"]), c["first_at"]))
+
+
+TIER_AR = {"copy": "نص منسوخ", "near": "حسابات متقاربة (شبه نسخ)"}
 
 
 def _cluster(ps: list[Post], sg: list[np.ndarray]) -> dict:
@@ -244,7 +341,7 @@ def _cluster(ps: list[Post], sg: list[np.ndarray]) -> dict:
             "first_at": first.when, "last_at": ps[-1].when, "accounts": accounts, "similarity": min(sims[1:] or [1.0]),
             "items": [{"id": p.id, "account": p.account, "outlet": p.outlet, "kind": p.kind, "title": p.title[:200], "url": p.url,
                        "time": p.when.isoformat(), "similarity": s} for p, s in zip(ps, sims)][:200],
-            "item_ids": [p.id for p in ps]}
+            "item_ids": [p.id for p in ps], "tier": "copy"}
 
 
 def span_text(minutes: float, after_prep: bool = False) -> str:
@@ -287,7 +384,7 @@ def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
             continue
         c = Campaign(first_item_id=f["first_item_id"], text=f["text"], item_ids=f["item_ids"], items=f["items"], accounts=f["accounts"],
                      first_account=f["first_account"], first_at=f["first_at"], last_at=f["last_at"], size=len(f["item_ids"]),
-                     similarity=f["similarity"], params=s, detected_at=now, updated_at=now)
+                     similarity=f["similarity"], params={**s, "tier": f.get("tier", "copy")}, detected_at=now, updated_at=now)
         db.add(c)
         db.flush()
         for i in f["item_ids"]:
@@ -295,7 +392,8 @@ def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
         made += 1
         if notify:
             mins = (f["last_at"] - f["first_at"]).total_seconds() / 60
-            db.add(Notification(kind="campaign", text=f"حملة منسّقة محتملة: {count_ar(len(f['accounts']), ACCOUNT)} نشرت نصًا متقاربًا "
+            what = "نصًا متقاربًا في مفرداته (شبه نسخ)" if f.get("tier") == "near" else "نصًا متقاربًا"
+            db.add(Notification(kind="campaign", text=f"حملة منسّقة محتملة: {count_ar(len(f['accounts']), ACCOUNT)} نشرت {what} "
                                                       f"خلال {span_text(mins, True)}: «{' '.join(f['text'].split())[:100]}». مؤشر لا حكم. /campaigns/{c.id}"))
     db.flush()
     return {"posts": len(posts), "clusters": len(found), "new": made, "updated": updated, "settings": s}
