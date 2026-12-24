@@ -29,6 +29,13 @@ export function hintFor(el: Element): string {
   return p ? p[1] : "";
 }
 
+/** «العربية الميسّرة»: التلميح جملته الأولى فقط. */
+export function shortHint(text: string): string {
+  const m = text.match(/^.*?[.؟!:](?=\s|$)/);
+  return m && m[0].length >= 12 ? m[0].replace(/:$/, ".") : text;
+}
+const easyOn = () => !!document.querySelector('.app[data-easy="1"]');
+
 type Tip = { text: string; x: number; y: number; below: boolean };
 
 export function HintLayer({ on }: { on: boolean }) {
@@ -54,8 +61,9 @@ export function HintLayer({ on }: { on: boolean }) {
     const show = (target: EventTarget | null) => {
       const el = target instanceof Element ? target.closest(SELECTOR) : null;
       if (!el || el === cur.current) { if (!el) hide(); return; }
-      const text = hintFor(el);
-      if (!text) { hide(); return; }
+      const full = hintFor(el);
+      if (!full) { hide(); return; }
+      const text = easyOn() ? shortHint(full) : full;
       cur.current = el;
       const r = el.getBoundingClientRect();
       // فوق العنصر عادةً؛ وتحته إن كان في الشريط العلوي أو التبويبات، أو كانت ستغطيها

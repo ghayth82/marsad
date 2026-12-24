@@ -163,6 +163,7 @@ export function Preferences() {
           <h3>المساعدة</h3>
           <div className="g4">
             <label className="chk"><input type="checkbox" aria-label="التلميحات" checked={a.hints} onChange={(e) => ap({ hints: e.target.checked })} />التلميحات: شرح قصير لكل زر وعنوان عند الوقوف عليه، وسطر تعريف أعلى كل صفحة (زر المصباح في الأعلى يفعل الشيء نفسه)</label>
+            <label className="chk" data-easy-toggle><input type="checkbox" aria-label="وضع العربية الميسّرة" checked={!!a.easy} onChange={(e) => ap({ easy: e.target.checked })} />وضع العربية الميسّرة: تلميحات أقصر بجملة واحدة، وتُخفى كل «تفاصيل فنية» (البصمات وأسماء النماذج وبيانات الملفات) في البرنامج كله</label>
             <div><a className="btn" href="/?tour=1">أعد الجولة التعريفية</a></div>
           </div>
 

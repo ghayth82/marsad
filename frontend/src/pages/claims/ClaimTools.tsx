@@ -125,11 +125,11 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, max: number): string[
   return out;
 }
 
-export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean) {
+export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean, styleEl?: Element) {
   const W = 1080, H = tall ? 1920 : 1080;
   cv.width = W; cv.height = H;
   const ctx = cv.getContext("2d")!;
-  const css = getComputedStyle(document.querySelector(".app") || document.body);
+  const css = getComputedStyle(styleEl || document.querySelector(".app") || document.body);  // styleEl: بطاقة بأحد الأنماط الثلاثة
   const v = (k: string, f: string) => css.getPropertyValue(k).trim() || f;
   const bg = v("--sf", "#ffffff"), tx = v("--tx", "#18202a"), mu = v("--mu", "#5b6673");
   const font = (w: number, s: number) => `${w} ${s}px "Noto Sans Arabic", "IBM Plex Sans Arabic", sans-serif`;

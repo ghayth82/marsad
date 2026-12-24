@@ -85,9 +85,10 @@ export type Appearance = {
   contrast: boolean;
   density: "comfortable" | "compact";
   hints: boolean;
+  easy?: boolean;  // «العربية الميسّرة»: تلميحات أقصر، و«تفاصيل فنية» مخفية في كل البرنامج
 };
 
-export const DEFAULT_APPEARANCE: Appearance = { font: "noto", leading: "comfy", read_scale: 1, read_width: "medium", accent: "teal", contrast: false, density: "comfortable", hints: true };
+export const DEFAULT_APPEARANCE: Appearance = { font: "noto", leading: "comfy", read_scale: 1, read_width: "medium", accent: "teal", contrast: false, density: "comfortable", hints: true, easy: false };
 
 export type Prefs = {
   pattern: "a" | "b" | "c";
@@ -96,6 +97,7 @@ export type Prefs = {
   font_scale: number;
   appearance: Appearance;
   tour_done: boolean;
+  first_check_done?: boolean;  // أكمل «أول تحقق في 5 دقائق»
   dashboard: string[];
   view_as_role: string | null;
   follows: Record<string, string[]>;

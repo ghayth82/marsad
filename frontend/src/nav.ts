@@ -37,6 +37,11 @@ export const SECTIONS: Section[] = [
   { path: "/help", ar: "الدليل", en: "Help", any: [], icon: "help", hidden: true },
   { path: "/search", ar: "البحث", en: "Search", any: [], icon: "help", hidden: true },
   { path: "/share", ar: "أرسل إلى المرصد", en: "Send to Marsad", any: [], icon: "help", hidden: true },
+  // قدرات 24 ديسمبر: تُفتح من داخل أقسامها (وضع المهمة من «أدوات التحقق»، الجلسة المباشرة من «الصوت»)
+  { path: "/mission", ar: "وضع المهمة", en: "Guided task", any: ["claims.create"], icon: "tools", hidden: true },
+  { path: "/live-session", ar: "جلسة مباشرة", en: "Live session", any: ["claims.create", "verdicts.propose", "verdicts.approve"], icon: "audio", hidden: true },
+  { path: "/my-day", ar: "ماذا فعلتُ اليوم", en: "My day", any: [], icon: "admin", hidden: true },
+  { path: "/first-check", ar: "أول تحقق في 5 دقائق", en: "First check", any: [], icon: "training", hidden: true },
 ];
 
 export const DESTINATIONS: Destination[] = [
@@ -106,6 +111,10 @@ export function activeTab(pathname: string): string {
   if (startsWith(pathname, "/claims")) return "/rumors";
   if (startsWith(pathname, "/item")) return "/live";
   if (startsWith(pathname, "/tools/transcripts")) return "/audio-lab";  // تفريغ التسجيلات تحت «الصوت»
+  if (startsWith(pathname, "/live-session")) return "/audio-lab";
+  if (startsWith(pathname, "/mission")) return "/tools";
+  if (startsWith(pathname, "/my-day")) return "/me";
+  if (startsWith(pathname, "/first-check")) return "/training";
   const s = SECTIONS.find((x) => x.path !== "/" && startsWith(pathname, x.path));
   return s?.path ?? "";
 }

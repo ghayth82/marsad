@@ -52,6 +52,7 @@ class Preferences(BaseModel):
     appearance: Appearance = Field(default_factory=Appearance)
     tour_done: bool = False  # الجولة التعريفية عُرضت أو تُخطّيت
     first_item_read: bool = False  # فتح المستخدم أول خبر في القارئ («ابدأ من هنا»)
+    first_check_done: bool = False  # أكمل «أول تحقق في 5 دقائق» (التجربة الموجّهة للطالب)
     notes_read: list[int] = Field(default_factory=list)  # التنبيهات العامة التي قرأها (marsad.notifications)
     dashboard: list[str] = Field(default_factory=lambda: ["my_tasks", "rising_stories", "new_rumors", "alerts",
                                                           "sources_status", "daily_brief"])

@@ -31,6 +31,7 @@ export function UserMenu() {
           <b>{me.full_name || me.email}</b>
           <span className="mu" dir="ltr" style={{ fontSize: 12 }}>{me.email}</span>
           <Link role="menuitem" className="btn sm" to="/me" onClick={() => setOpen(false)}>تفضيلاتي</Link>
+          <Link role="menuitem" className="btn sm" to="/my-day" onClick={() => setOpen(false)}>ماذا فعلتُ اليوم</Link>
           {installable && <button role="menuitem" type="button" className="btn sm" onClick={() => { setOpen(false); installApp(); }}>ثبّت التطبيق على هذا الجهاز</button>}
           <button role="menuitem" type="button" className="btn sm danger" onClick={() => logout()}>تسجيل الخروج</button>
         </div>

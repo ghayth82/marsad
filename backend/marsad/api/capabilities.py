@@ -598,3 +598,22 @@ def my_day(date: str = "", fmt: str = "", user: User = Depends(current_user), db
     if fmt in ("docx", "print", "text"):
         return ex.respond(insights.day_doc(db, user, log), fmt, ctx, key="reports", label="سجل التسليم", title=log["date"])
     return log
+
+
+# ---------- النماذج الاختيارية (المعنى والتفريغ) في «المساعد الذكي» ----------
+
+@router.get("/optional-models")
+def optional_models(_: User = Depends(any_of("engines.use", "engines.manage", "system.manage")), db: Session = Depends(get_db)):
+    """نماذج «المعنى» و«تفريغ الكلام» الصغيرة المجانية: تُنزَّل من نسخ غيث ببصمتها (/api/engines/local/{id}/download)."""
+    from marsad import livesession, semantic
+    from marsad.engines import local
+
+    def row(m: dict) -> dict:
+        return {**{k: m.get(k) for k in ("id", "name", "family", "size_gb", "license", "license_note", "languages", "arabic",
+                                          "strengths", "limits", "mirrored", "kind")},
+                "installed": local.installed(m), "download": local.download_state(m["id"])}
+
+    return {"embedding": [row(m) for m in local.embedding_catalog()], "speech": [row(m) for m in local.speech_catalog()],
+            "semantic": {k: v for k, v in semantic.status(db).items() if k in ("enabled", "ready", "reason", "model")},
+            "transcription": livesession.availability(), "whisper_binary": bool(livesession.whisper_binary()),
+            "llama_binary": bool(local.server_binary())}

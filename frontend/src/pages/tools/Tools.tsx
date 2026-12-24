@@ -1,5 +1,6 @@
 // البند 13: «أدوات التحقق» — البلاغات، الأرقام الرسمية، الوعود، تفريغ التسجيلات، الأرشفة الفورية.
 import { SnapshotEvidence, useStamps } from "../../components/SnapshotEvidence";
+import { TipMatches } from "../../components/TipMatches";
 import { type Job, withJob } from "../../lib/jobs";
 import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
@@ -41,7 +42,10 @@ export function Tools() {
           <section className="card" aria-labelledby="tl-h">
             <h2 id="tl-h">أدوات التحقق</h2>
             <span className="mu">اختر ما تريد فعله:</span>
-            <ul className="tl-list">{tabs.map((t) => <li key={t.to}><Link to={`/tools/${t.to}`}><b>{t.ar}</b><span>{t.what}</span></Link></li>)}</ul>
+            <ul className="tl-list">
+              {can("claims.create") && <li><Link to="/mission" data-mission-link><b>وضع المهمة</b><span>خطوات مرقّمة لمهمة واحدة: تحقق من رسالة واتساب أو صورة، أو أرشف صفحة، حتى الرد الجاهز.</span></Link></li>}
+              {work && <li><Link to="/live-session"><b>جلسة مباشرة</b><span>تابع مؤتمرًا أو بثًا: الجمل التي تستحق التحقق تُبرز، وتسجّل أيًا منها ادّعاءً بتوقيته.</span></Link></li>}
+              {tabs.map((t) => <li key={t.to}><Link to={`/tools/${t.to}`}><b>{t.ar}</b><span>{t.what}</span></Link></li>)}</ul>
           </section>) : <Navigate to="/" replace />} />
         <Route path="workflow" element={guard("workflow", <Board />)} />
         <Route path="corrections" element={guard("corrections", <Corrections />)} />
@@ -60,7 +64,7 @@ function Msg({ m }: { m: { k: string; t: string } | null }) { return m ? <div cl
 // ---------- البلاغات ----------
 
 type Tip = { id: number; code: string; text: string; urls: string[]; media_id: number | null; media_kind: string; status: string;
-  claim_id: number | null; replied_at: string | null; reply_text: string; note: string; can_reply: boolean; received_at: string };
+  claim_id: number | null; replied_at: string | null; reply_text: string; note: string; can_reply: boolean; received_at: string; matches?: number };
 const TIP_ST: Record<string, string> = { new: "جديد", claim: "صار ادّعاءً", answered: "رُدّ عليه", rejected: "مرفوض" };
 
 function Tips() {
@@ -92,6 +96,7 @@ function Tips() {
               {t.urls.map((u) => <div key={u}><a dir="ltr" href={u} target="_blank" rel="noreferrer noopener">{u}</a></div>)}
               {t.media_id && <div><Link to={`/${t.media_kind === "audio" ? "audio-lab" : "media-lab"}/${t.media_id}`}>افتح المرفق في المختبر ({t.media_kind === "image" ? "صورة" : t.media_kind === "video" ? "فيديو" : "صوت"})</Link></div>}
               {t.note && <div className="mu">{t.note}</div>}
+              {t.status === "new" && <TipMatches tipId={t.id} count={t.matches ?? 0} canReply={t.can_reply} onSent={() => { setM({ k: "ok", t: `أُرسل الرد على ${t.code}.` }); load(); }} />}
               {t.claim_id && <div><Link to={`/claims/${t.claim_id}`}>بطاقة الادّعاء</Link>{t.replied_at ? ` · رُدّ عليه ${fmt(t.replied_at)}` : ""}</div>}
               {open === t.id && (
                 <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 8 }}>

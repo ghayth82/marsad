@@ -120,7 +120,7 @@ export function Checks({ m }: { m: Media }) {
       <h2>الفحوص</h2>
       {plain.map(row)}
       {tech.length > 0 && (
-        <details data-tech-checks>
+        <details data-tech-checks className="tech">
           <summary className="mu" style={{ cursor: "pointer" }}>تفاصيل فنية ({tech.length})</summary>
           {tech.map(row)}
         </details>

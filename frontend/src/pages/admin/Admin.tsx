@@ -8,6 +8,8 @@ import { BackupPage } from "./BackupPage";
 import { Settings, SystemHealth } from "./System";
 import { Transparency } from "./Transparency";
 import { Users } from "./Users";
+import { Privacy } from "./Privacy";
+import { Partners } from "./Partners";
 
 export function Admin() {
   const can = useCan();
@@ -20,6 +22,8 @@ export function Admin() {
     { to: "audit", label: "سجل العمليات", ok: can("audit.view") },
     { to: "api", label: "الواجهة البرمجية", ok: can("api.manage") },
     { to: "transparency", label: "صفحة الشفافية", ok: can("users.manage") || can("system.manage") },
+    { to: "privacy", label: "حماية البيانات الشخصية", ok: can("users.manage") || can("system.manage") },
+    { to: "partners", label: "المراصد الشريكة والمطابقة", ok: can("users.manage") || can("system.manage") },
   ].filter((t) => t.ok);
   if (!tabs.length) return <Forbidden />;
   return (
@@ -37,6 +41,8 @@ export function Admin() {
         <Route path="audit" element={can("audit.view") ? <Audit /> : <Forbidden />} />
         <Route path="api" element={can("api.manage") ? <ApiAccess /> : <Forbidden />} />
         <Route path="transparency" element={can("users.manage") || can("system.manage") ? <Transparency /> : <Forbidden />} />
+        <Route path="privacy" element={can("users.manage") || can("system.manage") ? <Privacy /> : <Forbidden />} />
+        <Route path="partners" element={can("users.manage") || can("system.manage") ? <Partners /> : <Forbidden />} />
         <Route path="*" element={<Navigate to={`/admin/${tabs[0].to}`} replace />} />
       </Routes>
     </>

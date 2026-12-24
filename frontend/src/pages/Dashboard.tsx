@@ -11,6 +11,7 @@ import { ExpectedCard } from "./observatory/Seasons";
 import { LoadError } from "../ui/LoadState";
 import { isLearner, visiblePermissions } from "../nav";
 import { TrainingHome } from "./training/TrainingHome";
+import { FirstCheckBanner } from "../components/FirstCheckBanner";
 
 type Task = { id: number; text: string; priority: string; priority_ar: string; overdue: boolean; due_at: string | null };
 
@@ -58,7 +59,7 @@ export function Dashboard() {
   }, [learner]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!me) return null;
   // المتدرّب والمدرّس: رئيسية التدريب، دون بطاقات العمل الصحفي ولا صندوق اللصق
-  if (learner) return <TrainingHome name={me.full_name} />;
+  if (learner) return <><FirstCheckBanner /><TrainingHome name={me.full_name} /></>;
   const perms = visiblePermissions(me.access, me.preferences.view_as_role);
   const canSeasons = ["monitor.view", "claims.create", "verdicts.propose", "verdicts.approve"].some((x) => perms.has(x));
   const cards = me.preferences.dashboard;

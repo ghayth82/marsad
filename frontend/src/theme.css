@@ -322,3 +322,5 @@ a{overflow-wrap:break-word}
   .nav,.nav.collapsed{position:static;order:10}
   .main{padding-bottom:0}
 }
+/* «العربية الميسّرة» (تفضيلاتي): كل كتل «تفاصيل فنية» مخفية في البرنامج كله، والتلميح جملة واحدة */
+.app[data-easy="1"] details.tech,.app[data-easy="1"] .tech-only{display:none!important}

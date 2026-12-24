@@ -3,6 +3,8 @@
 // تحت «خيارات متقدمة». أي خلاف بين المحركات يُعرض دائمًا والقرار للصحفي.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Library, ProviderCard, type Catalog, type ProviderInfo } from "./Library";
+import { OptionalModels } from "../../components/OptionalModels";
+import { EngineAccuracy } from "../../components/EngineAccuracy";
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../../api";
 import { useCan } from "../../session";
@@ -24,7 +26,7 @@ export function Engines() {
     <Routes>
       <Route index element={<Home data={data} reload={load} />} />
       <Route path="batch/:id" element={<><Back /><BatchRoute engines={data.engines} /></>} />
-      <Route path="library" element={<><Back to="/engines/settings" label="خيارات متقدمة" /><Library reloadEngines={load} /></>} />
+      <Route path="library" element={<><Back to="/engines/settings" label="خيارات متقدمة" /><Library reloadEngines={load} /><OptionalModels /></>} />
       {can("engines.manage") && <Route path="settings" element={<><Back /><SettingsPage data={data} reload={load} /></>} />}
     </Routes>
   );
@@ -486,6 +488,7 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
               <tbody>{data.accuracy.map((a, i) => <tr key={i}><td>{a.engine}</td><td>{taskName(a.task)}</td><td>{pct(a.rate)}</td><td>{a.total}</td></tr>)}</tbody></table></div>
           </section>
         )}
+        <EngineAccuracy />
       </div>
       <div className="side">
         <section className="card">

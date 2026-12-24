@@ -88,6 +88,7 @@ jobs:
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_observatory.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_journalist_desk.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_classroom.py
+          MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_capabilities.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_screens.py
       - uses: actions/upload-artifact@v4
         if: always()

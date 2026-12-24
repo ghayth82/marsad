@@ -53,6 +53,10 @@ const PAGES = {
   Preferences: () => import("./pages/Preferences").then((m) => ({ default: m.Preferences as ComponentType })),
   Search: () => import("./pages/Search").then((m) => ({ default: m.Search as ComponentType })),
   Share: () => import("./pages/Share").then((m) => ({ default: m.Share as ComponentType })),
+  Mission: () => import("./pages/capabilities/Mission").then((m) => ({ default: m.Mission as ComponentType })),
+  LiveSessions: () => import("./pages/capabilities/LiveSession").then((m) => ({ default: m.LiveSessions as ComponentType })),
+  MyDay: () => import("./pages/capabilities/MyDay").then((m) => ({ default: m.MyDay as ComponentType })),
+  FirstCheck: () => import("./pages/capabilities/FirstCheck").then((m) => ({ default: m.FirstCheck as ComponentType })),
 };
 function page(name: keyof typeof PAGES) {
   const C = lazy(PAGES[name]);
@@ -84,6 +88,10 @@ const Sources = page("Sources");
 const Preferences = page("Preferences");
 const Search = page("Search");
 const Share = page("Share");
+const Mission = page("Mission");
+const LiveSessions = page("LiveSessions");
+const MyDay = page("MyDay");
+const FirstCheck = page("FirstCheck");
 function prefetchPages() {
   const go = () => Object.values(PAGES).forEach((load) => { load().catch(() => {}); });
   const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
@@ -91,7 +99,7 @@ function prefetchPages() {
 }
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
-const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share", "/observatory", "/contacts", "/foi"]);
+const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share", "/observatory", "/contacts", "/foi", "/mission", "/live-session", "/my-day", "/first-check"]);
 
 function Routed() {
   const { me, loading, needsSetup, offline } = useSession();
@@ -131,6 +139,10 @@ function Routed() {
         <Route path="help" element={<Help />} />
         <Route path="campaigns/:id?" element={allowed.has("/campaigns") ? <Campaigns /> : <Forbidden />} />
         <Route path="share" element={<Share />} />
+        <Route path="mission" element={allowed.has("/mission") ? <Mission /> : <Forbidden />} />
+        <Route path="live-session/:id?" element={allowed.has("/live-session") ? <LiveSessions /> : <Forbidden />} />
+        <Route path="my-day" element={<MyDay />} />
+        <Route path="first-check" element={<FirstCheck />} />
         <Route path="search" element={<Search />} />
         <Route path="item/:id" element={allowed.has("/live") || allowed.has("/stories") || allowed.has("/entities") ? <ItemPage /> : <Forbidden />} />
         <Route path="ratings/*" element={allowed.has("/ratings") ? <Ratings /> : <Forbidden />} />

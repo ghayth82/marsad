@@ -1,0 +1,104 @@
+// «المراصد الشريكة» و«المطابقة بالمعنى»: إعدادات المدير.
+// - الموجز الصادر: أحكامنا المعتمدة المنشورة فقط، مطفأ افتراضيًا، برمز يعطيه المدير للشريك بنفسه.
+// - الموجزات الواردة: أحكام الشركاء تظهر «حكم من مرصد شريك» ولا تصير حكمًا لنا.
+import { useState } from "react";
+import { api, apiForm } from "../../api";
+import { fmtDateTimeAr } from "../../lib/i18n";
+import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
+
+type Feed = { id: number; name: string; url: string; has_token: boolean; enabled: boolean; count: number; last_fetched_at: string | null; last_status: string };
+type Fed = { outgoing: { enabled: boolean; has_token: boolean; path: string; count: number | null; explain: string }; feeds: Feed[] };
+
+export function Partners() {
+  const l = useLoad(() => api<Fed>("/api/federation"), []);
+  const [token, setToken] = useState("");
+  const [f, setF] = useState({ name: "", url: "", token: "" });
+  const [msg, setMsg] = useState<{ k: string; t: string } | null>(null);
+  const [busy, run] = useSubmit();
+  const d = l.data;
+  const out = (enabled: boolean, new_token = false) => run(async () => {
+    try { const r = await api<{ token: string | null }>("/api/federation/outgoing", { method: "PUT", body: { enabled, new_token } }); setToken(r.token ?? ""); l.reload(); }
+    catch (x) { setMsg({ k: "err", t: (x as Error).message }); }
+  });
+  const add = (e: React.FormEvent) => {
+    e.preventDefault();
+    run(async () => {
+      try { const r = await api<Feed & { result: { error?: string } | null }>("/api/federation/feeds", { method: "POST", body: f });
+        setMsg(r.result?.error ? { k: "warn", t: `أُضيف، لكن ${r.result.error}` } : { k: "ok", t: "أُضيف الشريك." }); setF({ name: "", url: "", token: "" }); l.reload(); }
+      catch (x) { setMsg({ k: "err", t: (x as Error).message }); }
+    });
+  };
+  const imp = (id: number, file?: File) => run(async () => {
+    try {
+      const fd = new FormData(); if (file) fd.append("file", file);
+      await apiForm(`/api/federation/feeds/${id}/import`, fd); setMsg({ k: "ok", t: "استُورد." }); l.reload();
+    } catch (x) { setMsg({ k: "err", t: (x as Error).message }); }
+  });
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <SemanticPanel />
+      <LoadState l={l} what="المراصد الشريكة" />
+      {d && <>
+        <section className="card" aria-labelledby="out-h">
+          <h2 id="out-h">موجز أحكامنا للمراصد الشريكة</h2>
+          <span className="mu">{d.outgoing.explain}</span>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <span className={`pill ${d.outgoing.enabled ? "p-ok" : "p-n"}`}>{d.outgoing.enabled ? `مفتوح · ${d.outgoing.count ?? 0} حكمًا` : "مطفأ"}</span>
+            {d.outgoing.enabled ? <button className="btn sm" disabled={busy} onClick={() => out(false)}>أطفئ الموجز</button>
+              : <button className="btn sm pri" disabled={busy} onClick={() => out(true)}>افتح الموجز</button>}
+            {d.outgoing.enabled && <button className="btn sm" disabled={busy} onClick={() => out(true, true)}>رمز جديد (يُبطل القديم)</button>}
+          </div>
+          {token && <div className="msg warn" role="status">الرمز يظهر مرة واحدة: انسخه وأعطه للشريك بنفسك. العنوان: <bdi dir="ltr">{location.origin}{d.outgoing.path}</bdi> · الرمز: <bdi dir="ltr">{token}</bdi></div>}
+        </section>
+        <section className="card" aria-labelledby="in-h">
+          <h2 id="in-h">مراصد شريكة نستقبل أحكامها</h2>
+          <form onSubmit={add} style={{ display: "grid", gap: 8, gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))" }}>
+            <label className="fld">اسم المرصد<input className="inp" required minLength={2} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></label>
+            <label className="fld">رابط موجزه (اختياري)<input className="inp" dir="ltr" value={f.url} placeholder="https://" onChange={(e) => setF({ ...f, url: e.target.value })} /></label>
+            <label className="fld">رمزه (إن أعطاك واحدًا)<input className="inp" dir="ltr" type="password" autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} /></label>
+            <div><button className="btn pri" disabled={busy}>أضف الشريك</button></div>
+          </form>
+          {msg && <div className={`msg ${msg.k}`} role="status">{msg.t}</div>}
+          {!d.feeds.length && <span className="mu">لا شركاء بعد. أحكامهم تظهر في «شوهدت من قبل» ومطابقة البلاغات بعلامة «حكم من مرصد شريك».</span>}
+          {d.feeds.map((p) => (
+            <div key={p.id} className="row" style={{ flexWrap: "wrap" }}>
+              <span className="f"><b>{p.name}</b><span className="mu"> · {p.count} حكمًا{p.last_fetched_at ? ` · آخر تحديث ${fmtDateTimeAr(p.last_fetched_at)}` : ""}{p.last_status ? ` · ${p.last_status}` : ""}</span></span>
+              {p.url ? <button className="btn sm" disabled={busy} onClick={() => imp(p.id)}>حدّث الآن</button>
+                : <label className="btn sm">استورد ملفًا<input type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && imp(p.id, e.target.files[0])} /></label>}
+              <button className="btn sm" disabled={busy} onClick={() => run(async () => { await api(`/api/federation/feeds/${p.id}`, { method: "PATCH", body: { enabled: !p.enabled } }); l.reload(); })}>{p.enabled ? "أوقف" : "شغّل"}</button>
+              <button className="btn sm" disabled={busy} onClick={() => { if (confirm(`حذف «${p.name}» وأحكامه المستوردة؟`)) run(async () => { await api(`/api/federation/feeds/${p.id}`, { method: "DELETE" }); l.reload(); }); }}>احذف</button>
+            </div>
+          ))}
+        </section>
+      </>}
+    </div>
+  );
+}
+
+type Sem = { enabled: boolean; model: string; threshold: number; ready: boolean; reason: string; explain: string; external: boolean;
+  vectors: { claim: number; partner: number }; models: { id: string; name: string; size_gb: number; installed: boolean; mirrored: boolean }[] };
+
+/** «المطابقة بالمعنى»: مفتاح المدير وشرحه، ونموذجها. التنزيل من «المساعد الذكي». */
+export function SemanticPanel() {
+  const l = useLoad(() => api<Sem>("/api/semantic"), []);
+  const [busy, run] = useSubmit();
+  const [err, setErr] = useState("");
+  const s = l.data;
+  const save = (body: Partial<Sem>) => run(async () => { setErr(""); try { l.setData(await api<Sem>("/api/semantic", { method: "PUT", body })); } catch (x) { setErr((x as Error).message); } });
+  if (!s) return <LoadState l={l} what="المطابقة بالمعنى" />;
+  return (
+    <section className="card" aria-labelledby="sem-h" data-semantic>
+      <h2 id="sem-h">المطابقة بالمعنى (اللهجات والصياغات المختلفة)</h2>
+      <span className="mu">{s.explain}</span>
+      <label className="chk"><input type="checkbox" checked={s.enabled} disabled={busy} onChange={(e) => save({ enabled: e.target.checked })} />شغّل المطابقة بالمعنى</label>
+      <label className="fld">النموذج<select className="inp" value={s.model} disabled={busy} onChange={(e) => save({ model: e.target.value })}>
+        {s.models.map((m) => <option key={m.id} value={m.id}>{m.name} ({Math.round(m.size_gb * 1000)} ميغابايت){m.installed ? " · منزَّل" : ""}</option>)}</select></label>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <span className={`pill ${s.ready ? "p-ok" : "p-n"}`}>{s.ready ? `تعمل · ${s.vectors.claim} ادّعاءً مفهرسًا` : s.reason}</span>
+        {s.enabled && !s.ready && !s.external && <a className="btn sm" href="/engines">نزّله من «المساعد الذكي»</a>}
+        {s.ready && <button className="btn sm" disabled={busy} onClick={() => run(async () => { l.setData(await api<Sem>("/api/semantic/index", { method: "POST" })); })}>فهرس الآن</button>}
+      </div>
+      {err && <div className="msg err" role="alert">{err}</div>}
+    </section>
+  );
+}

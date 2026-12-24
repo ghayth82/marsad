@@ -117,7 +117,7 @@ export function BatchView({ id, engines }: { id: number; engines: EngineT[] }) {
               {r.status === "ok" && r.output ? <OutputView task={b.task} out={r.output} />
                 : <div className="msg err">{STATUS[r.status]}{r.error && <details><summary>تفاصيل</summary>{r.error}</details>}</div>}
               <span className="mu" style={{ fontSize: 12 }}>أجاب في {(r.duration_ms / 1000).toFixed(1)} ثانية{manage && r.cost_usd != null ? ` · ${moneyAr(r.cost_usd)}` : ""}</span>
-              {manage && <details className="mu" style={{ fontSize: 11 }}><summary>تفاصيل تقنية</summary><span dir="ltr">{r.model_version || r.model} · {r.prompt} · {r.input_tokens}+{r.output_tokens}</span></details>}
+              {manage && <details className="mu tech" style={{ fontSize: 11 }}><summary>تفاصيل تقنية</summary><span dir="ltr">{r.model_version || r.model} · {r.prompt} · {r.input_tokens}+{r.output_tokens}</span></details>}
             </section>
           ))}
           {b.merges.map((m) => (

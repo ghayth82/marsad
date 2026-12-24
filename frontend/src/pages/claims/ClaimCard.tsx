@@ -14,6 +14,7 @@ import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { RumorReturn } from "../../components/RumorReturn";
 import { SeenBefore, type SeenMatch } from "../../components/SeenBefore";
 import { CopyToTraining } from "../training/Sandbox";
+import { ReplyTemplates } from "../../components/ReplyTemplates";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, cardImages, type FactCheck } from "./ClaimTools";
 import { BundleButton, ClaimReviewPanel, CorrectionNotice, IfcnPanel, ProgressStrip, StatementPanel, labelFull, loadGlossary, steps, sublabelsFor,
   type Glossary } from "./Standards";
@@ -270,6 +271,7 @@ function Card() {
           { key: "publish", label: "النشر", body: <>
             {approved && worker ? <ResultCard cid={c.id} extra={(d, link) => <BundleButton cid={c.id} render={async () => ({ ...(await cardImages(d, link)), link })} />} />
               : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
+            {approved && worker && <ReplyTemplates cid={c.id} />}
             {approved && <ClaimReviewPanel cid={c.id} status={c.claimreview_status} cr={c.claimreview} can={worker} onDone={load} />}
             {approved && worker && <StatementPanel cid={c.id} st={c.statement ?? {}} aiReady={can("engines.use")} onDone={load} />}
           </> },

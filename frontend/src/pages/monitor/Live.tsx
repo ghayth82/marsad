@@ -10,7 +10,8 @@ import { api } from "../../api";
 import { useCan } from "../../session";
 
 type It = { id: number; url: string; title: string; excerpt: string; source_title: string; source_kind: string; published_at: string | null; published_date_only?: boolean; published_tz?: string; published_tz_label?: string; published_tz_assumed?: boolean;
-  captured_at: string; status: "live" | "edited" | "deleted"; version: number; media: { type: string; url: string }[]; author: string };
+  captured_at: string; status: "live" | "edited" | "deleted"; version: number; media: { type: string; url: string }[]; author: string;
+  worthiness?: number; reasons?: string[] };
 type Status = { sources: number; ok: number; error: number; items_24h: number; captured_24h?: number; edited_24h: number; deleted_24h: number; items_total: number };
 
 /** الفترات السريعة: من بداية اليوم بتوقيت الجهاز. */
@@ -27,7 +28,8 @@ export function Live() {
   const [status, setStatus] = useState(params.get("status") ?? "");
   const period = params.get("d") ?? "";
   /** الفترة والترتيب حسب تاريخ النشر (الافتراضي؛ وإن لم يُعلن فتاريخ الرصد) أو حسب تاريخ الرصد. */
-  const by = params.get("by") === "captured" ? "captured" : "published";
+  const worthy = params.get("by") === "worthy";  // «الأجدر بالتحقق»: ترتيب بقواعد ظاهرة (رقم، جهة رسمية…)، لا حكم على الصحة
+  const by = params.get("by") === "captured" || worthy ? "captured" : "published";
   const [data, setData] = useState<{ total: number; total_capped?: boolean; engine: string; items: It[] } | null>(null);
   const [err, setErr] = useState("");
   const [st, setSt] = useState<Status | null>(null);
@@ -43,7 +45,8 @@ export function Live() {
     if (from) p.set("date_from", from.toISOString());
     if (to) p.set("date_to", to.toISOString());
     try {
-      setData(await api(`/api/items?${p}`));
+      if (worthy) p.delete("by");
+      setData(await api(`${worthy ? "/api/worthy-items" : "/api/items"}?${p}`));
       setErr("");
     } catch (e) {
       setErr(`تعذّر تحميل الأخبار: ${(e as Error).message}. ستُعاد المحاولة تلقائيًا خلال لحظات.`);
@@ -89,10 +92,12 @@ export function Live() {
           </div>
           <div className="chips" role="group" aria-label="الترتيب والفترة حسب">
             <span className="mu live-by-l">حسب:</span>
-            <button type="button" className={`chip${by === "published" ? " on" : ""}`} aria-pressed={by === "published"}
+            <button type="button" className={`chip${by === "published" && !worthy ? " on" : ""}`} aria-pressed={by === "published" && !worthy}
               onClick={() => setParam("by", "")} title="وقت النشر كما يعلنه الموقع؛ وإن لم يُعلن فوقت الرصد">تاريخ النشر</button>
-            <button type="button" className={`chip${by === "captured" ? " on" : ""}`} aria-pressed={by === "captured"}
+            <button type="button" className={`chip${by === "captured" && !worthy ? " on" : ""}`} aria-pressed={by === "captured" && !worthy}
               onClick={() => setParam("by", "captured")} title="الوقت الذي رصد فيه البرنامج الخبر">تاريخ الرصد</button>
+            <button type="button" className={`chip${worthy ? " on" : ""}`} aria-pressed={worthy} data-worthy-sort
+              onClick={() => setParam("by", "worthy")} title="ما فيه رقم أو نسبة أو جهة رسمية أو حكم مطلق أولًا: أين يوجد ما يُفحص، لا ما هو كاذب">الأجدر بالتحقق</button>
           </div>
           <span style={{ flex: 1 }} />
           {data && <span className="mu live-count" aria-live="polite">{count}</span>}
@@ -116,6 +121,7 @@ export function Live() {
             <span className="f"><b className="clamp2" dir="auto">{i.title || "(دون عنوان)"}</b><span className="mu">{i.source_title} · {by === "captured"
               ? <>رُصد {fmtDateTimeAr(i.captured_at)}{i.published_at ? <small> · نُشر {fmtPublished(i.published_at, i.published_date_only, i, true)}</small> : null}</>
               : <>{i.published_at ? <>نُشر {fmtPublished(i.published_at, i.published_date_only, i, true)}</> : <>رُصد {fmtDateTimeAr(i.captured_at)} (وقت النشر غير معلن)</>}{i.published_at && <small> · رُصد {fmtDateTimeAr(i.captured_at)}</small>}</>}</span></span>
+            {worthy && !!i.reasons?.length && <span className="worthy-why" style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{i.reasons.slice(0, 3).map((r) => <span key={r} className="pill p-ac">{r}</span>)}</span>}
             {i.status === "edited" && <span className="pill p-warn">عُدّل ({i.version - 1})</span>}
             {i.status === "deleted" && <span className="pill p-bad">محذوف</span>}
             {i.media.some((m) => m.type === "video") && <span className="pill p-n">فيديو</span>}
