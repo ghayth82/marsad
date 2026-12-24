@@ -237,9 +237,10 @@ def main() -> int:
         page.goto(f"{BASE}/no-such-page")
         expect(page.locator("[data-notfound]").get_by_role("heading", name="الصفحة غير موجودة")).to_be_visible()
         expect(page).to_have_title("الصفحة غير موجودة · مرصد التحقق")  # العنوان والإعلان لا «الرئيسية»
+        expect(page.locator("[data-notfound]").get_by_role("link", name="إلى الرئيسية")).to_have_attribute("href", "/")
         page.goto(f"{BASE}/learn")  # رابط قريب يتحول إلى مكانه
         expect(page).to_have_url(re.compile(r"/training"))
-        expect(page.get_by_role("link", name="إلى الرئيسية")).to_be_visible()
+        expect(page.locator("[data-notfound]")).to_have_count(0)
         page.goto(f"{BASE}/media-lab/999999")  # ملف لا وجود له في المختبر: «غير موجود» لا صفحة رفع فارغة
         expect(page.get_by_role("heading", name="الملف غير موجود")).to_be_visible()
         expect(page).to_have_title("الصور والفيديو · مرصد التحقق")

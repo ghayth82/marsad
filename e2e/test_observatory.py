@@ -61,7 +61,10 @@ def main() -> int:
         # 1) بطاقة الادّعاء: المكان والموضوع، و«كيف تحققنا»
         page.goto(f"{BASE}/claims/{cid}")
         page.get_by_role("tab", name="العمل").click()  # «المزيد» في بطاقة الادّعاء
+        # المكان والموضوع مطويّان تحت «تفاصيل التحرير»: لا يظهران قبل فتحها
         place = page.get_by_role("region", name="المكان والموضوع")
+        expect(place).to_be_hidden()
+        page.locator("details[data-secondary-fold] > summary").filter(has_text="تفاصيل التحرير").click()
         expect(place.get_by_label("المحافظة")).to_have_value("الزرقاء")
         expect(place.get_by_role("combobox", name="الموضوع", exact=True)).to_have_value("الخدمات")
         expect(place.get_by_text(re.compile("اقتراح من النص"))).to_be_visible()

@@ -78,11 +78,15 @@ def main() -> int:
         page.get_by_label("الملف", exact=True).set_input_files(str(tmp / "original.jpg"))
         expect(page.get_by_role("heading", name="الفحوص")).to_be_visible(timeout=60000)
         page.get_by_role("button", name="ملف جديد").click()
-        page.get_by_label("التاريخ المدّعى").fill("2030-01-01T10:00")  # التاريخ قبل الملف: الفحص يبدأ فور اختياره
+        # الحقل يوم/شهر/سنة والساعة منفصلة؛ التاريخ قبل الملف: الفحص يبدأ فور اختياره
+        page.get_by_label("التاريخ المدّعى").fill("1/1/2030")
+        page.get_by_label("الساعة (اختياري)").fill("10:00")
         page.get_by_label("الملف", exact=True).set_input_files(str(tmp / "viral.jpg"))
         result = page.get_by_label("النتيجة")
-        expect(result).to_contain_text("دليل قاطع", timeout=60000)
+        # الشارة نفسها لا جملة التنبيه («… دون دليل قاطع») التي تظهر في كل نتيجة
+        expect(result.locator(".pill").first).to_have_text("دليل قاطع", timeout=60000)
         expect(page.locator("[data-check=archive]")).to_contain_text("نسخة أقدم في أرشيفنا")
+        expect(page.locator("[data-check=archive]")).to_contain_text("قبل التاريخ المدّعى")
         claim = ctx.request.post(f"{BASE}/api/claims", data={"text": "صورة اليوم لاحتفال في الساحة العامة"}, headers=H).json()
         # اختيار الادّعاء بالبحث في نصه بدل كتابة رقمه
         page.get_by_label("اختر الشائعة").fill("احتفال في الساحة")

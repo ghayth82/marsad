@@ -54,7 +54,10 @@ def main() -> int:
         page.goto(f"{BASE}/claims/{cid}")
         page.get_by_role("tab", name="العمل").click()  # «المزيد» في بطاقة الادّعاء
         expect(page.get_by_role("heading", name="الأرقام الرسمية")).to_be_visible()
-        expect(page.get_by_text("فرق +66")).to_be_visible()
+        # النسب المئوية تُقارن بالنقاط (40 − 24.1 = 15.9 نقطة)، لا بنسبة الفرق (+66٪) التي تضلّل القارئ
+        expect(page.get_by_text("40٪ مقابل 24.1٪ رسميًا")).to_be_visible()
+        expect(page.get_by_text("فرق 15.9 نقطة أعلى")).to_be_visible()
+        expect(page.get_by_text("فرق +66")).to_have_count(0)
         expect(page.get_by_role("heading", name="بطاقة النتيجة للنشر")).to_have_count(0)  # قبل الاعتماد
         ctx.request.post(f"{BASE}/api/claims/{cid}/verdict", data={"label": "مضلل", "evidence_grade": "مؤشر قوي",
                                                                     "explanation": "آخر رقم رسمي 24.1٪."}, headers=H)

@@ -83,6 +83,9 @@ def main() -> int:
         page.screenshot(path=SHOTS / "303-live-session.png", full_page=True)
 
         # ---- وضع المهمة: رسالة واتساب حتى الرد الجاهز
+        # نص الاعتماد يتبع قاعدة الجهة: المراجعة الثنائية مفعّلة هنا صراحةً (لا تُترك لما فعلته الفحوص السابقة)
+        fe_before = ctx.request.get(f"{BASE}/api/admin/settings/four-eyes").json()["enabled"]
+        assert ctx.request.put(f"{BASE}/api/admin/settings/four-eyes", data={"enabled": True}, headers=H).ok
         page.goto(f"{BASE}/mission?job=whatsapp")
         page.get_by_label("النص المتداول").fill("عاجل: قرار بإغلاق جميع المدارس في المملكة غدًا بسبب العاصفة، انشروها")
         page.get_by_role("button", name="سجّلها شائعة").click()
@@ -95,10 +98,13 @@ def main() -> int:
         page.get_by_label("السبب في سطر واحد").fill("لم يصدر أي قرار بالإغلاق عن الوزارة اليوم")
         page.get_by_role("button", name="اقترح الحكم").click()
         expect(page.get_by_text("يبقى مسودة حتى يعتمده محرّر")).to_be_visible()
-        expect(page.get_by_text("الحكم مسودة حتى يعتمده محرّر غير كاتبه")).to_be_visible()
+        expect(page.get_by_text("الحكم مسودة حتى يعتمده محرّر غير كاتبه (المراجعة الثنائية)")).to_be_visible()
+        # كاتب الحكم لا يعتمده بنفسه، ومحرّر آخر يعتمده
+        assert not ctx.request.post(f"{BASE}/api/claims/{cid}/approve", data={"approve": True}, headers=H).ok
         rv = user(browser, ctx, REVIEWER, "editor", "المراجع")
         rv.request.post(f"{BASE}/api/prepublish/claim/{cid}/override", data={"reason": "تهيئة الفحص الآلي"}, headers=H)
         assert rv.request.post(f"{BASE}/api/claims/{cid}/approve", data={"approve": True}, headers=H).ok
+        assert ctx.request.put(f"{BASE}/api/admin/settings/four-eyes", data={"enabled": fe_before}, headers=H).ok
         page.get_by_role("button", name="تحقّق من الاعتماد").click()
         expect(page.get_by_role("button", name="انسخ نص واتساب")).to_be_visible()
         expect(page.get_by_text("من 280 حرفًا")).to_be_visible()

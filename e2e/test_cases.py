@@ -101,7 +101,9 @@ def main() -> int:
 
         page.get_by_role("button", name="ابنِ القصة من الأدلة").click()
         expect(page.get_by_label("نص المسودة")).to_contain_text("[وثيقة")
-        expect(page.get_by_label("نص المسودة")).to_contain_text("دفعت وزارة الأشغال العامة مبلغ 2,400,000 دينار إلى شركة الأفق للمقاولات (الدفعة الأولى) [وثيقة 4].")
+        # الجدول يُحال إليه بالصف كما في الملف (الصف 1 العناوين)، لا بالصفحة
+        expect(page.get_by_label("نص المسودة")).to_contain_text("دفعت وزارة الأشغال العامة مبلغ 2,400,000 دينار إلى شركة الأفق للمقاولات (الدفعة الأولى) [وثيقة 4 صف 2].")
+        expect(page.get_by_label("نص المسودة")).to_contain_text("إلى شركة النخيل للتجارة (عمولة) [وثيقة 4 صف 3].")
         # «إدراج مصدر» يضع الإحالة حيث المؤشر
         body = page.get_by_label("نص المسودة")
         body.evaluate("el => { el.focus(); el.setSelectionRange(0, 0); }")
