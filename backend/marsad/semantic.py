@@ -94,7 +94,7 @@ def backend_ready(db: Session) -> tuple[bool, str]:
     if m is None:
         return False, "نموذج المعنى المختار غير موجود في القائمة"
     if not local.installed(m):
-        return False, f"نموذج المعنى «{m['name']}» غير منزَّل؛ نزّله من «المساعد الذكي»"
+        return False, f"نموذج المعنى «{m['name']}» غير منزَّل؛ نزّله من «المساعد الذكي ← خيارات متقدمة ← مكتبة المحركات»"
     if not local.server_binary():
         return False, "المحرك المحلي (llama.cpp) غير مضمّن في هذه النسخة"
     return True, ""

@@ -3,7 +3,8 @@
 // - الموجزات الواردة: أحكام الشركاء تظهر «حكم من مرصد شريك» ولا تصير حكمًا لنا.
 import { PasswordInput } from "../../ui/PasswordInput";
 import { askConfirm } from "../../ui/confirm";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, apiForm } from "../../api";
 import { countAr, fmtDateTimeAr, W } from "../../lib/i18n";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
@@ -97,10 +98,25 @@ export function SemanticPanel() {
         {s.models.map((m) => <option key={m.id} value={m.id}>{m.name} ({Math.round(m.size_gb * 1000)} ميغابايت){m.installed ? " · منزَّل" : ""}</option>)}</select></label>
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <span className={`pill ${s.ready ? "p-ok" : "p-n"}`}>{s.ready ? `تعمل · المفهرس: ${countAr(s.vectors.claim, W.claim)}` : s.reason}</span>
-        {s.enabled && !s.ready && !s.external && <a className="btn sm" href="/engines">نزّله من «المساعد الذكي»</a>}
+        {s.enabled && !s.ready && !s.external && <Link className="btn sm" to="/engines/library#optional">نزّله من «مكتبة المحركات»</Link>}
         {s.ready && <button className="btn sm" disabled={busy} onClick={() => run(async () => { l.setData(await api<Sem>("/api/semantic/index", { method: "POST" })); })}>فهرس الآن</button>}
       </div>
+      <ThresholdField value={s.threshold} busy={busy} onSave={(threshold) => save({ threshold })} />
       {err && <div className="msg err" role="alert">{err}</div>}
     </section>
+  );
+}
+
+/** حد التشابه بالمعنى: أعلى = تطابقات أقل وأدق، أدنى = تطابقات أكثر وفيها ما لا يشبه حقًا. */
+function ThresholdField({ value, busy, onSave }: { value: number; busy: boolean; onSave: (v: number) => void }) {
+  const [v, setV] = useState(value);
+  useEffect(() => { setV(value); }, [value]);
+  return (
+    <div className="fld" data-threshold>
+      <label htmlFor="sem-thr">حد التشابه: {Math.round(v * 100)}٪</label>
+      <input id="sem-thr" type="range" min={0.5} max={0.99} step={0.01} value={v} disabled={busy} onChange={(e) => setV(Number(e.target.value))} />
+      <span className="mu" style={{ fontSize: 13 }}>الافتراضي 80٪. ارفعه إن ظهرت تطابقات لا تشبه الشائعة حقًا، واخفضه إن فاتتك صياغات قريبة. يُعرض كل تطابق عليك، والقرار لك.</span>
+      <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} disabled={busy || Math.abs(v - value) < 0.005} onClick={() => onSave(Math.round(v * 100) / 100)}>احفظ الحد</button>
+    </div>
   );
 }

@@ -144,7 +144,7 @@ function Routed() {
         <Route path="training/*" element={allowed.has("/training") ? <Training /> : <Forbidden />} />
         <Route path="contacts/:id?" element={allowed.has("/contacts") ? <Contacts /> : <Forbidden />} />
         <Route path="foi" element={allowed.has("/foi") ? <Foi /> : <Forbidden />} />
-        <Route path="help" element={<Help />} />
+        <Route path="help/*" element={<Help />} />
         <Route path="campaigns/:id?" element={allowed.has("/campaigns") ? <Campaigns /> : <Forbidden />} />
         <Route path="share" element={<Share />} />
         <Route path="mission" element={allowed.has("/mission") ? <Mission /> : <Forbidden />} />

@@ -85,13 +85,14 @@ export function Sources() {
   return (
     <div className="cols">
       <div className="grow">
+        {manage && total === 0 && <EmptyStart onDone={(t) => { load(); setMsg({ kind: "ok", text: t }); }} />}
         {manage ? <PasteLink onAdded={(t) => { load(); setMsg({ kind: "ok", text: t }); }} />
           : <div className="msg warn" role="note">إضافة المصادر يقوم بها المحرّر؛ اطلبها منه.</div>}
         {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
         <section className="card">
           <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center" }}>
             <h2 style={{ flex: 1 }}>الجهات ومصادرها {outlets.length ? `(${countAr(total ?? outlets.length, OUTLETS)} · ${countAr(all.length, W.source)})` : <span className="mu" style={{ fontSize: 15, fontWeight: 400 }}>— لم تُضف مصادر بعد</span>}</h2>
-            <ExportMenu dataset="sources" />
+            {outlets.length > 0 && <ExportMenu dataset="sources" />}
             <input className="inp" style={{ width: 220, height: 36 }} placeholder="تصفية بالاسم أو الوسم" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="تصفية" />
           </div>
           {!outlets.length && <span className="mu">لا توجد مصادر بعد. الصق رابطًا أعلاه، أو أضف القائمة المقترحة.</span>}
@@ -250,6 +251,27 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
           <div><button className="btn pri" disabled={busy || !!d.duplicate} onClick={add}>إضافة وبدء الرصد</button></div>
         </div>
       )}
+    </section>
+  );
+}
+
+/** قائمة فارغة: بطاقة واحدة بخيارين بدل عدّادات أصفار، فيعرف المبتدئ من أين يبدأ. */
+function EmptyStart({ onDone }: { onDone: (t: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  return (
+    <section className="card" aria-labelledby="es-h" data-sources-empty>
+      <h2 id="es-h">ابدأ بمصادرك</h2>
+      <span className="mu">لا مصادر بعد، فلا يُرصد شيء. أضف القائمة المقترحة بضغطة (50 مصدرًا أردنيًا وعربيًا ودوليًا ومنصات تحقق)، أو الصق رابط موقع أو قناة.</span>
+      <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+        <button type="button" className="btn pri" disabled={busy} onClick={async () => {
+          setBusy(true); setErr("");
+          try { const r = await api<{ added: number }>("/api/sources/seed", { method: "POST" }); onDone(r.added ? `أُضيف ${countAr(r.added, W.source)}.` : "القائمة المقترحة مضافة من قبل."); }
+          catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
+        }}>{busy ? "تُضاف…" : "أضف القائمة المقترحة (50)"}</button>
+        <button type="button" className="btn" onClick={() => { const el = document.querySelector<HTMLInputElement>(`input[aria-label="رابط المصدر"]`); el?.focus(); el?.scrollIntoView?.({ block: "center" }); }}>الصق رابطًا</button>
+      </div>
+      {err && <div className="msg err" role="alert">{err}</div>}
     </section>
   );
 }

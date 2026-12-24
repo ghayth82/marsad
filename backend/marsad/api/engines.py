@@ -156,7 +156,7 @@ class EngineIn(BaseModel):
     price_out: float | None = Field(None, ge=0)
     monthly_limit_usd: float | None = Field(None, ge=0)
     enabled: bool = True
-    options: dict = {}
+    options: dict | None = None  # غير مرسَل = يبقى كما هو (نموذج «تعديل» لا يرسله فلا تُمحى خيارات المزوّد)
 
 
 def _apply(db: Session, e: Engine, body: EngineIn) -> None:
@@ -167,7 +167,11 @@ def _apply(db: Session, e: Engine, body: EngineIn) -> None:
         raise HTTPException(422, "أدخل سعر المحرك (لكل مليون رمز) ليُحسب حد الإنفاق، أو احفظه معطّلًا")
     e.name, e.provider, e.model, e.base_url = body.name.strip(), body.provider, body.model.strip(), body.base_url.strip()
     e.local, e.price_in, e.price_out = local, body.price_in, body.price_out
-    e.monthly_limit_usd, e.enabled, e.options = body.monthly_limit_usd, body.enabled, body.options
+    e.monthly_limit_usd, e.enabled = body.monthly_limit_usd, body.enabled
+    if body.options is not None:
+        e.options = body.options
+    elif e.options is None:
+        e.options = {}
     if body.api_key is not None:
         if body.api_key.strip():
             e.api_key_enc, e.api_key_hint = crypto.encrypt(body.api_key.strip()), crypto.mask(body.api_key.strip())

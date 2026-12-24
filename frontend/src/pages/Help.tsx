@@ -1,6 +1,10 @@
 // دليل الاستخدام داخل البرنامج: لكل قسم ما يفعله وكيف يُقرأ.
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { useCan, useSession } from "../session";
+import { visibleSections } from "../nav";
+import { GROUPS, tasksFor } from "./help/tasks";
+import { Manual, TaskView } from "./help/HelpParts";
 import { GLOSSARY } from "../hints/data";
 import { SendToMarsadHelp } from "../components/SendToMarsadHelp";
 import { loadGlossary, type Glossary } from "./claims/Standards";
@@ -227,7 +231,9 @@ export const SECTIONS: { id: string; title: string; to?: string; body: string[] 
     "Esc : أغلق النافذة أو القارئ أو الشرح المفتوح.",
     "Alt + ← وAlt + → : رجوع وتقدّم بين الصفحات، كما في المتصفح.",
     "Tab : انتقل بين الأزرار والحقول، وEnter أو مسافة لتفعيلها. «تخطَّ إلى المحتوى» أول ما يظهر بـTab.",
-    "على الفاصل بين لوحتين (القائمة والقارئ): الأسهم تحرّكه، وShift مع السهم خطوة أكبر، وEnter يعيده إلى الوسط."] },
+    "على الفاصل بين لوحتين (القائمة والقارئ): الأسهم تحرّكه، وShift مع السهم خطوة أكبر، وEnter يعيده إلى الوسط.",
+    "في «مكتب الاعتماد»: ↓ و↑ (أو J وK) للتنقل بين الأحكام، وA للاعتماد، وR للرفض وإعادته للكاتب، وEnter لفتح بطاقة الشائعة.",
+    "Ctrl + V في خانة إرفاق صورة أو فيديو: يلصق الملف من الحافظة مباشرة."] },
   { id: "data", title: "البيانات والنسخ الاحتياطي", to: "/admin/settings", body: [
     "كل ملفاتك في مجلد واحد يمكن نقله من الإدارة دون حذف القديم.",
     "نسخة احتياطية تُؤخذ كل يوم، ويمكن الاستعادة منها."] },
@@ -250,37 +256,89 @@ function VerdictGlossary({ query }: { query: string }) {
   );
 }
 
+/** أقسام مكررة دُمجت في قسم واحد: من يفتح القديم (رابط أو «؟») يصل إلى الجديد. */
+export const MERGED: Record<string, string> = { "tool-transcripts": "audio", org: "tool-workflow", data: "security" };
+const ADMIN_ONLY = new Set(["privacy-admin", "users", "security", "data"]);
+const ADMIN_PERMS = ["users.manage", "system.manage", "audit.view"];
+
+/** الأقسام بعد الدمج: نص القسم المدموج يُضاف إلى القسم الذي دُمج فيه (دون تكرار السطور). */
+export function mergedSections(list = SECTIONS) {
+  const byId = new Map(list.map((x) => [x.id, { ...x, body: [...x.body] }]));
+  for (const [from, to] of Object.entries(MERGED)) {
+    const a = byId.get(from), b = byId.get(to);
+    if (!a || !b) continue;
+    for (const line of a.body) if (!b.body.includes(line)) b.body.push(line);
+    byId.delete(from);
+  }
+  return list.map((x) => byId.get(x.id)).filter((x): x is (typeof list)[number] => !!x);
+}
+
+/** ما يراه المستخدم من أقسام الدليل: أقسام الشاشات التي يستطيع فتحها، وأقسام المدير للمدير وحده. */
+export function sectionsFor(allowed: (path: string) => boolean, can: (p: string) => boolean) {
+  return mergedSections().filter((x) => (ADMIN_ONLY.has(x.id) ? ADMIN_PERMS.some(can) : !x.to || allowed(x.to.split(/[?#]/)[0])));
+}
+
 export function Help() {
+  const loc = useLocation();
+  if (loc.pathname.startsWith("/help/manual")) return <Manual />;
+  return <HelpIndex />;
+}
+
+function HelpIndex() {
+  const { me } = useSession();
+  const can = useCan();
   const [q, setQ] = useState("");
   const [params, setParams] = useSearchParams();
-  const topic = params.get("topic");
+  const rawTopic = params.get("topic");
+  const topic = rawTopic ? MERGED[rawTopic] ?? rawTopic : null;
+  const taskId = params.get("task");
   const [all, setAll] = useState(false);
+  const allowedPaths = new Set(me ? visibleSections(me.access, me.preferences.view_as_role).map((x) => x.path) : []);
+  const allowed = (path: string) => [...allowedPaths].some((a) => a !== "/" && (path === a || path.startsWith(a + "/"))) || path === "/";
+  const mine = sectionsFor(allowed, can);
+  const tasks = tasksFor(can);
   // زر «؟» يفتح الدليل على قسم الشاشة التي كان فيها المستخدم وحده أولًا
-  const current = SECTIONS.find((s) => s.id === topic) ?? SECTIONS[0];
-  useEffect(() => { setAll(false); window.scrollTo({ top: 0 }); }, [topic]);
+  const current = mine.find((x) => x.id === topic) ?? mergedSections().find((x) => x.id === topic) ?? mine[0];
+  const task = tasks.find((t) => t.id === taskId);
+  useEffect(() => { setAll(false); window.scrollTo({ top: 0 }); }, [topic, taskId]);
   const query = q.trim();
-  const shown = query ? SECTIONS.filter((s) => (s.title + s.body.join(" ")).includes(query)) : all ? SECTIONS : [current];
+  const shown = query ? mine.filter((x) => (x.title + x.body.join(" ")).includes(query)) : all ? mine : task ? [] : [current];
+  const shownTasks = query ? tasks.filter((t) => (t.title + t.steps.map((x) => x.text).join(" ")).includes(query)) : task ? [task] : [];
   const gloss = Object.entries(GLOSSARY).filter(([k, v]) => !query || (k + v).includes(query));
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <section className="card">
         <h2>دليل الاستخدام</h2>
         <input className="inp" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث في الدليل" aria-label="ابحث في الدليل" />
+        <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+          <Link className="btn pri" to="/help/manual" data-manual-link>دليل التدريب الكامل (للطباعة)</Link>
+          <span className="mu" style={{ fontSize: 14 }}>كل وظيفة خطوة بخطوة لدورك، تطبعه أو تحفظه PDF.</span>
+        </div>
+        {tasks.length > 0 && <nav className="hp-groups" aria-label="مهام خطوة بخطوة">
+          {GROUPS.filter(([g]) => tasks.some((t) => t.group === g)).map(([g, name]) => (
+            <div key={g}><b>{name}</b>
+              <div className="hp-index">{tasks.filter((t) => t.group === g).map((t) => (
+                <button key={t.id} className={!query && task?.id === t.id ? "on" : ""} aria-current={!query && task?.id === t.id ? "page" : undefined}
+                  onClick={() => { setQ(""); setParams({ task: t.id }); }}>{t.title}</button>))}</div>
+            </div>))}
+        </nav>}
         <nav className="hp-index" aria-label="أقسام الدليل">
-          {SECTIONS.map((s) => <button key={s.id} className={!query && !all && current.id === s.id ? "on" : ""} aria-current={!query && !all && current.id === s.id ? "page" : undefined}
-            onClick={() => { setQ(""); setParams({ topic: s.id }); }}>{s.title}</button>)}
-          <button className={all && !query ? "on" : ""} onClick={() => { setQ(""); setAll(true); }}>كل الأقسام</button>
+          <b style={{ flexBasis: "100%", fontSize: 13, color: "var(--mu)" }}>مرجع الشاشات</b>
+          {mine.map((x) => <button key={x.id} className={!query && !all && !task && current?.id === x.id ? "on" : ""} aria-current={!query && !all && !task && current?.id === x.id ? "page" : undefined}
+            onClick={() => { setQ(""); setParams({ topic: x.id }); }}>{x.title}</button>)}
+          <button className={all && !query ? "on" : ""} onClick={() => { setQ(""); setParams({}); setAll(true); }}>كل الأقسام</button>
         </nav>
         <span className="mu">قف على أي زر أو عنوان ليظهر شرحه. زر المصباح في الأعلى يخفي التلميحات ويظهرها. <Link to="/?tour=1" data-hint="جولة قصيرة تعرّفك بالبرنامج في دقيقة.">أعد الجولة التعريفية</Link></span>
       </section>
-      {shown.map((s) => (
-        <section key={s.id} id={s.id} className="card">
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}><h2 style={{ flex: 1 }}>{s.title}</h2>{s.to && <Link className="btn sm" to={s.to}>افتح القسم</Link>}</div>
-          <ul className="hp-steps">{s.body.map((b) => <li key={b}>{b}</li>)}</ul>
-          {s.id === "send-to-marsad" && <SendToMarsadHelp />}
+      {shownTasks.map((t) => <TaskView key={t.id} task={t} />)}
+      {shown.filter(Boolean).map((x) => (
+        <section key={x!.id} id={x!.id} className="card">
+          <div style={{ display: "flex", gap: 8, alignItems: "center" }}><h2 style={{ flex: 1 }}>{x!.title}</h2>{x!.to && <Link className="btn sm" to={x!.to}>افتح القسم</Link>}</div>
+          <ul className="hp-steps">{x!.body.map((b) => <li key={b}>{b}</li>)}</ul>
+          {x!.id === "send-to-marsad" && <SendToMarsadHelp />}
         </section>
       ))}
-      {!shown.length && <span className="mu">لا نتيجة. جرّب كلمة أخرى، أو اختر قسمًا من الأعلى.</span>}
+      {!shown.length && !shownTasks.length && <span className="mu">لا نتيجة. جرّب كلمة أخرى، أو اختر قسمًا من الأعلى.</span>}
       <VerdictGlossary query={query} />
       <section id="glossary" className="card">
         <h2>قاموس المصطلحات</h2>
@@ -295,7 +353,7 @@ export function Help() {
 
 /** «؟»: شرح الشاشة الحالية في لوحة جانبية فوقها، دون مغادرتها، ورابط للدليل كاملًا. */
 export function HelpDrawer({ topic, onClose }: { topic: string; onClose: () => void }) {
-  const s = SECTIONS.find((x) => x.id === topic) ?? SECTIONS[0];
+  const s = mergedSections().find((x) => x.id === (MERGED[topic] ?? topic)) ?? SECTIONS[0];
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
     box.current?.focus();

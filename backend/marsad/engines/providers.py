@@ -23,7 +23,7 @@ PROVIDERS = {
     "gemini": {"label": "Google Gemini", "local": False, "base_url": "https://generativelanguage.googleapis.com/v1beta"},
     "openai_compatible": {"label": "مزوّد متوافق مع OpenAI", "local": False, "base_url": ""},
     "ollama": {"label": "محلي عبر Ollama", "local": True, "base_url": "http://127.0.0.1:11434/v1"},
-    "local": {"label": "محلي مدمج (مجاني)", "local": True, "base_url": ""},
+    "local": {"label": "على جهازي (مجاني وخاص)", "local": True, "base_url": ""},
     "fake": {"label": "وهمي (للاختبار)", "local": True, "base_url": ""},
 }
 

@@ -4,7 +4,7 @@ import { DateField } from "../../ui/DateField";
 import { api, type Access } from "../../api";
 import { useSubmit } from "../../ui/LoadState";
 import { useSession } from "../../session";
-import { countAr } from "../../lib/i18n";
+import { countAr, fmtDateAr } from "../../lib/i18n";
 
 export type Role = { key: string; id: number; name_ar: string; description: string; builtin: boolean; priority: number; permissions: string[] };
 export type Perm = { key: string; ar: string; group: string };
@@ -52,7 +52,7 @@ export function Users() {
                 {users.map((u) => (
                   <tr key={u.id}>
                     <td>{u.full_name || "—"}<br /><span className="mu" dir="ltr">{u.email}</span></td>
-                    <td>{u.roles.map((r) => <span key={r.key} className={`pill ${r.active ? "p-ac" : "p-n"}`} style={{ margin: 2 }}>{r.name_ar}{r.expires_at ? " ⏱" : ""}</span>)}</td>
+                    <td>{u.roles.map((r) => <span key={r.key} className={`pill ${r.active ? "p-ac" : "p-n"}`} style={{ margin: 2 }}>{r.name_ar}{r.expires_at ? <span title={`ينتهي في ${fmtDateAr(r.expires_at)}`}> · حتى {fmtDateAr(r.expires_at)}</span> : ""}</span>)}</td>
                     <td>{u.overrides.length ? <span className="pill p-warn" title="صلاحيات أُضيفت أو سُحبت لهذا الشخص وحده">{u.overrides.length}</span> : "—"}</td>
                     <td>
                       {!u.is_active ? <span className="pill p-n">موقوف</span> : !u.has_password ? <span className="pill p-warn">لم يقبل الدعوة</span> : u.locked ? <span className="pill p-bad" title="أُقفل بعد محاولات دخول خاطئة. افتحه من «تعديل».">مقفل</span> : <span className="pill p-ok">نشط</span>}
@@ -103,6 +103,7 @@ function RolePicker({ roles, value, onChange }: { roles: Role[]; value: Record<s
 function NewUser({ roles, onCreated }: { roles: Role[]; onCreated: () => Promise<void> }) {
   const [f, setF] = useState({ email: "", full_name: "" });
   const [sel, setSel] = useState<Record<string, string | null>>({ journalist: null });
+  const [done, setDone] = useState("");
   const [link, setLink] = useState("");
   const [err, setErr] = useState("");
   const [busy, guard] = useSubmit();
@@ -110,7 +111,11 @@ function NewUser({ roles, onCreated }: { roles: Role[]; onCreated: () => Promise
     setErr(""); setLink("");
     try {
       const r = await api<{ invite_token: string }>("/api/admin/users", { method: "POST", body: { ...f, roles: Object.entries(sel).map(([key, expires_at]) => ({ key, expires_at })) } });
+      const who = f.full_name || f.email;
+      const names = Object.keys(sel).map((k) => roles.find((x) => x.key === k)?.name_ar ?? k).join(" و");
       setLink(inviteLink(r.invite_token)); setF({ email: "", full_name: "" });
+      setDone(`أُنشئ حساب «${who}» بدور ${names}. عادت الأدوار إلى «الصحفي» للزميل التالي.`);
+      setSel({ journalist: null });  // لا تنتقل علامات الزميل السابق إلى التالي فيُمنح دورًا خطأً
       await onCreated();
     } catch (x) { setErr((x as Error).message); }
   }); };
@@ -122,10 +127,12 @@ function NewUser({ roles, onCreated }: { roles: Role[]; onCreated: () => Promise
         <label className="fld">البريد<input className="inp" type="email" dir="ltr" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
         <fieldset style={{ border: "none", padding: 0, margin: 0 }}><legend style={{ fontWeight: 600, fontSize: 13, marginBottom: 6 }}>الأدوار</legend>
           <RolePicker roles={roles} value={sel} onChange={setSel} />
+          {"journalist" in sel && Object.keys(sel).length > 1 && <span className="msg warn" role="status" data-role-warn>«الصحفي» ما زال مختارًا مع {Object.keys(sel).filter((k) => k !== "journalist").map((k) => roles.find((x) => x.key === k)?.name_ar ?? k).join(" و")}. أزل علامته إن لم ترده.</span>}
         </fieldset>
         {err && <div className="msg err">{err}</div>}
         <button className="btn pri" disabled={busy || !Object.keys(sel).length}>{busy ? "يُنشأ…" : "إنشاء ودعوة"}</button>
       </form>
+      {done && <div className="msg ok" role="status">{done}</div>}
       {link && <InviteBox link={link} />}
     </section>
   );

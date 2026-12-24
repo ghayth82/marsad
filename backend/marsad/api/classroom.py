@@ -1216,7 +1216,7 @@ def certificate(request: Request, auto: bool = False, user: User = Depends(parti
             if p is None or not p.completed_at:
                 todo.append(f"<li>{escape(d['title'])}: لم تكمله بعد.</li>")
             else:
-                when = "الآن" if st["can_retake"] else ex.fmt_dt(datetime.fromisoformat(st["retake_at"]), ex.context(db).tz)
+                when = "الآن" if st["can_retake"] else _ui_dt(datetime.fromisoformat(st["retake_at"]), ex.context(db).tz)
                 todo.append(f"<li>{escape(d['title'])}: {st['best_first']} من {st['total']} من أول محاولة. أعد الدرس بأسئلة جديدة ({when}).</li>")
         if not any(p.completed_at for p in prog.values()):
             raise HTTPException(422, "أتمم درسًا واحدًا على الأقل لتظهر شهادتك.")
@@ -1256,6 +1256,13 @@ def certificate(request: Request, auto: bool = False, user: User = Depends(parti
 <div class="foot"><span>تاريخ النجاح في آخر درس: {ex.fmt_date(last, ctx.tz)}<br>الرقم التسلسلي: <span class="code">{cert.code}</span></span>
 <span>للتحقق من الشهادة: <span class="code">{escape(verify)}</span><br>مرصد التحقق — التدريب على التحقق من المعلومات</span></div></main></div>{CERT_FIT}{script}"""
     return _page(f"{title} — {name}", body, ex.PRINT_CSP)
+
+
+def _ui_dt(dt: datetime, tz) -> str:
+    """الصيغة نفسها التي تعرضها الواجهة: «25/12/2026، 8:04 م» بتوقيت عمّان."""
+    d = ex.local(dt, tz)
+    h = d.hour % 12 or 12
+    return f"{d.day}/{d.month}/{d.year}، {h}:{d.minute:02d} {'ص' if d.hour < 12 else 'م'}"
 
 
 def ex_count(n: int) -> str:

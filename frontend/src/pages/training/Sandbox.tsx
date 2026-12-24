@@ -14,7 +14,7 @@ type Full = Row & { instructions: string; material: { text: string; evidence?: s
   steps_all?: Record<string, { title: string; how: string }>;
   answer: { label: string; grade: string; key_points: string[]; explanation: string } };
 
-const SUSPECTS = { one: "كلمة", two: "كلمتان", few: "كلمات", many: "كلمة", zero: "" };
+const SUSPECTS = { one: "كلمة", two: "كلمتان", few: "كلمات", many: "كلمة", zero: "", fem: true };
 
 export const SCOPE_AR = { open: "في التمارين العامة", class: "للصفوف فقط (الواجبات والتحدي)" };
 

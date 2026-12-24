@@ -1,4 +1,5 @@
 import { C2paTrust, LabToolsAdmin } from "./LabTools";
+import { ReadinessPanel } from "./Readiness";
 import { PasswordInput } from "../../ui/PasswordInput";
 import { askConfirm } from "../../ui/confirm";
 import { type Job, withJob } from "../../lib/jobs";
@@ -438,6 +439,7 @@ export function SystemHealth() {
   return (
     <div className="cols">
       <div className="grow">
+        <ReadinessPanel />
         <section className="card" aria-label="صحة النظام">
           <h2>صحة النظام</h2>
           <span className="mu" style={{ fontSize: 12 }}>هل يعمل العامل والقاعدة والبحث والنسخ، وما الذي يحتاج إصلاحًا وكيف.</span>
@@ -455,9 +457,9 @@ export function SystemHealth() {
         <section className="card" aria-label="أبطأ الطلبات">
           <h2>أبطأ الطلبات (آخر 24 ساعة)</h2>
           <span className="mu" style={{ fontSize: 12 }}>منذ آخر تشغيل للبرنامج. «95٪» تعني أن 95 من كل 100 طلب أسرع من هذا الرقم.</span>
-          {!h.slowest.length && <p className="mu">لا طلبات بعد.</p>}
-          {h.slowest.map((r) => (
-            <div className="row" key={r.route}><span className="f"><code dir="ltr" style={{ fontSize: 12 }}>{r.route}</code><br /><span className="mu">{r.count} طلب</span></span>
+          {!h.slowest.filter((r) => !r.route.includes("{path:path}")).length && <p className="mu">لا طلبات بعد.</p>}
+          {h.slowest.filter((r) => !r.route.includes("{path:path}")).map((r) => (
+            <div className="row" key={r.route}><span className="f"><code dir="ltr" style={{ fontSize: 12 }}>{r.route}</code><br /><span className="mu">{countAr(r.count, { one: "طلب", two: "طلبان", few: "طلبات", many: "طلبًا" })}</span></span>
               <b>{r.p95_ms} مللي ثانية (الأبطأ {r.max_ms})</b></div>
           ))}
         </section>

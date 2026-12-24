@@ -12,6 +12,10 @@ export type Accuracy = { engine: string; task: string; task_name: string; agree:
 /** حالة المساعد بصياغة واحدة في كل الشاشات: يعمل، أو متوقف، أو «غير جاهز: لم تُختر خدمة بعد» (يحتاج إعدادًا). */
 export type AssistantState = "ready" | "off" | "setup";
 export const ASSISTANT_SETUP = "غير جاهز: لم تُختر خدمة بعد";
+/** سبب «يحتاج إعدادًا» بدقة: لا خدمة مختارة، أو خدمات موجودة كلها موقوفة. */
+export function setupReason(engines: { enabled: boolean }[]): string {
+  return engines.length && engines.every((e) => !e.enabled) ? "غير جاهز: كل المحركات موقوفة" : ASSISTANT_SETUP;
+}
 export const ASSISTANT_PILL: Record<AssistantState, [string, string]> = { ready: ["p-ok", "يعمل"], off: ["p-n", "متوقف"], setup: ["p-warn", "يحتاج إعدادًا"] };
 export function assistantState(d: { settings?: { enabled?: boolean }; engines: { enabled: boolean; local?: boolean; has_key?: boolean; provider?: string }[] }): AssistantState {
   if (d.settings && d.settings.enabled === false) return "off";

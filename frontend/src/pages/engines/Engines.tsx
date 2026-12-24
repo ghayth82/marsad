@@ -13,7 +13,7 @@ import { useCan } from "../../session";
 import { fmtDateTimeAr } from "../../lib/i18n";
 import { BatchView, PlainAnswer } from "./BatchView";
 import type { Batch, EngineT, EnginesPayload } from "./types";
-import { ASSISTANT_SETUP } from "./types";
+import { setupReason } from "./types";
 import { TASKS, money, moneyAr, pct, taskName } from "./types";
 import "../../styles/assistant.css";
 
@@ -60,7 +60,9 @@ function Home({ data, reload }: { data: EnginesPayload; reload: () => Promise<vo
       {manage ? <SetupCard data={data} reload={reload} /> : !ready && (
         <section className="card">
           <h2>المساعد الذكي</h2>
-          <div className="empty"><span>{data.settings.enabled ? <><span className="pill p-warn">يحتاج إعدادًا</span> المساعد الذكي {ASSISTANT_SETUP}.</> : "المساعد الذكي متوقف الآن."} يُعدّه مدير البرنامج من هذه الصفحة في دقيقة، ثم يظهر لك هنا. البرنامج كله يعمل دونه.</span></div>
+          <div className="empty"><span>{data.settings.enabled
+            ? <><span className="pill p-warn">يحتاج إعدادًا</span> المساعد الذكي {setupReason(data.engines)}. يُعدّه مدير البرنامج من هذه الصفحة في دقيقة، ثم يظهر لك هنا.</>
+            : "المساعد الذكي متوقف الآن. يشغّله مدير البرنامج من هذه الصفحة متى شاء."} البرنامج كله يعمل دونه.</span></div>
         </section>
       )}
       {ready && <AskCard data={data} />}
@@ -121,7 +123,7 @@ function SetupCard({ data, reload }: { data: EnginesPayload; reload: () => Promi
       {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
       {!on ? <span className="mu">المساعد متوقف: لا يُرسل أي نص ولا يعمل أي نموذج. البرنامج كله يعمل دونه.</span> : (<>
         {ready ? <div className="msg ok" role="status">يعمل الآن بـ «{ready.name}» {ready.local ? "على هذا الجهاز" : "عبر خدمة سحابية"}.</div>
-          : <div className="msg warn" role="status" data-assistant-state="no-engine"><span className="pill p-warn">يحتاج إعدادًا</span> {ASSISTANT_SETUP}، فلا يعمل شيء الآن. الخطوة التالية: اختر أدناه «على جهازي» أو «خدمة سحابية».</div>}
+          : <div className="msg warn" role="status" data-assistant-state="no-engine"><span className="pill p-warn">يحتاج إعدادًا</span> {setupReason(data.engines)}، فلا يعمل شيء الآن. الخطوة التالية: اختر أدناه «على جهازي» أو «خدمة سحابية».</div>}
         <div className="as-choices" role="radiogroup" aria-label="أين يعمل المساعد؟">
           <button role="radio" aria-checked={choice === "local"} className={`as-choice${choice === "local" ? " on" : ""}`} onClick={() => setChoice("local")}>
             <b>على جهازي (مجاني وخاص)</b>

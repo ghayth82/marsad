@@ -594,6 +594,19 @@ def challenge_for(db: Session, c: TrainingClass, week: str | None = None) -> Wee
     return ch
 
 
+def challenge_hold(db: Session, user: User, exercise_id: int) -> bool:
+    """التمرين تحدي هذا الأسبوع في صف الطالب ولم يجب عنه بعد: لا يُحل في «التمارين» (حيث يظهر الحل) قبل التحدي."""
+    week = current_week(db)
+    cids = [m.class_id for m in db.scalars(select(ClassMember).where(ClassMember.user_id == user.id, ClassMember.role == "student"))]
+    if not cids:
+        return False
+    for ch in db.scalars(select(WeeklyChallenge).where(WeeklyChallenge.class_id.in_(cids), WeeklyChallenge.week == week,
+                                                      WeeklyChallenge.exercise_id == exercise_id)):
+        if db.scalar(select(ChallengeEntry.id).where(ChallengeEntry.challenge_id == ch.id, ChallengeEntry.user_id == user.id)) is None:
+            return True
+    return False
+
+
 def seen_by_class(db: Session, c: TrainingClass) -> set[int]:
     """تمارين رآها طلاب الصف: في واجبات الصف (المفتوحة والسابقة)، أو حلّوها في التمارين الحرة."""
     from marsad.models.reports import Submission

@@ -2,7 +2,8 @@
 // الطالب ينضم بالرمز، ويحل الواجبات، ويرى درجاته وملاحظات مدرّسه وحده، ويشارك في تحدي الأسبوع.
 import { askConfirm } from "../../ui/confirm";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { BulkInvite, ClassBoard, ShowToClass } from "./ClassTools";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
 import { countAr, fmtDateTimeAr } from "../../lib/i18n";
@@ -18,7 +19,7 @@ type ClassRow = { id: number; name: string; teacher: string; students: number; a
   cert_show_teacher?: boolean };
 type AssignRow = { id: number; title: string; due_at: string | null; published: boolean; exercises: number; overdue: boolean; mine?: Result };
 type Member = { user_id: number; name: string; email: string; joined_at: string; activated: boolean; has_name: boolean; role?: "student" | "observer"; role_ar?: string };
-type ClassFull = ClassRow & { assignments: AssignRow[]; members?: Member[]; show_name?: boolean };
+type ClassFull = ClassRow & { assignments: AssignRow[]; members?: Member[]; show_name?: boolean; my_role?: "student" | "observer" };
 type ExRow = { id: number; title: string; level: string; published: boolean; scope: string; from_case: boolean; reviewed: boolean };
 type ExView = ExerciseView & { id: number; title: string; level: string; instructions: string; released?: number;
   answer?: { label: string; grade: string; key_points: string[]; explanation: string } };
@@ -33,6 +34,8 @@ type AssignFull = { id: number; class_id: number; class_name: string; title: str
 const STUDENTS = { one: "طالب", two: "طالبان", few: "طلاب", many: "طالبًا", zero: "لا طلاب" };
 const ANSWERS = { one: "إجابة", two: "إجابتان", few: "إجابات", many: "إجابة", zero: "لا إجابات" };
 const EXERCISES = { one: "تمرين", two: "تمرينان", few: "تمارين", many: "تمرينًا", zero: "لا تمارين" };
+/** بعد «من»: «من تمرينين» لا «من تمرينان» */
+const EXERCISES_GEN = { one: "تمرين", two: "تمرينين", few: "تمارين", many: "تمرينًا", zero: "لا تمارين" };
 const fmt = (iso: string | null) => (iso ? fmtDateTimeAr(iso) : "دون موعد");
 
 function Msg({ m }: { m: { k: "ok" | "err"; t: string } | null }) {
@@ -44,13 +47,17 @@ function Msg({ m }: { m: { k: "ok" | "err"; t: string } | null }) {
 export function Classes() {
   const nav = useNavigate();
   const l = useLoad(() => api<{ can_teach: boolean; teaching: ClassRow[]; enrolled: ClassRow[] }>("/api/classroom/classes"), []);
-  const [code, setCode] = useState("");
+  const [qs] = useSearchParams();
+  const [code, setCode] = useState(() => qs.get("code") ?? "");  // رمز QR المعروض في الحصة يفتح الصفحة والرمز مكتوب
   const [name, setName] = useState("");
   const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
   const [busy, guard] = useSubmit();
   const join = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
     setM(null);
-    try { const c = await api<ClassRow>("/api/classroom/join", { method: "POST", body: { code: normalizeCode(code) } }); nav(`/training/classes/${c.id}`); }
+    try {
+      const c = await api<ClassRow & { my_role?: string }>("/api/classroom/join", { method: "POST", body: { code: normalizeCode(code) } });
+      nav(`/training/classes/${c.id}${c.my_role === "observer" ? "?joined=observer" : "?joined=1"}`);
+    }
     catch (x) { setM({ k: "err", t: (x as Error).message }); }
   }); };
   const create = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
@@ -65,7 +72,7 @@ export function Classes() {
         <LoadState l={l} what="الصفوف" />
         {d && d.can_teach && (
           <section className="card" aria-labelledby="ct-h">
-            <h2 id="ct-h">صفوفي التي أدرّسها</h2>
+            <h2 id="ct-h">{d.teaching.some((c) => c.as_admin) ? "كل الصفوف" : "صفوفي التي أدرّسها"}</h2>
             {!d.teaching.length && <span className="mu">لا صفوف بعد. أنشئ أول صف، ثم أعطِ طلابك رمز الانضمام.</span>}
             {d.teaching.map((c) => (
               <div key={c.id} className="row">
@@ -76,9 +83,10 @@ export function Classes() {
             ))}
           </section>
         )}
-        {d && (
+        {/* المدرّس والمدير دون صفوف ينضمون إليها: لا «اطلب الرمز من مدرّسك» */}
+        {d && (!d.can_teach || d.enrolled.length > 0) && (
           <section className="card" aria-labelledby="ce-h">
-            <h2 id="ce-h">صفوفي</h2>
+            <h2 id="ce-h">{d.can_teach ? "صفوف انضممت إليها" : "صفوفي"}</h2>
             {!d.enrolled.length && <span className="mu">لم تنضم إلى صف بعد. اطلب رمز الانضمام من مدرّسك واكتبه هنا.</span>}
             {d.enrolled.map((c) => (
               <div key={c.id} className="row">
@@ -91,7 +99,7 @@ export function Classes() {
       <div className="side" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
         <form className="card" onSubmit={join} aria-labelledby="jn-h">
           <h2 id="jn-h">انضم إلى صف</h2>
-          <label className="fld">رمز الانضمام (من مدرّسك)
+          <label className="fld">{d?.can_teach ? "رمز الانضمام (لتتابع صف زميل)" : "رمز الانضمام (من مدرّسك)"}
             <input className="inp" dir="ltr" value={code} onChange={(e) => setCode(e.target.value)} maxLength={20} autoComplete="off" placeholder="مثل: AB3K9Z" />
           </label>
           <button className="btn pri" disabled={busy || normalizeCode(code).length < 4}>{busy ? "يُنضم…" : "انضم"}</button>
@@ -171,9 +179,12 @@ function Invites({ onJoin }: { onJoin: (id: number) => void }) {
 export function ClassPage() {
   const { id = "" } = useParams();
   const l = useLoad(() => api<ClassFull>(`/api/classroom/classes/${id}`), [id], { notFound: true });
-  const [tab, setTab] = useState<"work" | "students" | "grades" | "challenge" | "analysis">(() => {
+  const [qs] = useSearchParams();
+  const joined = qs.get("joined");
+  const [show, setShow] = useState(false);
+  const [tab, setTab] = useState<"work" | "students" | "grades" | "challenge" | "analysis" | "board">(() => {
     const h = window.location.hash.slice(1);
-    return h === "students" || h === "grades" || h === "challenge" || h === "analysis" ? h : "work";  // «#challenge» من الرئيسية
+    return h === "students" || h === "grades" || h === "challenge" || h === "analysis" || h === "board" ? h : "work";  // «#challenge» من الرئيسية
   });
   if (!/^\d+$/.test(id) || l.notFound) return <NotFound what="الصف" back="/training/classes" backLabel="كل الصفوف" />;
   const c = l.data;
@@ -186,7 +197,7 @@ export function ClassPage() {
   );
   if (!c) return <LoadState l={l} what="الصف" />;
   const tabs: [typeof tab, string][] = c.is_teacher
-    ? [["work", "الواجبات"], ["students", "الطلاب"], ["grades", "جدول الدرجات"], ["analysis", "تحليل الأسئلة"], ["challenge", "تحدي الأسبوع"]]
+    ? [["work", "الواجبات"], ["board", "لوحة الحصة"], ["students", "الطلاب"], ["grades", "جدول الدرجات"], ["analysis", "تحليل الأسئلة"], ["challenge", "تحدي الأسبوع"]]
     : [["work", "الواجبات"], ["challenge", "تحدي الأسبوع"]];
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -195,7 +206,11 @@ export function ClassPage() {
         <h2>{c.name}</h2>
         <span className="mu">{countAr(c.students, STUDENTS)}{c.archived ? " · مؤرشف: لا ينضم إليه أحد برمزه" : ""}</span>
         {c.as_admin && <div className="msg" role="note">أنت تطّلع على هذا الصف بصفتك مديرًا. رمز الانضمام عند مدرّسه.</div>}
-        {c.is_teacher && !c.as_admin && <CodeBox c={c} onDone={l.reload} />}
+        {joined === "observer" && <div className="msg" role="status" data-joined-observer>انضممت مراقبًا: تتابع الصف وواجباته، ولا تدخل الدرجات ولا لوحة التحدي. إن كنت طالبًا فاطلب من المدرّس أن يجعلك متدرّبًا.</div>}
+        {joined === "1" && <div className="msg ok" role="status">انضممت إلى الصف. واجباته أدناه، ويصلك تنبيه بكل واجب جديد.</div>}
+        {!c.is_teacher && c.my_role === "observer" && joined !== "observer" && <span className="pill p-n" style={{ alignSelf: "flex-start" }} title="تتابع الصف ولا تدخل الدرجات">أنت مراقب في هذا الصف</span>}
+        {c.is_teacher && !c.as_admin && <CodeBox c={c} onDone={l.reload} onShow={() => setShow(true)} />}
+        {show && c.join_code && <ShowToClass code={c.join_code} name={c.name} onClose={() => setShow(false)} />}
         {c.is_teacher && <ClassSettings c={c} onDone={l.reload} />}
       </section>
       <div className="tabs" role="tablist" aria-label="أقسام الصف">
@@ -204,6 +219,7 @@ export function ClassPage() {
       </div>
       {tab === "work" && (c.is_teacher ? <TeacherWork c={c} onDone={l.reload} /> : <StudentWork c={c} />)}
       {tab === "students" && c.is_teacher && <Students c={c} onDone={l.reload} />}
+      {tab === "board" && c.is_teacher && <ClassBoard cid={c.id} />}
       {tab === "grades" && c.is_teacher && <Gradebook cid={c.id} name={c.name} />}
       {tab === "analysis" && c.is_teacher && <Analysis cid={c.id} />}
       {tab === "challenge" && <Challenge c={c} onDone={l.reload} />}
@@ -240,13 +256,14 @@ function ClassSettings({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
   );
 }
 
-function CodeBox({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
+function CodeBox({ c, onDone, onShow }: { c: ClassFull; onDone: () => unknown; onShow: () => void }) {
   const [busy, guard] = useSubmit();
   const [copied, setCopied] = useState(false);
   return (
     <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
       <span>رمز الانضمام: <b dir="ltr" className="join-code">{c.join_code}</b></span>
       <button type="button" className="btn sm" onClick={() => navigator.clipboard?.writeText(c.join_code ?? "").then(() => setCopied(true))}>{copied ? "نُسخ" : "انسخ الرمز"}</button>
+      <button type="button" className="btn sm pri" onClick={onShow} data-show-class-btn>اعرض للصف</button>
       <button type="button" className="btn sm" disabled={busy} onClick={() => guard(async () => {
         if (!(await askConfirm({ message: "رمز جديد يُبطل القديم. من لم ينضم بعد يحتاج الرمز الجديد.", ok: "أنشئ رمزًا جديدًا" }))) return;
         await api(`/api/classroom/classes/${c.id}/code`, { method: "POST" }); setCopied(false); await onDone();
@@ -258,13 +275,13 @@ function CodeBox({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
 function StudentWork({ c }: { c: ClassFull }) {
   return (
     <section className="card" aria-labelledby="sw-h">
-      <h2 id="sw-h">واجباتي في هذا الصف</h2>
+      <h2 id="sw-h">{c.my_role === "observer" ? "واجبات الصف" : "واجباتي في هذا الصف"}</h2>
       {!c.assignments.length && <span className="mu">لا واجبات بعد. سيصلك تنبيه حين ينشر المدرّس واجبًا.</span>}
       {c.assignments.map((a) => (
         <div key={a.id} className="row">
           <span className="f"><Link to={`/training/assignments/${a.id}`}><b>{a.title}</b></Link><br />
             <span className="mu" style={{ fontSize: 14 }}>{countAr(a.exercises, EXERCISES)} · التسليم: {fmt(a.due_at)}</span></span>
-          <span className={`pill ${resultPill(a.mine)}`}>{resultText(a.mine)}</span>
+          {c.my_role !== "observer" && <span className={`pill ${resultPill(a.mine)}`}>{resultText(a.mine)}</span>}
         </div>
       ))}
     </section>
@@ -278,7 +295,7 @@ function TeacherWork({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
     <div className="cols">
       <section className="card grow" aria-labelledby="tw-h">
         <h2 id="tw-h">الواجبات</h2>
-        {!c.assignments.length && <span className="mu">لا واجبات بعد. أنشئ واجبًا من تمارين «حالات للتدريب»، ثم انشره لطلابك.</span>}
+        {!c.assignments.length && <span className="mu">لا واجبات بعد. اضغط «واجب جديد» واختر تمرينًا أو أكثر (من «التمارين» أو من «حالات للتدريب»)، ثم انشره لطلابك.</span>}
         {c.assignments.map((a) => (
           <div key={a.id} className="row">
             <span className="f"><Link to={`/training/assignments/${a.id}`}><b>{a.title}</b></Link><br />
@@ -328,7 +345,7 @@ export function AssignmentEditor({ cid, a, onDone, onCancel }: { cid: number; a?
       <DateField label="موعد التسليم" value={f.day} onChange={(v) => setF({ ...f, day: v })} hint="دون موعد" />
       {f.day && <label className="fld">الساعة<input className="inp" type="time" value={f.time} onChange={(e) => setF({ ...f, time: e.target.value })} /></label>}
       <fieldset className="pick">
-        <legend><b>التمارين ({ids.length})</b></legend>
+        <legend><b>التمارين المختارة: {ids.length}</b></legend>
         <LoadState l={ex} what="التمارين" />
         {ex.data && !usable.length && <span className="mu">لا تمارين منشورة. أضف تمرينًا من «حالات للتدريب».</span>}
         <div className="pick-list">
@@ -453,7 +470,8 @@ function Students({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
           </div>
         ))}
       </section>
-      <form className="card side" onSubmit={invite} aria-labelledby="inv-h">
+      <div className="side" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+      <form className="card" onSubmit={invite} aria-labelledby="inv-h">
         <h2 id="inv-h">ادعُ طالبًا بالبريد</h2>
         <span className="mu" style={{ fontSize: 14 }}>لا يُضاف أحد دون موافقته: صاحب الحساب يجد الدعوة ويقبلها أو يعتذر، والبريد الجديد يُنشأ له حساب متدرّب لنطاق يسمح به المدير أو بعد موافقته. ترسل الرابط أنت؛ البرنامج لا يرسل بريدًا.</span>
         <label className="fld">البريد<input className="inp" dir="ltr" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></label>
@@ -473,6 +491,8 @@ function Students({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
           </details>
         )}
       </form>
+      <BulkInvite cid={c.id} className={c.name} onDone={async () => { await inv.reload(); await onDone(); }} />
+      </div>
     </div>
   );
 }
@@ -585,7 +605,7 @@ function StudentExercise({ n, a, e, onDone }: { n: number; a: AssignFull; e: Ass
           <b>درجتك: {mine.total} من {a.rubric_total}</b>
           <ul>{a.rubric.map((c) => <li key={c.key}>{c.name}: {mine.scores?.[c.key!] ?? 0} من {c.max}</li>)}</ul>
           {mine.comment && <p>ملاحظة المدرّس: {mine.comment}</p>}
-          {!!mine.response.hints && <p className="mu">كشفت {mine.response.hints} من الأدلة بنفسك: خُصم 5٪ عن كل دليل.</p>}
+          {!!mine.response.hints && <p className="mu">كشفت {countAr(mine.response.hints, { one: "دليلًا", two: "دليلين", few: "أدلة", many: "دليلًا" }).replace("دليلًا واحد", "دليلًا واحدًا")} بنفسك: خُصم 5٪ عن كل دليل.</p>}
           {!!mine.peer?.length && <div><b>ملاحظات الزملاء</b><ul>{mine.peer.map((p, i) => <li key={i}>{p.by}: {p.comment || "دون ملاحظة"}</li>)}</ul></div>}
         </div>
       )}
@@ -755,7 +775,7 @@ function StudentBlock({ name, list, a, children }: { name: string; list: TAns[];
   const regrade = list.filter((x) => x.needs_regrade).length;
   return (
     <details className="student-block" open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-      <summary><b>{name}</b> · {list.length ? `صُحّح ${done} من ${countAr(list.length, SUBMITTED)}` : "لم يسلّم"} (من {countAr(a.exercises.length, EXERCISES)})
+      <summary><b>{name}</b> · {list.length ? `صُحّح ${done} من ${countAr(list.length, SUBMITTED)}` : "لم يسلّم"} (من {countAr(a.exercises.length, EXERCISES_GEN)})
         {regrade ? ` · يُعاد تصحيح ${regrade}` : ""}{list.some((x) => x.late) ? " · متأخر" : ""}</summary>
       {children}
     </details>

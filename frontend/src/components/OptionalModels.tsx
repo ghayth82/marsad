@@ -19,6 +19,8 @@ export function OptionalModels() {
     if (!d || ![...d.embedding, ...d.speech].some((m) => m.download.status === "downloading" || m.download.status === "verifying")) return;
     const t = setInterval(load, 1500); return () => clearInterval(t);
   }, [d]);
+  const hasData = !!d;
+  useEffect(() => { if (hasData && location.hash === "#optional") document.getElementById("optional")?.scrollIntoView?.({ block: "start" }); }, [hasData]);
   if (err) return <div className="msg err">{err}</div>;
   if (!d) return null;
   const act = async (path: string, method = "POST") => { setErr(""); try { await api(path, { method }); await load(); } catch (e) { setErr((e as Error).message); } };
@@ -40,7 +42,7 @@ export function OptionalModels() {
     );
   };
   return (
-    <section className="card" aria-labelledby="opt-h" data-optional-models>
+    <section className="card" id="optional" aria-labelledby="opt-h" data-optional-models>
       <h2 id="opt-h">نماذج مساعدة صغيرة (اختيارية ومجانية)</h2>
       <span className="mu">تعمل على هذا الجهاز وحده ولا يخرج منها نص. البرنامج يعمل كاملًا دونها: المطابقة بالكلمات، والتفريغ بمحركات «صوتي» أو بالكتابة.</span>
       <h3>المطابقة بالمعنى</h3>

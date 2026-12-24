@@ -276,6 +276,10 @@ def submit(eid: int, body: AnswerIn, user: User = Depends(_participant), db: Ses
     e = db.get(Exercise, eid)
     if e is None or not e.published or (e.scope != "open" and not _trainer(user)):
         raise HTTPException(404, "غير موجود")
+    from marsad.classroom.core import challenge_hold
+
+    if not _trainer(user) and challenge_hold(db, user, e.id):
+        raise HTTPException(422, "هذا التمرين تحدي الأسبوع في صفك. أجب عنه في «تحدي الأسبوع» أولًا، ثم حلّه هنا ويظهر حله النموذجي.")
     s = training.submit(db, user, e, body.model_dump())
     db.commit()
     return {"submission": _sub(s), "answer": e.answer}

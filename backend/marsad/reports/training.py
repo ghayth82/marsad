@@ -117,6 +117,30 @@ def _alt_rx(alt: str) -> re.Pattern | None:
     return re.compile(rf"(?<![ء-يa-z0-9]){_PRE}{body}{_SUF}(?![ء-يa-z0-9])")
 
 
+def _stem(w: str) -> str:
+    """جذع تقريبي للمقارنة: دون «و/ف» و«ب/ل/ك» و«ال» في أوله، ودون اللواحق الشائعة في آخره."""
+    if len(w) > 3 and w[0] in "وف":
+        w = w[1:]
+    if len(w) > 3 and w[0] in "بلك":
+        w = w[1:]
+    if len(w) > 4 and w.startswith("ال"):
+        w = w[2:]
+    for suf in ("ات", "ين", "ون", "ها", "هم", "ه", "ة", "ي"):
+        if len(w) > len(suf) + 2 and w.endswith(suf):
+            w = w[: -len(suf)]
+            break
+    return w
+
+
+def _overlap_hit(alt: str, stems: set[str]) -> int:
+    """صياغة أخرى للنقطة نفسها: أكثر كلماتها المعنوية (دون الحروف) مذكورة بجذورها. يُرجع عدد ما طابق، أو 0."""
+    content = [_stem(w) for w in _WORD.findall(normalize_ar(alt)) if w not in _FUNCTION and len(w) >= 3]
+    if len(content) < 2:
+        return 0
+    n = sum(1 for c in content if c in stems)
+    return n if n >= max(2, -(-len(content) * 6 // 10)) else 0
+
+
 def reasoning_score(reasoning: str, key_points: list[str]) -> tuple[float, list[str], str]:
     """نسبة نقاط التعليل المذكورة (0–1)، والنقاط المذكورة، وملاحظة. التعليل يحتاج جملة حقيقية: أقل من ثماني كلمات،
     أو كلمات مفتاحية مرصوصة دون كلام بينها، لا يأخذ شيئًا من التصحيح الآلي (ويراه المدرّس)."""
@@ -128,23 +152,28 @@ def reasoning_score(reasoning: str, key_points: list[str]) -> tuple[float, list[
         return 0.0, [], "التعليل قصير جدًا: اكتب جملتين تشرح فيهما ما وجدته ولماذا يدعم حكمك."
     if len(set(words)) < 0.5 * len(words):
         return 0.0, [], "التعليل يكرر الكلمات نفسها. اكتب جملًا تربط ما وجدته بالحكم."
-    # الجملة الحقيقية فيها روابط وحروف («في»، «لأن»، «و…»)؛ الكلمات المفتاحية المرصوصة تخلو منها
-    links = sum(1 for w in words if w in _FUNCTION or (len(w) > 3 and w[0] in "وف" and w[1:] not in _FUNCTION))
+    # الجملة الحقيقية فيها روابط وحروف («في»، «لأن»، «و…»، «بـ…») وعلامات ترقيم؛ الكلمات المفتاحية المرصوصة تخلو منها
+    links = sum(1 for w in words if w in _FUNCTION or (len(w) > 3 and w[0] in "وف" and w[1:] not in _FUNCTION)
+                or (len(w) > 3 and w[0] in "بلك" and (w[1:].startswith("ال") or w[1] == "ا")))
+    links += len(re.findall(r"[،,.؛;:]", reasoning or ""))
     if links < max(2, round(0.12 * len(words))):
         return 0.0, [], "التعليل كلمات متفرقة لا جمل. اكتب جملًا تربط ما وجدته بالحكم."
     hit, covered = [], 0
+    stems = {_stem(w) for w in words}
     for p in key_points:
         alts = [a for a in p.split("|") if a.strip()]
-        found = None
+        found = 0
         for alt in alts:
             rx = _alt_rx(alt)
             m = rx.search(text) if rx else None
             if m:
-                found = m
+                found = len(m.group(0).split())
                 break
+        if not found:  # الجملة تقول النقطة بكلمات أخرى («الأمطار» لا «المطر»، «أقدم بأربع سنوات» لا «قبل أربع سنوات»)
+            found = max((_overlap_hit(a, stems) for a in alts), default=0)
         if found:
             hit.append(p)
-            covered += len(found.group(0).split())
+            covered += found
     if hit and covered / max(1, len(words)) > 0.6:
         return 0.0, [], "التعليل كلمات مفتاحية دون شرح. اكتب جملًا تربط ما وجدته بالحكم."
     return len(hit) / len(key_points), hit, ""

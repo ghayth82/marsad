@@ -120,3 +120,35 @@ def test_observer_knows_role_and_invite_wording_neutral(admin, make_client):
     notes = s.get("/api/me/notifications").json()
     items = notes["items"] if isinstance(notes, dict) else notes
     assert any(n["text"].startswith("دعوة من ") for n in items) and not any("دعاك" in n["text"] for n in items)
+
+
+def test_engine_edit_keeps_options_when_not_sent(admin):
+    r = admin.post("/api/engines", json={"name": "تجريبي", "provider": "fake", "model": "m", "enabled": True, "options": {"x": 1}})
+    assert r.status_code == 200, r.text
+    eid = r.json()["id"]
+    assert admin.put(f"/api/engines/{eid}", json={"name": "تجريبي 2", "provider": "fake", "model": "m", "enabled": True}).status_code == 200
+    e = next(x for x in admin.get("/api/engines").json()["engines"] if x["id"] == eid)
+    assert e["options"] == {"x": 1} and e["name"] == "تجريبي 2"
+
+
+def test_reasoning_paraphrase_gets_credit_but_keyword_salad_does_not():
+    from marsad.reports import training as t
+
+    kp = ["نسخة أقدم من الصورة|نسخة أقدم|قبل أربع سنوات|منشورة من قبل|في الأرشيف", "نشرة الأرصاد تنفي المطر|الأرصاد|لا أمطار|لم تمطر",
+          "غياب البيانات الوصفية لا يكفي|البيانات الوصفية|بيانات الصورة"]
+    share, hit, note = t.reasoning_score("الصورة أقدم بأربع سنوات، ونشرة الأرصاد تنفي الأمطار.", kp)
+    assert note == "" and len(hit) == 2 and round(share, 2) == 0.67
+    assert t.reasoning_score("نسخة أقدم نشرة الأرصاد تنفي المطر غياب البيانات الوصفية", kp)[0] == 0.0
+
+
+def test_weekly_challenge_exercise_not_solvable_in_practice_before_challenge(admin, make_client):
+    t, _ = invite_user(admin, make_client, "teacher@example.com", ["teacher"])
+    c = t.post("/api/classroom/classes", json={"name": "صف التحدي"}).json()
+    st, _ = invite_user(admin, make_client, "s1@example.com", ["trainee"])
+    st.post("/api/classroom/join", json={"code": c["join_code"]})
+    ch = st.get(f"/api/classroom/classes/{c['id']}/challenge").json()
+    eid = (ch.get("challenge") or {}).get("id")
+    assert eid, ch
+    r = st.post(f"/api/training/{eid}/submit", json={"label": "مضلل", "grade": "قاطع", "reasoning": ""})
+    if r.status_code != 404:  # التمرين العام وحده يُحل في «التمارين»
+        assert r.status_code == 422 and "تحدي الأسبوع" in r.json()["detail"]

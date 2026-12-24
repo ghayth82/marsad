@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ClaimMiniBar } from "./ClaimMiniBar";
 import { NetAwareError, useRecovered } from "../../ui/NetError";
 import { Link, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { api, apiForm, ApiError } from "../../api";
@@ -170,6 +171,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
           {notice && <div className="msg" role="status" data-existing>{notice}</div>}
           <CorrectionNotice line={c.correction?.line} />
           <ProgressStrip list={steps(c, ppReady)} />
+          <ClaimMiniBar list={steps(c, ppReady)} cid={c.id} canApprove={can("verdicts.approve")} />
           <div className="tabs">
             <span className={`pill ${STATUS[c.status]?.[0]}`}>{STATUS[c.status]?.[1]}</span>
             {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{labelFull(c.verdict as V)} · {c.verdict.evidence_grade}{c.verdict.status === "proposed" ? " (مقترح)" : ""}</span>}
@@ -309,6 +311,8 @@ function Card({ id: idProp }: { id?: string } = {}) {
         {worker && !approved && <WorkflowPanel c={c} onDone={load} />}
         <MoreTabs tabs={[
           { key: "work", label: "العمل", body: <>
+            {/* أول ما يُفحص قبل جمع الأدلة */}
+            <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
             <section className="card">
               <h2>البيان الرسمي</h2>
               {c.official_item ? <a href={c.official_item.url} target="_blank" rel="noreferrer noopener">{c.official_item.title}</a> : <span className="mu">لم يُربط بيان.</span>}
@@ -319,10 +323,13 @@ function Card({ id: idProp }: { id?: string } = {}) {
               <ActionMsg msg={msg} at="official" />
             </section>
             {worker && approved && <WorkflowPanel c={c} onDone={load} />}
-            {worker && <IfcnPanel key={`ifcn-${c.id}`} cid={c.id} why={c.why_chosen ?? {}} prefill={c.why_prefill ?? ""} contact={c.claimant_contact ?? {}} can={can("claims.create") || can("verdicts.propose")} onDone={load} />}
-            <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
             <FiguresPanel cid={c.id} />
-            <ClaimPlace cid={c.id} />
+            {/* ما لا يحتاجه الصحفي في كل خطوة مطويّ تحت «تفاصيل التحرير» */}
+            <details className="card edit-details" data-secondary-fold>
+              <summary><b>تفاصيل التحرير</b> <span className="mu">لماذا اخترناها، والتواصل مع صاحبها، والمكان والموضوع</span></summary>
+              {worker && <IfcnPanel key={`ifcn-${c.id}`} cid={c.id} why={c.why_chosen ?? {}} prefill={c.why_prefill ?? ""} contact={c.claimant_contact ?? {}} can={can("claims.create") || can("verdicts.propose")} onDone={load} />}
+              <ClaimPlace cid={c.id} />
+            </details>
             {worker && <DeskWorkPanels cid={c.id} />}
             {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
           </> },

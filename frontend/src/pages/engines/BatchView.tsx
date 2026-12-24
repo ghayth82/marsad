@@ -103,8 +103,9 @@ export function BatchView({ id, engines }: { id: number; engines: EngineT[] }) {
               {Object.entries(cmp.votes).map(([k, v]) => <span key={k} className={`pill ${pillFor(k)}`}>{k}: {v}</span>)}
               <span className="pill p-n">الاتفاق {pct(cmp.agreement)}</span>
               {cmp.disagreement === "none" && <span className="pill p-ok">اتفاق في الحكم</span>}
-              {cmp.disagreement === "minor" && <span className="pill p-warn">خلاف بسيط</span>}
-              {cmp.disagreement === "major" && <span className="pill p-bad">خلاف كبير</span>}
+              {/* أي حكم مختلف خلاف في الحكم نفسه، لا «بسيط»: يُعرض على الصحفي ويقرّر */}
+              {cmp.disagreement === "minor" && <span className="pill p-warn">خلاف في الحكم (الأغلبية لحكم واحد)</span>}
+              {cmp.disagreement === "major" && <span className="pill p-bad">خلاف في الحكم (لا أغلبية)</span>}
             </div>
           )}
         </section>
@@ -187,6 +188,7 @@ function Decision({ batch, onDone }: { batch: Batch; onDone: (b: Batch) => void 
   const [note, setNote] = useState(batch.decision?.note ?? "");
   const [err, setErr] = useState("");
   const [ok, setOk] = useState(false);
+  const [editing, setEditing] = useState(!batch.decision);  // بعد الاعتماد: قراءة فقط حتى «عدّل القرار»
 
   const submit = async () => {
     setErr(""); setOk(false);
@@ -199,7 +201,7 @@ function Decision({ batch, onDone }: { batch: Batch; onDone: (b: Batch) => void 
     } else output = { summary, points: batch.merges.at(-1)?.output?.final.points ?? [] };
     try {
       onDone(await api<Batch>(`/api/engines/batches/${batch.id}/decision`, { method: "POST", body: { output, source: "manual", note } }));
-      setOk(true);
+      setOk(true); setEditing(false);
     } catch (e) { setErr((e as Error).message); }
   };
 
@@ -222,6 +224,7 @@ function Decision({ batch, onDone }: { batch: Batch; onDone: (b: Batch) => void 
       <section className="card">
         <h2>قرار الصحفي</h2>
         <span className="mu">الاقتراحات للاستئناس. القرار لك وحدك.</span>
+        <fieldset disabled={!editing} style={{ border: "none", padding: 0, margin: 0, display: "flex", flexDirection: "column", gap: 10 }}>
         {batch.task === "classify_verdict" && (
           <>
             <label className="fld">الحكم
@@ -242,11 +245,14 @@ function Decision({ batch, onDone }: { batch: Batch; onDone: (b: Batch) => void 
           <label className="fld">الملخص المعتمد<textarea className="inp" rows={6} style={{ height: "auto", padding: 10 }} value={summary} onChange={(e) => setSummary(e.target.value)} /></label>
         )}
         <label className="fld">ملاحظة<input className="inp" value={note} onChange={(e) => setNote(e.target.value)} /></label>
+        </fieldset>
         {err && <div className="msg err">{err}</div>}
         {ok && <div className="msg ok" role="status">اعتُمد، وسُجّل اسمك ووقت الاعتماد في سجل العمليات.</div>}
         {batch.decision && !ok && <div className="msg ok">اعتُمد في {fmtDateTimeAr(batch.decision.decided_at)}</div>}
-        <button className="btn pri" disabled={batch.task === "classify_verdict" && (!label || !evidence)} onClick={submit}>اعتماد</button>
-        <span className="mu">سيُسجَّل اسمك ووقت الاعتماد في سجل العمليات.</span>
+        {editing ? <>
+          <button className="btn pri" disabled={batch.task === "classify_verdict" && (!label || !evidence)} onClick={submit}>اعتماد</button>
+          <span className="mu">سيُسجَّل اسمك ووقت الاعتماد في سجل العمليات.</span>
+        </> : <button className="btn" style={{ alignSelf: "flex-start" }} onClick={() => { setOk(false); setEditing(true); }}>عدّل القرار</button>}
       </section>
     </>
   );

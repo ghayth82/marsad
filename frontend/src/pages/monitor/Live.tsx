@@ -101,7 +101,8 @@ export function Live() {
           </div>
           <span style={{ flex: 1 }} />
           {data && <span className="mu live-count" aria-live="polite">{count}</span>}
-          <span className="live-export"><ExportMenu dataset="items" params={{ q: query || undefined }} status={params.get("status") ?? ""} /></span>
+          {/* لا «تصدير» لقائمة فارغة */}
+          {!(data && !data.items.length) && <span className="live-export"><ExportMenu dataset="items" params={{ q: query || undefined }} status={params.get("status") ?? ""} /></span>}
         </div>
       </form>
       <section className="card">

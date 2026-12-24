@@ -58,8 +58,9 @@ export function Lessons() {
           {done === 0 && tried > 0 && <a className="btn" href="/api/classroom/certificate" target="_blank" rel="noopener">ما الذي ينقص شهادتي؟</a>}
           {done === 0 && tried === 0 && <span className="mu">انجح في درس لتظهر «شهادة مشاركة» باسمك، و«شهادة الإتمام» بعد الدروس كلها.</span>}
           <span className="mu" style={{ fontSize: 13 }}>لكل شهادة رقم تسلسلي يتحقق منه أي أحد في صفحة «التحقق من شهادة».</span>
+          <CertVerify />
           <a className="btn sm" href="/api/classroom/portfolio" target="_blank" rel="noopener">ملف إنجازي (اطبعه أو احفظه PDF)</a>
-          <span className="mu" style={{ fontSize: 13 }}>تُكتب الشهادة باسمك الكامل كما في <Link to="/preferences#name">تفضيلاتي</Link>.</span>
+          <span className="mu" style={{ fontSize: 13 }}>تُكتب الشهادة باسمك الكامل كما في <Link to="/me#name">تفضيلاتي</Link>.</span>
         </section>
       )}
       <VerdictScale />
@@ -177,5 +178,19 @@ function Practice({ d, onChange }: { d: Lesson; onChange: () => unknown }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** «التحقق من شهادة»: يكتب صاحب العمل الرقم التسلسلي فتفتح صفحة التحقق العامة (لا تحتاج دخولًا). */
+function CertVerify() {
+  const [code, setCode] = useState("");
+  const c = code.trim().toUpperCase().replace(/\s+/g, "");
+  return (
+    <form className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "flex-end" }} aria-label="التحقق من شهادة" data-cert-verify
+      onSubmit={(e) => { e.preventDefault(); if (c) window.open(`/certificate/verify/${encodeURIComponent(c)}`, "_blank", "noopener"); }}>
+      <label className="fld" style={{ flex: "1 1 200px" }}>التحقق من شهادة: الرقم التسلسلي<input className="inp" dir="ltr" value={code} onChange={(e) => setCode(e.target.value)} placeholder="MRS-…" /></label>
+      <button className="btn sm" disabled={c.length < 6}>تحقق</button>
+      <span className="mu" style={{ fontSize: 12, flexBasis: "100%" }}>صفحة التحقق عامة: يفتحها أي أحد برابط الشهادة أو برقمها، دون حساب.</span>
+    </form>
   );
 }

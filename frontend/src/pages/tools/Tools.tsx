@@ -143,6 +143,22 @@ function Tips() {
 
 // ---------- الأرقام الرسمية ----------
 
+/** تاريخ الرقم الرسمي كما يكتبه الصحفي (30/9/2026، 9/2026، 2026، أو 2026-09-30) إلى صيغة الخادم. */
+export function asOfIso(t: string): string {
+  const s = (t || "").trim().replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+  let m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+  if (m) return `${m[3]}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  m = s.match(/^(\d{1,2})[/.-](\d{4})$/);
+  if (m) return `${m[2]}-${m[1].padStart(2, "0")}`;
+  return s;
+}
+/** للعرض: 2026-09-30 ← 30/9/2026، و2026-09 ← 9/2026. */
+export function asOfAr(iso: string): string {
+  const m = (iso || "").match(/^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$/);
+  if (!m) return iso;
+  return [m[3] && String(Number(m[3])), m[2] && String(Number(m[2])), m[1]].filter(Boolean).join("/");
+}
+
 type Fig = { id: number; indicator: string; value: number; unit: string; as_of: string; agency: string; url: string; keywords: string[]; note: string };
 
 function Figures() {
@@ -165,7 +181,7 @@ function Figures() {
           <thead><tr><th>المؤشر</th><th>القيمة</th><th>التاريخ</th><th>الجهة</th><th>الكلمات</th>{manage && <th />}</tr></thead>
           <tbody>{rows.map((r) => (
             <tr key={r.id}><td>{r.url ? <a href={r.url} target="_blank" rel="noreferrer noopener">{r.indicator}</a> : r.indicator}</td>
-              <td>{r.value} {r.unit}</td><td>{r.as_of}</td><td>{r.agency}</td><td className="mu">{r.keywords.join("، ")}</td>
+              <td>{r.value} {r.unit}</td><td dir="ltr">{asOfAr(r.as_of)}</td><td>{r.agency}</td><td className="mu">{r.keywords.join("، ")}</td>
               {manage && <td><button className="btn sm" onClick={async () => { if (await askConfirm({ message: `حذف «${r.indicator}» بتاريخ ${r.as_of}؟`, ok: "احذف الرقم", danger: true })) { await api(`/api/figures/${r.id}`, { method: "DELETE" }); load(); } }}>حذف</button></td>}</tr>))}</tbody>
         </table></div>
         {!rows.length && <span className="mu">الجدول فارغ.</span>}
@@ -176,7 +192,7 @@ function Figures() {
             <h2>إضافة رقم</h2>
             <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={(e) => { e.preventDefault(); guard(async () => {
               setM(null);
-              try { await api("/api/figures", { method: "POST", body: f }); setF({ indicator: "", value: "", unit: "", as_of: "", agency: "", url: "", keywords: "" }); load(); setM({ k: "ok", t: "أُضيف." }); }
+              try { await api("/api/figures", { method: "POST", body: { ...f, as_of: asOfIso(f.as_of) } }); setF({ indicator: "", value: "", unit: "", as_of: "", agency: "", url: "", keywords: "" }); load(); setM({ k: "ok", t: "أُضيف." }); }
               catch (x) { setM({ k: "err", t: (x as Error).message }); }
             }); }}>
               <label className="fld">المؤشر<input className="inp" required value={f.indicator} onChange={(e) => setF({ ...f, indicator: e.target.value })} placeholder="معدل البطالة" /></label>
@@ -184,7 +200,7 @@ function Figures() {
                 <label className="fld" style={{ flex: 1 }}>القيمة<input className="inp" required value={f.value} onChange={(e) => setF({ ...f, value: e.target.value })} /></label>
                 <label className="fld" style={{ flex: 1 }}>الوحدة<input className="inp" value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} placeholder="٪" /></label>
               </div>
-              <label className="fld">التاريخ<input className="inp" required value={f.as_of} onChange={(e) => setF({ ...f, as_of: e.target.value })} placeholder="2026-09 أو 2026" /></label>
+              <label className="fld">التاريخ (يوم/شهر/سنة، أو شهر/سنة، أو السنة)<input className="inp" dir="ltr" required value={f.as_of} onChange={(e) => setF({ ...f, as_of: e.target.value })} placeholder="30/9/2026 أو 9/2026 أو 2026" /></label>
               <label className="fld">الجهة<input className="inp" value={f.agency} onChange={(e) => setF({ ...f, agency: e.target.value })} /></label>
               <label className="fld">الرابط<input className="inp" dir="ltr" value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} /></label>
               <label className="fld">كلمات تدل عليه في الأخبار (بفواصل)<input className="inp" value={f.keywords} onChange={(e) => setF({ ...f, keywords: e.target.value })} placeholder="البطالة، العاطلين عن العمل" /></label>

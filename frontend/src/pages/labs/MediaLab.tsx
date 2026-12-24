@@ -68,7 +68,10 @@ function FoundEarlier({ m, claim, onSaved }: { m: Media; claim: PickedClaim | nu
 function Origin({ m, claimId, tools, onChange }: { m: Media; claimId?: number; tools: LabTools | null; onChange: (m: Media) => void }) {
   const can = useCan();
   const [claim, setClaim] = useState<PickedClaim | null>(null);
-  useClaimPrefill(claimId, setClaim);
+  // فُتح من «آخر الفحوص» والملف نفسه دليل في شائعة واحدة: تُختار هي، فلا يضيع «وجدتُها منشورة قبل…»
+  const exact = (m.seen_before ?? []).filter((x) => x.exact);
+  const onlyClaim = !claimId && exact.length > 0 && exact.every((x) => x.claim_id === exact[0].claim_id) ? exact[0].claim_id : undefined;
+  useClaimPrefill(claimId ?? onlyClaim, setClaim);
   const [res, setRes] = useState<(Attached & { cid: number }) | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState("");
