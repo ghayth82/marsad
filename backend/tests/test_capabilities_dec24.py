@@ -375,11 +375,13 @@ def test_easy_arabic_preference_saved(admin):
 
 # ---------- الحماية العامة ----------
 
-def test_catalog_lists_optional_models_separately(admin):
+def test_catalog_lists_optional_models_separately(admin, monkeypatch):
     from marsad.engines import local
 
     chat = {m["id"] for m in local.catalog()}
     assert "embeddinggemma-300m" not in chat and "whisper-small" not in chat
     assert local.get("whisper-small")["kind"] == "speech" and local.get("bge-m3")["kind"] == "embedding"
+    real = local.lock_data()
+    monkeypatch.setattr(local, "lock_data", lambda: {k: v for k, v in real.items() if k != "embeddinggemma-300m"})
     r = admin.post("/api/engines/local/embeddinggemma-300m/download")
     assert r.status_code == 400 and "لم يُنسخ" in r.json()["detail"]  # لا تنزيل إلا من نسخة غيث ببصمتها

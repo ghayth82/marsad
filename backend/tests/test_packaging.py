@@ -51,7 +51,8 @@ def test_local_models_locked_to_ghayth_mirrors():
     import re
 
     eng = BACKEND / "marsad" / "engines"
-    cat = {m["id"]: m for m in json.loads((eng / "local_models.json").read_text(encoding="utf-8"))["models"]}
+    raw = json.loads((eng / "local_models.json").read_text(encoding="utf-8"))
+    cat = {m["id"]: m for k in ("models", "embedding_models", "speech_models") for m in raw.get(k, [])}
     lock = json.loads((eng / "models.lock.json").read_text(encoding="utf-8"))["models"]
     assert set(lock) == set(cat), set(cat) - set(lock)  # كل نماذج القائمة منسوخة ومقفولة
     for mid, x in lock.items():
