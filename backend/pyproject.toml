@@ -33,6 +33,7 @@ dev = ["pytest>=8", "httpx>=0.27"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "-m 'not scale'"  # اختبارات الحجم وحدها: pytest -m scale (مهمة CI منفصلة)
 markers = [
   "prepublish_gate: يشغّل فرض قائمة «قبل النشر» في الخادم",
   "perf: قياس أداء بميزانية سخية (يُستثنى بـ -m \"not perf\" إن ازدحم الجهاز)",

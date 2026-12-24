@@ -370,6 +370,11 @@ def main() -> int:
         m["فحص الحملات المنسّقة"] = timed(client, "/api/campaigns/scan", method="POST", reps=2)
         m[f"قائمة الجهات: أول دفعة ({n_outlets:,} جهة)"] = timed(client, "/api/outlets", {"envelope": 1, "limit": 300}, reps=3)
         m[f"قائمة الجهات كاملة ({n_outlets:,} جهة)"] = timed(client, "/api/outlets", reps=2)
+        # الصفحة الرئيسية والمرصد والتقييم: من الذاكرة القصيرة ومن اللقطات، لا حساب كامل في كل طلب
+        m["المواسم المتوقعة (الصفحة الرئيسية)"] = timed(client, "/api/observatory/seasons/expected", reps=3)
+        m["قواعد المواسم"] = timed(client, "/api/observatory/seasons", reps=2)
+        m["التصنيف الشهري"] = timed(client, "/api/observatory/monthly", reps=2)
+        m[f"ترتيب التقييم: الصفحة الأولى ({n_outlets:,} جهة)"] = timed(client, "/api/ratings", {"limit": 50}, reps=2)
         plans = {
             "بحث الادّعاءات في القاعدة": explain(conn, "SELECT id FROM claims WHERE norm LIKE '%%' || %s || '%%' ORDER BY created_at DESC LIMIT 50", mid_q),
             "بحث الأخبار في القاعدة": explain(conn, "SELECT id FROM items WHERE norm LIKE '%%' || %s || '%%' ORDER BY captured_at DESC, id DESC LIMIT 50", rare_q),

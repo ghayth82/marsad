@@ -601,3 +601,22 @@ def test_vault_kdf_upgraded_transparently(admin, make_client):
     assert u.contacts_priv_pw.startswith("s2:") and u.contacts_pub == pub  # المفتاح نفسه، تغليف أقوى
     assert vault._unwrap_priv(u.contacts_priv_pw, ADMIN["password"]) == priv
     db.close()
+
+
+# ---------- I10: جدول كبير يُكتب صفًا صفًا ----------
+
+def test_big_xlsx_written_streamed(monkeypatch):
+    import io
+
+    from openpyxl import load_workbook
+
+    from marsad.core import exports
+
+    monkeypatch.setattr(exports, "BIG_XLSX", 10)
+    t = exports.Table("جدول كبير", [("n", "الرقم"), ("t", "النص")], [{"n": i, "t": f"سطر {i}"} for i in range(50)])
+    from zoneinfo import ZoneInfo
+
+    ctx = exports.Ctx(tz=ZoneInfo("Asia/Amman"))
+    raw = exports.to_xlsx(t, ctx)
+    ws = load_workbook(io.BytesIO(raw)).active
+    assert ws.sheet_view.rightToLeft and ws.cell(3, 1).value == "الرقم" and ws.cell(53, 2).value == "سطر 49"

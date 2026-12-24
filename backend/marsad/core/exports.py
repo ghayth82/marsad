@@ -314,10 +314,54 @@ def _write_table(ws, t: Table, ctx: Ctx, with_head: bool = True) -> None:
     ws.print_title_rows = f"{r}:{r}"
 
 
+BIG_XLSX = 5000  # جدول أكبر يُكتب صفًا صفًا (write_only): ذاكرة أقل بكثير، دون تنسيق الأعمدة التفصيلي
+
+
+def _xlsx_streamed(t: Table, ctx: Ctx) -> bytes:
+    """جدول كبير (عشرات الآلاف من الصفوف): الورقة تُكتب صفًا صفًا إلى ملف مؤقت بدل بنائها كلها في الذاكرة.
+    العناوين بخط عريض، والتاريخ بصيغته، والروابط كما هي؛ عرض الأعمدة ثابت معقول."""
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
+    from openpyxl.styles import Font
+    from openpyxl.utils import get_column_letter
+
+    wb = Workbook(write_only=True)
+    ws = wb.create_sheet(_sheet_name(t.meta.get("sheet") or t.title, set()))
+    ws.sheet_view.rightToLeft = True
+    cols = t.cols()
+    for j, (_k, label, kind) in enumerate(cols, 1):
+        ws.column_dimensions[get_column_letter(j)].width = 17 if kind in ("date", "datetime") else 30
+    ws.freeze_panes = "A4"
+
+    def cell(v, **kw):
+        c = WriteOnlyCell(ws, value=v)
+        for k, x in kw.items():
+            setattr(c, k, x)
+        return c
+
+    ws.append([cell(t.title, font=Font(bold=True, size=14))])
+    info = " · ".join(_head_lines(t, ctx))
+    if t.meta.get("notice"):
+        info = f"{t.meta['notice']} · {info}"
+    ws.append([cell(info, font=Font(italic=True, color="555555"))])
+    ws.append([cell(label, font=Font(bold=True)) for _k, label, _t in cols])
+    for row in t.rows:
+        out = []
+        for k, _label, _kind in cols:
+            val, fmt = _xl_value(row.get(k), ctx.tz)
+            out.append(cell(val, number_format=fmt) if fmt else val)
+        ws.append(out)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
 def to_xlsx(obj: Table | Doc, ctx: Ctx) -> bytes:
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Font
 
+    if isinstance(obj, Table) and len(obj.rows) > BIG_XLSX:
+        return _xlsx_streamed(obj, ctx)
     wb = Workbook()
     ws = wb.active
     used: set[str] = set()

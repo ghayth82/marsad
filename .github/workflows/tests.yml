@@ -35,6 +35,10 @@ jobs:
       - name: الاختبارات على PostgreSQL
         run: cd backend && python -m pytest -q
         env: { MARSAD_TEST_DATABASE_URL: "postgresql+psycopg://postgres:test@localhost:5432/marsad_test" }
+      - name: اختبارات الحجم (40 ألف خبر لجهة، نسخة 50 ألف خبر بذاكرة محدودة، الترتيب والمواسم)
+        timeout-minutes: 20
+        run: cd backend && python -m pytest -q -m scale
+        env: { MARSAD_TEST_DATABASE_URL: "postgresql+psycopg://postgres:test@localhost:5432/marsad_test" }
       - name: قياس أداء سريع بحدود (25 ألف خبر، 5000 جهة)
         run: |
           rc=0
