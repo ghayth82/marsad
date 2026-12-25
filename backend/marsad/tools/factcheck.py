@@ -101,5 +101,9 @@ def search(db: Session, c: Claim, local_limit: int = 5) -> dict:
             rows.append({"claim_id": other.id, "text": other.text, "label": approved[-1].label, "score": round(s, 2),
                          "link": f"/claims/{other.id}"})
     out["local"] = sorted(rows, key=lambda r: -r["score"])[:local_limit]
+    from marsad import factcheck_archive
+
+    # أرشيف أحكام منصات التحقق التي نرصدها (دون شبكة ودون مفتاح): اسم المنصة وتاريخها، والحكم اقتراح فقط
+    out["archive"] = factcheck_archive.search(db, c.text, limit=local_limit)
     c.meta = {**(c.meta or {}), "factcheck": out}
     return out

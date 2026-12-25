@@ -1,0 +1,38 @@
+{
+ "match": {
+  "primary": 81.6
+ },
+ "dialect": {
+  "primary": 100.0
+ },
+ "dates": {
+  "primary": 100.0
+ },
+ "worthiness": {
+  "primary": 100.0
+ },
+ "scrub": {
+  "primary": 100.0
+ },
+ "scan": {
+  "primary": 100.0
+ },
+ "entities": {
+  "primary": 86.3
+ },
+ "topic": {
+  "primary": 100.0
+ },
+ "governorate": {
+  "primary": 100.0
+ },
+ "campaigns": {
+  "primary": 100.0
+ },
+ "statements": {
+  "primary": 100.0
+ },
+ "ocr": {
+  "primary": 86.0
+ }
+}

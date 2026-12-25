@@ -29,7 +29,7 @@ from marsad.models.campaigns import Campaign
 from marsad.models.claims import Claim, Verdict
 from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, Outlet, Source
-from marsad.text import normalize_ar, strip_prefix
+from marsad.text import canon_word, normalize_ar, strip_prefix
 
 SETTINGS_KEY = "campaigns.settings"
 DEFAULTS = {"window_hours": 6, "min_accounts": 3, "similarity": 0.6, "lookback_hours": 48}
@@ -90,7 +90,7 @@ _DIALECT = {normalize_ar(a): normalize_ar(b) for a, b in (
 def near_words(text: str) -> set[str]:
     out = set()
     for w in words(text):
-        w = _DIALECT.get(w, w)
+        w = _DIALECT.get(w) or canon_word(w)  # القاموس المشترك (marsad/lexicon/dialect.json) وعائلات الكلمات
         if len(w) < 3 or w in _STOP or w.isdigit():
             continue
         for suf in ("ات", "ون", "ين", "ها", "هم", "ه", "ي"):

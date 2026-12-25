@@ -32,7 +32,7 @@ from marsad.core.arabic import count_ar
 TZ = "Asia/Amman"
 DRILL_CAP = 1000
 CHUNK = 2000  # حد قائمة IN في استعلام واحد
-FACETS_VERSION = "1"  # يُرفع حين تتغير قواعد المحافظات فيُعاد الحساب المسبق
+FACETS_VERSION = "2"  # 2: كاشف المحافظات الواحد (سلطنة عمان، معانٍ) (K3)؛ يُرفع حين تتغير قواعد المحافظات فيُعاد الحساب المسبق
 EFFECT_HOURS = 6
 
 PLATFORMS = {"rss": "مواقع", "sitemap": "مواقع", "page": "مواقع", "telegram": "تيليغرام", "youtube": "يوتيوب",

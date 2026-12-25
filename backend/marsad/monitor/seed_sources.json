@@ -129,7 +129,7 @@
  {
   "name": "مرصد أكيد",
   "url": "https://akeed.jo",
-  "kind": "institution",
+  "kind": "factcheck",
   "country": "الأردن",
   "tags": [
    "محلي",
@@ -406,7 +406,7 @@
  {
   "name": "مسبار",
   "url": "https://www.misbar.com",
-  "kind": "institution",
+  "kind": "factcheck",
   "country": "دولي",
   "tags": [
    "تحقق"
@@ -415,7 +415,7 @@
  {
   "name": "فتبيّنوا",
   "url": "https://fatabyyano.net",
-  "kind": "institution",
+  "kind": "factcheck",
   "country": "دولي",
   "tags": [
    "تحقق"
@@ -424,7 +424,7 @@
  {
   "name": "متصدقش",
   "url": "https://matsda2sh.com",
-  "kind": "institution",
+  "kind": "factcheck",
   "country": "مصر",
   "tags": [
    "تحقق"
@@ -433,7 +433,7 @@
  {
   "name": "تحقق فرانس برس",
   "url": "https://factcheck.afp.com/ar",
-  "kind": "institution",
+  "kind": "factcheck",
   "country": "دولي",
   "tags": [
    "تحقق"

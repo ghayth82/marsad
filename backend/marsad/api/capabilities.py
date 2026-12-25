@@ -420,22 +420,58 @@ def worthy_items(q: str = "", status: str | None = None, date_from: datetime | N
                  limit: int = 60, _: User = Depends(MONITOR), db: Session = Depends(get_db)):
     """أحدث 400 خبر في الفترة، مرتبة بدرجة «جدارة التحقق» مع أسبابها. الترتيب لا يحكم على صحة الخبر."""
     from marsad import search as search_mod
-    from marsad import worthiness
+    from marsad import worthiness, worthiness_model
     from marsad.api.sources import item_out
 
     if status and status not in ("live", "edited", "deleted"):
         raise HTTPException(422, "حالة غير معروفة")
     rows, total, how = search_mod.search(db, q, status=status, date_from=date_from, date_to=date_to, limit=400, offset=0, by="captured")
+    reach, in_campaign = _item_reach(db, rows)
+    learned = worthiness_model.load(db)
     scored = []
     for i in rows:
-        s = worthiness.score(f"{i.title}. {(i.text or '')[:1200]}")
-        scored.append((s["score"], i, s["reasons"]))
+        text = f"{i.title}. {(i.text or '')[:1200]}"
+        s = worthiness.score(text)
+        lm = worthiness_model.predict(learned, text) if learned else None
+        check = s["score"] if lm is None else round(0.7 * s["score"] + 0.3 * lm["p"], 2)
+        r, camp = reach.get(i.id, 0), i.id in in_campaign
+        scored.append((worthiness.priority(check, s["harm"], r, camp), i, s, check, r, camp, lm))
     scored.sort(key=lambda x: (-x[0], -(x[1].id or 0)))
     out = []
-    for sc, i, rs in scored[:max(1, min(limit, 200))]:
-        out.append({**item_out(i), "worthiness": sc, "reasons": [r for r in rs if r != "رأي لا واقعة"], "why": worthiness.explain(rs)})
-    return {"total": min(total, 400), "engine": how, "by": "worthy", "items": out,
-            "note": "الترتيب بقواعد ظاهرة (رقم، نسبة، جهة رسمية، حكم مطلق…): يقول أين يوجد ما يُفحص، لا ما هو كاذب."}
+    for pr, i, s, check, r, camp, lm in scored[:max(1, min(limit, 200))]:
+        rs = s["reasons"]
+        why_top = worthiness.top_reasons(s, r, camp)
+        if lm and lm["words"]:
+            why_top.append("تعلّم من قرارات المكتب: " + "، ".join(lm["words"][:3]))
+        out.append({**item_out(i), "worthiness": check, "priority": pr, "harm": s["harm"], "harm_reasons": s["harm_reasons"],
+                    "reach": r, "in_campaign": camp, "reasons": [x for x in rs if x != "رأي لا واقعة"],
+                    "why": worthiness.explain(rs), "why_top": why_top})
+    return {"total": min(total, 400), "engine": how, "by": "worthy", "items": out, "learned": bool(learned),
+            "note": "الترتيب: قابلية الفحص (رقم، نسبة، جهة رسمية، حكم مطلق…) × «خطر محتمل» (صحة، أطفال، مال، سلامة، تحريض، "
+                    "ضغط للنشر) × الانتشار (عدد الجهات، الحملات المنسّقة). يقول أين يوجد ما يُفحص أولًا، لا ما هو كاذب."}
+
+
+def _item_reach(db: Session, rows) -> tuple[dict[int, int], set[int]]:
+    """الانتشار لكل خبر: عدد الجهات الأخرى في قصته، وهل هو ضمن حملة منسّقة لم تُستبعد (قراءة فقط)."""
+    from sqlalchemy import func
+
+    from marsad.models import Campaign, Item, Source
+
+    ids = [i.id for i in rows]
+    stories = {i.id: i.story_id for i in rows if i.story_id}
+    per_story: dict[int, int] = {}
+    if stories:
+        q = (select(Item.story_id, func.count(func.distinct(Source.outlet_id))).join(Source, Source.id == Item.source_id)
+             .where(Item.story_id.in_(set(stories.values()))).group_by(Item.story_id))
+        per_story = {sid: n for sid, n in db.execute(q).all()}
+    reach = {iid: max(0, per_story.get(sid, 1) - 1) for iid, sid in stories.items()}
+    camp: set[int] = set()
+    if ids:
+        idset = set(ids)
+        for item_ids in db.scalars(select(Campaign.item_ids).where(Campaign.status != "dismissed")
+                                   .order_by(Campaign.id.desc()).limit(300)):
+            camp |= idset & set(item_ids or [])
+    return reach, camp
 
 
 # ---------- 6. أرشيف المراصد الشريكة ----------

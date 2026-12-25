@@ -38,7 +38,7 @@ SOURCE_STATUS = {"ok": "يعمل", "error": "متوقف", "new": "بانتظار
 SOURCE_KIND = {"rss": "خلاصة الأخبار", "sitemap": "خريطة الموقع", "page": "صفحة", "telegram": "تيليغرام", "youtube": "يوتيوب",
                "gdelt": "تغطية إعلامية عالمية", "social": "منصة اجتماعية", "manual": "يدوي"}
 OUTLET_KIND = {"news": "موقع إخباري", "official": "جهة رسمية", "party": "حزب", "public_figure": "شخصية عامة",
-               "institution": "مؤسسة", "channel": "قناة أو حساب على منصة", "other": "أخرى"}
+               "institution": "مؤسسة", "factcheck": "منصة تحقق", "channel": "قناة أو حساب على منصة", "other": "أخرى"}
 ENTITY_KIND = {"person": "شخص", "org": "جهة", "place": "مكان"}
 CASE_STATUS = {"open": "مفتوح", "closed": "مغلق"}
 ACCESS = {"owner": "مالك", "edit": "تحرير", "view": "قراءة"}

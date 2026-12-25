@@ -28,6 +28,7 @@ from marsad.models.capabilities import LiveSegment, LiveSession
 
 MAX_CHUNK = 25 * 1024 * 1024
 MIN_SCORE = 0.3  # ما فوقها يُبرز «يستحق التحقق»
+HARM_FLAG = 0.4  # «خطر محتمل» بهذا القدر يُبرز الجملة حتى لو قلّت علامات الفحص (صحة، مال، تحريض…)
 
 
 class LiveError(Exception):
@@ -225,13 +226,16 @@ def _ts(sec) -> str:
 
 
 def seg_view(r: LiveSegment) -> dict:
+    hz = worthiness.harm(r.text)  # «خطر محتمل» يُحسب من النص عند العرض (قواعد ظاهرة، دون حفظ)
     return {"id": r.id, "seq": r.seq, "start": r.start, "end": r.end, "at": _ts(r.start), "text": r.text, "reasons": r.reasons,
-            "why": worthiness.explain(r.reasons), "score": r.score, "worthy": r.score >= MIN_SCORE, "claim_id": r.claim_id}
+            "why": worthiness.explain(r.reasons), "score": r.score, "worthy": r.score >= MIN_SCORE or hz["harm"] >= HARM_FLAG,
+            "harm": hz["harm"], "harm_reasons": hz["reasons"], "claim_id": r.claim_id}
 
 
 def view(db: Session, s: LiveSession, with_segments: bool = True) -> dict:
     segs = segments(db, s) if with_segments else []
     return {"id": s.id, "title": s.title, "source": s.source, "status": s.status, "created_at": s.created_at.isoformat(),
             "ended_at": s.ended_at.isoformat() if s.ended_at else None, "media_id": (s.meta or {}).get("media_id"),
-            "segments": [seg_view(r) for r in segs], "worthy": sum(1 for r in segs if r.score >= MIN_SCORE),
+            "segments": [seg_view(r) for r in segs],
+            "worthy": sum(1 for r in segs if r.score >= MIN_SCORE or worthiness.harm(r.text)["harm"] >= HARM_FLAG),
             "transcription": availability()}

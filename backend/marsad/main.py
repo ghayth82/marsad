@@ -158,6 +158,9 @@ def _bootstrap() -> None:
     db = next(get_db())
     try:
         seed_builtin_roles(db)
+        from marsad.quality import load_extra_dialect
+
+        load_extra_dialect(db)  # كلمات العامية التي أضافها المدير (K3)
         from marsad.auth.setup_code import announce
         from marsad.models import User as _U
 
@@ -390,6 +393,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import reach as reach_api; app.include_router(reach_api.router); app.include_router(reach_api.public); reach_api.install(app)  # noqa: E702 — الوصول والتفاعل (K6)
     from marsad.api import security as security_api; app.include_router(security_api.router)  # noqa: E702 — الأمان والموافقة الثانية والقفل السريع (K2)
     from marsad.api import newsroom as newsroom_api; app.include_router(newsroom_api.router)  # noqa: E702 — إدارة غرفة الأخبار (K5)
+    from marsad.api import quality as quality_api; app.include_router(quality_api.router)  # noqa: E702 — جودة التحليل العربي (K3)
 
     if static_dir is None:
         from marsad.core.paths import app_home

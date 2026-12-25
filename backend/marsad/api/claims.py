@@ -22,6 +22,7 @@ from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, Outlet
 from marsad.rbac.service import PermissionError_, effective_permissions
 from marsad.text import clean_input, normalize_ar
+from marsad.text import dialect_tag as _dialect_tag
 from marsad.text import search_terms
 
 router = APIRouter(prefix="/api", tags=["claims"])
@@ -137,6 +138,7 @@ def _with_names(db: Session, rows: list[dict]) -> list[dict]:
 class ClaimIn(BaseModel):
     text: str = Field(min_length=10, max_length=20000)
     item_id: int | None = None
+    original: str = Field("", max_length=20000)  # نص العربيزي الأصلي إن حوّله الصحفي إلى العربية قبل التسجيل
     speaker: str = Field("", max_length=300)
     tags: list[str] = []
 
@@ -167,11 +169,35 @@ def create_claim(body: ClaimIn, user: User = Depends(create), db: Session = Depe
         c = core.create_claim(db, user, body.text, item, body.speaker, "manual", body.tags)
     except core.ClaimError as e:
         raise HTTPException(422, str(e)) from None
+    if body.original.strip() and not c.meta.get("arabizi_original"):  # الأصل محفوظ معها، ويُطابق ويُبحث بالشكلين
+        orig = clean_input(body.original, multiline=True)[:20000]
+        c.meta = {**(c.meta or {}), "arabizi_original": orig,
+                  "intake": {**((c.meta or {}).get("intake") or {}), "original": orig}}
+        c.search_norm = normalize_ar(f"{c.search_norm or ''} {orig}")[:60000]
     from marsad.campaigns import check_claim
 
     hits = check_claim(db, c)  # عودة شائعة حُكم عليها قبل 30 يومًا: التنبيه الآن لا عند الفحص القادم
     db.commit()
     return {**claim_row(c), "rumor_return": hits}
+
+
+class ArabiziIn(BaseModel):
+    text: str = Field(min_length=3, max_length=5000)
+
+
+@router.post("/claims/arabizi")
+def arabizi(body: ArabiziIn, bg: BackgroundTasks, user: User = Depends(create), db: Session = Depends(get_db)):
+    """«حوّله إلى العربية»: يُرسل نص العربيزي إلى المساعد الذكي (المحلي إن وُجد)، ويرى الصحفي اقتراح كل محرك
+    ويعدّله قبل التسجيل؛ الأصل يبقى محفوظًا مع الشائعة."""
+    from marsad.engines import service as engines
+
+    try:
+        b = engines.create_batch(db, user, "arabizi", {"text": clean_input(body.text, multiline=True)}, personal=True)
+    except engines.EngineError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
+    bg.add_task(engines.execute_batch, b.id)
+    return {"batch_id": b.id}
 
 
 @router.get("/claims/similar")
@@ -182,8 +208,10 @@ def similar_claims(text: str = "", _: User = Depends(viewer), db: Session = Depe
     info = parse(text[:20000])
     fs = info.pop("first_seen")
     info.pop("original")
+    from marsad.claims.parse import checkable_sentence
+
     return {**info, "first_seen": fs.isoformat() if fs else None, "length": len(" ".join(info["clean"].split())),
-            "similar": core.similar_claims(db, text[:20000])}
+            "similar": core.similar_claims(db, text[:20000]), "checkable": checkable_sentence(text[:5000])}
 
 
 from marsad.api.claims_standards import register as _register_standards  # noqa: E402
@@ -220,6 +248,8 @@ def claim(cid: int, request: Request, user: User = Depends(viewer), db: Session 
             "seen_before_media": (c.meta or {}).get("seen_before_media", []),  # «شوهدت من قبل» لملف أُرسل إلى المرصد
             # التواريخ النسبية («بكرا» أي الجمعة 25/12/2026) وعلامة «معاد توجيهها كثيرًا»؛ دون النص الأصلي ولا المرسل
             "intake": {k: ((c.meta or {}).get("intake") or {}).get(k) for k in ("relative", "forwarded_many")},
+            "dialect": (c.meta or {}).get("dialect") or _dialect_tag(c.text),
+            "arabizi_original": (c.meta or {}).get("arabizi_original") or "",
             **_standards_view(db, c)}
 
 
@@ -372,6 +402,11 @@ def add_evidence(cid: int, body: EvidenceIn, user: User = Depends(create), db: S
         raise HTTPException(422, core.SOURCELESS)
     if e.grade == "قاطع" and data.get("derived"):
         raise HTTPException(422, core.DERIVED_CAP)
+    if core.from_factchecker(db, body.item_id):  # حكم منصة تحقق أخرى: ثانوي، «مؤشر قوي» على الأكثر
+        data["other_factcheck"] = True
+        e.data = {**(e.data or {}), "other_factcheck": True}
+        if e.grade == "قاطع":
+            raise HTTPException(422, core.OTHER_FACTCHECK_CAP)
     e.is_conclusive = e.grade == "قاطع"
     if not data.get("source_level"):  # أولي أو ثانوي آليًا، ويعدّله الصحفي
         lvl = source_level(db, e)
@@ -443,6 +478,8 @@ def patch_evidence(cid: int, eid: int, body: EvidencePatch, user: User = Depends
             raise HTTPException(422, core.SOURCELESS)
         if body.grade == "قاطع" and data.get("derived"):
             raise HTTPException(422, core.DERIVED_CAP)
+        if body.grade == "قاطع" and (data.get("other_factcheck") or core.from_factchecker(db, e.item_id)):
+            raise HTTPException(422, core.OTHER_FACTCHECK_CAP)
         e.grade, e.is_conclusive = body.grade, body.grade == "قاطع"
     e.data = data
     record(db, user, "evidence.update", "claim", str(cid), before,

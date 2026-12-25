@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from pathlib import Path
 
 _DIACRITICS = re.compile(r"[ؐ-ًؚ-ٰٟۖ-ۭـ]")  # تشكيل وتطويل
 _MAP = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ة": "ه", "ؤ": "و", "ئ": "ي",
@@ -55,24 +57,45 @@ def stem_ar(text: str) -> str:
 
 
 # ---------- اللهجات وعائلات الكلمات (المطابقة والبحث) ----------
-# كلمات عامية شائعة في رسائل واتساب وتيليغرام ← مقابلها الفصيح، بعد التوحيد (ة←ه، ى←ي). قائمة صغيرة تُوسَّع عند الحاجة.
-DIALECT = {
-    "بكرا": "غدا", "بكره": "غدا", "باكر": "غدا", "بكرى": "غدا", "بكري": "غدا", "غدوه": "غدا",
-    "امبارح": "امس", "مبارح": "امس", "البارحه": "امس", "امبارحه": "امس",
-    "هسا": "الان", "هسه": "الان", "هلا": "الان", "هلق": "الان", "دحين": "الان", "الحين": "الان", "دلوقتي": "الان",
-    "مش": "ليس", "مو": "ليس", "مب": "ليس", "موش": "ليس",
-    "رح": "سوف", "راح": "سوف", "حيصير": "سيصير", "رايح": "سوف",
-    "شو": "ماذا", "ايش": "ماذا", "وش": "ماذا", "ايه": "ماذا",
-    "هيك": "هكذا", "كتير": "كثير", "منيح": "جيد", "زي": "مثل", "متل": "مثل",
-}
+# قاموس العامية الوحيد في البرنامج: marsad/lexicon/dialect.json (كلمة عامية ← مقابلها الفصيح ومنطقتها)، تقرؤه المطابقة
+# والبحث والحملات والأجدر بالتحقق والمواضيع، ويضيف إليه المدير كلمات من «جودة التحليل العربي» (add_dialect_words).
+_LEX_FILE = Path(__file__).resolve().parent / "lexicon" / "dialect.json"
+DIALECT: dict[str, str] = {}
+DIALECT_REGION: dict[str, list[str]] = {}
+
+
+def _load_lexicon() -> None:
+    try:
+        doc = json.loads(_LEX_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        doc = {"words": {}}
+    for k, v in (doc.get("words") or {}).items():
+        add_dialect_word(k, v.get("msa", ""), v.get("regions") or [])
+
+
+def add_dialect_word(word: str, msa: str, regions: list[str] | None = None) -> bool:
+    """يضيف كلمة عامية إلى القاموس في الذاكرة (بعد التوحيد). msa فارغ: كلمة حشو تُهمل في المطابقة («ترا»)."""
+    k = normalize_ar(word)
+    if not k or " " in k:
+        return False
+    DIALECT[k] = normalize_ar(msa)
+    DIALECT_REGION[k] = sorted(set(DIALECT_REGION.get(k, [])) | set(regions or []))
+    return True
+
+
 # عائلات كلمات تتكرر في الشائعات (الفعل ومصدره وجمعه): كلها تُقرأ بكلمة واحدة في البصمة، ويجد البحث بأي منها الباقي
 FAMILIES = [
     ("تعطيل", "تعطل تعطيل معطل معطله عطله عطل تعطيله يعطل تعطلت عطلات"),
     ("رفع", "رفع ارتفاع يرتفع ترتفع ترفع يرفع مرتفع ارتفعت رفعت"),
     ("خفض", "خفض انخفاض ينخفض تنخفض تخفض يخفض تخفيض انخفضت"),
     ("وفاه", "وفاه توفي توفيت مات ماتت موت متوفي وفيات الوفاه"),
-    ("قطع", "قطع انقطاع يقطع تقطع مقطوع مقطوعه انقطعت قطعت ستقطع"),
-    ("اغلاق", "اغلاق اغلق اغلقت مغلق مغلقه يغلق تغلق"),
+    ("قطع", "قطع انقطاع يقطع تقطع مقطوع مقطوعه انقطعت قطعت ستقطع ينقطع تنقطع"),
+    ("اغلاق", "اغلاق اغلق اغلقت مغلق مغلقه يغلق تغلق سكر يسكر تسكر مسكر مسكره سكرت سكروا تسكير اقفال قفل"),
+    ("الغاء", "الغاء الغي الغيت يلغي تلغي ملغي ملغاه اتلغي اتلغت الغوا"),
+    ("منع", "منع يمنع تمنع ممنوع ممنوعه منعت حظر يحظر تحظر محظور"),
+    ("صرف", "صرف صرفت يصرف تصرف صرفوا صرفها"),
+    ("انهيار", "انهيار انهار انهارت ينهار تنهار"),
+    ("فتح", "فتح يفتح تفتح فتحت افتتاح افتتح"),
     ("مدرسه", "مدرسه مدارس المدرسه"),
     ("مستشفي", "مستشفي مستشفيات"),
     ("وزير", "وزير وزراء"),
@@ -97,14 +120,34 @@ for _head, _words in FAMILIES:
     _FAMILY[_head] = sorted(set(_ws), key=len, reverse=True)
 
 
+def _morph(word: str) -> list[str]:
+    """أشكال الفعل العامي دون سوابقه ولواحقه الخفيفة: «بيمنع» ← «يمنع»، «هتقطع» ← «تقطع»، «يقطعوا» ← «يقطع»."""
+    out = []
+    w = word
+    if len(w) >= 4 and w[0] in "بحه" and w[1] in "يتنا":
+        w = w[1:]
+        out.append(w)
+    for suf in ("وا", "و"):
+        if w.endswith(suf) and len(w) - len(suf) >= 3:
+            out.append(w[: -len(suf)])
+            break
+    return out
+
+
 def canon_word(word: str) -> str:
     """كلمة موحّدة ← شكلها القياسي: العامية بمقابلها («بكرا» ← «غدا») وأفراد العائلة برأسها («تعطل» ← «تعطيل»).
-    تجرب الكلمة كما هي ثم دون سابقتها («بالمدارس» ← «مدارس» ← «مدرسه»). غير المعروفة تبقى كما هي."""
+    تجرب الكلمة كما هي ثم دون سابقتها («بالمدارس» ← «مدارس» ← «مدرسه»)، ثم الفعل العامي دون سوابقه («بيقطعوا» ← «قطع»).
+    غير المعروفة تبقى كما هي، وكلمة الحشو («ترا») تصير فارغة."""
     for w in (word, strip_prefix(word)):
         if w in DIALECT:
-            return DIALECT[w]
+            return _CANON.get(DIALECT[w], DIALECT[w])
         if w in _CANON:
             return _CANON[w]
+    for w in _morph(word):
+        if w in _CANON:
+            return _CANON[w]
+        if w in DIALECT and DIALECT[w]:
+            return DIALECT[w]
     return word
 
 
@@ -113,8 +156,56 @@ def dialect_norm(text: str) -> str:
     out = []
     for w in normalize_ar(text).split():
         c = canon_word(w)
-        out.append(c if c != w else strip_prefix(w))
+        if c:
+            out.append(strip_prefix(c))
     return " ".join(out)
+
+
+DIALECT_TAGS = ("فصحى", "شامية", "خليجية", "مصرية", "عربيزي", "مختلطة")
+
+
+def dialect_tag(text: str) -> str:
+    """تقدير شفاف لنوع العربية من عدّ الكلمات العامية بمناطقها: فصحى / شامية / خليجية / مصرية / عربيزي / مختلطة."""
+    if is_arabizi(text):
+        return "عربيزي"
+    counts: dict[str, int] = {}
+    for w in normalize_ar(text).split():
+        for k in (w, strip_prefix(w)):
+            regs = DIALECT_REGION.get(k)
+            if regs:
+                for r in regs:
+                    counts[r] = counts.get(r, 0) + (1.0 / len(regs))
+                break
+    if not counts or sum(counts.values()) < 1:
+        return "فصحى"
+    best = sorted(counts.items(), key=lambda kv: -kv[1])
+    if len(best) > 1 and best[1][1] >= best[0][1] * 0.75 and best[1][1] >= 1:
+        return "مختلطة"
+    return best[0][0]
+
+
+_LATIN_TOK = re.compile(r"[A-Za-z0-9']+")
+
+
+def is_arabizi(text: str) -> bool:
+    """عربيزي: كلمات لاتينية فيها أرقام الحروف العربية (2 3 5 6 7 8 9) في 15% منها فأكثر، أو كلمات عربيزي شائعة،
+    وأغلب الحروف لاتينية."""
+    t = text or ""
+    latin = sum(ch.isascii() and ch.isalpha() for ch in t)
+    arabic = sum("\u0600" <= ch <= "\u06ff" for ch in t)
+    if latin < 8 or latin < arabic:
+        return False
+    toks = [x for x in _LATIN_TOK.findall(t) if any(c.isalpha() for c in x)]
+    if len(toks) < 3:
+        return False
+    digit = sum(1 for x in toks if re.search(r"[a-z][2356789]|[2356789][a-z]", x, re.I))
+    common = sum(1 for x in toks if x.lower() in _ARABIZI_WORDS)
+    return digit / len(toks) >= 0.15 or common / len(toks) >= 0.3
+
+
+_ARABIZI_WORDS = {"bokra", "bukra", "el", "al", "fi", "fe", "ma", "mish", "msh", "shu", "sho", "lesh", "leh", "wen", "ya", "w",
+                  "3ashan", "3shan", "lal", "lel", "3al", "3ala", "inno", "enno", "kaman", "hay", "hada", "had", "ana", "enta",
+                  "yalla", "inshallah", "wallah", "wallahi", "habibi", "mafi", "fish", "mesh", "eh", "ezay", "keda"}
 
 
 def term_variants(term: str) -> list[str]:
@@ -162,3 +253,6 @@ def clean_input(text, multiline: bool = False) -> str:
     if not multiline:
         return " ".join(t.split())
     return t.strip()
+
+
+_load_lexicon()

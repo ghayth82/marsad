@@ -42,7 +42,7 @@ def _tokens(text: str, canon: bool = False) -> list[str]:
 
     # مطابقة الشائعات: العامية وعائلات الكلمات بشكل واحد («بكرا» ← «غدا»، «تعطل» ← «تعطيل»)، فتتطابق الشائعة بلهجتين.
     # (تجميع القصص لا يستعمله: «انقطاع» و«قطع» في خبرين مختلفين حدثان مختلفان)
-    return [canon_word(t) for t in toks]
+    return [c for c in (canon_word(t) for t in toks) if c]  # كلمة الحشو («ترا») تصير فارغة فتُهمل
 
 
 def _stem(t: str) -> str:
@@ -324,7 +324,7 @@ def compare_narratives(items: list[Item], outlets: dict[int, Outlet]) -> dict:
 
 ROLE = r"(وزير|وزيرة|رئيس|رئيسة|مدير|مديرة|محافظ|أمين عام|امين عام|الناطق باسم|المتحدث باسم|الناطق الرسمي باسم|المتحدث الرسمي باسم|سفير|قائد)"
 log = logging.getLogger(__name__)
-TITLE = r"(الملك|الملكة|الأمير|الامير|الأميرة|الاميرة|الشيخ|الشيخة|الدكتور|الدكتورة|د\.|المهندس|المهندسة|العين|النائب|السيدة|السيد)"
+TITLE = r"(الملك|الملكة|الأمير|الامير|الأميرة|الاميرة|الشيخ|الشيخة|الدكتور|الدكتورة|د\.|المهندس|المهندسة|العين|النائبة|النائب|السيدة|السيد|العقيد|العميد|اللواء|الرائد|النقيب|المقدم|الملازم)"
 ROYAL = {"الملك", "الملكة", "الأمير", "الامير", "الأميرة", "الاميرة"}
 ORDINALS = set(normalize_ar("الأول الثاني الثالث الرابع الخامس السادس").split())
 _COMPOUND = set(normalize_ar("عبد أبو ابو أبي ابي").split())  # «عبد الله»، «أبو عمر»: كلمتان باسم واحد
@@ -365,27 +365,57 @@ def _person(words: list[str], royal: bool = False) -> list[str]:
         if norm[i - 1].startswith("ال"):
             break  # بعد اسم العائلة المعرّف ينتهي الاسم
     return out
-ORG = r"(وزارة|وزاره|هيئة|هيئه|مؤسسة|مؤسسه|شركة|شركه|جامعة|جامعه|بلدية|بلديه|دائرة|دائره|مجلس|نقابة|نقابه|حزب|البنك|بنك|سلطة|سلطه|مديرية|مديريه|المؤسسة|الأمن العام|الامن العام|الحكومة|الحكومه|الديوان)"
-PLACE = r"(محافظة|محافظه|مدينة|مدينه|لواء|منطقة|منطقه|قرية|قريه|مطار|ميناء|معبر|شارع|طريق)"
+ORG = r"(وزارة|وزاره|هيئة|هيئه|مؤسسة|مؤسسه|شركة|شركه|جامعة|جامعه|بلدية|بلديه|دائرة|دائره|مجلس|نقابة|نقابه|حزب|البنك|بنك|سلطة|سلطه|مديرية|مديريه|المؤسسة|الأمن العام|الامن العام|الحكومة|الحكومه|الديوان|أمانة|امانة|أمانه|امانه)"
+PLACE = r"(محافظة|محافظه|مدينة|مدينه|لواء|منطقة|منطقه|قرية|قريه|مطار|ميناء|معبر|شارع|طريق|مستشفى|مستشفي|دوار|جسر)"
+# جهات معروفة تُذكر وحدها دون كلمة «وزارة» أو «هيئة» (قائمة صغيرة تُوسَّع)
+ORG_NAMES = ("الأونروا", "الاونروا", "اليونيسف", "اليونسكو", "الصليب الأحمر", "الهلال الأحمر", "الأمم المتحدة", "منظمة الصحة العالمية",
+             "البنك الدولي", "صندوق النقد الدولي", "الدفاع المدني", "الدرك", "المخابرات العامة", "الجمارك", "سلطة العقبة")
+# رتب وألقاب تنهي اسم الجهة («مديرية الأمن العام العقيد» ← «مديرية الأمن العام») وتبدأ اسم شخص
+_RANKS = set(normalize_ar("العقيد العميد اللواء الرائد النقيب الملازم المقدم الرقيب العريف الدكتور الدكتورة المهندس المهندسة "
+                          "النائب النائبة العين الشيخ الشيخة الملك الملكة الأمير الأميرة السيد السيدة الناطق المتحدث").split())
+_FACILITY_BEFORE = set(normalize_ar("مطار مستشفى مستشفي شارع دوار جسر جامعة جامعه مدرسة مدرسه كلية مسجد حديقة ملعب قاعة مركز مدينة "
+                                    "ميناء معبر").split())
 _STOP_NEXT = set(normalize_ar("في من على إلى عن مع أن إن قد اليوم أمس يوم الذي التي الذين وقال قال وأكد أكد أن بأن و إنه انه لن لا لم ليس ما كما بعد قبل خلال عند منذ حول بشأن").split())
 # أفعال الأخبار ومصادرها بعد المنصب ليست اسمًا: «وزير الصحة ينفي رفع أسعار» لا شخص اسمه «ينفي رفع أسعار» (فحص 24 ديسمبر)
 _STOP_NEXT |= set(normalize_ar("ينفي تنفي نفى نفت يؤكد تؤكد يعلن تعلن أعلن اعلن يحذر تحذر يقرر تقرر قرر قررت يطالب تطالب طالب يدعو تدعو "
                                "يرد ترد يكشف تكشف كشف يوضح توضح أوضح يبحث تبحث يلتقي تلتقي يستقبل تستقبل يفتتح تفتتح يزور تزور "
                                "يوجه توجه وجه يعلق تعلق رفع زيادة خفض إلغاء الغاء تعطيل إغلاق اغلاق").split())
 _W = r"[ء-ي]+"
+# كلمات عامية وأفعال بسوابق اللهجة («رح يحكي»، «بيقول»، «هيعمل») ليست جزءًا من اسم
+from marsad.text import DIALECT as _DIALECT_WORDS  # noqa: E402
+
+_STOP_NEXT |= {w for w in _DIALECT_WORDS if len(w) <= 6} - {"زين", "ابي", "حق", "مي", "نت", "عيش", "طلع", "شي", "اجا"}
+_DIALECT_VERB = re.compile(r"^(?:بي|بت|بن|حي|حت|هي|هت|رح|راح)[ء-ي]{2,}$")
+
+
+def _stop(n: str) -> bool:
+    return n in _STOP_NEXT or n in _RANKS or bool(_DIALECT_VERB.match(n))
 
 
 def _defs(words: list[str], first_free: bool) -> list[str]:
     """تكملة الاسم: الكلمة الأولى حرة (إن سُمح)، وما بعدها معرّفة فقط (ال/وال/لل) — «وزارة الطاقة والثروة المعدنية»."""
     out = []
-    for k, w in enumerate(words):
-        n = normalize_ar(w)
-        if n in _STOP_NEXT or len(out) >= 4:
+    norm = [normalize_ar(w) for w in words]
+    k = 0
+    while k < len(words):
+        n = norm[k]
+        if _stop(n) or len(out) >= 5:
             break
         if (k == 0 and first_free) or n.startswith(("ال", "وال", "لل")):  # «شركة الأفق للمقاولات»
-            out.append(w)
-        else:
-            break
+            out.append(words[k])
+            k += 1
+            continue
+        # سلسلة إضافة نكرة تنتهي بمعرّف: «هيئة تنظيم قطاع الاتصالات»
+        j = k
+        while j < len(words) and j - k < 2 and not norm[j].startswith("ال") and not _stop(norm[j]):
+            j += 1
+        # الإضافة تنتهي عند أول معرّف، فلا تستمر السلسلة بعد كلمة معرّفة («وزارة الصحة تعلن الطوارئ»)
+        if out and not normalize_ar(out[-1]).startswith("ال") and j < len(words) and j > k and norm[j].startswith("ال") \
+                and not _stop(norm[j]):
+            out += words[k:j + 1]
+            k = j + 1
+            continue
+        break
     return out
 
 
@@ -400,9 +430,13 @@ def extract_entities(text: str) -> list[dict]:
     found: list[tuple[str, str]] = []
     for m in re.finditer(ROLE + rf"\s+((?:{_W}\s?){{1,6}})", text):
         words = m.group(2).split()
-        port = _defs(words, first_free=False)
-        if port:
-            found.append(("person", f"{m.group(1)} {' '.join(port)}"))
+        if words and re.fullmatch(ORG, words[0]):  # «رئيس بلدية إربد الكبرى نبيل الكوفحي»: الجهة ثم الشخص
+            port = [words[0]] + _defs(words[1:], first_free=True)
+            found.append(("org", " ".join(port)))
+        else:
+            port = _defs(words, first_free=False)
+            if port:
+                found.append(("person", f"{m.group(1)} {' '.join(port)}"))
         rest = words[len(port):]
         name = []
         for w in rest:
@@ -416,6 +450,9 @@ def extract_entities(text: str) -> list[dict]:
         if len(name) >= 2:
             found.append(("person", " ".join(name)))
     for m in re.finditer(TITLE + rf"\s+((?:{_W}\s?){{1,6}})", text):
+        before = text[:m.start()].split()
+        if before and normalize_ar(before[-1]) in _FACILITY_BEFORE:
+            continue  # «مطار الملكة علياء»، «مستشفى الأمير حمزة»: مكان لا شخص
         royal = m.group(1) in ROYAL
         name = _person(m.group(2).split(), royal=royal)
         if name:
@@ -426,20 +463,77 @@ def extract_entities(text: str) -> list[dict]:
         rest = _defs((m.group(2) or "").split(), first_free=not trig.startswith("ال"))
         if rest or trig.startswith("ال"):
             found.append(("org", f"{trig} {' '.join(rest)}".strip()))
-    for m in re.finditer(rf"(?<![ء-ي])(?={PLACE}\s+((?:{_W}\s?){{1,3}}))", text):
-        rest = _defs(m.group(2).split(), first_free=True)
+    for m in re.finditer(rf"(?<![ء-ي])(?={PLACE}\s+((?:{_W}\s?){{1,5}}))", text):
+        words = m.group(2).split()
+        if words and words[0] in ROYAL:  # «مطار الملكة علياء الدولي»، «مستشفى الأمير حمزة»
+            nm = _person(words[1:], royal=True)
+            rest = [words[0]] + nm + _defs(words[1 + len(nm):], first_free=False) if nm else []
+        else:
+            rest = _defs(words[:3], first_free=True)
         if rest:
             found.append(("place", f"{m.group(1)} {' '.join(rest)}"))
+    ntext = normalize_ar(text)
+    for nm in ORG_NAMES:  # جهات معروفة بالاسم وحده
+        stem = normalize_ar(nm[2:] if nm.startswith("ال") else nm)
+        if stem in ntext and re.search(rf"(?:^|\s)[وفبل]?(?:ال|لل)?{re.escape(stem)}(?=\s|$)", ntext):
+            found.append(("org", nm))
+    from marsad.observatory.places import GAZETTEER, governorates
+
+    for g in governorates(text):  # محافظة تُذكر وحدها («يزور الكرك») مكانٌ أيضًا
+        main = next((n for n in GAZETTEER.get(g, []) if normalize_ar(n) in normalize_ar(text)), g)
+        found.append(("place", main))
     out, seen = [], set()
     for kind, name in found:
         key = (entity_norm(name), kind)
         if key not in seen and len(key[0]) > 4:
             seen.add(key)
             out.append({"name": name.strip(), "kind": kind, "norm": key[0]})
+    # جهة أو مكان داخل اسم أطول من النوع نفسه أو من جهة/مكان («الأمن العام» في «مديرية الأمن العام»، «عمان» في «أمانة عمان»)
+    def inside(e: dict) -> bool:
+        pool = out if e["kind"] == "place" else [o for o in out if o["kind"] in ("org", "place")]
+        return any(o is not e and e["norm"] != o["norm"] and f" {e['norm']} " in f" {o['norm']} " for o in pool)
+
+    return [e for e in out if not (e["kind"] in ("org", "place") and inside(e))]
+
+
+# أفعال القول في الأخبار (مع تاء التأنيث وواو العطف) وما بعدها: «أشار … إلى أن»، «شدد … على أن»، «حذّر … من أن»
+SAY_VERBS = (r"(?:قال|صرح|أكد|اكد|أوضح|اوضح|أعلن|اعلن|نفى|نفت|تعهد|وعد|أشار|اشار|لفت|شدد|حذر|بين|ذكر|اعتبر|رأى|راى|أفاد|افاد|"
+             r"كشف|نوه|أضاف|اضاف|أفادت|افادت|اعتبرت|ذكرت)")
+_COMP = r"(?:إلى\s+أن|الى\s+ان|إلى\s+ان|على\s+أن|على\s+ان|من\s+أن|من\s+ان|بأن|بان|إن|ان|أن)"
+QUOTE = re.compile(rf"(?<![ء-ي])[وف]?{SAY_VERBS}(?:ت)?\s+((?:(?!\s{_COMP}\s)[^.!؟\n]){{0,140}}?)\s+{_COMP}\s+([^.!؟\n]{{12,300}})")
+_COLON_Q = re.compile(r"([^.!؟\n:]{4,120}?)\s*:\s*[«\"“]([^»\"”]{12,300})[»\"”]")
+_FIRST_Q = re.compile(rf"[«\"“]([^»\"”]{{12,300}})[»\"”]\s*[،,]?\s*[وف]?{SAY_VERBS}(?:ت)?\s+([^.!؟\n]{{3,120}})")
+
+
+def extract_statements(text: str, ents: list[dict] | None = None) -> list[dict]:
+    """التصريحات في النص: [{speaker (اسم الكيان كما استُخرج)، norm، quote}]. ثلاث صيغ:
+    «قال/أشار/شدد … (إلى/على/من) أن …»، «الوزير فلان: «…»»، «"…" قال الوزير فلان». المتحدث أقرب كيان شخص أو جهة."""
+    text = prep_text(text)
+    ents = ents if ents is not None else extract_entities(text)
+    cands_all = [e for e in ents if e["kind"] in ("person", "org")]
+    out: list[dict] = []
+
+    def pick(window: str) -> dict | None:
+        w = entity_norm(window)
+        cands = [e for e in cands_all if e["norm"] in w]
+        if not cands:
+            return None
+        return max(cands, key=lambda e: (e["kind"] == "person" and " " in e["norm"]
+                                         and not e["norm"].startswith(("وزير", "رييس", "مدير", "المتحدث", "الناطق")), len(e["norm"])))
+
+    def add(sp: dict | None, q: str) -> None:
+        q = q.strip(" «»\"“”،,")
+        if sp is None or len(q) < 12 or any(x["quote"] == q for x in out):
+            return
+        out.append({"speaker": sp["name"], "norm": sp["norm"], "kind": sp["kind"], "quote": q})
+
+    for m in QUOTE.finditer(text):
+        add(pick(text[max(0, m.start() - 120):m.start()] + " " + m.group(1)), m.group(2))
+    for m in _COLON_Q.finditer(text):
+        add(pick(m.group(1)), m.group(2))
+    for m in _FIRST_Q.finditer(text):
+        add(pick(m.group(2)[:100]), m.group(1))
     return out
-
-
-QUOTE = re.compile(r"(?:قال|قالت|صرح|صرّح|أكد|اكد|أكدت|اكدت|أوضح|اوضح|أعلن|اعلن|أعلنت|اعلنت|نفى|نفت|تعهد|وعد)\s+(?:(?:إن|ان|أن|بأن)\s+)?([^.!؟\n]{20,300})")
 PROMISE = re.compile(r"(سوف|سيتم|سنعمل|سنقوم|سي[ء-ي]+|ستُ?[ء-ي]+|بحلول|خلال الأيام|خلال الاسابيع|خلال الأسابيع|العام المقبل|الشهر المقبل|تعهد|وعد)")
 NEG = re.compile(r"\b(لا|لم|لن|ليس|ليست|نفى|نفت|ينفي|تنفي|غير صحيح|عار عن)\b")
 
@@ -478,18 +572,12 @@ def process_entities(db: Session, item: Item) -> list[Entity]:
         if m is None:
             db.add(EntityMention(entity_id=e.id, item_id=item.id, tone=tone(" ".join(sents)), count=max(1, len(sents))))
         ents.append(e)
-    # التصريحات: جملة قول بعد ذكر كيان (أقرب كيان شخص أو مؤسسة قبل الفعل)
-    for m in QUOTE.finditer(text):
-        span = m.group(1)
-        cut = re.search(r"\s(?:إن|ان|أن|بأن)\s", span[:120])
-        head, q = (span[:cut.start()], span[cut.end():]) if cut else ("", span)
-        around = entity_norm(text[max(0, m.start() - 120):m.start()] + " " + head)
-        cands = [e for e in ents if e.kind in ("person", "org") and e.norm in around]
-        if not cands:
-            continue
-        speaker = max(cands, key=lambda e: (e.kind == "person" and " " in e.norm and not e.norm.startswith(("وزير", "رييس", "مدير")), len(e.norm)))
-        q = q.strip()
-        if len(q) < 15:
+    # التصريحات: جملة قول بعد ذكر كيان (أقرب كيان شخص أو مؤسسة)، بالصيغ الثلاث في extract_statements
+    by_norm = {(e.norm, e.kind): e for e in ents}
+    for st in extract_statements(text, [{"name": e.name, "kind": e.kind, "norm": e.norm} for e in ents]):
+        speaker = by_norm.get((st["norm"], st["kind"]))
+        q = st["quote"]
+        if speaker is None or len(q) < 15:
             continue
         if not db.scalar(select(Statement.id).where(Statement.entity_id == speaker.id, Statement.item_id == item.id, Statement.quote == q)):
             db.add(Statement(entity_id=speaker.id, item_id=item.id, quote=q, said_at=item.published_at or item.captured_at,
@@ -498,7 +586,7 @@ def process_entities(db: Session, item: Item) -> list[Entity]:
     return ents
 
 
-ENTITIES_REV = 2  # يرتفع كلما تحسّن الاستخراج، فتُعاد معالجة المواد المحفوظة مرة واحدة
+ENTITIES_REV = 3  # 3: الجهات بالإضافة والرتب والأماكن الملكية والعامية وأفعال القول الجديدة (K3)؛ يرتفع كلما تحسّن الاستخراج، فتُعاد معالجة المواد المحفوظة مرة واحدة
 
 
 def reprocess_entities(db: Session, batch: int = 200) -> dict:

@@ -70,6 +70,17 @@ PROMPTS: dict[str, dict] = {
         ),
         "max_tokens": 4000,
     },
+    "arabizi": {
+        "name": "تحويل العربيزي إلى العربية",
+        "version": "1.0",
+        "system": "أنت محرر عربي يقرأ العربيزي (العربية المكتوبة بحروف لاتينية وأرقام: 3=ع، 7=ح، 2=ء، 5=خ، 6=ط، 9=ص). " + GUARD,
+        "instruction": (
+            "اكتب النص نفسه بالحروف العربية كما يُنطق، باللهجة نفسها، دون ترجمة إلى الفصحى ودون تلخيص أو إضافة أو حذف. "
+            "انقل الأرقام والأسماء كما هي. "
+            'الشكل: {"arabic": "النص بالحروف العربية", "notes": "كلمة لم تتضح لك إن وُجدت، أو فارغ"}'
+        ),
+        "max_tokens": 1500,
+    },
     "refine_statement": {
         "name": "تحسين صياغة بيان توضيحي",
         "version": "1.0",
@@ -167,6 +178,11 @@ def validate(task: str, out: dict) -> dict:
             raise ValueError("لا ترجمة في الرد")
         lang = str(out.get("source_lang", "")).strip().lower()[:10]
         return {"translation": tr, "source_lang": lang, "notes": str(out.get("notes", "") or "")}
+    if task == "arabizi":
+        ar = str(out.get("arabic", "")).strip()
+        if not ar:
+            raise ValueError("لا نص عربي في الرد")
+        return {"arabic": ar, "notes": str(out.get("notes", "") or "")}
     if task == "refine_statement":
         st = str(out.get("statement", "")).strip()
         if not st:

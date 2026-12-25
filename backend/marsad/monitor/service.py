@@ -109,7 +109,7 @@ def store_entry(db: Session, src: Source, e: dict, fetch_full: bool = True) -> I
         return None
     now = utcnow()
     title, text, author = e.get("title", ""), e.get("text", ""), e.get("author", "")
-    published, media, archive = e.get("published_at"), list(e.get("media", [])), None
+    published, media, archive, raw_html = e.get("published_at"), list(e.get("media", [])), None, None
     date_only = bool(published and e.get("date_only"))
     # من أين جاء الوقت: المنصة أو الخلاصة تعطيه بالدقيقة؛ خريطة الموقع قد تعطي التاريخ وحده
     pub_src = ("sitemap_date" if date_only else "platform") if published else ""
@@ -120,6 +120,7 @@ def store_entry(db: Session, src: Source, e: dict, fetch_full: bool = True) -> I
             text = x["text"] or text or e.get("summary", "")
             title = title or x["title"]
             archive = archive_html(r.content, now, src.outlet.name if src.outlet else "", title)
+            raw_html = x.get("raw_html")
             author = author or x["author"]
             if not published or date_only:  # الساعة من صفحة الخبر نفسها تتقدم على تاريخ الخريطة
                 from marsad.monitor import pubtime
@@ -146,6 +147,14 @@ def store_entry(db: Session, src: Source, e: dict, fetch_full: bool = True) -> I
     _version(item, "new", archive, now)
     _analyze(db, item)
     _index(item)
+    if src.outlet is not None and src.outlet.kind == "factcheck":  # أرشيف التحققات العربية (ClaimReview) محليًا
+        try:
+            with db.begin_nested():
+                from marsad import factcheck_archive
+
+                factcheck_archive.harvest(db, item, raw_html)
+        except Exception:  # noqa: BLE001 — الأرشيف إضافة: خطأ فيه لا يوقف الرصد
+            log.warning("factcheck archive failed for item %s", item.id, exc_info=True)
     return item
 
 

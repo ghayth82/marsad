@@ -26,6 +26,19 @@ _DIGIT = "[0-9٠-٩۰-۹]"
 # ---------- الأرقام والروابط ----------
 # هاتف: ‎+962 7 9123 4567 / 0791234567 / ٠٧٩١٢٣٤٥٦٧ / (06) 520-0230. النقطة بعده نهاية جملة لا جزء منه.
 PHONE = re.compile(rf"(?<![0-9A-Za-z٠-٩۰-۹+])(?<!{_DIGIT}[.,])(?:\+|00)?(?:{_DIGIT}[\s\-–()]{{0,2}}){{6,15}}{_DIGIT}(?![0-9A-Za-z٠-٩۰-۹])(?![.,]{_DIGIT})")
+def _years_run(g: str) -> bool:
+    """سلسلة سنوات بين 1990 و2100 بشرطات («الفترة 2019-2020-2021»)."""
+    parts = [p for p in re.split(r"\s*[-–/]\s*", g.strip()) if p]
+    if len(parts) < 2:
+        return False
+    tr = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+    try:
+        ys = [int(p.translate(tr)) for p in parts]
+    except ValueError:
+        return False
+    return all(len(p) == 4 and 1990 <= y <= 2100 for p, y in zip(parts, ys))
+
+
 _PHONE_START = re.compile("^\\(?(?:\\+|00|[0٠۰]|962|٩٦٢)")
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 URL = re.compile(r"(?:https?://|www\.)\S+?(?=[.,،؛:!؟?)»\]]*(?:\s|$))", re.I)
@@ -698,6 +711,8 @@ class Anonymizer:
                     b -= 1
                     g = g[:-1]
             if not free(a, b) or _digits(g) < 7 or _UNIT_AFTER.match(s[b:]) or re.fullmatch(rf"{_DIGIT}{{4}}\s*[-–]\s*{_DIGIT}{{4}}", g):
+                continue
+            if _years_run(g):  # «2019-2020-2021»: سنوات متتالية لا رقم هاتف
                 continue
             latin_ctx = re.search(r"(?:call|phone|tel|mobile|whatsapp|contact|at)\W*$", s[max(0, a - 20):a], re.I)
             if (_PHONE_START.match(g.strip()) and _digits(g) >= 9) or (latin_ctx and _digits(g) >= 7):

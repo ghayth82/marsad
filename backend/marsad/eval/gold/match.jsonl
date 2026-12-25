@@ -1,0 +1,34 @@
+{"text": "عاجل 🚨 بكرا تعطيل المدارس كلها بسبب المنخفض، قرار وزارة التربية", "expected": 1, "dialect": "شامية", "note": "lev"}
+{"text": "رح يعطلوا الدوام بالمدارس بكرا عشان المنخفض", "expected": 1, "dialect": "شامية", "note": "lev"}
+{"text": "باچر ما في دوام مدارس بسبب المنخفض الجوي حسب التربية", "expected": 1, "dialect": "خليجية", "note": "gulf"}
+{"text": "بكرة مفيش مدارس عشان الشتا، الوزارة قررت", "expected": 1, "dialect": "مصرية", "note": "egy"}
+{"text": "تعطـــيل الدوام في المدارس غداً بسبب المنخفض الجوّي", "expected": 1, "dialect": "فصحى", "note": "msa_tatweel_diac"}
+{"text": "bokra 3otle lal madares 3ashan el monkhafad", "expected": 1, "dialect": "عربيزي", "note": "arabizi"}
+{"text": "No school tomorrow في كل المدارس بسبب المنخفض", "expected": 1, "dialect": "مختلطة", "note": "mixed"}
+{"text": "الخبز رح يصير بـ٥٠ قرش من الشهر الجاي، الحكومة رفعت السعر", "expected": 2, "dialect": "شامية", "note": "lev_indic"}
+{"text": "رفعوا سعر الخبز، الربطة صارت بنص دينار الشهر الجاي", "expected": 2, "dialect": "شامية", "note": "lev"}
+{"text": "سعر العيش هيبقى ٥٠ قرش من أول الشهر", "expected": 2, "dialect": "مصرية", "note": "egy"}
+{"text": "الكهربا رح تنقطع عن كل عمان ١٢ ساعة يوم الجمعة", "expected": 3, "dialect": "شامية", "note": "lev_indic"}
+{"text": "الجمعة الكهرباء مقطوعة عن العاصمة كلها 12 ساعة", "expected": 3, "dialect": "فصحى", "note": "msa"}
+{"text": "مات ولد باربد بعد ما اخد مطعوم الحصبة بالمركز الصحي", "expected": 4, "dialect": "شامية", "note": "lev"}
+{"text": "طفل توفي في اربد بسبب تطعيم الحصبة", "expected": 4, "dialect": "فصحى", "note": "msa"}
+{"text": "المركزي رح يسحب ورقة العشرين دينار من السوق", "expected": 5, "dialect": "شامية", "note": "lev"}
+{"text": "سحب الـ20 دينار من التداول بقرار من البنك المركزي", "expected": 5, "dialect": "فصحى", "note": "msa"}
+{"text": "شاهد: جسر عبدون انهار من المطر 😱", "expected": 6, "dialect": "شامية", "note": "lev"}
+{"text": "صرف منحة ١٠٠ دينار للمتقاعدين بالضمان آخر الشهر", "expected": 8, "dialect": "شامية", "note": "lev_indic"}
+{"text": "رح يقطعوا النت وقت التوجيهي", "expected": 9, "dialect": "شامية", "note": "lev"}
+{"text": "الحكومة هتقطع الإنترنت في امتحانات الثانوية", "expected": 9, "dialect": "مصرية", "note": "egy"}
+{"text": "كل جرة غاز عليها ٥ دنانير رسوم جديدة", "expected": 10, "dialect": "شامية", "note": "lev_indic"}
+{"text": "تسمم طلاب بمدرسة في الزرقا من أكل خربان", "expected": 11, "dialect": "شامية", "note": "lev"}
+{"text": "الحرارة رح توصل ٥٠ بالعقبة، موجة حر ما صارت قبل", "expected": 12, "dialect": "شامية", "note": "lev_indic"}
+{"text": "وزارة التربية تنفي تعطيل الدوام غدًا وتؤكد أن الدوام اعتيادي", "expected": null, "dialect": "فصحى", "note": "denial_same_topic"}
+{"text": "تعطيل الدوام في جامعة اليرموك يوم الأحد بسبب الثلوج", "expected": null, "dialect": "فصحى", "note": "neg"}
+{"text": "الحكومة تخفض سعر البنزين 10 فلسات للشهر المقبل", "expected": null, "dialect": "فصحى", "note": "neg"}
+{"text": "انقطاع المياه عن مناطق في الزرقاء يوم السبت", "expected": null, "dialect": "فصحى", "note": "neg"}
+{"text": "وفاة شاب في حادث سير على طريق المطار", "expected": null, "dialect": "فصحى", "note": "neg"}
+{"text": "البنك المركزي يطرح ورقة نقدية جديدة فئة 50 دينارًا", "expected": null, "dialect": "فصحى", "note": "neg"}
+{"text": "إغلاق جسر عبدون لأعمال صيانة لمدة يومين", "expected": null, "dialect": "فصحى", "note": "neg"}
+{"text": "منحة دراسية لطلاب التوجيهي المتفوقين", "expected": null, "dialect": "فصحى", "note": "neg"}
+{"text": "انقطاع الكهرباء في إربد لمدة ساعتين للصيانة", "expected": null, "dialect": "فصحى", "note": "neg"}
+{"text": "رسوم جديدة على تصاريح العمل للعمالة الوافدة", "expected": null, "dialect": "فصحى", "note": "neg"}
+{"text": "الأرصاد: أجواء باردة وأمطار متفرقة في الشمال", "expected": null, "dialect": "فصحى", "note": "neg"}

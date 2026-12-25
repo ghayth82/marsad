@@ -238,44 +238,100 @@ DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخمي
 _REL = [  # (النمط، فرق الأيام)
     (r"بعد\s+بكر[اةه]|بعد\s+غد[اٍ]?", 2),
     (r"اول\s+امبارح|أول\s+امبارح|اول\s+امس|أول\s+أمس|قبل\s+امس", -2),
-    (r"بكر[اةه]|باكر|غد[اًٍ]?|الغد|غدوة|غدوه", 1),
-    (r"امبارح|مبارح|امس|أمس|البارح[ةه]", -1),
-    (r"اليوم|النهارد[اةه]|هاليوم", 0),
+    (r"بكر[اةهى]|باكر|باجر|غد[اًٍ]?|الغد|غدوة|غدوه|tomorrow|bokra|bukra|bokrah|bukrah|bo2ra", 1),
+    (r"امبارح|مبارح|امس|أمس|البارح[ةه]|yesterday|embare7|imbare7|mbare7", -1),
+    (r"اليوم|النهارد[اةه]|هاليوم|الليل[ةه]|هالليل[ةه]|today|tonight|el ?yom|lyom", 0),
 ]
 _NEXT = r"(?:الجاي|الجاية|الجايه|القادم|القادمة|المقبل|المقبلة|الياي)"
 _PREV = r"(?:الماضي|الماضية|اللي\s+فات|السابق)"
+# «الغد» و«اليوم» اسمَي صحيفة أو قناة، و«اليوم الوطني»، و«غدٍ أفضل»: ليست تواريخ
+_NOT_DATE_BEFORE = re.compile(r"(?:صحيف[ةه]|جريد[ةه]|موقع|قنا[ةه]|اذاع[ةه]|إذاع[ةه]|راديو|تلفزيون|شبك[ةه]|منص[ةه]|مجل[ةه])\s+$")
+_NOT_DATE_AFTER = re.compile(r"^\s+(?:الوطني|العالمي|السابع|الدولي|المفتوح|الطبي|العلمي|الرياضي|افضل|أفضل|اجمل|أجمل|"
+                             r"المشرق|مشرق|الواعد|واعد|الاردني|الأردني|التالي\s+ل)")
+# تشكيل وتطويل يُحذفان قبل البحث، وحروف فارسية وأرقام هندية تُوحَّد حرفًا بحرف، فتبقى المواضع كما هي في النص الأصلي
+_REL_SKIP = re.compile(r"[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06ed\u0640\u200b-\u200f]")
+_REL_MAP = str.maketrans({"چ": "ج", "ی": "ي", "ک": "ك", "ھ": "ه", **{chr(0x660 + i): str(i) for i in range(10)},
+                          **{chr(0x6F0 + i): str(i) for i in range(10)}})
+_NUM_WORDS = {"يوم": 1, "يومين": 2, "يومان": 2, "ساعه": 1, "ساعة": 1, "ساعتين": 2, "ساعتان": 2, "اسبوع": 7, "أسبوع": 7,
+              "اسبوعين": 14, "أسبوعين": 14}
+_NUM_AR = {"ثلاث": 3, "ثلاثة": 3, "ثلاثه": 3, "اربع": 4, "أربع": 4, "اربعة": 4, "أربعة": 4, "خمس": 5, "خمسة": 5, "ست": 6,
+           "ستة": 6, "سبع": 7, "سبعة": 7, "عشر": 10, "عشرة": 10}
+
+
+def _strip_for_dates(text: str) -> tuple[str, list[int]]:
+    """نسخة دون تشكيل وتطويل (بُكرا، بكـــرا ← بكرا) مع موضع كل حرف منها في النص الأصلي."""
+    out, pos = [], []
+    for i, ch in enumerate(text):
+        if _REL_SKIP.match(ch):
+            continue
+        out.append(ch.translate(_REL_MAP))
+        pos.append(i)
+    return "".join(out), pos
 
 
 def relative_dates(text: str, base: datetime | None) -> list[dict]:
-    """«بكرا» و«امبارح» و«الخميس الجاي» و«الأسبوع الجاي» محسوبة من وقت الرسالة (بتوقيت الأردن)، فتبقى مفهومة بعد أسبوع:
-    [{word, date (سنة-شهر-يوم)، text («الخميس 25/12/2026»)}]."""
+    """«بكرا» و«امبارح» و«الخميس الجاي» و«الأسبوع الجاي» و«بعد يومين» و«خلال 48 ساعة» و«الشهر الجاي» و«يوم الأحد»
+    محسوبة من وقت الرسالة (بتوقيت الأردن)، فتبقى مفهومة بعد أسبوع:
+    [{word, date (سنة-شهر-يوم)، text («الخميس 25/12/2026»)، likely (يوم أسبوع دون «الجاي»: يُرجَّح الأقرب)}].
+    لا يُقرأ «صحيفة الغد» و«اليوم السابع» و«اليوم الوطني» و«غدٍ أفضل» تواريخ. الصحفي يرى الكلمة والتاريخ ويؤكدهما."""
     from datetime import timedelta
 
     if not text:
         return []
-    b = (base or datetime.now(timezone.utc)).astimezone(LOCAL_TZ).date()
+    s, pos = _strip_for_dates(text)
+    bdt = (base or datetime.now(timezone.utc)).astimezone(LOCAL_TZ)
+    b = bdt.date()
     out: list[dict] = []
     taken: list[tuple[int, int]] = []
 
-    def add(m, d, lead=""):
+    def add(m, d, lead="", likely=False, check_ctx=False):
         if any(m.start() < e and m.end() > s0 for s0, e in taken):
             return
+        if check_ctx and (_NOT_DATE_BEFORE.search(s[: m.start()]) or _NOT_DATE_AFTER.match(s[m.end():])):
+            taken.append((m.start(), m.end()))
+            return
         taken.append((m.start(), m.end()))
-        word = re.sub(r"^[وب](?=\S)", "", m.group(0)) if m.group(0)[:1] in "وب" and m.group(0)[1:2] in "اغبأم" else m.group(0)
-        out.append({"word": word, "date": d.isoformat(), "text": f"{lead}{DAYS_AR[d.weekday()]} {d.day}/{d.month}/{d.year}"})
+        raw = text[pos[m.start()]: pos[m.end() - 1] + 1]
+        word = re.sub(r"^[وب](?=\S)", "", raw) if raw[:1] in "وب" and raw[1:2] in "اغبأمل" else raw
+        lead = ("يُرجَّح " if likely else "") + lead
+        out.append({"word": word, "date": d.isoformat(), "text": f"{lead}{DAYS_AR[d.weekday()]} {d.day}/{d.month}/{d.year}",
+                    **({"likely": True} if likely else {})})
 
-    for m in re.finditer(rf"(?<!\w)[وب]?(?:يوم\s+)?({'|'.join(_DAYS)})\s+({_NEXT}|{_PREV})(?!\w)", text):
+    days_rx = "|".join(_DAYS)
+    for m in re.finditer(rf"(?<!\w)[وب]?(?:يوم\s+)?({days_rx})\s+({_NEXT}|{_PREV})(?!\w)", s):
         wd = _DAYS[m.group(1)]
         if re.fullmatch(_NEXT, m.group(2)):
             delta = (wd - b.weekday()) % 7 or 7
         else:
             delta = -((b.weekday() - wd) % 7 or 7)
         add(m, b + timedelta(days=delta))
-    for m in re.finditer(rf"(?<!\w)[وب]?(?:الاسبوع|الأسبوع)\s+({_NEXT})(?!\w)", text):
+    for m in re.finditer(rf"(?<!\w)[وب]?(?:الاسبوع|الأسبوع)\s+({_NEXT})(?!\w)", s):
         add(m, b + timedelta(days=(6 - b.weekday()) % 7 or 7), "الأسبوع الذي يبدأ ")  # الأسبوع في الأردن يبدأ الأحد
+    for m in re.finditer(rf"(?<!\w)[وب]?(?:الشهر)\s+({_NEXT})(?!\w)", s):
+        first = (b.replace(day=28) + timedelta(days=4)).replace(day=1)
+        add(m, first, "الشهر الذي يبدأ ")
+    # «بعد يومين»، «بعد ٣ أيام»، «خلال 48 ساعة»، «بعد أسبوع»
+    num_words = "|".join(sorted(_NUM_WORDS, key=len, reverse=True))
+    for m in re.finditer(rf"(?<!\w)(?:بعد|خلال|في\s+غضون|غضون)\s+(?:(\d{{1,3}}|{'|'.join(_NUM_AR)})\s+)?"
+                         rf"(ايام|أيام|يوما|يومًا|يوم|يومين|يومان|ساعات|ساعه|ساعة|ساعتين|ساعتان|اسابيع|أسابيع|{num_words})(?!\w)", s):
+        n_raw, unit = m.group(1), m.group(2)
+        n = int(n_raw) if n_raw and n_raw.isdigit() else (_NUM_AR.get(n_raw) if n_raw else _NUM_WORDS.get(unit, 1))
+        if n is None or (not n_raw and unit not in _NUM_WORDS):
+            continue
+        if unit.startswith("ساع"):
+            d = (bdt + timedelta(hours=n)).date()
+        elif unit.startswith(("اسب", "أسب")):
+            d = b + timedelta(days=7 * (n if n_raw else _NUM_WORDS[unit] // 7))
+        else:
+            d = b + timedelta(days=n)
+        add(m, d)
     for rx, days in _REL:
-        for m in re.finditer(rf"(?<!\w)[وب]?(?:{rx})(?!\w)", text):
-            add(m, b + timedelta(days=days))
+        for m in re.finditer(rf"(?<![\w])[وب]?(?:{rx})(?!\w)", s, re.I):
+            add(m, b + timedelta(days=days), check_ctx=True)
+    # يوم أسبوع وحده («يوم الأحد ما في دوام»): الأقرب القادم (أو اليوم نفسه)، ويُعرض «يُرجَّح»
+    for m in re.finditer(rf"(?<!\w)(?:[وب]?يوم\s+|[وب]?(?:في|حتى|لغاية|من)\s+(?:يوم\s+)?|[بو])({days_rx})(?!\w)", s):
+        wd = _DAYS[m.group(1)]
+        add(m, b + timedelta(days=(wd - b.weekday()) % 7), likely=True)
     return out
 
 
@@ -299,9 +355,42 @@ def parse(text: str) -> dict:
     # «Forwarded many times» علامة انتشار: تُحذف من النص وتبقى معلومة (لماذا اخترناها، إحصاء المنصات، أولوية التحقق)
     fwd = bool(re.search(r"forwarded many times|(?:التوجيه|توجيهها|توجيهه)\s+(?:عدة|عده)\s+مرات|(?:التوجيه|توجيهها|توجيهه)\s+كثير|"
                          r"معاد توجيهها\s+(?:عدة|عده|كثير)", original, re.I))
+    from marsad.text import dialect_tag, is_arabizi
+
     return {"forwarded_many": fwd, "original": original, "clean": clean, "links": links, "phones": extract_phones(clean),
             "dates": extract_dates(clean), "amounts": extract_amounts(clean), "whatsapp": wa, "removed": removed,
-            "relative": relative_dates(clean, first_seen), "first_seen": first_seen}
+            "relative": relative_dates(clean, first_seen), "first_seen": first_seen,
+            "arabizi": is_arabizi(clean), "dialect": dialect_tag(clean)}
+
+
+_GREETING = re.compile(r"^\s*(?:السلام عليكم(?:\s+ورحمة الله(?:\s+وبركاته)?)?|مرحبا|مساء الخير|صباح الخير|يا جماعة|يا جماعه|"
+                       r"يا شباب|اخواني|إخواني|عاجل|هام|مهم|خبر عاجل|بالفيديو|شاهد|متداول)\s*[:،,.!\-–—]*\s*", re.I)
+_SHARE_CALL = re.compile(r"(?:انشر(?:وها|وا|ها)?|شارك(?:وها|وا)?|عمم(?:وها|وا)?|ارسل(?:وها)?|أرسل(?:وها)?|وزع(?:وها)?)"
+                         r"(?:\s+(?:قبل|لكل|للجميع|لأكبر|حتى|على)\s*[^.!؟\n]*)?", re.I)
+_HASHTAG = re.compile(r"#[\w_]+")
+
+
+def checkable_sentence(text: str) -> str:
+    """«جملة قابلة للتحقق» مقترحة من منشور فوضوي (قواعد، دون محرك): دون التحية والبادئة ودعوات النشر والوسوم والرموز
+    التعبيرية، وأول جملة فيها فعل أو رقم أو مكان. الصحفي يقبلها أو يعدّلها. فارغة إن لم يتغير شيء يُذكر."""
+    t = clean_text(text or "")[0]
+    t = strip_links(t)
+    t = _EMOJI.sub(" ", _HASHTAG.sub(" ", t))
+    for _ in range(3):
+        t2 = _GREETING.sub("", t)
+        if t2 == t:
+            break
+        t = t2
+    t = _SHARE_CALL.sub(" ", t)
+    parts = [" ".join(p.split()).strip(" -–—:،,.!") for p in re.split(r"(?<=[.!؟?])\s+|\n+", t)]
+    parts = [p for p in parts if len(p.split()) >= 3]
+    if not parts:
+        return ""
+    from marsad import worthiness
+
+    best = max(parts, key=lambda p: (worthiness.score(p)["score"], -parts.index(p)))
+    best = best[:300]
+    return best if best and best != " ".join((text or "").split()) else ""
 
 
 def strip_links(text: str) -> str:

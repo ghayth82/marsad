@@ -131,7 +131,7 @@ def outlets(response: Response, limit: int | None = None, offset: int = 0, field
     return {"total": total, "outlets": out} if envelope else out
 
 
-OUTLET_KINDS = ("news", "official", "party", "public_figure", "institution", "channel", "other")
+OUTLET_KINDS = ("news", "official", "party", "public_figure", "institution", "factcheck", "channel", "other")
 
 
 class OutletIn(BaseModel):

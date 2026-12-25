@@ -20,6 +20,7 @@ from marsad.models.engines import Notification
 from marsad.models.monitoring import Item, Outlet
 from marsad.rbac.service import (SOLE_APPROVER_WARNING, PermissionError_, approvers, check_can_approve, has_permission,
                                  sole_approver)
+from marsad.claims.guards import DENIAL, denial_word, differences, differs_ar  # noqa: F401 — DENIAL يستورده غيره
 from marsad.text import normalize_ar, similar
 from marsad.core.arabic import count_ar
 
@@ -27,7 +28,10 @@ from marsad.core.arabic import count_ar
 RETURN_ALERT = 0.36
 RETURN_SUGGEST = 0.28
 DEBUNKED = {"مضلل", "مفبرك", "صحيح جزئيًا"}
-RUMOR_MARKERS = re.compile(r"(متداول|يتداول|تداول|انتشر|ينتشر|شاهد|عاجل|صوره متداوله|فيديو متداول|حقيقه|شائعه|اشاعه|نفي|ينفي)")
+# الكلمات تُكتب كما هي وتُوحَّد قبل التجميع («شائعة» ← «شايعه» بعد التوحيد، فلا يضيع النمط)
+RUMOR_MARKERS = re.compile("(" + "|".join(sorted({normalize_ar(w) for w in (
+    "متداول", "يتداول", "تداول", "انتشر", "ينتشر", "شاهد", "عاجل", "صورة متداولة", "فيديو متداول", "حقيقة", "شائعة", "إشاعة",
+    "نفي", "ينفي")}, key=len, reverse=True)) + ")")
 
 
 class ClaimError(Exception):
@@ -66,7 +70,7 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
     if user is not None and (dup := recent_duplicate(db, user, text)) is not None:
         return dup  # ضغطتان متتاليتان أو طلبان متوازيان بالنص نفسه: شائعة واحدة
     seen = (item.published_at or item.captured_at) if item else (info and info["first_seen"]) or utcnow()
-    meta = {}
+    meta = {"dialect": info["dialect"]} if info and info.get("dialect") else {}  # فصحى/شامية/خليجية/مصرية/عربيزي/مختلطة
     if info and item is not None:  # «بكرا» في خبر مرصود: من وقت نشره لا من الآن
         from marsad.claims.parse import relative_dates
 
@@ -109,18 +113,27 @@ def backfill_appearances(db: Session, c: Claim, exclude: int | None = None, scan
         if s < RETURN_ALERT:
             continue
         if is_denial(it):
-            _remember_counter(c, it)
+            _remember_counter(c, it, denial_word(f"{it.title or ''} {(it.text or '')[:800]}"))
+            continue
+        if differences(c.text, f"{it.title or ''}. {(it.text or '')[:600]}"):  # شبيهة لكن تختلف: لا تُعدّ ظهورًا
+            if _official(it):
+                _remember_counter(c, it)
             continue
         if add_appearance(db, c, it, s) is not None:
             n += 1
     return n
 
 
-def _remember_counter(c: Claim, it: Item) -> None:
-    """مادة تنفي الشائعة أو تحقق منشور من جهة أخرى: تُحفظ اقتراحًا («سبق التحقق»/«نفي») لا ظهورًا ولا شائعة جديدة."""
+def _remember_counter(c: Claim, it: Item, word: str = "") -> None:
+    """مادة تنفي الشائعة أو تحقق منشور من جهة أخرى: تُحفظ اقتراحًا («سبق التحقق»/«نفي») لا ظهورًا ولا شائعة جديدة.
+    word: عبارة النفي التي وُجدت، تظهر للصحفي فيستطيع أن يردّها («ليست نفيًا»)."""
     have = list((c.meta or {}).get("counter_items") or [])
     if it.id not in have:
         c.meta = {**(c.meta or {}), "counter_items": (have + [it.id])[-30:]}
+    if word:
+        words = dict((c.meta or {}).get("counter_words") or {})
+        words[str(it.id)] = word[:60]
+        c.meta = {**(c.meta or {}), "counter_words": dict(list(words.items())[-30:])}
 
 
 DUPLICATE_WINDOW = timedelta(seconds=10)
@@ -169,21 +182,38 @@ def similar_claims(db: Session, text: str, limit: int = 3, threshold: float = 0.
     t = dialect_norm(clean_text(text)[0])  # العامية بمقابلها: «تعطل الدوام بكرا» = «تعطيل الدوام غدا»
     if len(t) < 10:
         return []
-    words = set(t.split())
     out = []
     for c in db.scalars(select(Claim).where(Claim.status != "archived").order_by(Claim.id.desc()).limit(scan)):
-        n = dialect_norm(c.norm or c.text)
-        cw = set(n.split())
-        jac = len(words & cw) / len(words | cw) if words and cw else 0.0
-        if jac < 0.2 and not (t in n or n in t):
-            continue
-        score = max(similar(t, n), jac, 0.9 if (t in n or n in t) and min(len(t), len(n)) >= 15 else 0.0)
+        score = _lex(t, dialect_norm(c.norm or c.text))
         if score >= threshold:
             v = current_verdict(c)
             out.append({"id": c.id, "text": c.text, "score": round(score, 2), "status": c.status,
                         "verdict": v.label if v else None, "link": f"/claims/{c.id}"})
     _add_semantic(db, text, out, limit)
-    return sorted(out, key=lambda x: -x["score"])[:limit]
+    for x in out:  # «شبيهة لكن تختلف في: الرقم/الاتجاه/المحافظة»: تبقى ظاهرة بعلامتها وتُرتَّب بعد المطابقة الحقيقية
+        diffs = differences(text, x["text"])
+        if diffs:
+            x["differs"], x["differs_ar"] = diffs, differs_ar(diffs)
+    return sorted(out, key=lambda x: (bool(x.get("differs")), -x["score"]))[:limit]
+
+
+def _lex(t: str, n: str) -> float:
+    words, cw = set(t.split()), set(n.split())
+    jac = len(words & cw) / len(words | cw) if words and cw else 0.0
+    if jac < 0.2 and not (t in n or n in t):
+        return 0.0
+    return max(similar(t, n), jac, 0.9 if (t in n or n in t) and min(len(t), len(n)) >= 15 else 0.0)
+
+
+def lexical_score(text: str, ref: str) -> float:
+    """تشابه «شائعات مشابهة» بين نص جديد وشائعة مسجلة (الحروف بعد التوحيد والعامية، أو تطابق الكلمات). 0..1."""
+    from marsad.claims.parse import clean_text
+    from marsad.text import dialect_norm
+
+    t = dialect_norm(clean_text(text)[0])
+    if len(t) < 10:
+        return 0.0
+    return _lex(t, dialect_norm(ref))
 
 
 def _add_semantic(db: Session, text: str, out: list[dict], limit: int) -> None:
@@ -218,10 +248,8 @@ def add_appearance(db: Session, c: Claim, item: Item, score: float, kind: str = 
     return ci
 
 
-# نفي أو تصحيح أو تحقق: مادة تنقض الشائعة لا تعيد نشرها، فلا تُعدّ «عودة»
-DENIAL = re.compile(r"(نفي|تنفي|ينفي|نفت|نفى|غير صحيح|عار(ي)? عن الصح|لا صح[هة]|لا اساس|شائع[هة]|اشاع[هة]|حقيق[هة]|توضيح|"
-                    r"تحذر من|يحذر من|مضلل|مفبرك|زائف|كاذب|تكذيب|تصحيح|غير دقيق|قديم (?:و)?يعود|يعود (?:الي|ل)(?:عام|سنه)|ليس حديث|"
-                    r"تبين ان|تبين انه|ما حقيقه|فبركه|مركب|معدل(?:ه)? رقميا|خارج سياق)")
+# نفي أو تصحيح أو تحقق: مادة تنقض الشائعة لا تعيد نشرها، فلا تُعدّ «عودة». كلمة «الحقيقة» أو «توضيح» وحدها لا تكفي
+# (ناشرو الشائعة يكتبونها)؛ النمط في claims/guards.py
 RETURN_ALERT_GAP = timedelta(days=7)  # تنبيه واحد لكل شائعة في الأسبوع مهما تكرر ظهورها
 
 
@@ -236,11 +264,23 @@ def first_approved_at(c: Claim) -> datetime | None:
 
 
 def is_denial(item: Item) -> bool:
-    """مادة من جهة رسمية أو مؤسسة، أو فيها نفي أو تصحيح: تنقض الشائعة ولا تعيدها."""
+    """مادة تنقض الشائعة ولا تعيدها: منصة تحقق تنشر عنها، أو نص فيه نفي أو تصحيح صريح.
+    مادة الجهة الرسمية أو المؤسسة دون نفي ليست نفيًا: قد تكرر الادّعاء نفسه (تنبيه «كرّر قائلها»، speaker_repeat)."""
     o = item.source.outlet if item.source is not None else None
-    if o is not None and o.kind in ("official", "institution", "factcheck"):
+    if o is not None and o.kind == "factcheck":
         return True
-    return bool(DENIAL.search(normalize_ar(f"{item.title or ''} {(item.text or '')[:800]}")))
+    return bool(denial_word(f"{item.title or ''} {(item.text or '')[:800]}"))
+
+
+def _official(item: Item) -> bool:
+    o = item.source.outlet if item.source is not None else None
+    if o is None or o.kind not in ("official", "institution"):
+        return False
+    from sqlalchemy.orm import object_session
+
+    from marsad.org.officials import is_verified
+
+    return is_verified(object_session(item), o)  # «بانتظار التوثيق» لا يُعدّ مصدرًا أوليًا (K2)
 
 
 def is_return(c: Claim, v: Verdict | None, item: Item, now: datetime | None = None) -> bool:
@@ -273,10 +313,19 @@ def match_item(db: Session, item: Item) -> list[dict]:
         v = current_verdict(c, approved_only=True)
         debunked = bool(v and v.label in DEBUNKED)
         level = "alert" if s >= RETURN_ALERT else "suggest"
+        diffs = differences(c.text, f"{item.title or ''}. {(item.text or '')[:600]}")
+        if diffs and level == "alert":  # شبيهة لكن تختلف في الرقم أو الاتجاه أو المحافظة: اقتراح لا ظهور ولا تنبيه عودة
+            level = "suggest"
         returned = level == "alert" and is_return(c, v, item, now)
         if level == "alert" and is_denial(item):  # نفي أو تحقق منشور عنها: اقتراح على البطاقة لا ظهور
-            _remember_counter(c, item)
+            _remember_counter(c, item, denial_word(f"{item.title or ''} {(item.text or '')[:800]}"))
             out.append({"claim_id": c.id, "score": round(s, 3), "level": "counter", "debunked": debunked, "returned": False})
+            continue
+        if level == "alert" and debunked and _official(item):
+            # جهة رسمية تكرر ادّعاءً سبق الحكم عليه: تنبيه «كرّر قائلها» منفصل، لا «عودة شائعة»
+            _speaker_repeat(db, c, v, item, now)
+            add_appearance(db, c, item, s, "appearance")
+            out.append({"claim_id": c.id, "score": round(s, 3), "level": "repeat", "debunked": True, "returned": False})
             continue
         if level == "alert":
             ci = add_appearance(db, c, item, s, "return" if returned else "appearance")
@@ -294,8 +343,33 @@ def match_item(db: Session, item: Item) -> list[dict]:
                                                                f"التحقق السابق: /claims/{c.id}"))
         else:
             c.meta = {**(c.meta or {}), "suggestions": sorted({*(c.meta or {}).get("suggestions", []), item.id})[-50:]}
-        out.append({"claim_id": c.id, "score": round(s, 3), "level": level, "debunked": debunked, "returned": returned})
+            if diffs:
+                c.meta = {**c.meta, "differs": {**((c.meta or {}).get("differs") or {}), str(item.id): diffs}}
+        out.append({"claim_id": c.id, "score": round(s, 3), "level": level, "debunked": debunked, "returned": returned,
+                    **({"differs": diffs} if diffs else {})})
     return out
+
+
+def _speaker_repeat(db: Session, c: Claim, v: Verdict, item: Item, now: datetime) -> None:
+    """«كرّر قائلها ادّعاءً سبق الحكم عليه»: مادة من جهة رسمية أو مؤسسة تطابق شائعة حكمها المعتمد مكشوف.
+    تنبيه واحد لكل جهة وشائعة في الأسبوع، يظهر في «يحتاج قرارك»، ولا يُعدّ عودة شائعة."""
+    o = item.source.outlet if item.source is not None else None
+    key = str(o.id if o is not None else 0)
+    seen = dict((c.meta or {}).get("speaker_repeats") or {})
+    last = seen.get(key)
+    if last:
+        try:
+            lt = datetime.fromisoformat(last)
+            if now - (lt if lt.tzinfo else lt.replace(tzinfo=now.tzinfo)) < RETURN_ALERT_GAP:
+                return
+        except ValueError:
+            pass
+    seen[key] = now.isoformat()
+    c.meta = {**(c.meta or {}), "speaker_repeats": seen}
+    who = o.name if o is not None else "جهة رسمية"
+    db.add(Notification(kind="rumor.speaker_repeat",
+                        text=f"كرّر قائلها ادّعاءً سبق الحكم عليه ({v.label}): «{who}» في «{(item.title or '')[:120]}» — "
+                             f"الشائعة «{c.text[:120]}». التحقق السابق: /claims/{c.id}"))
 
 
 def auto_extract(db: Session, item: Item) -> list[Claim]:
@@ -395,6 +469,17 @@ CONCLUSIVE_NEEDED = ("درجة «قاطع» تحتاج دليلًا قاطعًا
 SOURCELESS = ("درجة «قاطع» لدليل له مصدر يمكن الرجوع إليه: رابط أو ملف أو مادة مؤرشفة أو نتيجة فحص من المختبر. "
               "ملاحظة مكتوبة دون مصدر تكون «مؤشر قوي» على الأكثر.")
 DERIVED_CAP = "نسخة معدّلة أو معاد ضغطها من ملف آخر: «مؤشر قوي» على الأكثر، لأن الأصل لم يُفحص."
+# قرار غيث (25 ديسمبر): حكم منصة تحقق أخرى مصدر ثانوي، «مؤشر قوي» على الأكثر (كالنسخة المعاد ضغطها)
+OTHER_FACTCHECK_CAP = "حكم جهة تحقق أخرى: «مؤشر قوي» على الأكثر. ارجع إلى مصادرها الأولية وأرفقها دليلًا قاطعًا."
+
+
+def from_factchecker(db: Session, item_id: int | None) -> bool:
+    """مادة مرصودة من جهة نوعها «منصة تحقق» (مسبار، فتبيّنوا، تحقق فرانس برس، متصدقش، أكيد…)."""
+    if not item_id:
+        return False
+    it = db.get(Item, item_id)
+    o = db.get(Outlet, it.outlet_id) if it is not None and it.outlet_id else None
+    return o is not None and o.kind == "factcheck"
 
 
 def sourced(e) -> bool:
@@ -407,7 +492,8 @@ def sourced(e) -> bool:
 
 def conclusive(e) -> bool:
     """الدرجة «قاطع» تُكتسب ولا تُعلن: دليل قاطع له مصدر، وليس نسخة مشتقة (معاد ضغطها أو مصغّرة)."""
-    return (e.is_conclusive or e.grade == "قاطع") and sourced(e) and not (e.data or {}).get("derived")
+    d = e.data or {}
+    return (e.is_conclusive or e.grade == "قاطع") and sourced(e) and not d.get("derived") and not d.get("other_factcheck")
 
 
 NO_NEW_EVIDENCE = ("لم يُضف دليل منذ الحكم السابق. التصحيح يحتاج عادةً دليلًا جديدًا؛ لاعتماده دونه اكتب السبب "
@@ -759,9 +845,14 @@ def claimreview(db: Session, c: Claim, *_old) -> dict | None:
     return standards.claimreview(db, c)
 
 
-_PUBLIC_BODY = re.compile(r"(وزاره|وزاري|وزير|الحكومه|حكومي|مديريه|دائره|امانه عمان|بلديه|الناطق|المتحدث|هيئه|مجلس|الامن العام|"
-                          r"مركز|محافظ|المؤسسه العامه|سلطه|نقابه|الجيش|القوات المسلحه|الديوان)")
-_NEG = re.compile(r"(نفي|تنفي|ينفي|نفت|نفى|غير صحيح|عار عن الصحه|عاريه عن الصحه|لا صحه|شائعه|اشاعه|لا اساس)")
+def _nalt(words: str) -> re.Pattern:
+    """الكلمات كما تُكتب، موحّدة قبل التجميع («هيئة» ← «هييه»، «شائعة» ← «شايعه»)."""
+    return re.compile("(" + "|".join(sorted({normalize_ar(w) for w in words.split("|")}, key=len, reverse=True)) + ")")
+
+
+_PUBLIC_BODY = _nalt("وزارة|وزاري|وزير|الحكومة|حكومي|مديرية|دائرة|أمانة عمان|بلدية|الناطق|المتحدث|هيئة|مجلس|الأمن العام|"
+                     "مركز|محافظ|المؤسسة العامة|سلطة|نقابة|الجيش|القوات المسلحة|الديوان")
+_NEG = _nalt("نفي|تنفي|ينفي|نفت|نفى|غير صحيح|عار عن الصحة|عارية عن الصحة|لا صحة|شائعة|إشاعة|لا أساس|زائف|مفبرك|مضلل")
 
 
 def official_suggestions(db: Session, c: Claim, limit: int = 5) -> list[dict]:
@@ -794,6 +885,9 @@ def official_suggestions(db: Session, c: Claim, limit: int = 5) -> list[dict]:
             tier, tier_ar = 1, "نفي منقول عن جهة رسمية (مصدر ثانوي)"
         else:
             continue
+        word = ((c.meta or {}).get("counter_words") or {}).get(str(it.id)) or denial_word(txt)
         out[it.id] = {"item_id": it.id, "title": it.title, "outlet": o.name, "score": round(s, 3), "denial": neg, "url": it.url,
-                      "tier": tier, "tier_ar": tier_ar, "primary": tier == 0}
+                      "tier": tier, "tier_ar": tier_ar, "primary": tier == 0,
+                      **({"denial_word": word} if word else {}),
+                      **({"cap": "مؤشر قوي", "hint": "حكم جهة تحقق أخرى: ارجع إلى مصادرها الأولية"} if tier == 2 else {})}
     return sorted(out.values(), key=lambda x: (x["tier"], -x["denial"], -x["score"]))[:limit]

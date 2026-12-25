@@ -114,6 +114,10 @@ ACTIONS: dict[str, str] = {
     "public.privacy_reviewed": "تأكيد «راجعتُ الخصوصية» للمخارج العامة", "claim.standards": "تعديل معايير الشائعة (الاختيار والتصحيح والمصادر)",
     "claimreview.author": "تعديل اسم الجهة الناشرة في ClaimReview", "statement.draft": "صياغة مسودة بيان",
     "statement.edit": "تعديل مسودة بيان", "statement.approve": "اعتماد بيان",
+    # جودة التحليل العربي (K3)
+    "quality.run": "تشغيل فحص جودة التحليل العربي", "quality.example_add": "إضافة مثال لفحص الجودة",
+    "quality.example_delete": "حذف مثال من فحص الجودة", "quality.threshold": "تغيير حد المطابقة بالمعنى",
+    "quality.desk_learning": "إعداد «تعلّم من قرارات المكتب»", "quality.dialect_add": "إضافة كلمة عامية إلى القاموس",
     "transparency.update": "تعديل صفحة الشفافية", "verdict.published_url": "إضافة رابط نشر الحكم",
     "transfer.export": "إخراج ملف نقل كامل",
     "transfer.import": "فتح ملف نقل (استُبدلت البيانات بما فيه)", "transfer.import_start": "بدء فتح ملف نقل",

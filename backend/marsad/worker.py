@@ -46,6 +46,20 @@ async def run(app=None, **options) -> None:
                                for p in pools()))
 
 
+def _load_dialect() -> None:
+    """كلمات العامية التي أضافها المدير تصل إلى مطابقة العامل أيضًا (K3)."""
+    from marsad.db import get_db
+    from marsad.quality import load_extra_dialect
+
+    db = next(get_db())
+    try:
+        load_extra_dialect(db)
+    except Exception:  # noqa: BLE001 — القاموس المضمّن يكفي إن تعذّرت القراءة
+        log.warning("dialect extras not loaded", exc_info=True)
+    finally:
+        db.close()
+
+
 def main() -> None:
     from marsad.core import logs
 
@@ -54,6 +68,7 @@ def main() -> None:
     init_engine()
     migrate()
     ensure_queue_schema(get_engine())
+    _load_dialect()
 
     async def _main() -> None:
         task = asyncio.ensure_future(run())

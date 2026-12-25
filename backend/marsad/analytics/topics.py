@@ -77,5 +77,13 @@ def claim_topic(db, cid: int, text: str, tags: list[str] | None = None) -> str:
     return topic_of(text, tags)
 
 
+# اسم المحافظة في البطاقة ← اسمها في الإحصاءات والخريطة
+_CARD_TO_STATS = {"عمّان": "العاصمة"}
+
+
 def governorates_in(norm: str) -> list[str]:
-    return [g for g, words in _N_GOV.items() if any(_has(norm, w) for w in words)]
+    """المحافظات في النص بكاشف واحد لكل الشاشات (observatory/places.governorates): «سلطنة عمان» ليست العاصمة،
+    و«معانٍ كثيرة» ليست معان."""
+    from marsad.observatory.places import governorates
+
+    return [_CARD_TO_STATS.get(g, g) for g in governorates(norm)]

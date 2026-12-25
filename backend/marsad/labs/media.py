@@ -433,18 +433,73 @@ def check_ela(db: Session, m: MediaFile, im: Image.Image) -> None:
     _add(db, m, "ela", grade, summary, {"heatmap": rel, "ratio": round(ratio, 2)})
 
 
+def ocr_available() -> bool:
+    return bool(shutil.which("tesseract"))
+
+
+_BIDI = re.compile("[\u200e\u200f\u202a-\u202e\u2066-\u2069\u061c\ufeff]")
+_LANGS: list[str] | None = None
+
+
+def _ocr_lang() -> str:
+    """«ara_best» (نموذج Tesseract الأدق، اختياري) إن كان مثبّتًا، وإلا «ara» السريع المضمّن."""
+    global _LANGS
+    if _LANGS is None:
+        try:
+            r = subprocess.run(["tesseract", "--list-langs"], capture_output=True, timeout=20)
+            _LANGS = [x.strip() for x in r.stdout.decode("utf-8", "replace").splitlines()[1:]]
+        except (OSError, subprocess.SubprocessError):
+            _LANGS = []
+    return ("ara_best" if "ara_best" in _LANGS else "ara") + "+eng"
+
+
+def _tess(img: Image.Image, psm: str, out: str = "") -> str:
+    with tempfile.TemporaryDirectory() as d:
+        p = Path(d) / "in.png"
+        ImageOps.expand(img, 40, 255).save(p)  # هامش أبيض: Tesseract يُسقط أحيانًا السطر الملاصق للحافة
+        cmd = ["tesseract", str(p), "stdout", "-l", _ocr_lang(), "--psm", psm] + ([out] if out else [])
+        r = subprocess.run(cmd, capture_output=True, timeout=180)
+    return _BIDI.sub("", r.stdout.decode("utf-8", "replace"))
+
+
+def _text_rows(g: Image.Image) -> list[tuple[int, int]]:
+    """صفوف النص بالإسقاط الأفقي: [(أعلى، أسفل)]. الخلفية الداكنة تُقلب أولًا."""
+    a = np.asarray(g, dtype=np.uint8)
+    if a.mean() < 110:  # وضع داكن
+        a = 255 - a
+    ink = (a < 128).sum(axis=1)
+    on = ink > max(2, int(0.004 * a.shape[1]))
+    rows, start = [], None
+    for y, v in enumerate(on):
+        if v and start is None:
+            start = y
+        elif not v and start is not None:
+            if y - start >= 6:
+                rows.append((start, y))
+            start = None
+    if start is not None and a.shape[0] - start >= 6:
+        rows.append((start, a.shape[0]))
+    merged: list[tuple[int, int]] = []  # فجوة صغيرة داخل سطر (نقاط الحروف) لا تقسمه
+    for r0, r1 in rows:
+        if merged and r0 - merged[-1][1] < max(4, (r1 - r0) // 4):
+            merged[-1] = (merged[-1][0], r1)
+        else:
+            merged.append((r0, r1))
+    return merged
+
+
+def _clean_lines(t: str) -> str:
+    return "\n".join(" ".join(line.split()) for line in t.splitlines() if line.strip())
+
+
 def ocr_text(im: Image.Image, thorough: bool = True) -> str:
-    """نص الصورة بأسطره. يعيد "" إن لم يكن Tesseract مثبّتًا."""
+    """نص الصورة بأسطره، دون محارف الاتجاه. يعيد "" إن لم يكن Tesseract مثبّتًا."""
     if not shutil.which("tesseract"):
         return ""
     g = ImageOps.exif_transpose(im).convert("L")
 
     def run(img: Image.Image, psm: str) -> str:
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "in.png"
-            ImageOps.expand(img, 40, 255).save(p)  # هامش أبيض: Tesseract يُسقط أحيانًا السطر الملاصق للحافة
-            r = subprocess.run(["tesseract", str(p), "stdout", "-l", "ara+eng", "--psm", psm], capture_output=True, timeout=180)
-        return "\n".join(" ".join(line.split()) for line in r.stdout.decode("utf-8", "replace").splitlines() if line.strip())
+        return _clean_lines(_tess(img, psm))
 
     # تحليل التخطيط في Tesseract يُسقط أحيانًا سطرًا عربيًا كاملًا، ويختلف ذلك بين إصداراته؛
     # فنجرّب أكثر من وضع (وحجم للصور الصغيرة) ونأخذ القراءة الأكثر كلمات؛ عند التساوي الأولى (الحجم الأصلي).
@@ -452,7 +507,45 @@ def ocr_text(im: Image.Image, thorough: bool = True) -> str:
     if thorough and max(g.size) < 1600:
         big = g.resize((g.width * 2, g.height * 2), Image.Resampling.LANCZOS)
         candidates += [run(big, "3"), run(big, "6")]
-    return max(candidates, key=lambda t: len(t.split()))
+    best = max(candidates, key=lambda t: len(t.split()))
+    # إن وجد الإسقاط الأفقي صفوف نص أكثر من أسطر أفضل قراءة: كل صف وحده (--psm 7) ثم الدمج بالترتيب
+    rows = _text_rows(g)
+    if thorough and 1 < len(rows) <= 40 and len(rows) > len(best.splitlines()):
+        parts = []
+        for r0, r1 in rows:
+            pad = max(4, (r1 - r0) // 3)
+            crop = g.crop((0, max(0, r0 - pad), g.width, min(g.height, r1 + pad)))
+            if crop.height < 40:
+                crop = crop.resize((crop.width * 2, crop.height * 2), Image.Resampling.LANCZOS)
+            line = " ".join(run(crop, "7").split())
+            if line:
+                parts.append(line)
+        merged = "\n".join(parts)
+        if len(merged.split()) > len(best.split()):
+            best = merged
+    return best
+
+
+def ocr_uncertain_numbers(im: Image.Image, min_conf: int = 85) -> list[str]:
+    """أرقام قرأها Tesseract بثقة أقل من min_conf («تحقق من هذا الرقم يدويًا»): الأسعار والتواريخ هي ما يُفحص."""
+    if not shutil.which("tesseract"):
+        return []
+    g = ImageOps.exif_transpose(im).convert("L")
+    if max(g.size) < 1600:
+        g = g.resize((g.width * 2, g.height * 2), Image.Resampling.LANCZOS)
+    out: list[str] = []
+    for line in _tess(g, "6", "tsv").splitlines()[1:]:
+        cols = line.split("\t")
+        if len(cols) < 12:
+            continue
+        word = cols[11].strip()
+        try:
+            conf = float(cols[10])
+        except ValueError:
+            continue
+        if word and re.search(r"[0-9\u0660-\u0669\u06f0-\u06f9]", word) and 0 <= conf < min_conf and word not in out:
+            out.append(word)
+    return out[:20]
 
 
 def readable(text: str) -> bool:
@@ -466,10 +559,19 @@ def check_ocr(db: Session, m: MediaFile, im: Image.Image) -> None:
     if not shutil.which("tesseract"):
         _add(db, m, "ocr", "—", "قارئ النص (OCR) غير مثبّت", {})
         return
-    text = " ".join(ocr_text(im).split())
+    lines = ocr_text(im)
+    text = " ".join(lines.split())
     if not readable(text):  # «Zz» أو «wm)» أو رموز متناثرة: ليست نصًا
-        text = ""
-    _add(db, m, "ocr", "—", (f"النص في الصورة: {text[:200]}" if text else "لا نص مقروء في الصورة"), {"text": text})
+        text, lines = "", ""
+    # أرقام يُشك في قراءتها: ثقة Tesseract أقل من 85، أو رقم يخلط الأرقام الهندية واللاتينية («0١»، «١/1/7»)
+    check = ocr_uncertain_numbers(im) if text else []
+    for tok in re.findall(r"\S*[0-9]\S*", text):
+        if re.search(r"[\u0660-\u0669\u06f0-\u06f9]", tok) and tok not in check:
+            check.append(tok)
+    summary = f"النص في الصورة: {text[:200]}" if text else "لا نص مقروء في الصورة"
+    if check:
+        summary += f" — تحقق من هذا الرقم يدويًا: {'، '.join(check[:5])}"
+    _add(db, m, "ocr", "—", summary, {"text": text, "lines": lines.splitlines()[:60], "check_numbers": check[:20]})
 
 
 def check_archive(db: Session, m: MediaFile, claimed: datetime | None = None) -> None:
@@ -530,8 +632,14 @@ def check_archive(db: Session, m: MediaFile, claimed: datetime | None = None) ->
             grade, summary = "لا يكفي", "لا نسخة مطابقة في أرشيفنا (جرّب البحث العكسي في المحركات العامة)"
     if derived and rows:
         summary += " · هذا الملف نسخة معدّلة أو معاد ضغطها، لا الأصل"
+    from marsad import factcheck_archive
+
+    fcs = factcheck_archive.image_matches(db, hashes)  # صورة نشرت عنها منصة تحقق أخرى (أرشيفنا المحلي)
+    if fcs:
+        f0 = fcs[0]
+        summary += f" · نشرت «{f0['outlet']}» تحققًا عن صورة مشابهة" + (f" ({f0['rating']})" if f0["rating"] else "")
     _add(db, m, "archive", grade, summary, {"matches": rows[:20], "claimed": claimed.isoformat() if claimed else None,
-                                            "derived": derived})
+                                            "derived": derived, "factchecks": fcs})
 
 
 def video_keyframes(db: Session, m: MediaFile, limit: int = 12, every: float | None = None) -> list[MediaFile]:
