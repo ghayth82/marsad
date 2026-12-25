@@ -38,3 +38,6 @@ from marsad.models.deskx import (  # noqa: F401 — أدوات المكتب (J5)
     CrisisEntry, CrisisEvent, CrisisLink, LegalRisk, SpeakerLink, SpeakerProfile, VerdictPage,
 )
 from marsad.models.quality import EvalExample, EvalRun, FactcheckReview  # noqa: F401 — جودة التحليل العربي (K3)
+from marsad.models.newsroom import (  # noqa: F401 — إدارة غرفة الأخبار (K5)
+    CoalitionItem, Desk, DeskMember, Handoff, Project, ProjectLink, ShiftSlot, StaffTraining,
+)
