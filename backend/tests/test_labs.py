@@ -157,7 +157,8 @@ def test_reposted_old_image_found_in_archive(admin):
     claimed = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=365)).isoformat()
     r = upload(admin, jpeg(again, q=70), "viral.jpg", claimed).json()
     a = check(r, "archive")
-    assert a["grade"] == "قاطع" and a["result"]["matches"][0]["media_id"] == first["id"]
+    # نسخة معاد ضغطها: «مؤشر قوي» على الأكثر (قرار غيث 25 ديسمبر)، مع طلب المقارنة بالعين ودليل آخر
+    assert a["grade"] == "مؤشر قوي" and a["result"]["matches"][0]["media_id"] == first["id"] and "دليلًا آخر" in a["summary"]
     # صورة مختلفة: لا تطابق
     r3 = upload(admin, jpeg(scene(8)), "other.jpg").json()
     assert check(r3, "archive")["grade"] == "لا يكفي"
@@ -180,7 +181,7 @@ def test_case20_old_video_keyframes_match_archive(admin, tmp_path):
     later = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=200)).isoformat()
     r = upload(admin, (tmp_path / "repost.mp4").read_bytes(), "repost.mp4", later).json()
     a = check(r, "archive")
-    assert a["grade"] == "قاطع" and a["result"]["matches"][0]["media_id"] == first["id"]
+    assert a["grade"] == "مؤشر قوي" and a["result"]["matches"][0]["media_id"] == first["id"]  # فيديو أعيد ترميزه: نسخة مشتقة
     assert r["duration"] > 5
 
 
@@ -279,9 +280,11 @@ def test_attach_result_as_claim_evidence_and_rules(admin, make_client):
     m = upload(admin, jpeg(Image.open(io.BytesIO(old)).resize((300, 200)), q=60), "v.jpg", later).json()
     cid = admin.post("/api/claims", json={"text": "صورة لحريق في سوق المدينة اليوم"}).json()["id"]
     e = admin.post(f"/api/labs/media/{m['id']}/attach", json={"claim_id": cid}).json()
-    assert e["grade"] == "قاطع"
-    # الدليل القاطع من المختبر يسمح بحكم قاطع
+    assert e["grade"] == "مؤشر قوي"  # نسخة معاد ضغطها
+    # دليل المختبر للنسخة المشتقة لا يكفي وحده لحكم قاطع
     assert admin.post(f"/api/claims/{cid}/verdict", json={"label": "مضلل", "evidence_grade": "قاطع",
+                                                          "explanation": "الصورة في أرشيفنا قبل التاريخ المدّعى."}).status_code == 422
+    assert admin.post(f"/api/claims/{cid}/verdict", json={"label": "مضلل", "evidence_grade": "مؤشر قوي",
                                                           "explanation": "الصورة في أرشيفنا قبل التاريخ المدّعى."}).status_code == 200
     # ملف ليس صورة
     assert upload(admin, b"not an image at all" * 10, "x.jpg").status_code == 422

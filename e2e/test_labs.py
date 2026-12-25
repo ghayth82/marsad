@@ -1,4 +1,4 @@
-"""فحص المتصفح للمختبرات: صورة نصها عربي ← فحوص بدرجاتها؛ نسخة أعيد نشرها ← قاطع ← إرفاق بادّعاء؛ تسجيل صوتي بموجته."""
+"""فحص المتصفح للمختبرات: صورة نصها عربي ← فحوص بدرجاتها؛ نسخة أعيد نشرها ← مؤشر قوي ← إرفاق بادّعاء؛ تسجيل صوتي بموجته."""
 
 from __future__ import annotations
 
@@ -73,7 +73,7 @@ def main() -> int:
         expect(page.locator("[data-check=c2pa]")).to_contain_text("لا توجد شهادة محتوى")
         page.screenshot(path=SHOTS / "40-media-lab-ocr.png", full_page=True)
 
-        # 2) الأصل ثم نسخة أعيد نشرها بتاريخ لاحق ← نسخة أقدم في الأرشيف: قاطع
+        # 2) الأصل ثم نسخة أعيد ضغطها ونشرها بتاريخ لاحق ← نسخة مشابهة أقدم في الأرشيف: «مؤشر قوي» (النسخة المشتقة لا تكون «قاطع»)
         page.get_by_role("button", name="ملف جديد").click()
         page.get_by_label("الملف", exact=True).set_input_files(str(tmp / "original.jpg"))
         expect(page.get_by_role("heading", name="الفحوص")).to_be_visible(timeout=60000)
@@ -84,8 +84,8 @@ def main() -> int:
         page.get_by_label("الملف", exact=True).set_input_files(str(tmp / "viral.jpg"))
         result = page.get_by_label("النتيجة")
         # الشارة نفسها لا جملة التنبيه («… دون دليل قاطع») التي تظهر في كل نتيجة
-        expect(result.locator(".pill").first).to_have_text("دليل قاطع", timeout=60000)
-        expect(page.locator("[data-check=archive]")).to_contain_text("نسخة أقدم في أرشيفنا")
+        expect(result.locator(".pill").first).to_have_text("مؤشر قوي", timeout=60000)
+        expect(page.locator("[data-check=archive]")).to_contain_text("نسخة مشابهة (معاد ضغطها أو مصغّرة) أقدم في أرشيفنا")
         expect(page.locator("[data-check=archive]")).to_contain_text("قبل التاريخ المدّعى")
         claim = ctx.request.post(f"{BASE}/api/claims", data={"text": "صورة اليوم لاحتفال في الساحة العامة"}, headers=H).json()
         # اختيار الادّعاء بالبحث في نصه بدل كتابة رقمه
@@ -93,7 +93,7 @@ def main() -> int:
         page.get_by_role("option", name="صورة اليوم لاحتفال في الساحة العامة").first.click()
         expect(page.get_by_label("الشائعة المختارة")).to_contain_text("صورة اليوم لاحتفال")
         page.get_by_role("button", name="أرفق بالشائعة").click()
-        expect(page.get_by_text(f"أُرفق بالشائعة #{claim['id']} بدرجة «قاطع»")).to_be_visible()
+        expect(page.get_by_text(f"أُرفق بالشائعة #{claim['id']} بدرجة «مؤشر قوي»")).to_be_visible()
         page.get_by_text("المكان والوقت (الشمس والظل)").click()
         page.get_by_label("رابط المكان أو الإحداثيات").fill("31.95, 35.93")
         page.get_by_label("تاريخ الصورة").fill("2026-06-21")
