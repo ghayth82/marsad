@@ -47,7 +47,8 @@ def _v(v, notes: dict | None = None):
                                    "status": v.status, "author_id": v.author_id, "approved_by": v.approved_by,
                                    "approved_at": v.approved_at.isoformat() if v.approved_at else None,
                                    "created_at": v.created_at.isoformat(), "engine_batch_id": v.engine_batch_id,
-                                   "self_approved": bool((v.meta or {}).get("self_approved"))}
+                                   "self_approved": bool((v.meta or {}).get("self_approved")),
+                                   "published_url_inherited": bool((v.meta or {}).get("published_url_from"))}
 
 
 def claim_row(c: Claim) -> dict:

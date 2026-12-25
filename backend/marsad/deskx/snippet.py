@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from html import escape
+from urllib.parse import quote
 
 from sqlalchemy.orm import Session
 
@@ -29,8 +30,8 @@ def build(db: Session, c, url: str = "") -> dict:
         parts.append(f'<p class="marsad-correction"><em>{escape(b["correction"])}</em></p>')
     if b["how"]:
         parts.append("<h3>كيف تحققنا</h3>" + "".join(f"<p>{escape(x)}</p>" for x in b["how"].split("\n") if x.strip()))
-    if b["truth"]:
-        parts.append(f'<p class="marsad-verdict"><strong>الخلاصة:</strong> {escape(b["truth"])}</p>')  # شطيرة الحقيقة
+    if b["truth"] and b["how"]:  # شطيرة الحقيقة؛ دون «كيف تحققنا» بينهما تكون «الخلاصة» تكرارًا (r5 N14)
+        parts.append(f'<p class="marsad-verdict"><strong>الخلاصة:</strong> {escape(b["truth"])}</p>')
     parts.append(f"<p><small>{escape(b['org'])}{' · ' + escape(b['date']) if b['date'] else ''}</small></p>")
     jsonld = None
     if link:
@@ -47,5 +48,8 @@ def build(db: Session, c, url: str = "") -> dict:
         parts.append(f'<script type="application/ld+json">\n{js}\n</script>')
     html = "\n".join(parts)
     return {"html": html, "has_claimreview": bool(jsonld), "link": link,
-            "missing": "" if jsonld else "الصق رابط المقال المنشور ليُضمَّن ClaimReview (يحتاجه Google لإظهار «تحقق من الحقائق»).",
+            "missing": "" if jsonld else ("الصق رابط المقال المنشور ليُضمَّن ClaimReview: صيغة مفتوحة يقرؤها Google Fact Check Explorer "
+                                          "ومحركات بحث وأدوات ذكاء اصطناعي أخرى وشركاؤكم."),
+            "validators": ({"rich_results": f"https://search.google.com/test/rich-results?url={quote(link, safe='')}",
+                            "schema": f"https://validator.schema.org/#url={quote(link, safe='')}"} if link else {}),
             "note": "انسخه والصقه في محرر المقال (وضع HTML/نص). لا يُنشر شيء آليًا."}

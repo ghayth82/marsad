@@ -436,7 +436,7 @@ def test_verdict_page_off_by_default_publish_revoke(admin, make_client):
     r = pub.get("/public/v/guessed-token")
     assert r.status_code == 404 and "غير متاحة" in r.text
     assert admin.delete(f"/api/claims/{cid}/public-page").status_code == 200
-    assert "سُحب هذا الحكم أو صُحّح" in pub.get(p["path"]).text
+    assert "سُحب هذا الحكم" in pub.get(p["path"]).text
     j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
     assert j.post(f"/api/claims/{cid}/public-page").status_code == 403
 

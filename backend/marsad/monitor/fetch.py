@@ -14,7 +14,9 @@ from urllib.robotparser import RobotFileParser
 import httpcore
 import httpx
 
-USER_AGENT = "MarsadBot/0.1 (+https://github.com/ghayth82/marsad; journalism monitoring)"
+# الرصد الدوري يعرّف نفسه برنامجًا (أخلاقيات robots.txt)، دون رابط مستودع أو اسم مطوّر (r2 B10).
+# فحص الروابط المشبوهة يستعمل ترويسة متصفح عادية (deskx/links.BROWSER_UA).
+USER_AGENT = "MarsadBot/0.1 (journalism monitoring)"
 TIMEOUT = httpx.Timeout(25.0, connect=10.0)
 HOST_DELAY = 1.5  # ثوانٍ بين طلبين لنفس الموقع
 MAX_BYTES = 8 * 1024 * 1024
@@ -311,14 +313,12 @@ def get(url: str, *, etag: str = "", last_modified: str = "", check_robots: bool
             r = _open(c, url, headers, max_bytes)
     except httpx.HTTPError as e:
         raise classify(e) from None
+    _account(r)
     if r.status_code >= 400:
         raise FetchError.of(_code_for_status(r.status_code), f"HTTP {r.status_code} {r.reason_phrase}", r.status_code)
-    _account(r)
     return r
 
 
-def post(url: str, *, content: bytes | None = None, files: dict | None = None, data: dict | None = None,
-         headers: dict | None = None, max_bytes: int = 2 * 1024 * 1024) -> httpx.Response:
 def _account(r: httpx.Response) -> None:
     """استهلاك البيانات (عدّاد «صحة النظام») وترويسة Date (هل ساعة الجهاز مضبوطة؟)."""
     try:
@@ -330,6 +330,8 @@ def _account(r: httpx.Response) -> None:
         pass
 
 
+def post(url: str, *, content: bytes | None = None, files: dict | None = None, data: dict | None = None,
+         headers: dict | None = None, max_bytes: int = 2 * 1024 * 1024) -> httpx.Response:
     """POST بقواعد الحماية نفسها (لا عناوين داخلية، الاتصال بالعنوان المفحوص، دون تتبع إعادة التوجيه)، بحد لحجم الرد.
     لموصلات يضيفها المدير (ختم زمني RFC 3161، كاشف توليد الصور)."""
     check_address(url)

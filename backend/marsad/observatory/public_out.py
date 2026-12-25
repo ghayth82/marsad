@@ -68,6 +68,35 @@ def public_people(db: Session) -> frozenset[str]:
     return frozenset(x for x in out if x and len(x) >= 3)
 
 
+ALLOWED_KEY = "public.allowed_numbers"  # أرقام رسمية تبقى في النص العام: الطوارئ وخطوط الجهات الساخنة (r5 B9)
+BUILTIN_NUMBERS = ("911",)  # رقم الطوارئ الموحّد في الأردن
+
+
+def allowed_list(db: Session | None) -> list[str]:
+    if db is None:
+        return list(BUILTIN_NUMBERS)
+    from marsad.rbac.service import get_setting
+
+    return list(dict.fromkeys(list(BUILTIN_NUMBERS) + [str(x) for x in (get_setting(db, ALLOWED_KEY, []) or []) if str(x).strip()]))
+
+
+def _digits(t: str) -> str:
+    return re.sub(r"\D", "", (t or "").translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")))
+
+
+def allowed_numbers(db: Session | None, text: str) -> list[str]:
+    """مواضع الأرقام الرسمية المسموحة في هذا النص بالصيغة المكتوبة فيه («06 5600600» و«065600600» سواء)."""
+    want = {_digits(x) for x in allowed_list(db)} - {""}
+    if not want or not text:
+        return []
+    found = []
+    for m in re.finditer(r"[+\d٠-٩۰-۹][\d٠-٩۰-۹ \-]{1,20}[\d٠-٩۰-۹]|[\d٠-٩۰-۹]{3,}", text):
+        d = _digits(m.group(0))
+        if d in want or (d.startswith("962") and "0" + d[3:] in want) or (d.startswith("00962") and "0" + d[5:] in want):
+            found.append(m.group(0))
+    return found
+
+
 def decisions(c) -> dict:
     return dict((c.meta or {}).get(NAMES_KEY) or {})
 
@@ -76,7 +105,8 @@ def clean(db: Session | None, c, text: str, *, auto: bool = False, allow: list[s
     """نص يخرج للجمهور: دون أرقام وحسابات وروابط، وبقرارات المحرر في الأسماء. auto: يُجهَّل ما لم يُقرَّر فيه أيضًا."""
     from marsad.text import public_text
 
-    t = privacy.scrub(public_text(text or "") if "\n" not in (text or "") else text or "", allow)
+    raw = public_text(text or "") if "\n" not in (text or "") else text or ""
+    t = privacy.scrub(raw, list(allow) + allowed_numbers(db, raw))
     if c is None:
         return _drop_gone(" ".join(t.split()) if "\n" not in t else t)
     for name, by in sorted(decisions(c).items(), key=lambda x: -len(x[0])):
@@ -232,6 +262,33 @@ def build(db: Session, c, v=None, link: str = "", auto: bool = True) -> dict:
             "link_hint": "" if url else "أضف رابط المقال المنشور في «النشر ← رابط المقال» ليظهر في الردود والبطاقة."}
 
 
+_URL = re.compile(r"https?://\S+")
+
+
+def x_len(t: str) -> int:
+    """طول النص كما يعدّه إكس: كل رابط 23 حرفًا."""
+    return len(_URL.sub("x" * 23, t or ""))
+
+
+def _page_link(db: Session, c, article: str) -> str:
+    """رابط صفحة «كيف تحققنا» في الردود والبطاقة حين تكون الصفحة فعّالة و«عنوان الصفحات العامة» مكتوبًا (r5 N12):
+    رابط المقال أولًا إن وُجد، و«الرابطان معًا» خيار في «الإدارة ← الوصول والتفاعل»."""
+    try:
+        from marsad.core.public_page import internal_host, public_base
+        from marsad.deskx import pages
+        from marsad.reach import core as reach
+
+        base = public_base(db)
+        if not base or internal_host(base) or not pages.settings(db)["verdict_pages"]:
+            return ""
+        if article and reach.settings(db)["links_mode"] != "both":
+            return ""
+        p = pages.page_for(db, c)
+        return f"{base}/public/v/{p.token}" if p is not None else ""
+    except Exception:  # noqa: BLE001 — الرابط الإضافي لا يوقف المخارج
+        return ""
+
+
 def _corr_at(db: Session, c, tz):
     from datetime import timezone
 
@@ -262,33 +319,6 @@ def review(db: Session, c, v=None, built: dict | None = None) -> dict:
     secret = withheld_reasons(db, [c]).get(c.id, "")
     secret = "" if secret == "تذكر أشخاصًا عاديين" else secret  # السري والمرتبط بتحقيق: لا يخرج نص قبل تأكيد صريح
     needs = bool(open_) or ((bool(flagged) or bool(secret)) and not reviewed)
-_URL = re.compile(r"https?://\S+")
-
-
-def x_len(t: str) -> int:
-    """طول النص كما يعدّه إكس: كل رابط 23 حرفًا."""
-    return len(_URL.sub("x" * 23, t or ""))
-
-
-def _page_link(db: Session, c, article: str) -> str:
-    """رابط صفحة «كيف تحققنا» في الردود والبطاقة حين تكون الصفحة فعّالة و«عنوان الصفحات العامة» مكتوبًا (r5 N12):
-    رابط المقال أولًا إن وُجد، و«الرابطان معًا» خيار في «الإدارة ← الوصول والتفاعل»."""
-    try:
-        from marsad.core.public_page import internal_host, public_base
-        from marsad.deskx import pages
-        from marsad.reach import core as reach
-
-        base = public_base(db)
-        if not base or internal_host(base) or not pages.settings(db)["verdict_pages"]:
-            return ""
-        if article and reach.settings(db)["links_mode"] != "both":
-            return ""
-        p = pages.page_for(db, c)
-        return f"{base}/public/v/{p.token}" if p is not None else ""
-    except Exception:  # noqa: BLE001 — الرابط الإضافي لا يوقف المخارج
-        return ""
-
-
     return {"names": names, "open": len(open_), "flagged": len(flagged), "reviewed": reviewed and not open_, "needs_review": needs,
             "hash": h, "private_people": privacy.is_private(c), "secret": secret,
             "message": "" if not needs else ("في النص أسماء قد تكون لأشخاص عاديين. قرّر في كل اسم (استبدله أو أبقِه) ثم اضغط «راجعتُ الخصوصية»."

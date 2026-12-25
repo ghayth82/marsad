@@ -80,24 +80,44 @@ def set_tip_channel(db: Session, user: User, text: str) -> str:
     return t
 
 
-def _q(text: str, n: int = 160, claim: Claim | None = None) -> str:
-    """نص شائعة للجمهور: دون روابط ورموز تعبيرية ومحارف اتجاه، ودون هواتف وأرقام هوية وحسابات أبدًا،
-    ودون أسماء الأشخاص العاديين إن عُلّم الشائعة «يذكر أشخاصًا عاديين»."""
+def _q(text: str, n: int = 160, claim: Claim | None = None, db: Session | None = None) -> str:
+    """نص شائعة للجمهور: قصير محايد (دون «عاجل:» و«انشروها»)، دون روابط ورموز تعبيرية ومحارف اتجاه، ودون هواتف وأرقام
+    هوية وحسابات أبدًا، وبقرارات المحرر في الأسماء (القالب الواحد public_out، r5 B10)."""
     from marsad.observatory import privacy
     from marsad.text import public_text
 
+    if claim is not None:
+        from marsad.observatory import public_out
+
+        # auto=False: الأسماء التي لم يقرر فيها أحد تبقى ليراها المحرر في فحص خصوصية النشرة نفسها قبل اعتمادها
+        return f"«{public_out.neutral_claim(db, claim, min(n, 120), auto=False)}»"
     t = public_text(text)
     t = privacy.public_claim_text(claim, t) if claim is not None else privacy.scrub(t)
     return f"«{t if len(t) <= n else t[: n - 1] + '…'}»"
 
 
+def _page_url(db: Session, c: Claim) -> str:
+    """رابط صفحة «كيف تحققنا» الكامل إن نُشرت وكُتب «عنوان الصفحات العامة» (الرابط النسبي لا يفيد في واتساب)."""
+    try:
+        from marsad.core import public_page as pp
+        from marsad.deskx import pages
+
+        p = pages.page_for(db, c)
+        if p is None or not pages.settings(db)["verdict_pages"] or not pp.public_base(db):
+            return ""
+        return pp.abs_url(db, f"/public/v/{p.token}")
+    except Exception:  # noqa: BLE001 — الرابط إضافة لا تمنع النشرة
+        return ""
+
+
 def truth_of(db: Session, c: Claim, v: Verdict) -> str:
-    """«الحقيقة» أولًا (شطيرة الحقيقة): من «كيف تحققنا» المعتمد، دون سطر الرصد وسطر النتيجة. فارغ إن لم يُعتمد شرح."""
-    from marsad.observatory import privacy
+    """«الحقيقة» أولًا (شطيرة الحقيقة): من «كيف تحققنا» المعتمد دون سطر الرصد وسطر النتيجة، وإلا سطر الحقيقة من القالب
+    الواحد (شرح الحكم المعتمد)، فلا يبقى حكم دون سطر حقيقة (r5 B10)."""
+    from marsad.observatory import privacy, public_out
 
     how = howwe.approved_text(db, c, v)
     if not how:
-        return ""
+        return public_out.truth(db, c, v, auto=False, n=420)
     keep = [x.strip() for x in how.split("\n") if x.strip() and not x.strip().startswith(("رصدنا", "النتيجة"))]
     t = " ".join(" ".join(keep).split())
     t = privacy.public_claim_text(c, t)
@@ -170,7 +190,9 @@ def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict
     period = f"من {date_ar(_aware(start).astimezone(tz).date())} إلى {date_ar(last_day)}"
     secs: list[dict] = []
     got = f"سجّلنا {count_ar(new_count, 'claim')} للتحقق" if new_count else "لم نسجّل شائعات جديدة"
-    done = f"اعتمدنا {count_ar(len(verdicts), 'verdict')} بعد التحقق" if verdicts else "لم نعتمد أحكامًا"
+    # مفعول به: «اعتمدنا حكمًا واحدًا / حكمين»
+    done = (f"اعتمدنا {'حكمًا واحدًا' if len(verdicts) == 1 else count_ar(len(verdicts), 'verdict', genitive=True)} بعد التحقق"
+            if verdicts else "لم نعتمد أحكامًا")
     secs.append({"key": "intro", "title": "ملخص الأسبوع", "body": f"خلال الأسبوع {period}: {got}، و{done}."})
     # الأحكام بترتيب اعتمادها؛ وإن زادت على الحد فالأكثر انتشارًا أولًا ثم الأحدث
     ordered = sorted(verdicts, key=lambda x: (-spread_n.get(x[0].id, 0), -(_aware(x[1].approved_at).timestamp() if x[1].approved_at else 0)))
@@ -191,20 +213,20 @@ def build(db: Session, start: datetime, end: datetime) -> tuple[list[dict], dict
 
                 fix = " · " + (correction_line(db, c, tz) or "صُحّح بعد اعتماده")
             label_txt = f"{v.label} ({v.sublabel})" if getattr(v, "sublabel", "") else v.label
-            if truth:  # الحقيقة أولًا، ثم ما يتداوله الناس، ثم الحكم
-                lines.append(f"- الحقيقة: {truth}")
-                lines.append(f"  المتداول: {_q(c.text, claim=c)}")
-                lines.append(f"  الحكم: **{label_txt}**{fix}")
-            else:
-                lines.append(f"- {_q(c.text, claim=c)} — الحكم: **{label_txt}**{fix}")
+            # الحكم وسطر الحقيقة أولًا، ثم ما يُتداول قصيرًا محايدًا، ثم رابط «كيف تحققنا» إن نُشر (r5 B10)
+            lines.append(f"- الحكم: **{label_txt}**" + (f": {truth}" if truth else "") + fix)
+            lines.append(f"  يُتداول: {_q(c.text, claim=c, db=db)}")
+            page = _page_url(db, c)
+            if page:
+                lines.append(f"  كيف تحققنا: {page}")
     if len(verdicts) > TOP_PUBLIC:
         lines.append("")
         lines.append(_more(len(verdicts) - TOP_PUBLIC))
     secs.append({"key": "verdicts", "title": "أحكام الأسبوع", "body": "\n".join(lines) or "لم تُعتمد أحكام هذا الأسبوع."})
-    sp = [f"- {_q(c.text, claim=c)} — ظهر {count_ar(n, 'time')} في ما رصدناه من أخبار ومنشورات · {_label(c)}" for c, n in spread[:TOP]]
+    sp = [f"- {_q(c.text, claim=c, db=db)} — ظهر {count_ar(n, 'time')} في ما رصدناه من أخبار ومنشورات · {_label(c)}" for c, n in spread[:TOP]]
     secs.append({"key": "spread", "title": "الأكثر انتشارًا",
                  "body": "\n".join(sp) or "لم يتكرر ظهور شائعة محكوم عليها هذا الأسبوع."})
-    rt = [f"- {_q(c.text, claim=c)} — عادت {count_ar(n, 'time')} بعد التحقق منها · {_label(c)}" for c, n in returned[:TOP]]
+    rt = [f"- {_q(c.text, claim=c, db=db)} — عادت {count_ar(n, 'time')} بعد التحقق منها · {_label(c)}" for c, n in returned[:TOP]]
     if len(returned) > TOP:
         rt.append(_more(len(returned) - TOP))
     secs.append({"key": "returns", "title": "شائعات عادت", "body": "\n".join(rt) or "لم تعد شائعة سبق التحقق منها هذا الأسبوع."})
@@ -530,9 +552,9 @@ def share_url(net: str, page_url: str, title: str) -> str:
 def public_html(db: Session, items: list[Bulletin], one: bool = False) -> str:
     from html import escape
 
-    from marsad.core.branding import org_display_name
+    from marsad.core.public_page import org_name, shell
 
-    org = org_display_name(db)
+    org = org_name(db)
     arts = []
     for b in items:
         body = []
@@ -546,12 +568,9 @@ def public_html(db: Session, items: list[Bulletin], one: bool = False) -> str:
         head = f"<h2>{escape(b.title)}</h2>" if one else f'<h2><a href="/public/bulletins/{b.id}">{escape(b.title)}</a></h2>'
         share = ""
         if one:  # روابط مشاركة عادية (لا أزرار من مواقع أخرى ولا ملفات تعريف): تمر بالعدّاد ثم تفتح الموقع
-            share = '<p class="sh">شارك النشرة: ' + " · ".join(
+            share = '<p class="sh mu">شارك النشرة: ' + " · ".join(
                 f'<a href="/public/bulletins/{b.id}/share/{k}" rel="nofollow noopener">{v}</a>' for k, v in SHARE_AR.items()) + "</p>"
         arts.append(f"<article>{head}{''.join(body) if one or len(items) == 1 else ''}{share}</article>")
     content = "".join(arts) or "<p>لا نشرات منشورة بعد.</p>"
-    return f"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>نشرة الشائعات — {escape(org)}</title>
-<style>body{{font-family:system-ui,'Noto Sans Arabic',sans-serif;max-width:760px;margin:24px auto;padding:0 16px;line-height:1.8;color:#18202a}}
-article{{border-bottom:1px solid #dde1e5;padding:14px 0}}h2{{font-size:19px;margin:4px 0}}h3{{font-size:16px;margin:14px 0 4px}}.m{{color:#5b6673;font-size:14px}}a{{color:#1d4ed8}}.sh{{font-size:14px;color:#5b6673;margin-top:12px}}</style>
-<h1>نشرة الشائعات الأسبوعية</h1><p class="m">{escape(org)}: ما تحققنا منه كل أسبوع، بعد مراجعة المحرر واعتماده.</p>{content}</html>"""
+    intro = f'<h1>نشرة الشائعات الأسبوعية</h1><p class="mu">{escape(org)}: ما تحققنا منه كل أسبوع، بعد مراجعة المحرر واعتماده.</p>'
+    return shell(db, "نشرة الشائعات", intro + content)

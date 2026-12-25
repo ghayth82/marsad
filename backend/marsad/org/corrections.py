@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from html import escape
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,6 +24,20 @@ def record_correction(db: Session, c: Claim, old: Verdict, new: Verdict, reason:
     return k
 
 
+def _pub(db: Session, c: Claim | None, t: str) -> str:
+    """ما يخرج للجمهور من سجل التصحيحات يمر بفحص الخصوصية الواحد (public_out.clean): قرارات المحرر في الأسماء،
+    ويُستبدل ما لم يُقرَّر فيه، ودون هواتف وحسابات وأرقام هوية (r5 B2)."""
+    from marsad.observatory import public_out
+
+    return public_out.clean(db, c, t, auto=True) if t else t
+
+
+def _claim_line(db: Session, c: Claim | None) -> str:
+    from marsad.observatory import public_out
+
+    return public_out.neutral_claim(db, c, 80, auto=True) if c is not None else ""
+
+
 def view(db: Session, k: Correction, internal: bool = True) -> dict:
     c = db.get(Claim, k.claim_id)
     out = {"id": k.id, "claim_id": k.claim_id, "claim": c.text if c else "", "before": {x: k.before.get(x) for x in ("label", "grade", "explanation")},
@@ -33,15 +46,25 @@ def view(db: Session, k: Correction, internal: bool = True) -> dict:
     if internal:
         out["by"] = k.by
     else:  # للجمهور (corrections.json): ما يمر بالصفحة العامة نفسه
-        from marsad.observatory import privacy
-
-        def pub(t):
-            return (privacy.public_claim_text(c, t) if c is not None else privacy.scrub(t)) if t else t
-
-        out["claim"], out["reason"] = pub(out["claim"]), pub(out["reason"])
+        out["claim"], out["reason"] = _claim_line(db, c), _pub(db, c, out["reason"])
         for side in ("before", "after"):
-            out[side]["explanation"] = pub(out[side].get("explanation"))
+            out[side]["explanation"] = _pub(db, c, out[side].get("explanation"))
+        page = _page_path(db, c)
+        if page:
+            out["page"] = page
     return out
+
+
+def _page_path(db: Session, c: Claim | None) -> str:
+    if c is None:
+        return ""
+    try:
+        from marsad.deskx import pages
+
+        p = pages.page_for(db, c)
+        return f"/public/v/{p.token}" if p is not None and pages.settings(db)["verdict_pages"] else ""
+    except Exception:  # noqa: BLE001 — رابط الصفحة إضافة لا تمنع السجل
+        return ""
 
 
 def listing(db: Session, public_only: bool = False) -> list[Correction]:
@@ -56,26 +79,27 @@ def is_public(db: Session) -> bool:
 
 
 def public_html(db: Session) -> str:
-    from marsad.core.branding import org_display_name
+    """سجل التصحيحات للجمهور: الحكم الحالي وسطر الحقيقة أولًا، ثم ما يُتداول قصيرًا محايدًا (دون «انشروها»)، ثم ما كان
+    وما صار وسببه، ورابط صفحة الحكم إن وُجدت. باسم غرفة الأخبار وبتوقيتها (r5 B8، B10)."""
+    from marsad.core.arabic import tz_ar
+    from marsad.core.exports import context
+    from marsad.core.public_page import org_name, shell
 
-    org = org_display_name(db)
-    tz = ZoneInfo("Asia/Amman")
+    org = org_name(db)
+    tz = context(db).tz
     rows = []
-    from marsad.observatory import privacy
-
     for k in listing(db, public_only=True):
         c = db.get(Claim, k.claim_id)
-        # صفحة عامة: دون هواتف وأرقام هوية وحسابات أبدًا، ودون أسماء الأشخاص العاديين إن عُلّم الادّعاء بذلك
-        def pub(t: str) -> str:
-            return privacy.public_claim_text(c, t) if c is not None else privacy.scrub(t)
-
-        rows.append(f"""<article><time datetime="{k.at.astimezone(tz).date().isoformat()}">{date_ar(k.at.astimezone(tz))}</time><h2>«{escape(pub(c.text) if c else '')}»</h2>
+        when = k.at.astimezone(tz)
+        truth = _pub(db, c, " ".join((k.after.get("explanation") or "").split()))
+        page = _page_path(db, c)
+        more = f'<p><a href="{page}">كيف تحققنا</a></p>' if page else ""
+        rows.append(f"""<article><time datetime="{when.date().isoformat()}">{date_ar(when)}</time>
+<h2>الحكم: {escape(k.after.get('label', ''))}{(': ' + escape(truth)) if truth else ''}</h2>
+<p class="mu">يُتداول: «{escape(_claim_line(db, c))}»</p>
 <p><b>كان الحكم:</b> {escape(k.before.get('label', ''))} · <b>صار:</b> {escape(k.after.get('label', ''))}</p>
-<p><b>سبب التصحيح:</b> {escape(pub(k.reason or '') or '—')}</p>
-<p class="m">{escape(pub(k.after.get('explanation') or ''))}</p></article>""")
+<p><b>سبب التصحيح:</b> {escape(_pub(db, c, k.reason or '') or '—')}</p>{more}</article>""")
     body = "".join(rows) or "<p>لا تصحيحات حتى الآن.</p>"
-    return f"""<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>سجل التصحيحات — {escape(org)}</title>
-<style>body{{font-family:system-ui,'Noto Sans Arabic',sans-serif;max-width:760px;margin:24px auto;padding:0 16px;line-height:1.8;color:#18202a}}
-article{{border-bottom:1px solid #dde1e5;padding:14px 0}}h2{{font-size:17px;margin:4px 0}}time,.m{{color:#5b6673;font-size:14px}}</style>
-<h1>سجل التصحيحات</h1><p class="m">{escape(org)} يصحّح أحكامه علنًا حين تظهر أدلة جديدة. كل تصحيح بما كان وما صار وسببه.</p>{body}</html>"""
+    head = (f'<h1>سجل التصحيحات</h1><p class="mu">{escape(org)} يصحّح أحكامه علنًا حين تظهر أدلة جديدة. '
+            f"كل تصحيح بما كان وما صار وسببه. التواريخ بتوقيت {escape(tz_ar(str(tz)))}.</p>")
+    return shell(db, "سجل التصحيحات", head + body)

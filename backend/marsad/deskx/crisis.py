@@ -115,19 +115,67 @@ def add_entry(db: Session, actor: User, e: CrisisEvent, text: str) -> CrisisEntr
     return x
 
 
-def approve_entry(db: Session, actor: User, x: CrisisEntry, privacy_ok: bool) -> CrisisEntry:
+def entry_suspects(text: str) -> list[dict]:
+    """الأسماء المُبرزة في سطر قبل اعتماده، لعرض «استبدله بـ«مواطن»» و«أبقِه» كما في البطاقة."""
+    from marsad.observatory import privacy
+
+    return [{"text": f["text"], "why": f["why"], "suggestion": f["suggestion"]} for f in privacy.scan(text)]
+
+
+def approve_entry(db: Session, actor: User, x: CrisisEntry, privacy_ok: bool, names: dict | None = None) -> CrisisEntry:
+    """اعتماد سطر للصفحة العامة. names: {الاسم: «مواطن»/«مواطنة»/«شخص» أو "keep"}: قرار المحرر في كل اسم مُبرز،
+    كما في فحص خصوصية البطاقة (r5 B9). ما بقي مُبرزًا دون قرار يحتاج تأكيد privacy_ok."""
     from marsad.observatory import privacy
 
     if x.status == "approved":
         return x
-    flagged = privacy.scan(x.text)
+    t = x.text
+    names = {k: v for k, v in (names or {}).items() if k and v}
+    for name, by in sorted(names.items(), key=lambda kv: -len(kv[0])):
+        if by not in (*privacy.REPLACEMENTS, "keep"):
+            raise CrisisError("اختر: استبدله بـ«مواطن» أو «مواطنة» أو «شخص»، أو أبقِه.")
+        if by != "keep":
+            t = privacy.replace(t, name, by)
+    flagged = [f for f in privacy.scan(t) if names.get(f["text"]) != "keep"]
     if flagged and not privacy_ok:
         raise CrisisError(privacy.CHECK_MSG)
-    x.text = privacy.scrub(x.text)
+    x.text = public_text(db, t)
     x.status, x.approved_by, x.approved_at = "approved", actor.id, utcnow()
     db.flush()
-    record(db, actor, "crisis.entry_approve", "crisis", str(x.event_id), None, {"entry": x.id})
+    record(db, actor, "crisis.entry_approve", "crisis", str(x.event_id), None,
+           {"entry": x.id, **({"names": {k: v for k, v in names.items()}} if names else {})})
     return x
+
+
+def public_text(db: Session | None, t: str) -> str:
+    """نص سطر عام: دون هواتف وحسابات وأرقام هوية، إلا الأرقام الرسمية المسموحة (طوارئ وخطوط الجهات)،
+    ودون «[رقم هاتف محذوف]» وما يدل عليه (r5 B9)."""
+    from marsad.observatory import privacy, public_out
+
+    return public_out._drop_gone(privacy.scrub(t, public_out.allowed_numbers(db, t)))
+
+
+def approve_summary(db: Session, actor: User, e: CrisisEvent, privacy_ok: bool = False) -> CrisisEvent:
+    """«ما نعرفه» و«ما لم يُتحقق منه بعد» للصفحة العامة: يعتمدهما محرّر كسطر آخر، وتُحفظ نسخة المعتمد وحدها."""
+    from marsad.observatory import privacy
+
+    known, unknown = (e.known or "").strip(), (e.unknown or "").strip()
+    if not known and not unknown:
+        raise CrisisError("اكتب «ما نعرفه» أو «ما لم يُتحقق منه بعد» أولًا.")
+    if (privacy.scan(known) or privacy.scan(unknown)) and not privacy_ok:
+        raise CrisisError(privacy.CHECK_MSG)
+    e.public_summary = {"known": public_text(db, known), "unknown": public_text(db, unknown), "by": actor.id, "at": utcnow().isoformat()}
+    e.updated_at = utcnow()
+    db.flush()
+    record(db, actor, "crisis.summary_approve", "crisis", str(e.id), None, {"known": bool(known), "unknown": bool(unknown)})
+    return e
+
+
+def withdraw_summary(db: Session, actor: User, e: CrisisEvent) -> CrisisEvent:
+    e.public_summary = None
+    db.flush()
+    record(db, actor, "crisis.summary_withdraw", "crisis", str(e.id), None, None)
+    return e
 
 
 def withdraw_entry(db: Session, actor: User, x: CrisisEntry) -> CrisisEntry:
@@ -193,33 +241,60 @@ def view(db: Session, e: CrisisEvent, tz, full: bool = True) -> dict:
         out["links"] = [_link_view(db, x) for x in links]
         entries = db.scalars(select(CrisisEntry).where(CrisisEntry.event_id == e.id).order_by(CrisisEntry.id.desc()))
         out["entries"] = [{"id": x.id, "text": x.text, "status": x.status,
-                           "at": x.created_at.astimezone(tz).strftime("%H:%M"), "date": date_ar(x.created_at.astimezone(tz))}
+                           "at": x.created_at.astimezone(tz).strftime("%H:%M"), "date": date_ar(x.created_at.astimezone(tz)),
+                           **({"suspects": entry_suspects(x.text)} if x.status == "draft" else {})}
                           for x in entries]
+    ps = e.public_summary or {}
+    out["summary"] = {"approved": bool(ps), "known": ps.get("known", ""), "unknown": ps.get("unknown", ""),
+                      "stale": bool(ps) and (ps.get("known", "") != public_text(db, (e.known or "").strip())
+                                             or ps.get("unknown", "") != public_text(db, (e.unknown or "").strip())),
+                      "suspects": entry_suspects((e.known or "") + "\n" + (e.unknown or ""))}
     return out
 
 
-def public_html(db: Session, e: CrisisEvent, tz, org: str) -> str:
+def public_html(db: Session, e: CrisisEvent, tz, org: str = "") -> str:
+    """الصفحة المتجددة: «ما نعرفه» و«ما لم يُتحقق منه بعد» كما اعتمدهما محرّر، ثم السطور المعتمدة، و«آخر تحديث»،
+    وتتجدد كل دقيقتين دون JavaScript، بتوقيت غرفة الأخبار (r5 B9)."""
     from html import escape
 
-    from marsad.observatory import privacy
+    from marsad.core.arabic import tz_ar
+    from marsad.core.public_page import shell
 
     rows = db.scalars(select(CrisisEntry).where(CrisisEntry.event_id == e.id, CrisisEntry.status == "approved")
                       .order_by(CrisisEntry.approved_at.desc()).limit(200)).all()
     items = "".join(f"<li><time>{escape(date_ar(x.approved_at.astimezone(tz)))} {x.approved_at.astimezone(tz):%H:%M}</time>"
-                    f"<p>{escape(privacy.scrub(x.text))}</p></li>" for x in rows) or "<li><p>لا تحديثات معتمدة بعد.</p></li>"
-    closed = "<p class=s>انتهت متابعة هذا الحدث.</p>" if e.status == "closed" else "<p class=s>صفحة متجددة: كل سطر هنا راجعه محرّر قبل نشره.</p>"
-    return f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>{escape(e.title)} — {escape(org)}</title>
-<style>body{{font-family:system-ui,'Noto Sans Arabic',Tahoma,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;line-height:1.8;color:#18202a}}
-h1{{font-size:22px}}ul{{list-style:none;padding:0}}li{{border-bottom:1px solid #e2e8f0;padding:10px 0}}time{{color:#64748b;font-size:13px}}p{{margin:4px 0}}.s{{color:#64748b;font-size:14px}}</style>
-</head><body><h1>{escape(e.title)}</h1>{closed}<ul>{items}</ul><p class=s>{escape(org)} · بتوقيت عمّان</p></body></html>"""
+                    f"<p>{escape(public_text(db, x.text))}</p></li>" for x in rows) or "<li><p>لا تحديثات معتمدة بعد.</p></li>"
+    ps = e.public_summary or {}
+    summary = ""
+    if ps.get("known"):
+        summary += "<h2>ما نعرفه</h2>" + "".join(f"<p>{escape(t)}</p>" for t in ps["known"].split("\n") if t.strip())
+    if ps.get("unknown"):
+        summary += "<h2>ما لم يُتحقق منه بعد</h2>" + "".join(f"<p>{escape(t)}</p>" for t in ps["unknown"].split("\n") if t.strip())
+    closed = e.status == "closed"
+    state = "<p class=mu>انتهت متابعة هذا الحدث.</p>" if closed else "<p class=mu>صفحة متجددة: كل سطر هنا راجعه محرّر قبل نشره.</p>"
+    stamps = [x.approved_at for x in rows if x.approved_at]
+    if ps.get("at"):
+        from datetime import datetime
+
+        try:
+            stamps.append(datetime.fromisoformat(ps["at"]))
+        except ValueError:
+            pass
+    last = max(stamps) if stamps else None
+    zone = tz_ar(str(tz))
+    upd = (f"<p class=mu>آخر تحديث: {date_ar(last.astimezone(tz))} الساعة {last.astimezone(tz):%H:%M} بتوقيت {escape(zone)}</p>"
+           if last else f"<p class=mu>الأوقات بتوقيت {escape(zone)}</p>")
+    body = f"<h1>{escape(e.title)}</h1>{state}{upd}{summary}<h2>آخر ما اعتمدناه</h2><ul class=l>{items}</ul>"
+    return shell(db, e.title, body, refresh=None if closed else 120)
 
 
 def handover(db: Session, user: User, e: CrisisEvent, tz) -> str:
     """نص تسليم المناوبة: الملخص، وما لم يُتحقق منه بعد، والشائعات المفتوحة، وما فعلتُه اليوم في هذا الحدث."""
     v = view(db, e, tz)
     open_claims = [x for x in v["links"] if x["kind"] == "claim" and x["extra"] in ("جديدة", "قيد التحقق", "")]
-    lines = [f"تسليم مناوبة — {e.title} ({date_ar(utcnow().astimezone(tz))} {utcnow().astimezone(tz):%H:%M} بتوقيت عمّان)", "",
+    from marsad.core.arabic import tz_ar
+
+    lines = [f"تسليم مناوبة — {e.title} ({date_ar(utcnow().astimezone(tz))} {utcnow().astimezone(tz):%H:%M} بتوقيت {tz_ar(str(tz))})", "",
              "ما نعرفه:", e.known or "—", "", "ما لم يُتحقق منه بعد:", e.unknown or "—", "", "شائعات مفتوحة:"]
     lines += [f"• #{x['ref_id']} {x['title']}" for x in open_claims] or ["—"]
     try:

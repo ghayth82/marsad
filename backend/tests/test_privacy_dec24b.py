@@ -325,7 +325,9 @@ def test_pdpl_lookup_covers_senders_evidence_verdicts_and_phone_formats(admin):
     assert r.status_code in (200, 201), r.text
     rid = r.json()["id"]
     found = {s["key"]: s for s in admin.get(f"/api/pdpl/requests/{rid}/find").json()["found"]}
-    assert found["senders"]["count"] == 1 and str(cid) in found["senders"]["rows"][0] and "+962" not in found["senders"]["rows"][0]
+    # دون «رؤية أرقام المرسلين»: عدد فقط، بلا رقم الشائعة ولا الرقم (r2 B7، 25 ديسمبر)
+    assert found["senders"]["count"] == 1 and f"#{cid}" not in found["senders"]["rows"][0] and "+962" not in found["senders"]["rows"][0]
+    assert "شائعة واحدة" in found["senders"]["rows"][0]
     assert found["evidence"]["count"] == 1 and found["verdicts"]["count"] == 1
     admin.put("/api/admin/privacy/senders", json={"view": "all"})
     found = {s["key"]: s for s in admin.get(f"/api/pdpl/requests/{rid}/find").json()["found"]}

@@ -659,6 +659,10 @@ def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, not
 
         if previous is None:  # حكم أُعيد فتحه بعد تعديل النص: التصحيح يُقاس عليه
             previous = next((x for x in reversed(c.verdicts) if x.status == "reopened"), None)
+        if previous is not None and previous.id != v.id and not (v.published_url or "").strip() and (previous.published_url or "").strip():
+            # المقال يُحدَّث عادةً في مكانه: رابطه ينتقل إلى الحكم المصحِّح فلا تختفي من الردود وClaimReview (r5 B7)
+            v.published_url = previous.published_url
+            v.meta = {**(v.meta or {}), "published_url_from": previous.id}
         if previous is not None and previous.id != v.id and (previous.label, previous.evidence_grade) != (v.label, v.evidence_grade):
             corrections.record_correction(db, c, previous, v, pending_c.get("reason", "") if pending_c.get("verdict_id") == v.id else "", user.id)
             event = "verdict.corrected"

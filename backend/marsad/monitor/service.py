@@ -173,15 +173,6 @@ def check_source(db: Session, src: Source, fetch_full: bool = True, commit_every
         return _check_source(db, src, fetch_full, commit_every)
 
 
-def _check_source(db: Session, src: Source, fetch_full: bool = True, commit_every: int = 0) -> dict:
-    """يفحص المصدر الآن. أي خطأ يُسجَّل؛ وبعد 3 أخطاء متتالية يصل تنبيه، فلا يتوقف مصدر بصمت."""
-    now = utcnow()
-    # SQLite يقفل القاعدة كلها ما دامت الكتابة مفتوحة، وطلبات الشبكة (الاكتشاف، الخلاصة، المقال الكامل) قد تطول؛
-    # فنحفظ قبل كل طلب شبكة وبعد كل مادة هناك، حتى لا ينتظر غيرنا (رفع ملف، اعتماد حكم) خلف فحص مصدر بطيء.
-    per_entry = db.get_bind().dialect.name == "sqlite"
-    if per_entry:
-        db.commit()
-    if (src.meta or {}).get("auto_discover"):
 def _device_offline(db: Session, err: Exception, now: datetime) -> bool:
     """خطأ شبكة والجهاز نفسه دون إنترنت: لا يُعدّ عطلًا في المصدر (تنبيه واحد للجهاز كله بدل تنبيه لكل مصدر)."""
     from marsad.ops import netstate
@@ -193,6 +184,15 @@ def _device_offline(db: Session, err: Exception, now: datetime) -> bool:
         return False
 
 
+def _check_source(db: Session, src: Source, fetch_full: bool = True, commit_every: int = 0) -> dict:
+    """يفحص المصدر الآن. أي خطأ يُسجَّل؛ وبعد 3 أخطاء متتالية يصل تنبيه، فلا يتوقف مصدر بصمت."""
+    now = utcnow()
+    # SQLite يقفل القاعدة كلها ما دامت الكتابة مفتوحة، وطلبات الشبكة (الاكتشاف، الخلاصة، المقال الكامل) قد تطول؛
+    # فنحفظ قبل كل طلب شبكة وبعد كل مادة هناك، حتى لا ينتظر غيرنا (رفع ملف، اعتماد حكم) خلف فحص مصدر بطيء.
+    per_entry = db.get_bind().dialect.name == "sqlite"
+    if per_entry:
+        db.commit()
+    if (src.meta or {}).get("auto_discover"):
         # مصدر من قائمة مستوردة: نكتشف نوعه وطريقة قراءته في أول فحص
         from marsad.monitor.discover import discover
 
@@ -206,6 +206,8 @@ def _device_offline(db: Session, err: Exception, now: datetime) -> bool:
                 src.outlet.website = info["url"]
         except Exception as err:  # noqa: BLE001 — عطل مصدر يُسجَّل ولا يوقف البقية
             src.last_checked_at = now
+            if _device_offline(db, err, now):
+                return {"new": 0, "error": "", "offline": True}
             src.consecutive_errors += 1
             src.last_error = f"تعذّر اكتشاف المصدر: {err}"
             if src.consecutive_errors >= ERRORS_BEFORE_ALERT and src.status != "error":
@@ -215,8 +217,6 @@ def _device_offline(db: Session, err: Exception, now: datetime) -> bool:
     reader = readers.READERS.get(src.kind)
     if src.kind == "social":
         from functools import partial
-            if _device_offline(db, err, now):
-                return {"new": 0, "error": "", "offline": True}
 
         from marsad.monitor import social
 
@@ -232,6 +232,8 @@ def _device_offline(db: Session, err: Exception, now: datetime) -> bool:
         entries, meta = reader(src.read_url or src.url, dict(src.meta or {}))
     except Exception as err:  # noqa: BLE001 — كل عطل يُسجَّل ولا يوقف بقية المصادر
         msg = str(err) if isinstance(err, fetch.FetchError) else f"عطل في القراءة: {err.__class__.__name__}"
+        if _device_offline(db, err, now):
+            return {"new": 0, "error": "", "offline": True}
         src.consecutive_errors += 1
         src.last_error = msg
         if src.consecutive_errors >= ERRORS_BEFORE_ALERT and src.status != "error":
@@ -241,8 +243,6 @@ def _device_offline(db: Session, err: Exception, now: datetime) -> bool:
     if src.status == "error":
         db.add(Notification(kind="source.recovered", text=f"عاد رصد المصدر «{src.title or src.url}» للعمل."))
     # علامة الطلب المشروط (ETag/Last-Modified) لا تُحفظ إلا بعد حفظ كل المواد: إن تعطّل الحفظ في منتصفه
-        if _device_offline(db, err, now):
-            return {"new": 0, "error": "", "offline": True}
     # يعيد الفحص القادم قراءة الخلاصة كاملة، ولا يرد الموقع «لم يتغير» (304) فتضيع المواد الباقية بصمت.
     cond = {k: meta[k] for k in COND_KEYS if meta.get(k)}
     src.meta = {**(src.meta or {}), **{k: v for k, v in meta.items() if v and k not in COND_KEYS}}
@@ -296,6 +296,7 @@ def recheck_item(db: Session, item: Item) -> str:
     item.last_checked_at = now
     if item.source.kind in ("telegram", "youtube", "gdelt", "social"):
         return "same"  # تعديل منشورات المنصات يُتتبّع بإعادة قراءة القناة، لا الصفحة
+    cond = (item.meta or {}).get("recheck") or {}
     try:
         r = fetch.get(item.url, etag=cond.get("etag", ""), last_modified=cond.get("last_modified", ""))
     except fetch.FetchError as err:
@@ -305,9 +306,13 @@ def recheck_item(db: Session, item: Item) -> str:
                 item.version += 1
                 _version(item, "delete", None, now)
                 return "delete"
-    cond = (item.meta or {}).get("recheck") or {}
             return "same"
         return "same"  # خطأ مؤقت: لا نستنتج حذفًا
+    if r.status_code == 304:
+        return "same"  # الطلب المشروط: الموقع يقول «لم تتغير» دون أن يرسل الصفحة
+    new_cond = {k: v for k, v in (("etag", r.headers.get("etag", "")), ("last_modified", r.headers.get("last-modified", ""))) if v}
+    if new_cond != cond and item.status != "deleted":
+        item.meta = {**(item.meta or {}), "recheck": new_cond}
     x = extract(r.content, item.url, r.headers.get("content-type", ""))
     title = x["title"] or item.title
     text = x["text"] or item.text
@@ -317,11 +322,6 @@ def recheck_item(db: Session, item: Item) -> str:
     change = "restore" if item.status == "deleted" else "edit"
     item.title, item.text, item.content_hash = title, text, h
     item.status = "edited" if change == "edit" else ("edited" if item.version > 1 else "live")
-    if r.status_code == 304:
-        return "same"  # الطلب المشروط: الموقع يقول «لم تتغير» دون أن يرسل الصفحة
-    new_cond = {k: v for k, v in (("etag", r.headers.get("etag", "")), ("last_modified", r.headers.get("last-modified", ""))) if v}
-    if new_cond != cond and item.status != "deleted":
-        item.meta = {**(item.meta or {}), "recheck": new_cond}
     item.version += 1
     _version(item, change, archive_html(r.content, now, item.source.outlet.name if item.source and item.source.outlet else "", title), now)
     _analyze(db, item)
@@ -334,7 +334,10 @@ def due_sources(db: Session, now: datetime | None = None) -> list[Source]:
     out = []
     from marsad.monitor import social
 
+    from marsad.ops import netstate
+
     ready = {p for p in social.PLATFORMS if social.configured(db, p)}
+    slow = netstate.METERED_SOURCE_FACTOR if netstate.metered(db) else 1  # «اتصال محدود»: كل مصدر أبطأ أربع مرات
     for s in db.scalars(select(Source).where(Source.active.is_(True))):
         if s.kind == "social" and (s.meta or {}).get("platform") not in ready:
             continue  # موصل بلا مزوّد: لا فحص حتى يُضاف المفتاح
@@ -343,16 +346,20 @@ def due_sources(db: Session, now: datetime | None = None) -> list[Source]:
     return out
 
 
-    from marsad.ops import netstate
-
 def items_to_recheck(db: Session, now: datetime | None = None, limit: int = 200) -> list[Item]:
-    slow = netstate.METERED_SOURCE_FACTOR if netstate.metered(db) else 1  # «اتصال محدود»: كل مصدر أبطأ أربع مرات
     """أحدث 48 ساعة: كل ساعتين. حتى 7 أيام: يوميًا."""
     now = now or utcnow()
     q = select(Item).where(Item.captured_at >= now - timedelta(days=7), or_(
         Item.last_checked_at.is_(None),
         (Item.captured_at >= now - timedelta(hours=48)) & (Item.last_checked_at <= now - timedelta(hours=2)),
         Item.last_checked_at <= now - timedelta(days=1)))
+    from marsad.ops import netstate
+
+    if netstate.metered(db):
+        # «اتصال محدود»: ما يرتبط بشائعة أو تحقيق فقط (تعديله أو حذفه يهم الحكم)
+        from marsad.models.claims import ClaimItem, Evidence
+
+        q = q.where(or_(Item.id.in_(select(ClaimItem.item_id)), Item.id.in_(select(Evidence.item_id).where(Evidence.item_id.is_not(None)))))
     return list(db.scalars(q.order_by(Item.last_checked_at).limit(limit)))
 
 
@@ -362,11 +369,4 @@ def find_or_create_outlet(db: Session, name: str, website: str = "", logo: str =
         o = Outlet(name=name, website=website, logo_url=logo, kind=kind)
         db.add(o)
         db.flush()
-    from marsad.ops import netstate
-
-    if netstate.metered(db):
-        # «اتصال محدود»: ما يرتبط بشائعة أو تحقيق فقط (تعديله أو حذفه يهم الحكم)
-        from marsad.models.claims import ClaimItem, Evidence
-
-        q = q.where(or_(Item.id.in_(select(ClaimItem.item_id)), Item.id.in_(select(Evidence.item_id).where(Evidence.item_id.is_not(None)))))
     return o

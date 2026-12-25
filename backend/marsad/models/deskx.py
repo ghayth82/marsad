@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from marsad.db import Base, UTCDateTime, utcnow
@@ -72,6 +72,8 @@ class CrisisEvent(Base):
     status: Mapped[str] = mapped_column(String(10), default="active", index=True)  # active | closed
     known: Mapped[str] = mapped_column(Text, default="")
     unknown: Mapped[str] = mapped_column(Text, default="")
+    # «ما نعرفه / ما لم يُتحقق منه» كما اعتمده محرّر للصفحة العامة: {known, unknown, by, at} (r5 B9، 0033)
+    public_summary: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     public_token: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

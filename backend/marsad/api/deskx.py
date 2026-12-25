@@ -61,6 +61,7 @@ def _claim(db: Session, cid: int) -> Claim:
 
 class LinkIn(BaseModel):
     url: str = Field(min_length=3, max_length=2000)
+    mode: str = "direct"  # direct | archive | offline («دون فتح»): r2 B10
 
 
 class LinkAttachIn(LinkIn):
@@ -72,7 +73,7 @@ def link_check(body: LinkIn, _: User = Depends(LINKS), db: Session = Depends(get
     from marsad.deskx import links
 
     try:
-        return links.inspect(db, body.url)
+        return links.inspect(db, body.url, mode=body.mode)
     except links.LinkError as e:
         raise HTTPException(422, str(e)) from None
 
@@ -83,7 +84,7 @@ def link_attach(body: LinkAttachIn, user: User = Depends(any_of("claims.create")
 
     c = _claim(db, body.claim_id)
     try:
-        r = links.inspect(db, body.url)
+        r = links.inspect(db, body.url, mode=body.mode)
     except links.LinkError as e:
         raise HTTPException(422, str(e)) from None
     e = Evidence(claim_id=c.id, kind="check", title=links.summary(r)[:400], url=r["url"][:1000], grade=links.GRADE,
@@ -489,6 +490,7 @@ class EntryIn(BaseModel):
 
 class ApproveEntryIn(BaseModel):
     privacy_ok: bool = False
+    names: dict[str, str] | None = None  # {الاسم: «مواطن»/«مواطنة»/«شخص» أو "keep"} كما في فحص خصوصية البطاقة (r5 B9)
 
 
 class PublicIn(BaseModel):
@@ -607,11 +609,35 @@ def crisis_entry_approve(xid: int, body: ApproveEntryIn, user: User = Depends(ED
 
     x = _entry(db, xid)
     try:
-        crisis.approve_entry(db, user, x, body.privacy_ok)
+        crisis.approve_entry(db, user, x, body.privacy_ok, body.names)
     except crisis.CrisisError as e:
         raise HTTPException(409, str(e)) from None
     db.commit()
     return crisis.view(db, _event(db, x.event_id), _tz(db))
+
+
+@router.post("/crisis/{eid}/summary/approve")
+def crisis_summary_approve(eid: int, body: ApproveEntryIn, user: User = Depends(EDITOR), db: Session = Depends(get_db)):
+    """«ما نعرفه / ما لم يُتحقق منه بعد» للصفحة العامة: يعتمده محرّر (r5 B9)."""
+    from marsad.deskx import crisis
+
+    e = _event(db, eid)
+    try:
+        crisis.approve_summary(db, user, e, body.privacy_ok)
+    except crisis.CrisisError as x:
+        raise HTTPException(409, str(x)) from None
+    db.commit()
+    return crisis.view(db, e, _tz(db))
+
+
+@router.delete("/crisis/{eid}/summary")
+def crisis_summary_withdraw(eid: int, user: User = Depends(EDITOR), db: Session = Depends(get_db)):
+    from marsad.deskx import crisis
+
+    e = _event(db, eid)
+    crisis.withdraw_summary(db, user, e)
+    db.commit()
+    return crisis.view(db, e, _tz(db))
 
 
 @router.post("/crisis/entries/{xid}/withdraw")
@@ -702,20 +728,25 @@ def reply_pending(_: User = Depends(WORK), db: Session = Depends(get_db)):
 class PagesIn(BaseModel):
     verdict_pages: bool | None = None
     tip_form: bool | None = None
+    public_base: str | None = Field(None, max_length=300)  # «عنوان الصفحات العامة» (r5 B11)
+    allowed_numbers: list[str] | None = Field(None, max_length=30)  # «أرقام رسمية مسموحة» في النص العام (r5 B9)
 
 
 @router.get("/admin/public-pages")
 def pages_cfg(_: User = Depends(current_user), db: Session = Depends(get_db)):
     from marsad.deskx import pages
 
-    return pages.settings(db)
+    return pages.settings_view(db)
 
 
 @router.put("/admin/public-pages")
 def pages_cfg_save(body: PagesIn, user: User = Depends(ADMIN), db: Session = Depends(get_db)):
     from marsad.deskx import pages
 
-    s = pages.save_settings(db, user, **body.model_dump())
+    try:
+        s = pages.save_settings(db, user, **body.model_dump())
+    except pages.PageError as e:
+        raise HTTPException(422, str(e)) from None
     record(db, user, "public_pages.config", "setting", pages.PAGES_KEY, None, s)
     db.commit()
     return s
@@ -768,10 +799,17 @@ def _closed(db: Session):
 
 
 @public.get("/public/v/{token}", include_in_schema=False)
-def public_verdict(token: str, db: Session = Depends(get_db)):
+def public_verdict(token: str, request: Request, db: Session = Depends(get_db)):
+    from marsad.api.deps import SESSION_COOKIE
+    from marsad.core.public_page import is_preview_bot
     from marsad.deskx import pages
 
-    html = pages.verdict_html(db, token[:64])
+    target = pages.redirect_for(db, token[:64])  # رابط قديم قبل أن يصير الرابط ثابتًا: إلى الصفحة الحالية (r5 B3)
+    if target:
+        return RedirectResponse(target, status_code=302)
+    # برامج معاينة الروابط (واتساب، إكس، تيليغرام…) والمستخدمون الداخلون لا يُعدّون مشاهدات (r5 B13)
+    count = not is_preview_bot(request.headers.get("user-agent", "")) and not request.cookies.get(SESSION_COOKIE)
+    html = pages.verdict_html(db, token[:64], count=count)
     try:
         db.commit()
     except Exception:  # noqa: BLE001 — العدّاد لا يمنع العرض
@@ -789,7 +827,7 @@ def public_live(token: str, db: Session = Depends(get_db)):
     e = db.scalar(select(CrisisEvent).where(CrisisEvent.public_token == token[:64]))
     if e is None:
         return _closed(db)
-    return _html(crisis.public_html(db, e, _tz(db), pages._org(db)))
+    return _html(crisis.public_html(db, e, _tz(db)))
 
 
 @public.get("/public/tip", include_in_schema=False)

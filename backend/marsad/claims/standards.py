@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 
 from sqlalchemy import select
@@ -144,43 +145,82 @@ def _iso(d: datetime | None) -> str | None:
     return d.date().isoformat() if d else None
 
 
+RATING_EN = {"صحيح": "True", "صحيح جزئيًا": "Partly true", "مضلل": "Misleading", "مفبرك": "False", "غير مؤكد": "Unproven"}
+SPEAKER_TYPES = {"person": "شخص", "org": "جهة", "anon": "حساب مجهول"}
+_ORG_WORDS = re.compile(r"وزار|هيئ|حكوم|دائر|بلدي|مديري|مؤسس|شرك|جامع|مجلس|نقاب|حزب|أمان|امان|قنا[ةه]|صحيف|جريد|موقع|وكال|منظم|جمعي|مركز|"
+                        r"ministry|agency|company|council|party|news|channel|tv\b", re.I)
+_ANON_WORDS = re.compile(r"مجهول|حساب|صفح[ةه]|مستخدم|ناشط|منشور|anonymous|account|user", re.I)
+
+
+def claim_lang(c: Claim) -> str:
+    """لغة نص الشائعة لـClaimReview والموجز (r4 B6): ما اختاره المحرر، وإلا من الحروف (عربية أم لاتينية)."""
+    m = (c.meta or {}).get("lang")
+    if m in ("ar", "en"):
+        return m
+    t = c.text or ""
+    ar = len(re.findall(r"[\u0600-\u06FF]", t))
+    lat = len(re.findall(r"[A-Za-z]", t))
+    return "en" if lat > ar * 2 and lat >= 10 else "ar"
+
+
+def speaker_type(c: Claim) -> str:
+    """نوع قائل الادّعاء: ما اختاره المحرر، وإلا تخمين من الاسم («وزارة…» جهة، «حساب مجهول…» حساب مجهول)."""
+    m = (c.meta or {}).get("speaker_type")
+    if m in SPEAKER_TYPES:
+        return m
+    sp = (c.speaker or "").strip()
+    if not sp:
+        return ""
+    if _ANON_WORDS.search(sp):
+        return "anon"
+    return "org" if _ORG_WORDS.search(sp) else "person"
+
+
 def claimreview(db: Session, c: Claim, auth: dict | None = None) -> dict | None:
-    """ClaimReview للحكم المعتمد الذي له رابط مقال منشور للعامة. لا يُكتب فيه عنوان البرنامج الداخلي أبدًا."""
+    """ClaimReview للحكم المعتمد الذي له رابط مقال منشور للعامة. لا يُكتب فيه عنوان البرنامج الداخلي أبدًا.
+    بقواعد Google الحالية (r5 B12): claimReviewed قصير محايد (75 حرفًا)، وfirstAppearance وحده، ونوع القائل
+    (شخص/جهة، ويُحذف للحساب المجهول) بعد فحص الخصوصية، ولغة الادّعاء نفسها."""
     from marsad.claims.core import RATING, current_verdict
     from marsad.models.claims import ClaimItem
     from marsad.models.monitoring import Item
+    from marsad.observatory import public_out
 
     v = current_verdict(c, approved_only=True)
     if v is None or not public_url_ok(v.published_url or ""):
         return None
     auth = auth or author(db)
+    lang = claim_lang(c)
     first = db.get(Item, c.first_item_id) if c.first_item_id else None
     if first is None:
         first = db.scalars(select(Item).join(ClaimItem, ClaimItem.item_id == Item.id).where(ClaimItem.claim_id == c.id)
                            .order_by(Item.captured_at).limit(1)).first()
-    rating = {"@type": "Rating", "alternateName": v.sublabel or v.label, "bestRating": 5, "worstRating": 1}
+    name = (RATING_EN.get(v.label, v.label) if lang == "en" else v.sublabel or v.label)
+    rating = {"@type": "Rating", "alternateName": name, "bestRating": 5, "worstRating": 1}
     if v.label in RATING:
         rating["ratingValue"] = RATING[v.label]
     org = {"@type": "Organization", "name": auth["name"]}
     if auth.get("url") and public_url_ok(auth["url"]):
         org["url"] = auth["url"]
     item = {"@type": "Claim", "datePublished": _iso(c.first_seen_at)}
-    if c.speaker:
-        item["author"] = {"@type": "Person", "name": c.speaker}
+    kind = speaker_type(c)
+    if c.speaker and kind in ("person", "org"):
+        who = public_out.clean(db, c, c.speaker, auto=True).strip()
+        if who and who not in ("مواطن", "مواطنة", "شخص") and "محذوف" not in who:
+            item["author"] = {"@type": "Person" if kind == "person" else "Organization", "name": who}
     if first is not None and first.url and public_url_ok(first.url):
-        item["appearance"] = {"@type": "CreativeWork", "url": first.url}
-        item["firstAppearance"] = item["appearance"]
+        item["firstAppearance"] = {"@type": "CreativeWork", "url": first.url}
     item = {k: x for k, x in item.items() if x is not None}
     return {"@context": "https://schema.org", "@type": "ClaimReview", "url": v.published_url.strip(),
             "datePublished": _iso(v.approved_at), "claimReviewed": _public_claim(db, c), "author": org, "reviewRating": rating,
-            "itemReviewed": item, "inLanguage": "ar"}
+            "itemReviewed": item, "inLanguage": lang}
 
 
 def _public_claim(db: Session, c: Claim) -> str:
-    """نص الشائعة في ClaimReview: دون أرقام وحسابات، وبقرارات المحرر في الأسماء، ويُجهَّل ما لم يُقرَّر فيه (يخرج آليًا)."""
+    """نص الشائعة في ClaimReview: قصير محايد (دون «عاجل:» و«انشروها»)، دون أرقام وحسابات، وبقرارات المحرر في الأسماء،
+    ويُجهَّل ما لم يُقرَّر فيه (يخرج آليًا). Google يفضّل أقل من 75 حرفًا."""
     from marsad.observatory import public_out
 
-    return public_out.partner_text(db, c, c.text)
+    return public_out.neutral_claim(db, c, 75, auto=True)
 
 
 def claimreview_status(db: Session, c: Claim) -> dict:
@@ -193,7 +233,9 @@ def claimreview_status(db: Session, c: Claim) -> dict:
     if not public_url_ok(v.published_url or ""):
         return {"ready": False, "published_url": v.published_url or "",
                 "missing": "أضف رابط المقال المنشور على موقعكم (رابط عام يبدأ بـ https)؛ لا يُصدَّر ClaimReview دونه."}
-    return {"ready": True, "missing": "", "published_url": v.published_url}
+    inherited = bool((v.meta or {}).get("published_url_from"))
+    return {"ready": True, "missing": "", "published_url": v.published_url, "inherited": inherited,
+            "inherited_hint": "رابط المقال من الحكم السابق — غيّره إن نشرتم مادة جديدة." if inherited else ""}
 
 
 # ---------- لماذا اخترنا الادّعاء، والتواصل مع صاحبه (IFCN) ----------
@@ -235,7 +277,8 @@ def why_prefill(db: Session, c: Claim) -> str:
 
 def ifcn(c: Claim) -> dict:
     m = c.meta or {}
-    return {"why": m.get("why_chosen") or {}, "contact": m.get("claimant_contact") or {}}
+    return {"why": m.get("why_chosen") or {}, "contact": m.get("claimant_contact") or {},
+            "speaker_type": speaker_type(c), "speaker_type_set": m.get("speaker_type", ""), "lang": claim_lang(c), "lang_set": m.get("lang", "")}
 
 
 # ---------- أزمنة الاستجابة ----------

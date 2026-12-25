@@ -106,8 +106,9 @@ def test_truth_sandwich_grouped_no_evidence_grade_and_tip_pin(admin, make_client
     v = next(s for s in b["sections"] if s["key"] == "verdicts")["body"]
     assert "درجة الدليل" not in v
     assert v.index("**مفبرك**") < v.index("**مضلل**")  # مجمّعة بالحكم، الأخطر أولًا
-    i = v.index("الحقيقة: وجدنا الفيديو")
-    assert i < v.index("المتداول: «فيديو لانهيار جسر عبدون اليوم»", i) < v.index("الحكم: **مضلل**", i)
+    # الحكم وسطر الحقيقة أولًا، ثم ما يُتداول (r5 B10، 25 ديسمبر)
+    i = v.index("الحكم: **مضلل**: وجدنا الفيديو")
+    assert i < v.index("يُتداول: «فيديو لانهيار جسر عبدون اليوم»", i)
     closing = next(s for s in b["sections"] if s["key"] == "closing")["body"]
     assert "0790000000" in closing  # قناة البلاغات المعلنة لا تُحذف
     p = j.put(f"/api/observatory/bulletins/{b['id']}/pin", json={"claim_id": a}).json()

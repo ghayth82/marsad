@@ -63,6 +63,8 @@ class StandardsIn(BaseModel):
     contact_result: str | None = None
     contact_note: str | None = Field(None, max_length=2000)
     contact_skip: str | None = Field(None, max_length=500)  # لماذا لم نتواصل (صاحب الشائعة مجهول مثلًا)
+    speaker_type: str | None = None  # person | org | anon | "" (تخمين) — نوع القائل في ClaimReview (r5 B12)
+    lang: str | None = None  # ar | en | "" (من الحروف) — لغة الشائعة في ClaimReview (r4 B6)
 
 
 class StatementIn(BaseModel):
@@ -313,6 +315,8 @@ def register(router: APIRouter) -> None:
             raise HTTPException(422, "اكتب رابط المقال كما يراه القراء (يبدأ بـ https، على موقعكم العام)، لا عنوان البرنامج.")
         before = v.published_url
         v.published_url = url
+        if (v.meta or {}).get("published_url_from"):  # كتب المحرر الرابط بنفسه: لم يعد «من الحكم السابق»
+            v.meta = {k: x for k, x in (v.meta or {}).items() if k != "published_url_from"}
         record(db, user, "verdict.published_url", "claim", str(cid), {"url": before}, {"url": url, "verdict_id": v.id})
         db.commit()
         return st.claimreview_status(db, c) | {"claimreview": st.claimreview(db, c)}
@@ -349,9 +353,20 @@ def register(router: APIRouter) -> None:
                 old["skip"] = clean_input(body.contact_skip)
             old.update(by=user.id, at=now)
             meta["claimant_contact"] = old
+        for key, val, ok in (("speaker_type", body.speaker_type, st.SPEAKER_TYPES), ("lang", body.lang, {"ar": 1, "en": 1})):
+            if val is None:
+                continue
+            if val and val not in ok:
+                raise HTTPException(422, "اختر نوع القائل: شخص أو جهة أو حساب مجهول." if key == "speaker_type" else "اللغة: العربية أو الإنجليزية.")
+            if val:
+                meta[key] = val
+            else:
+                meta.pop(key, None)
         c.meta = meta
         record(db, user, "claim.standards", "claim", str(cid), None,
-               {"why": bool(body.why), "contact": (meta.get("claimant_contact") or {}).get("result", "")})
+               {"why": bool(body.why), "contact": (meta.get("claimant_contact") or {}).get("result", ""),
+                **({"speaker_type": body.speaker_type} if body.speaker_type is not None else {}),
+                **({"lang": body.lang} if body.lang is not None else {})})
         db.commit()
         return st.ifcn(c)
 
@@ -502,6 +517,9 @@ def register(router: APIRouter) -> None:
             files.append((nm, raw))
         text = d["share"].encode("utf-8")
         files.append((naming.file_name("نص المشاركة", c.text, hashlib.sha256(text).hexdigest(), v.approved_at, ".txt"), text))
+        from marsad.reach.cards import alt_text  # النص البديل للبطاقة لمنصات تقبله (r5 N7)
+
+        files.append(("نص بديل.txt", alt_text(db, c).encode("utf-8")))
         doc = ex.render(claim_doc(db, request, cid), "docx", ctx)
         files.append((ex.file_name("تقرير ادعاء", c.text[:60], "docx", ctx, doc), doc))
         cr = st.claimreview(db, c)
@@ -533,9 +551,6 @@ def card_data(db: Session, c: Claim, link: str = "") -> dict:
     from marsad.core import naming
     from marsad.observatory import public_out
 
-        from marsad.reach.cards import alt_text  # النص البديل للبطاقة لمنصات تقبله (r5 N7)
-
-        files.append(("نص بديل.txt", alt_text(db, c).encode("utf-8")))
     v = next((v for v in reversed(c.verdicts) if v.status == "approved"), None)
     if v is None:
         raise HTTPException(422, "البطاقة لأحكام الشائعات المعتمدة فقط")

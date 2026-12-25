@@ -52,14 +52,48 @@ def settings(db: Session) -> dict:
     return {"verdict_pages": bool(s.get("verdict_pages")), "tip_form": bool(s.get("tip_form"))}
 
 
+def settings_view(db: Session) -> dict:
+    """للواجهة: المفاتيح، و«عنوان الصفحات العامة» وتنبيهه (r5 B11)."""
+    from marsad.core import public_page as pp
+
+    from marsad.observatory import public_out
+
+    base = pp.public_base(db)
+    return {**settings(db), "public_base": base, "public_base_warning": pp.base_warning(base),
+            "allowed_numbers": [x for x in public_out.allowed_list(db) if x not in public_out.BUILTIN_NUMBERS],
+            "builtin_numbers": list(public_out.BUILTIN_NUMBERS)}
+
+
 def save_settings(db: Session, actor, **changes) -> dict:
+    from marsad.core import public_page as pp
+
     s = settings(db)
+    base = changes.pop("public_base", None)
+    nums = changes.pop("allowed_numbers", None)
+    if nums is not None:
+        from marsad.observatory import public_out
+
+        clean = list(dict.fromkeys(" ".join(str(x).split())[:30] for x in nums if public_out._digits(str(x))))[:30]
+        if any(len(public_out._digits(x)) < 3 for x in clean):
+            raise PageError("الرقم الرسمي ثلاث خانات على الأقل.")
+        before = [x for x in public_out.allowed_list(db) if x not in public_out.BUILTIN_NUMBERS]
+        if clean != before:
+            set_setting(db, public_out.ALLOWED_KEY, clean, actor)
+            record(db, actor, "public_pages.allowed_numbers", "setting", public_out.ALLOWED_KEY, {"numbers": before}, {"numbers": clean})
     for k, v in changes.items():
         if k in s and v is not None:
             s[k] = bool(v)
     set_setting(db, PAGES_KEY, s, actor)
+    if base is not None:
+        try:
+            url = pp.check_base(base)
+        except ValueError as e:
+            raise PageError(str(e)) from None
+        if url != pp.public_base(db):
+            record(db, actor, "public_pages.base_url", "setting", pp.BASE_KEY, {"url": pp.public_base(db)}, {"url": url})
+            set_setting(db, pp.BASE_KEY, url, actor)
     db.flush()
-    return s
+    return settings_view(db)
 
 
 def rate_ok(ip: str, bucket: str, per_hour: int, per_day: int | None = None) -> bool:
@@ -79,29 +113,26 @@ def rate_ok(ip: str, bucket: str, per_hour: int, per_day: int | None = None) -> 
     return True
 
 
-def _shell(title: str, body: str, org: str) -> str:
-    return f"""<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="robots" content="noindex"><title>{escape(title)} — {escape(org)}</title>
-<style>body{{font-family:system-ui,'Noto Sans Arabic',Tahoma,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;line-height:1.8;color:#18202a;background:#fff}}
-h1{{font-size:22px}}h2{{font-size:17px;margin-top:24px}}.v{{font-size:20px;font-weight:700;padding:12px 14px;border-radius:10px;background:#f1f5f9}}
-.red{{background:#fee2e2;color:#991b1b}}.green{{background:#dcfce7;color:#166534}}.amber{{background:#fef3c7;color:#92400e}}
-.mu{{color:#64748b;font-size:14px}}label{{display:block;margin-top:12px;font-weight:600}}input,textarea{{width:100%;box-sizing:border-box;font:inherit;padding:8px;border:1px solid #cbd5e1;border-radius:8px}}
-textarea{{min-height:140px}}button{{margin-top:16px;font:inherit;font-weight:700;padding:10px 18px;border:0;border-radius:8px;background:#0f766e;color:#fff}}
-.hp{{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}}.box{{border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin-top:12px}}
-code{{font-size:20px;font-weight:700;letter-spacing:1px}}</style></head><body>{body}
-<p class="mu" style="margin-top:32px">{escape(org)}</p></body></html>"""
+class _Org(str):
+    """اسم الجهة ومعه الجلسة، فيبني `_shell` الغلاف العام الواحد من أي صفحة تمرّر `_org(db)`."""
+
+    db: Session | None = None
+
+
+def _shell(title: str, body: str, org: str = "", db: Session | None = None, **kw) -> str:
+    """الغلاف العام الواحد (core/public_page.shell): اسم الجهة نفسه وروابط التذييل نفسها في كل الصفحات العامة (r5 B8)."""
+    from marsad.core.public_page import shell
+
+    return shell(db if db is not None else getattr(org, "db", None), title, body, **kw)
 
 
 def _org(db: Session) -> str:
-    """اسم الجهة نفسه الذي يظهر في الردود والبطاقات (القالب المشترك)، وإلا الاسم المعروض."""
-    try:
-        from marsad.observatory.public_out import newsroom
+    """اسم الجهة نفسه الذي يظهر في الردود والبطاقات (القالب المشترك)."""
+    from marsad.core.public_page import org_name
 
-        return newsroom(db)["name"]
-    except (ImportError, KeyError):
-        from marsad.core.branding import org_display_name
-
-        return org_display_name(db)
+    o = _Org(org_name(db))
+    o.db = db
+    return o
 
 
 # ---------- صفحة الحكم ----------
@@ -111,7 +142,12 @@ def page_for(db: Session, c: Claim) -> VerdictPage | None:
                       .order_by(VerdictPage.id.desc())).first()
 
 
+def _latest(db: Session, claim_id: int) -> VerdictPage | None:
+    return db.scalars(select(VerdictPage).where(VerdictPage.claim_id == claim_id).order_by(VerdictPage.id.desc())).first()
+
+
 def publish(db: Session, actor: User, c: Claim) -> VerdictPage:
+    """رابط واحد ثابت لكل شائعة (r5 B3): النشر بعد تصحيح أو بعد سحب يعيد الرابط نفسه، فلا يموت QR مطبوع."""
     from marsad.deskx import public
 
     if not settings(db)["verdict_pages"]:
@@ -122,19 +158,24 @@ def publish(db: Session, actor: User, c: Claim) -> VerdictPage:
     if (c.meta or {}).get("confidential") or _in_confidential_case(db, c):
         raise PageError("الشائعة مرتبطة بتحقيق سري، فلا تُنشر لها صفحة عامة.")
     public.build(db, c)  # يرفع NotReviewed إن لم تُراجَع الخصوصية
-    p = page_for(db, c)
-    if p is not None and p.verdict_id == v.id:
+    p = _latest(db, c.id)
+    if p is not None and p.status == "active" and p.verdict_id == v.id:
         return p
-    if p is not None:
-        p.status, p.revoked_at, p.revoked_by = "revoked", utcnow(), actor.id
-    p = VerdictPage(claim_id=c.id, verdict_id=v.id, token=secrets.token_urlsafe(24), created_by=actor.id)
-    db.add(p)
-    db.flush()
-    record(db, actor, "verdict_page.publish", "claim", str(c.id), None, {"page": p.id, "verdict_id": v.id})
+    if p is None:
+        p = VerdictPage(claim_id=c.id, verdict_id=v.id, token=secrets.token_urlsafe(24), created_by=actor.id)
+        db.add(p)
+        db.flush()
+        record(db, actor, "verdict_page.publish", "claim", str(c.id), None, {"page": p.id, "verdict_id": v.id})
+    else:
+        before = {"status": p.status, "verdict_id": p.verdict_id}
+        p.status, p.verdict_id, p.revoked_at, p.revoked_by = "active", v.id, None, None
+        db.flush()
+        record(db, actor, "verdict_page.publish", "claim", str(c.id), before, {"page": p.id, "verdict_id": v.id, "same_link": True})
     return p
 
 
 def revoke(db: Session, actor: User, c: Claim) -> None:
+    """«اسحب الصفحة»: الطريقة الوحيدة لإيقاف الرابط. التصحيح لا يسحبه."""
     p = page_for(db, c)
     if p is None:
         raise PageError("لا صفحة منشورة لهذه الشائعة.")
@@ -147,26 +188,50 @@ def _in_confidential_case(db: Session, c: Claim) -> bool:
     return bool((c.meta or {}).get("case_id"))
 
 
-def _sources(c: Claim) -> list[tuple[str, str]]:
-    """روابط المصادر العامة فقط: لا ملفات، ولا ملاحظات، ولا أدلة سرية أو داخلية."""
-    from marsad.claims.standards import public_url_ok
+def _sources(db: Session, c: Claim, v=None) -> list[dict]:
+    """مصادر الحكم كما وُجدت عند اعتماده، دون أصل الشائعة إلا نسخة مؤرشفة، ودون أسماء الشركاء (deskx/public)."""
+    from marsad.deskx import public
 
-    out = []
-    for e in c.evidence:
-        d = e.data or {}
-        if e.kind not in ("link", "official", "item") or d.get("confidential") or d.get("withheld") or d.get("internal"):
-            continue
-        if e.url and public_url_ok(e.url):
-            out.append((e.title or e.url, e.url))
-    return list(dict.fromkeys(out))[:15]
+    return public.public_sources(db, c, v)
 
 
 def page_view(db: Session, p: VerdictPage) -> dict:
-    return {"active": p.status == "active", "path": f"/public/v/{p.token}", "views": p.views,
-            "created_at": p.created_at.isoformat(), "verdict_id": p.verdict_id}
+    from marsad.core import public_page as pp
+    from marsad.deskx import public
+
+    c = db.get(Claim, p.claim_id)
+    cur = public.approved(c) if c is not None else None
+    corrected = p.status == "active" and cur is not None and cur.id != p.verdict_id
+    path = f"/public/v/{p.token}"
+    return {"active": p.status == "active", "path": path, "url": pp.abs_url(db, path), "views": p.views,
+            "created_at": p.created_at.isoformat(), "verdict_id": p.verdict_id, "current_verdict_id": cur.id if cur else None,
+            "corrected": corrected,
+            "corrected_hint": ("صُحّح الحكم بعد نشر الصفحة: يظهر الحكم المصحّح على الرابط نفسه بعد «راجعتُ الخصوصية». "
+                               "اضغط «حدّث الصفحة» ليُسجَّل." if corrected else "")}
 
 
-def verdict_html(db: Session, token: str) -> str | None:
+def _redirect_target(db: Session, p: VerdictPage) -> str | None:
+    """رابط قديم لشائعة لها الآن صفحة أحدث فعّالة (من قبل أن يصير الرابط ثابتًا): يُحوَّل إليها."""
+    if p.status == "active":
+        return None
+    q = _latest(db, p.claim_id)
+    return f"/public/v/{q.token}" if q is not None and q.id != p.id and q.status == "active" else None
+
+
+def redirect_for(db: Session, token: str) -> str | None:
+    if not settings(db)["verdict_pages"]:
+        return None
+    p = db.scalar(select(VerdictPage).where(VerdictPage.token == token))
+    return _redirect_target(db, p) if p is not None else None
+
+
+TONE = {"مفبرك": "red", "مضلل": "red", "صحيح": "green"}
+
+
+def verdict_html(db: Session, token: str, count: bool = True) -> str | None:
+    """صفحة الحكم. count=False لبرامج معاينة الروابط والمستخدمين الداخلين (r5 B13)."""
+    from marsad.claims.standards import correction_info
+    from marsad.core import public_page as pp
     from marsad.deskx import public
 
     if not settings(db)["verdict_pages"]:
@@ -174,35 +239,44 @@ def verdict_html(db: Session, token: str) -> str | None:
     p = db.scalar(select(VerdictPage).where(VerdictPage.token == token))
     if p is None:
         return None
-    org = _org(db)
     c = db.get(Claim, p.claim_id)
     cur = public.approved(c) if c else None
-    corr = '<p><a href="/public/corrections">سجل التصحيحات</a></p>'
-    if p.status != "active" or c is None or cur is None or cur.id != p.verdict_id:
-        body = ("<h1>سُحب هذا الحكم أو صُحّح</h1><p>لم تعد هذه الصفحة تعرض الحكم الحالي. "
-                "إن كان الحكم قد صُحّح فستجد التصحيح في سجل التصحيحات.</p>" + corr)
-        return _shell("سُحب هذا الحكم أو صُحّح", body, org)
+    if p.status != "active" or c is None or cur is None:
+        body = ("<h1>سُحب هذا الحكم</h1><p>لم تعد هذه الصفحة تعرض حكمًا. "
+                "إن كان الحكم قد صُحّح فستجد التصحيح في سجل التصحيحات.</p>"
+                '<p><a href="/public/corrections">سجل التصحيحات</a></p>')
+        return _shell("سُحب هذا الحكم", body, db=db)
     try:
         b = public.build(db, c)
     except (public.NotReviewed, ValueError):
-        return _shell("الصفحة غير متاحة الآن", "<h1>الصفحة غير متاحة الآن</h1>", org)
-    tone = {"مفبرك": "red", "مضلل": "red", "صحيح": "green"}.get(cur.label, "amber")
-    parts = [f'<p class="mu">تحقق صحفي · {escape(b["date"])}</p>',
-             f'<p class="v {tone}">{escape(b["label_full"] or b["label"])}</p>']
+        if cur.id != p.verdict_id:  # صُحّح الحكم ولم تُراجَع خصوصية النص الجديد بعد
+            body = ("<h1>صُحّح هذا الحكم</h1><p>راجعنا هذا الحكم وصحّحناه، والنص المصحّح يُراجَع الآن قبل نشره. "
+                    "عد إلى هذا الرابط بعد قليل.</p><p><a href=\"/public/corrections\">سجل التصحيحات</a></p>")
+            return _shell("صُحّح هذا الحكم", body, db=db)
+        return _shell("الصفحة غير متاحة الآن", "<h1>الصفحة غير متاحة الآن</h1>", db=db)
+    tone = TONE.get(cur.label, "amber")
+    label = b["label_full"] or b["label"]
+    parts = []
+    k = correction_info(db, c)
+    if k is not None and b["correction"]:  # التصحيح أعلى الصفحة بتاريخه (مبدأ IFCN للتصحيحات)
+        parts.append(f'<p class="box amber" role="note"><strong>{escape(b["correction"])}</strong></p>')
+    parts.append(f'<p class="mu">تحقق صحفي · {escape(b["date"])}</p>')
+    parts.append(f'<h1 class="v {tone}">{escape(label)}</h1>')
     if b["truth"]:
         parts.append(f"<p><strong>{escape(b['truth'])}</strong></p>")
+    if b.get("grade_plain"):
+        parts.append(f'<p class="mu">قوة الأدلة: {escape(b["grade_plain"])}</p>')
     parts.append(f'<p class="mu">يُتداول: «{escape(b["claim"])}»</p>')
-    if b["correction"]:
-        parts.append(f'<p class="box">{escape(b["correction"])}</p>')
     if b["how"]:
         parts.append("<h2>كيف تحققنا</h2>" + "".join(f"<p>{escape(x)}</p>" for x in b["how"].split("\n") if x.strip()))
-    src = _sources(c)
+    src = _sources(db, c, cur)
     if src:
-        parts.append("<h2>المصادر</h2><ul>" + "".join(f'<li><a href="{escape(u)}" rel="noopener noreferrer nofollow">{escape(t[:140])}</a></li>'
-                                                         for t, u in src) + "</ul>")
+        parts.append("<h2>المصادر</h2><ul>" + "".join(
+            f'<li><a href="{escape(x["url"])}" rel="noopener noreferrer nofollow">{escape(x["text"])}</a></li>' if x["url"]
+            else f"<li>{escape(x['text'])}</li>" for x in src) + "</ul>")
     if b["link"]:
         parts.append(f'<p><a href="{escape(b["link"])}" rel="noopener noreferrer">المقال الكامل</a></p>')
-    if b["truth"]:
+    if b["truth"] and b["how"]:  # «الخلاصة» حين يفصل «كيف تحققنا» بينها وبين سطر الحقيقة فقط (r5 N14)
         parts.append(f"<p><strong>الخلاصة:</strong> {escape(b['truth'])}</p>")
     tips = []
     if settings(db)["tip_form"]:
@@ -213,12 +287,16 @@ def verdict_html(db: Session, token: str) -> str | None:
     if bot:
         tips.append(f'<a href="https://t.me/{escape(bot)}" rel="noopener noreferrer">بوت البلاغات على تيليغرام</a>')
     parts.append("<h2>هل وجدت خطأ؟</h2><p>نصحّح أخطاءنا علنًا. " + " · ".join(['<a href="/public/corrections">سجل التصحيحات</a>'] + tips) + "</p>")
-    try:
-        p.views = (p.views or 0) + 1  # رقم فقط، دون عنوان الزائر
-        db.flush()
-    except Exception:  # noqa: BLE001 — العدّاد لا يمنع العرض
-        pass
-    return _shell(b["label_full"] or b["label"], "".join(parts), org)
+    if count:
+        try:
+            p.views = (p.views or 0) + 1  # رقم فقط، دون عنوان الزائر؛ برامج المعاينة لا تُعدّ
+            db.flush()
+        except Exception:  # noqa: BLE001 — العدّاد لا يمنع العرض
+            pass
+    og = {"title": f"{label}: {b['truth']}"[:200] if b["truth"] else label, "type": "article",
+          "description": f"يُتداول: «{b['claim_short'] if b.get('claim_short') else b['claim']}»",
+          "url": pp.abs_url(db, f"/public/v/{p.token}") if pp.public_base(db) else ""}
+    return _shell(label, "".join(parts), db=db, og=og, footer=False)
 
 
 # ---------- نموذج البلاغات العام ----------

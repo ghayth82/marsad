@@ -26,7 +26,7 @@ from marsad.models.privacy import ClaimSender, SenderViewGrant
 from marsad.rbac.service import get_setting, set_setting
 
 KEY = "privacy.senders"
-STORE = {"encrypted": "يُحفظ مشفّرًا", "hash": "بصمة فقط (لمعرفة تكرار المرسل)", "none": "لا يُحفظ"}
+STORE = {"encrypted": "يُحفظ مشفّرًا", "hash": "بصمة: اسم مستعار قابل للعكس لمن يملك مفتاح البرنامج (لمعرفة تكرار المرسل)", "none": "لا يُحفظ"}
 VIEW = {"none": "لا أحد", "editors": "المدير والمحرّرون", "all": "الجميع"}
 PERMISSION_AR = "رؤية أرقام المرسلين"
 _LESS = {("encrypted", "hash"), ("encrypted", "none"), ("hash", "none")}
@@ -247,12 +247,33 @@ def grant(db: Session, user: User, subject: str, subject_id: int, expires_at: da
         raise SenderError("غير موجود")
     if expires_at is not None and expires_at <= utcnow():
         raise SenderError("تاريخ الانتهاء مضى")
+    from marsad.rbac.service import active_roles
+
+    self_grant = (subject == "user" and subject_id == user.id) or (subject == "role" and subject_id in {r.id for r in active_roles(user)})
     g = SenderViewGrant(subject=subject, subject_id=subject_id, expires_at=expires_at, granted_by=user.id)
     db.add(g)
     db.flush()
     record(db, user, "senders.grant", subject, str(subject_id), None,
-           {"permission": PERMISSION_AR, "expires_at": expires_at.isoformat() if expires_at else None})
+           {"permission": PERMISSION_AR, "expires_at": expires_at.isoformat() if expires_at else None,
+            **({"self": True} if self_grant else {})})
+    if self_grant:  # مدير يمنح نفسه رؤية الأرقام: يُبلَّغ المدراء الآخرون (r2 I4)
+        _tell_admins(db, user, f"🔐 منح {user.full_name or user.email} نفسه «{PERMISSION_AR}»"
+                     + (f" حتى {expires_at.date().isoformat()}" if expires_at else " دون تاريخ انتهاء")
+                     + ". راجع «الإدارة ← أرقام المرسلين» وسجل العمليات.\n/admin/audit")
     return g
+
+
+def _tell_admins(db: Session, actor: User, text: str) -> int:
+    """تنبيه داخل البرنامج لكل مدير آخر (من يملك إدارة المستخدمين)، لا لصاحب الفعل."""
+    from marsad.models.engines import Notification
+    from marsad.rbac.service import effective_permissions
+
+    n = 0
+    for u in db.scalars(select(User).where(User.is_active.is_(True), User.id != actor.id)).all():
+        if "users.manage" in effective_permissions(u):
+            db.add(Notification(user_id=u.id, kind="senders.self_grant", text=text))
+            n += 1
+    return n
 
 
 def revoke(db: Session, user: User, gid: int) -> None:
@@ -283,10 +304,19 @@ def find(db: Session, terms: list[str], user: User | None) -> list[str]:
     """بيانات الشخص: الشائعات التي أرسل رسالتها صاحب هذا الرقم (بالبصمة، فلا حاجة لفك التشفير للبحث).
     الرقم نفسه لا يظهر إلا لمن يملك «رؤية أرقام المرسلين»، ويُسجَّل إظهاره."""
     hashes = {fingerprint(t) for t in terms if t.strip()}
+    if not hashes:
+        return []
     rows = db.scalars(select(ClaimSender).where(ClaimSender.sender_hash.in_(hashes)).order_by(ClaimSender.claim_id).limit(200)).all()
+    show = user is not None and can_view(db, user)
+    # كل بحث برقم يُسجَّل، وجد شيئًا أم لا: من بحث ومتى وكم وجد (r2 B7)
+    record(db, user, "sender.match", "dsr", "lookup", None, {"found": len(rows), "can_view": show})
     if not rows:
         return []
-    show = user is not None and can_view(db, user)
+    if not show:  # دون «رؤية أرقام المرسلين»: عدد فقط، بلا أرقام شائعات تكشف من أرسل ماذا
+        from marsad.core.arabic import count_ar
+
+        return [f"الرقم موجود بين مرسلي رسائل واتساب ملصوقة ({count_ar(len({r.claim_id for r in rows}), 'claim')}). "
+                f"أرقام الشائعات تظهر لمن يملك «{PERMISSION_AR}» فقط."]
     out = []
     for r in rows:
         num = ""
