@@ -37,3 +37,4 @@ from marsad.models.privacy import ClaimSender, SenderViewGrant  # noqa: F401 —
 from marsad.models.deskx import (  # noqa: F401 — أدوات المكتب (J5)
     CrisisEntry, CrisisEvent, CrisisLink, LegalRisk, SpeakerLink, SpeakerProfile, VerdictPage,
 )
+from marsad.models.quality import EvalExample, EvalRun, FactcheckReview  # noqa: F401 — جودة التحليل العربي (K3)

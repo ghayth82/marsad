@@ -21,7 +21,7 @@ from marsad.text import normalize_ar, search_terms, stem_ar, term_variants
 INDEX = "items"
 RECENT_WINDOW = 5000  # نافذة الأخبار الأحدث التي يُبحث فيها أولًا عن الكلمات الشائعة
 COUNT_CAP = 1000  # فوقه يُعرض «أكثر من 1000» (حد Meilisearch الافتراضي أيضًا)
-SEARCH_REV = 6  # يرتفع حين تتغيّر إعدادات الفهارس أو شكل الوثائق، فيُعاد بناؤها مرة واحدة في الخلفية
+SEARCH_REV = 7  # 7: الموحِّد يحذف المحارف غير المرئية ويوحّد الحروف الفارسية (K3)؛ يرتفع حين تتغيّر إعدادات الفهارس أو شكل الوثائق، فيُعاد بناؤها مرة واحدة في الخلفية
 _ready: set[str] = set()
 log = logging.getLogger(__name__)
 
