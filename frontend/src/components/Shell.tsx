@@ -228,8 +228,8 @@ export function Shell() {
         <main className="body" id="main" tabIndex={-1}>
           <AppBanners />
           <OpsBanner />
-            ? "صفحتك الرئيسية: دروسك وتمارينك وصفوفك، وما ينتظرك منها الآن." : intro[1]}</p>}
           {ap.hints && intro && <p className="page-intro">{loc.pathname === "/" && isLearner(me.access, p.view_as_role)
+            ? "صفحتك الرئيسية: دروسك وتمارينك وصفوفك، وما ينتظرك منها الآن." : intro[1]}</p>}
           <Outlet />
           <ReaderDrawer />
         </main>

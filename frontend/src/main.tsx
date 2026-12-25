@@ -106,13 +106,13 @@ const Mission = page("Mission");
 const LiveSessions = page("LiveSessions");
 const MyDay = page("MyDay");
 const FirstCheck = page("FirstCheck");
-const LinkCheck = page("LinkCheck"), Crisis = page("Crisis"), Election = page("Election"), Field = page("Field"), LegalRegister = page("LegalRegister");
-function prefetchPages() {
-  const go = () => Object.values(PAGES).forEach((load) => { load().catch(() => {}); });
-  const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
 const Help = page("Help");
 const Prebunks = page("Prebunks"), LabTools = page("LabTools"), AudioSources = page("AudioSources");  // K6
+const LinkCheck = page("LinkCheck"), Crisis = page("Crisis"), Election = page("Election"), Field = page("Field"), LegalRegister = page("LegalRegister");
+function prefetchPages() {
   if (saveData()) return;  // «وفّر البيانات» في الهاتف، أو «اتصال محدود»: الصفحات تُجلب حين تُفتح فقط
+  const go = () => Object.values(PAGES).forEach((load) => { load().catch(() => {}); });
+  const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
   setTimeout(() => (idle ? idle(go) : go()), 4000);
 }
 
@@ -128,12 +128,12 @@ function Routed() {
   // الخادم لا يُجيب: لا شاشة دخول (الجلسة قد تكون سليمة)؛ الشريط العلوي يقول ما يحدث ويعيد المحاولة
   if (!me && offline) return <main className="offline-wait" dir="rtl" style={{ padding: "96px 24px", textAlign: "center", fontFamily: "'Noto Sans Arabic', sans-serif", color: "#5B6673" }}><p>ننتظر الخادم ليُجيب، ثم يفتح البرنامج وحده.</p></main>;
   if (!me) return needsSetup ? <Setup /> : <Login />;
+  // دون اتصال بهوية محفوظة على الجهاز: «التقط من الميدان» والدليل فقط، وكل ما عداهما «يحتاج اتصالًا»
+  if (me.offline_identity && !offlineAllowed(loc.pathname)) return <Routes><Route element={<Shell />}><Route path="*" element={<NeedsConnection />} /></Route></Routes>;
   const allowed = new Set(visibleSections(me.access, null).map((s) => s.path));
   return (
     <>
     <SessionExpired />
-  // دون اتصال بهوية محفوظة على الجهاز: «التقط من الميدان» والدليل فقط، وكل ما عداهما «يحتاج اتصالًا»
-  if (me.offline_identity && !offlineAllowed(loc.pathname)) return <Routes><Route element={<Shell />}><Route path="*" element={<NeedsConnection />} /></Route></Routes>;
     <Routes>
       <Route element={<Shell />}>
         <Route index element={<Dashboard />} />
@@ -185,6 +185,7 @@ function Routed() {
 }
 
 registerServiceWorker();
+installPreloadRecovery();
 prefetchPages();
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
@@ -192,7 +193,6 @@ createRoot(document.getElementById("root")!).render(
       <SessionProvider>
         <Routed />
       </SessionProvider>
-installPreloadRecovery();
     </BrowserRouter>
   </StrictMode>,
 );

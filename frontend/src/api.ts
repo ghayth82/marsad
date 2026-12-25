@@ -121,9 +121,9 @@ export type Me = {
   access: Access;
   preferences: Prefs;
   permission_labels: Record<string, string>;
+  offline_identity?: boolean; // هوية محفوظة على الجهاز (دون اتصال): «التقط من الميدان» والدليل فقط
 };
 
-  offline_identity?: boolean; // هوية محفوظة على الجهاز (دون اتصال): «التقط من الميدان» والدليل فقط
 /** رفع نموذج (ملفات) بالترويسة نفسها؛ المتصفح يضع حدود multipart بنفسه. */
 export async function apiForm<T = unknown>(path: string, form: FormData): Promise<T> {
   let res: Response;
