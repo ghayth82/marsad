@@ -94,9 +94,12 @@ def scan(text: str, known: set[str] | frozenset = frozenset()) -> list[dict]:
             continue
         seen.add(key)
         why = f"اسم بعد «{title}»: قد يكون شخصًا عاديًا" if title else "اسم شخص دون منصب عام"
+        if not title and _common_phrase(name):  # «نور الشمس»، «عادل الجو»: كلمة شائعة لا اسم (r3 B2)
+            continue
         for m in an._pattern(name).finditer(an.prep(text)):
             pre = next((g for g in m.groups() if g is not None), "")
-            if official_context(text, m.start() + len(pre), title) or _known_public(name, known, normalize_ar):
+            if official_context(text, m.start() + len(pre), title) or _known_public(name, known, normalize_ar) \
+                    or public_context(an.prep(text), m.start() + len(pre), m.end(), title):
                 seen.add(key)
                 break
             out.append({"start": m.start() + len(pre), "end": m.end(), "text": name, "why": why, "suggestion": suggestion(name)})
@@ -110,7 +113,8 @@ def scan(text: str, known: set[str] | frozenset = frozenset()) -> list[dict]:
             continue
         if not any(h["start"] < x["end"] and h["end"] > x["start"] for x in out) and "رقم" not in h["why"] and "رابط" not in h["why"]:
             if h["why"] in ("اسم علم شائع", "كنية قد تدل على شخص", "اسم عائلة قد يدل على شخص", "اسم عائلة"):
-                if official_context(text, h["start"]) or _known_public(h["text"], known, normalize_ar):
+                if official_context(text, h["start"]) or _known_public(h["text"], known, normalize_ar) \
+                        or public_context(text, h["start"], h["end"]):
                     continue
                 out.append({**h, "suggestion": suggestion(h["text"])})
     return sorted(out, key=lambda x: x["start"])
@@ -121,6 +125,63 @@ _NOT_NAME_WORDS = {"ينفي", "تنفي", "نفى", "نفت", "يؤكد", "تؤ
                    "رفع", "ارتفاع", "خفض", "انخفاض", "اسعار", "أسعار", "قرار", "تعطيل", "اغلاق", "إغلاق", "زيادة", "صرف", "قطع"}
 
 
+# ما يسبق الاسم فيجعله اسم مكان أو منشأة لا شخصًا: «شارع وصفي التل»، «مستشفى الأمير حمزة»، «جامعة الحسين بن طلال» (r3 B2)
+FACILITY = {an._norm(w) for w in """شارع دوار جسر نفق مستشفى جامعة كلية مدرسة مسجد جامع كنيسة حديقة مطار مدينة ملعب قاعة مركز معهد
+مجمع نادي ميدان ساحة ضاحية حي مخيم قرية منطقة ثانوية أكاديمية مكتبة متحف مسرح مستوصف مركزا طريق اوتوستراد أوتوستراد مدارس
+شارعي مقبرة سد قصر قاعدة لواء مطار_الملكة جائزة وسام مبادرة صندوق مؤسسة""".split()}
+# بين المنشأة والاسم قد تأتي ألقاب: «مستشفى الأمير حمزة»، «مدرسة الشهيد فلان»، «مسجد الملك عبدالله»
+_FAC_TITLES = {an._norm(w) for w in "الأمير الأميرة الملك الملكة الشهيد الشيخ الإمام الامام الشريف المرحوم السلطان الخليفة الحاج الدكتور".split()}
+REGNAL = {an._norm(w) for w in "الأول الثاني الثالث الرابع الخامس".split()}
+# كلمات شائعة معرّفة: «نور الشمس»، «عادل الجو»، «أمل الحياة» ليست أسماء أشخاص
+_COMMON_AFTER = {an._norm(w) for w in """الشمس القمر الجو الصباح المساء الحياة الدنيا الطريق الخير الله الهدى الإيمان العين القلب البحر
+السماء الأرض الليل النهار الوطن الأمة الحرية الشباب البلد الجديد الجديدة القديم الكبير الصغير العالم المستقبل الغد اليوم السلام
+الأمل الحق العدل الحب الفجر الربيع الصيف الشتاء الخريف المطر الثلج الطقس الكهرباء الماء المياه النجاح الطلاب الناس""".split()}
+
+
+def _words_before(src: str, start: int, n: int = 5) -> list[str]:
+    return [an._norm(w) for w in re.findall(r"[\u0621-\u064A\u0671-\u06D3]+", src[:max(0, start)])][-n:]
+
+
+def public_context(src: str, start: int, end: int, title: str = "") -> bool:
+    """هل الاسم في موضعه هذا اسم مكان أو منشأة، أو اسم ملكي أو شخصية عامة معروفة؟ لا يُستبدل حينئذ بـ«مواطن».
+    src: النص الذي تنتمي إليه المواضع."""
+    from marsad.observatory.public_figures import names as figures
+    from marsad.text import normalize_ar
+
+    if an._norm(title or "") in PRIVATE_TITLES:
+        return False
+    before = _words_before(src, start)
+    if before and before[-1] in PRIVATE_TITLES:
+        return False
+    stripped = [w[1:] if w[:1] in "وبلف" and len(w) > 3 and w[1:] in FACILITY | _FAC_TITLES | an.ROYAL else w for w in before]
+    # الملك/الأمير قبل الاسم مباشرة، أو بينهما «ولي العهد»
+    if stripped and (stripped[-1] in an.ROYAL or (len(stripped) >= 2 and stripped[-2] == an._norm("ولي"))):
+        return True
+    after = [an._norm(w) for w in re.findall(r"[\u0621-\u064A]+", src[end:end + 30])][:1]
+    if after and after[0] in REGNAL:
+        return True
+    # منشأة قبل الاسم بكلمات قليلة كلها ألقاب أو أجزاء اسم («بن»، «أبو»)
+    for k in range(len(stripped) - 1, max(-1, len(stripped) - 5), -1):
+        w = stripped[k]
+        if w in FACILITY:
+            return True
+        if w in _FAC_TITLES or w in an._IBN or w in an._KUNYA or (w in an.GIVEN or an._base(w) in an.GIVEN) or w.startswith("ال"):
+            if w in an.COMMON or w in an.ROLE_WORDS:
+                break
+            continue
+        break
+    # شخصية عامة معروفة تغطي هذا الموضع («عبدالله» من «الملك عبدالله الثاني»)
+    window = normalize_ar(src[max(0, start - 30):end + 30])
+    me = normalize_ar(src[start:end])
+    return bool(me) and any(me in f and f in window for f in figures())
+
+
+def _common_phrase(name: str) -> bool:
+    """«نور الشمس»: اسم قد يكون كلمة شائعة (AMBIG) تتبعه كلمة معرّفة شائعة، لا اسم ثانٍ."""
+    ws = [an._norm(w) for w in name.split()]
+    return len(ws) == 2 and ws[0] in an.AMBIG and (ws[1] in _COMMON_AFTER or ws[1] in an.COMMON_DEF)
+
+
 def _not_name(name: str) -> bool:
     from marsad.text import normalize_ar
 
@@ -129,8 +190,9 @@ def _not_name(name: str) -> bool:
 
 
 def _known_public(name: str, public, normalize_ar) -> bool:
-    if not public:
-        return False
+    from marsad.observatory.public_figures import names as figures
+
+    public = (public or frozenset()) | figures()
     n = normalize_ar(name)
     return n in public or any(n.endswith(" " + p) or n.startswith(p + " ") for p in public if len(p.split()) >= 2)
 

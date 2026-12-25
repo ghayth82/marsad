@@ -246,7 +246,8 @@ def get_claim_privacy(cid: int, _: User = Depends(viewer), db: Session = Depends
     from marsad.claims.core import current_verdict
 
     v = current_verdict(c)  # نص الشائعة وشرح الحكم معًا: الاسم في الشرح يخرج في الردود أيضًا (r1 B2)
-    sus = privacy.scan(c.text) + [{**f, "part": "شرح الحكم"} for f in privacy.scan(v.explanation or "") if v is not None]
+    # دون حكم بعد: نص الشائعة وحده (كان التعبير يُقيَّم قبل الشرط فيرفع 500 لكل شائعة جديدة — r3 B1)
+    sus = privacy.scan(c.text) + [{**f, "part": "شرح الحكم"} for f in (privacy.scan(v.explanation or "") if v is not None else [])]
     return {"private_people": privacy.is_private(c), "suspects": sus}
 
 
