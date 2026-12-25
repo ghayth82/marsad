@@ -520,6 +520,9 @@ def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, not
             if not sole_approver(db, user, "verdicts.approve"):
                 raise PermissionError_("هذه الشائعة في سير العمل التحريري: يعتمد حكمها مراجع ثانٍ غير كاتب الحكم")
             warning = warning or SOLE_APPROVER_WARNING
+        from marsad.newsroom import training as staff_training
+
+        staff_training.check_probation(db, user, v)  # فترة التجربة: أحكام الصحفي الجديد يعتمدها غيره دائمًا
         others = [x for x in pending if x.id != v.id]
         differ = [x for x in others if (x.label, x.evidence_grade) != (v.label, v.evidence_grade)]
         if differ and not resolve_others:
@@ -532,6 +535,10 @@ def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, not
     previous = current_verdict(c, approved_only=True)
     v.status = "approved" if approve else "rejected"
     v.approved_by, v.approved_at = user.id, utcnow()
+    # الاعتماد الذاتي يُكتب على الحكم دائمًا، أيًّا كان إعداد «المراجعة الثنائية» (K5 B1)
+    self_approved = bool(approve and v.author_id is not None and v.author_id == user.id)
+    if self_approved:
+        v.meta = {**(v.meta or {}), "self_approved": True}
     if note.strip():
         _note(c, v, note=note.strip(), by=user.id)
     for x in others:  # البقية: مستبدَلة بالاقتراح المعتمد
@@ -552,7 +559,7 @@ def approve_verdict(db: Session, user: User, c: Claim, approve: bool = True, not
         c.status = "verdict" if previous is not None else "investigating"
     record(db, user, "verdict.approve" if approve else "verdict.reject", "claim", str(c.id),
            {"status": "proposed"}, {"status": v.status, "verdict_id": v.id, "note": note,
-                                    **({"self_approved": True} if warning else {})})
+                                    **({"self_approved": True} if (warning or self_approved) else {})})
     if approve:
         _notify(db, [v.author_id], "verdict.approved", f"✓ اعتُمد حكمك «{v.label}»: «{_short(c)}»", c, skip=user.id)
     else:
@@ -619,7 +626,8 @@ def verdict_view(v: Verdict, notes: dict | None = None) -> dict:
     return {"id": v.id, "label": v.label, "sublabel": v.sublabel or "", "evidence_grade": v.evidence_grade, "explanation": v.explanation,
             "status": v.status, "status_ar": VERDICT_STATUS_AR.get(v.status, v.status), "author_id": v.author_id,
             "created_at": v.created_at.isoformat() if v.created_at else None, "note": n.get("note", ""),
-            "no_new_evidence": bool((v.meta or {}).get("no_new_evidence")), "no_evidence": bool((v.meta or {}).get("no_evidence"))}
+            "no_new_evidence": bool((v.meta or {}).get("no_new_evidence")), "no_evidence": bool((v.meta or {}).get("no_evidence")),
+            "self_approved": bool((v.meta or {}).get("self_approved"))}
 
 
 VERDICT_STATUS_AR = {"proposed": "بانتظار الاعتماد", "approved": "معتمد", "rejected": "مرفوض",

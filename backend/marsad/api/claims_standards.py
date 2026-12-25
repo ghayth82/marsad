@@ -209,16 +209,28 @@ def register(router: APIRouter) -> None:
     # ---------- صفحة الشفافية ----------
 
     def _transparency(db: Session) -> dict:
+        from marsad.newsroom import policy
+
         saved = get_setting(db, TRANSPARENCY_KEY, {}) or {}
-        return {k: (saved.get(k) if saved.get(k) is not None else TRANSPARENCY_DEFAULTS.get(k, "")) for k, _ in TRANSPARENCY_FIELDS}
+        # «المنهجية» و«التصحيح» الافتراضيان يُكتبان من الإعدادات الفعلية (K5 B1/N2)، لا وعدًا ثابتًا بمحرّر ثانٍ
+        gen = {"methodology": policy.methodology_text(db), "corrections": policy.corrections_text(db)}
+        return {k: (saved.get(k) if saved.get(k) is not None else gen.get(k, TRANSPARENCY_DEFAULTS.get(k, "")))
+                for k, _ in TRANSPARENCY_FIELDS}
 
     @router.get("/transparency")
     def get_transparency(user: User = Depends(current_user), db: Session = Depends(get_db)):
         _need(user, ADMIN | {"verdicts.approve"})
         from marsad.core.branding import org_display_name
 
-        return {"fields": [{"key": k, "label": label, "value": v} for (k, label), v in zip(TRANSPARENCY_FIELDS, _transparency(db).values())],
-                "org": org_display_name(db), "glossary": st.GLOSSARY, "can_edit": bool(ADMIN & effective_permissions(user))}
+        from marsad.newsroom import policy
+        from marsad.newsroom import transparency as ntr
+
+        vals = _transparency(db)
+        return {"fields": [{"key": k, "label": label, "value": v} for (k, label), v in zip(TRANSPARENCY_FIELDS, vals.values())],
+                "org": org_display_name(db), "glossary": st.GLOSSARY, "can_edit": bool(ADMIN & effective_permissions(user)),
+                "generated": {"methodology": policy.methodology_text(db), "corrections": policy.corrections_text(db)},
+                "warnings": policy.drift(db, vals), "structured": ntr.get(db), "completeness": ntr.completeness(db),
+                "legal_forms": ntr.LEGAL_FORMS, "funder_kinds": ntr.FUNDER_KINDS, "ifcn_complaint": ntr.IFCN_COMPLAINT}
 
     @router.put("/transparency")
     def put_transparency(body: dict, user: User = Depends(current_user), db: Session = Depends(get_db)):
@@ -240,12 +252,16 @@ def register(router: APIRouter) -> None:
         from marsad.core.branding import org_display_name
         from marsad.core.exports import Doc
 
+        from marsad.newsroom import transparency as ntr
+
         org = org_display_name(db)
         vals = _transparency(db)
         blocks: list[tuple] = []
         for k, label in TRANSPARENCY_FIELDS:
             if vals.get(k):
                 blocks += [("h", label), ("p", vals[k])]
+            if k == "ownership":  # الحقول المنظمة (N2): الشكل القانوني، الممولون بنسبهم، الفريق، القرار التحريري
+                blocks += ntr.blocks(db)
             if k == "complaints":  # سجل الاعتراضات: الأعداد فقط، دون أسماء أصحابها (J2)
                 from datetime import datetime as _dt
 

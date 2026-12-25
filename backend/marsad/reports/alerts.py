@@ -133,6 +133,9 @@ def dispatch(db: Session, now: datetime | None = None, max_age_hours: int = 6) -
     if not token:
         return out
     since = now - timedelta(hours=max_age_hours)
+    from marsad.newsroom import shifts
+
+    duty = {u.id for u in shifts.on_duty(db, now)}  # المناوب الآن: العاجل يصله حتى في ساعات هدوئه (K5 N4)
     for n in db.scalars(select(Notification).where(Notification.created_at >= since).order_by(Notification.id)):
         for u in _audience(db, n):
             if db.scalars(select(AlertDelivery.id).where(AlertDelivery.notification_id == n.id, AlertDelivery.user_id == u.id,
@@ -143,9 +146,10 @@ def dispatch(db: Session, now: datetime | None = None, max_age_hours: int = 6) -
             chat = chat_of(db, u)
             if "telegram" not in a.get("channels", []) or not chat:
                 continue
-            if a.get("urgent_only") and n.kind not in URGENT:
+            on_duty = u.id in duty and n.kind in shifts.DUTY_KINDS
+            if a.get("urgent_only") and n.kind not in URGENT and not on_duty:
                 continue
-            if _quiet(prefs, now) and n.kind not in ("rumor.spike", "rumor.return"):
+            if _quiet(prefs, now) and n.kind not in ("rumor.spike", "rumor.return") and not on_duty:
                 continue  # ساعات الهدوء: يُؤجَّل (يُرسل حين تنتهي، ما دام أحدث من 6 ساعات)
             r = tg_call(token, "sendMessage", chat_id=chat, text=f"{ICON.get(n.kind, '•')} {n.text}"[:4000], disable_web_page_preview=True)
             ok = bool(r.get("ok"))

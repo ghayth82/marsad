@@ -236,6 +236,13 @@ def alerts_tick(timestamp: int) -> dict:
             db.commit()
         except Exception:  # noqa: BLE001 — تعذّر نظام خارجي لا يوقف التنبيهات
             db.rollback()
+        try:
+            from marsad.newsroom import impact as newsroom_impact
+
+            newsroom_impact.run_monthly(db)  # «تقرير الإدارة» الشهري في أول الشهر (K5 N21)
+            db.commit()
+        except Exception:  # noqa: BLE001 — تعذّر التقرير الشهري لا يوقف التنبيهات
+            db.rollback()
         sent = alerts.dispatch(db)
         db.commit()
         return {"made": made, **sent}

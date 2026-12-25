@@ -143,6 +143,16 @@ ACTIONS: dict[str, str] = {
     "public_pages.config": "تغيير الصفحات العامة", "tip.web": "بلاغ من النموذج العام",
     "public_pages.base_url": "تغيير عنوان الصفحات العامة", "public_pages.allowed_numbers": "تغيير الأرقام الرسمية المسموحة في النص العام",
     "crisis.summary_approve": "اعتماد «ما نعرفه» للصفحة المتجددة", "crisis.summary_withdraw": "سحب «ما نعرفه» من الصفحة المتجددة",
+    # إدارة غرفة الأخبار (K5، 25 ديسمبر)
+    "user.offboard": "نقل عمل موظف قبل إيقافه", "workflow.unassign": "إعادة شائعة إلى «جديد» دون إسناد",
+    "shift.add": "إضافة مناوبة أو إجازة", "shift.remove": "حذف مناوبة أو إجازة", "handoff.create": "تسليم المناوبة",
+    "handoff.receive": "استلام المناوبة", "training.staff": "خطوة في مسار تدريب الفريق", "project.save": "حفظ مشروع ممول",
+    "project.tag": "وسم عمل بمشروع", "project.untag": "إزالة وسم مشروع", "desk.save": "حفظ مكتب", "desk.delete": "حذف مكتب",
+    "desk.claim": "تحديد مكتب الشائعة", "country.apply": "إضافة حزمة بلد غرفة الأخبار", "coalition.share": "«نعمل عليها» مع شركاء",
+    "coalition.unshare": "إيقاف «نعمل عليها»", "coalition.export": "تصدير ملف التحالف", "coalition.import": "استيراد ملف تحالف من شريك",
+    "coalition.joint": "تسجيل موافقة الشركاء على حكم مشترك", "exit.export": "تصدير حزمة الخروج", "sample.load": "تحميل المساحة التجريبية",
+    "sample.remove": "إزالة المساحة التجريبية", "graphic.flag": "تعليم ملف «محتوى قاسٍ»", "graphic.unflag": "إزالة علامة «محتوى قاسٍ»",
+    "transparency.structured": "حفظ حقول الشفافية المنظمة",
 }
 GROUPS = {"login": "الدخول", "user": "المستخدمون", "role": "الأدوار", "verdict": "الأحكام", "claim": "الشائعات",
           "engine": "المحركات", "engines": "المحركات", "backup": "النسخ الاحتياطي", "source": "المصادر", "outlet": "المصادر",
@@ -164,9 +174,13 @@ TARGET = {"live_session": "جلسة مباشرة", "dsr": "طلب صاحب بي�
           "contact": "مصدر بشري", "foi": "طلب معلومات", "item": "مادة مرصودة", "evidence": "دليل",
           "api_token": "رمز وصول", "ip": "جهاز", "class": "صف دراسي", "assignment": "واجب", "submission": "إجابة طالب",
           "bulletin": "نشرة", "season": "قاعدة موسمية", "campaign": "حملة منسّقة", "media": "ملف وسائط",
-          "legal_risk": "خطر قانوني", "crisis": "حدث جارٍ"}
+          "legal_risk": "خطر قانوني", "crisis": "حدث جارٍ", "shift": "مناوبة", "handoff": "تسليم مناوبة", "project": "مشروع ممول",
+          "desk": "مكتب", "partner": "مرصد شريك", "system": "النظام"}
 
-SETTINGS = {"four_eyes": "قاعدة «المراجعة الثنائية»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
+SETTINGS = {"newsroom.probation": "فترة التجربة للصحفي الجديد", "newsroom.targets": "أهداف الأداء", "newsroom.transparency": "حقول الشفافية المنظمة",
+            "newsroom.country": "بلد غرفة الأخبار", "newsroom.country_edits": "حزمة بلد غرفة الأخبار", "newsroom.sample": "المساحة التجريبية",
+            "newsroom.monthly_report": "تقرير الإدارة الشهري", "newsroom.graphic": "قائمة المحتوى القاسي",
+            "four_eyes": "قاعدة «المراجعة الثنائية»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
             "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي",
             "backup.packages": "باقات النسخ الاحتياطي", "prepublish.settings": "قائمة «قبل النشر»", "foi.settings": "مهلة طلبات المعلومات", "rbac.known_permissions": "قائمة الصلاحيات المعروفة",
             "security.require_2fa_roles": "أدوار يلزمها التحقق بخطوتين", "privacy.cloud_case_data": "منع إرسال بيانات التحقيقات إلى خدمات سحابية"}

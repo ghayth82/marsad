@@ -111,9 +111,9 @@ def day_log(db: Session, user, day: datetime | None = None, tz=None) -> dict:
             "groups": [g for g in groups.values() if g["items"]]}
 
 
-def day_doc(db: Session, user, log: dict):
+def day_doc(db: Session, user, log: dict, note: str = ""):
     from marsad.core.arabic import date_ar
-    from marsad.core.exports import Doc
+    from marsad.core.exports import Doc, context
 
     d = datetime.fromisoformat(log["date"])
     blocks: list[tuple] = [("kv", [("الصحفي", user.full_name or user.email), ("اليوم", date_ar(d)),
@@ -122,7 +122,14 @@ def day_doc(db: Session, user, log: dict):
         blocks.append(("h", f"{g['label']} ({len(g['items'])})"))
         blocks.append(("list", [f"{x['at']} — {x['label']}" + (f" ({x['target']})" if x["target"] else "") for x in g["items"]]))
     blocks.append(("h", "للمناوبة التالية"))
-    blocks.append(("p", "ما بقي مفتوحًا: راجع «الشائعات» بحالة «قيد التحقق» و«مقترح»."))
+    from marsad.newsroom import shifts
+    from marsad.text import clean_input
+
+    lines = shifts.snapshot_lines(shifts.snapshot(db, user), context(db).tz)  # ما بقي مفتوحًا عنده فعلًا (K5 B9)
+    blocks.append(("list", lines) if lines else ("p", "لا شيء مفتوح باسمك: لا شائعات مُسندة، ولا اقتراحات تنتظر، ولا اعتراضات أو بلاغات تنتظر ردك."))
+    if note.strip():
+        blocks.append(("h", "ملاحظة للمناوب التالي"))
+        blocks.append(("p", clean_input(note, multiline=True)))
     return Doc(f"سجل التسليم - {log['date']}", blocks, {"name": f"سجل التسليم {log['date']}"})
 
 

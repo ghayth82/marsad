@@ -86,8 +86,11 @@ def decisions(user: User = Depends(require("verdicts.approve")), db: Session = D
                for c in db.scalars(select(Claim).where(Claim.status.in_(workflow.OPEN), Claim.due_at.is_not(None))
                                    .order_by(Claim.due_at)).all()
                if (c.due_at if c.due_at.tzinfo else c.due_at.replace(tzinfo=now.tzinfo)) <= now]
-    return {"pending": pending[:20], "disagreements": disagree[:20], "overdue": overdue[:20],
-            "total": len(pending) + len(disagree) + len(overdue)}
+    from marsad.newsroom import offboard
+
+    orphaned = offboard.orphaned(db)  # مُسندة لحساب موقوف (K5 B4)
+    return {"pending": pending[:20], "disagreements": disagree[:20], "overdue": overdue[:20], "orphaned": orphaned[:20],
+            "total": len(pending) + len(disagree) + len(overdue) + len(orphaned)}
 
 
 class AssignIn(BaseModel):
@@ -152,7 +155,10 @@ class SlaIn(BaseModel):
 
 
 @router.put("/workflow/sla")
-def put_sla(body: SlaIn, user: User = Depends(require("system.manage")), db: Session = Depends(get_db)):
+def put_sla(body: SlaIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    # محرّر المكتب صاحب المهل يضبطها بنفسه (K5 N9)، والمدير كذلك
+    if not ({"system.manage", "verdicts.approve"} & effective_permissions(user)):
+        raise HTTPException(403, "ضبط المهل للمحرّر أو المدير.")
     try:
         r = workflow.set_sla(db, user, body.model_dump())
     except workflow.WorkflowError as e:

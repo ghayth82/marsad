@@ -210,11 +210,16 @@ def _ensure_season_rule(db: Session, name: str, eday: str, sil: str) -> None:
 def add_iec(db: Session, actor: User) -> dict:
     """الهيئة المستقلة للانتخاب جهةً رسمية في المصادر (مرة واحدة)."""
     from marsad.models.monitoring import Outlet
+    from marsad.newsroom import country
 
-    o = db.scalars(select(Outlet).where(Outlet.website.in_(["https://iec.jo", "https://www.iec.jo", "iec.jo"]))).first()
+    body = IEC if country.code(db) == "jo" else {**country.electoral_body(db), "kind": "official"}  # هيئة بلد غرفة الأخبار (K5 N11)
+    if not body.get("name"):
+        raise ElectionError("اكتب اسم هيئة الانتخابات في «الإدارة ← غرفة الأخبار ← بلد غرفة الأخبار» أولًا.")
+    o = db.scalars(select(Outlet).where(Outlet.website.in_(["https://iec.jo", "https://www.iec.jo", "iec.jo"]) if body is IEC
+                                        else Outlet.name == body["name"])).first()
     created = False
     if o is None:
-        o = Outlet(name=IEC["name"], kind=IEC["kind"], country=IEC["country"], website=IEC["website"], tags=["انتخابات"])
+        o = Outlet(name=body["name"], kind="official", country=body["country"], website=body.get("website", ""), tags=["انتخابات"])
         db.add(o)
         db.flush()
         created = True

@@ -171,11 +171,12 @@ def _claims(db: Session, request: Request, s, e, q: str, status: str | None) -> 
                      "sublabel": v.sublabel if v else "", "how": hows.get(v.id, "") if v else "",
                      "governorate": places[c.id].governorate if c.id in places else "",
                      "topic": places[c.id].topic if c.id in places else "",
-                     "approver": names.get(v.approved_by, "") if v else "", "published_url": v.published_url if v else ""})
+                     "approver": names.get(v.approved_by, "") if v else "", "published_url": v.published_url if v else "",
+                     "self_approved": "نعم" if v and (v.meta or {}).get("self_approved") else ""})
     cols = [("id", "الرقم"), ("text", "نص الشائعة"), ("speaker", "القائل"), ("first_seen", "أول ظهور"), ("appearances", "مرات الظهور"),
             ("returns", "مرات العودة"), ("status", "الحالة"), ("verdict", "الحكم المعتمد"), ("grade", "درجة الدليل"),
             ("sublabel", "وصف الحكم"), ("explanation", "الشرح"), ("how", "كيف تحققنا"), ("approved_at", "تاريخ الاعتماد"),
-            ("approver", "اعتمده"), ("corrected", "صُحّح حكمه"), ("evidence", "عدد الأدلة"), ("governorate", "المحافظة"),
+            ("approver", "اعتمده"), ("self_approved", "اعتماد ذاتي"), ("corrected", "صُحّح حكمه"), ("evidence", "عدد الأدلة"), ("governorate", "المحافظة"),
             ("topic", "الموضوع"), ("first_url", "رابط أول ظهور", "url"), ("published_url", "رابط المقال المنشور", "url"),
             ("link", "الرابط في البرنامج", "url")]
     return Table("الشائعات والأحكام", cols, rows)

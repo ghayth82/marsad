@@ -389,6 +389,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import ops as ops_api; app.include_router(ops_api.router)  # noqa: E702 — الميدان والأجهزة المتواضعة والتحديث (K4)
     from marsad.api import reach as reach_api; app.include_router(reach_api.router); app.include_router(reach_api.public); reach_api.install(app)  # noqa: E702 — الوصول والتفاعل (K6)
     from marsad.api import security as security_api; app.include_router(security_api.router)  # noqa: E702 — الأمان والموافقة الثانية والقفل السريع (K2)
+    from marsad.api import newsroom as newsroom_api; app.include_router(newsroom_api.router)  # noqa: E702 — إدارة غرفة الأخبار (K5)
 
     if static_dir is None:
         from marsad.core.paths import app_home

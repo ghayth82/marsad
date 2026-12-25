@@ -76,7 +76,10 @@ def assign(db: Session, actor: User, c: Claim, assignee: User | None, priority: 
             c.status = "assigned"
         db.add(Notification(user_id=assignee.id, kind="workflow.assigned",
                             text=f"📌 أُسندت إليك شائعة ({PRIORITIES[c.priority]}): «{c.text[:140]}»\n/claims/{c.id}"))
-    c.due_at = due_at or ((c.assigned_at or now) + timedelta(hours=sla(db)[c.priority]) if c.assignee_id else None)
+    from marsad.newsroom.desks import sla_for
+
+    hours = {**sla(db), **(sla_for(db, c) or {})}  # مهل المكتب إن ضبطها، وإلا مهل المؤسسة (K5 N13)
+    c.due_at = due_at or ((c.assigned_at or now) + timedelta(hours=hours[c.priority]) if c.assignee_id else None)
     c.meta = {**(c.meta or {}), "sla_alerts": []}
     record(db, actor, "workflow.assign", "claim", str(c.id), before,
            {"assignee_id": c.assignee_id, "priority": c.priority, "due_at": c.due_at.isoformat() if c.due_at else None})

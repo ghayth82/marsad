@@ -162,8 +162,10 @@ def impact_table(db: Session, s, e, imp: dict | None = None, ver: dict | None = 
             ("أحكام غير «صحيح»", imp["not_true"]["n"], ids(imp["not_true"])),
             ("صحّحه ناشره بعد التحقق", imp["publisher_corrected"]["n"], ids(imp["publisher_corrected"])),
             ("نسبة ما صحّحه ناشره ٪", imp["publisher_corrected"]["pct"], ""),
+            ("عُدّل لسبب آخر", imp.get("edited_other", {}).get("n", 0), ids(imp["edited_other"]) if imp.get("edited_other") else ""),
             ("قيس انتشاره قبل الحكم وبعده", imp["spread_measured"]["n"], ids(imp["spread_measured"])),
             ("هبط انتشاره بعد التصحيح", imp["spread_dropped"]["n"], ids(imp["spread_dropped"])),
+            ("خط الأساس: هبط انتشار شائعات لم نتحقق منها ٪", (imp.get("spread_baseline") or {}).get("pct"), ""),
             ("وسيط زمن التحقق", duration_ar(ver["time_to_verdict_hours"]["median"]), "")]
     rows += [(f"حكم «{x['label']}»", x["n"], "") for x in ver["labels"]]
     return Table("تقرير الأثر", [("k", "المؤشر"), ("v", "القيمة"), ("ids", "المعرّفات")],
@@ -183,6 +185,7 @@ def impact_doc(db: Session, s, e, imp: dict | None = None, ver: dict | None = No
         ("h", "توزيع الأحكام"),
         ("table", Table("توزيع الأحكام", [("label", "الحكم"), ("n", "العدد")], [{"label": x["label"], "n": x["n"]} for x in ver["labels"]])),
         ("h", "الطريقة"), ("p", f"{imp['method']} كل رقم يُتتبع إلى أخباره من صفحة «الإحصاءات» في البرنامج."),
+        ("p", imp.get("caveat", "")),
         ("table", impact_table(db, s, e, imp, ver))], {"period": (s, e)})
 
 

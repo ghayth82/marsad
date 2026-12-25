@@ -640,7 +640,7 @@ def claim_replies(cid: int, _: User = Depends(CLAIMS), db: Session = Depends(get
 # ---------- 10. «ماذا فعلتُ اليوم» ----------
 
 @router.get("/me/day")
-def my_day(date: str = "", fmt: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)):
+def my_day(date: str = "", fmt: str = "", note: str = "", user: User = Depends(current_user), db: Session = Depends(get_db)):
     from marsad import insights
     from marsad.core import exports as ex
 
@@ -653,8 +653,10 @@ def my_day(date: str = "", fmt: str = "", user: User = Depends(current_user), db
             raise HTTPException(422, "تاريخ غير صحيح") from None
     log = insights.day_log(db, user, day, ctx.tz)
     if fmt in ("docx", "print", "text"):
-        return ex.respond(insights.day_doc(db, user, log), fmt, ctx, key="reports", label="سجل التسليم", title=log["date"])
-    return log
+        return ex.respond(insights.day_doc(db, user, log, note[:4000]), fmt, ctx, key="reports", label="سجل التسليم", title=log["date"])
+    from marsad.newsroom import shifts
+
+    return {**log, "open": shifts.snapshot_lines(shifts.snapshot(db, user), ctx.tz)}  # ما بقي مفتوحًا فعلًا (K5 B9)
 
 
 # ---------- النماذج الاختيارية (المعنى والتفريغ) في «المساعد الذكي» ----------

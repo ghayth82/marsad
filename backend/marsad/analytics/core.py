@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import re
 import statistics
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
@@ -429,7 +430,10 @@ def team(db: Session, start: datetime, end: datetime) -> dict:
         if by:
             per[by]["created"].append(cid)
     vs = db.scalars(select(Verdict).where(Verdict.created_at >= start, Verdict.created_at < end)).all()
-    reviewed = [v for v in vs if v.status in ("approved", "rejected") and v.author_id]
+    # «قبول المراجع الثاني» يُحسب على ما راجعه غير كاتبه فقط؛ الاعتماد الذاتي يُعدّ وحده (K5 B1)
+    decided = [v for v in vs if v.status in ("approved", "rejected") and v.author_id]
+    reviewed = [v for v in decided if v.approved_by != v.author_id]
+    self_approved = [v.claim_id for v in decided if v.approved_by == v.author_id and v.status == "approved"]
     for v in vs:
         if v.author_id:
             per[v.author_id]["proposed"].append(v.claim_id)
@@ -466,6 +470,7 @@ def team(db: Session, start: datetime, end: datetime) -> dict:
                           for uid, d in per.items()), key=lambda r: r["name"]),
         "review_acceptance_pct": round(100 * len(acc) / len(reviewed), 1) if reviewed else None,
         "reviewed": len(reviewed),
+        "self_approved": m(self_approved, "claims"),
         "engine_agreement": {"pairs": len(pairs), "kappa": kappa_multi(pairs),
                              "agree_pct": round(100 * sum(a == b for a, b in pairs) / len(pairs), 1) if pairs else None},
         "engine_cost_usd": round(float(cost), 4),
@@ -494,6 +499,7 @@ def impact(db: Session, start: datetime, end: datetime) -> dict:
                                    .order_by(ClaimItem.id)):
             apps[cid].append(iid)
     corrected, corrected_items, dropped, measured, misleading = [], [], [], [], []
+    other_edit, other_items = [], []
     for cid, (c, vt) in claims.items():
         fin = final_verdict(c)
         if fin and fin.label != "صحيح":
@@ -501,12 +507,20 @@ def impact(db: Session, start: datetime, end: datetime) -> dict:
         item_ids = apps.get(cid, [])
         rows_ = []
         for ch in chunks(item_ids):
-            changed = db.scalars(select(ItemVersion.item_id).where(ItemVersion.item_id.in_(ch),
-                                                                  ItemVersion.change.in_(("edit", "delete")),
-                                                                  ItemVersion.captured_at > vt)).all()
-            if changed and cid not in corrected:
-                corrected.append(cid)
-            corrected_items.extend(changed)
+            changed = db.scalars(select(ItemVersion).where(ItemVersion.item_id.in_(ch),
+                                                          ItemVersion.change.in_(("edit", "delete")),
+                                                          ItemVersion.captured_at > vt).order_by(ItemVersion.id)).all()
+            # «صحّحه ناشره» فقط إن حُذف الخبر، أو اختفت منه الجملة التي طابقت الشائعة أو تغيّرت (K5 B7)؛
+            # تصويب إملائي أو صورة مضافة أو تحديث للصفحة «عُدّل لسبب آخر»
+            for ver in changed:
+                if ver.change == "delete" or _claim_sentence_changed(db, c, ver):
+                    corrected_items.append(ver.item_id)
+                    if cid not in corrected:
+                        corrected.append(cid)
+                else:
+                    other_items.append(ver.item_id)
+                    if cid not in other_edit:
+                        other_edit.append(cid)
             rows_ += db.execute(select(*_ITEM_TIME_COLS).where(Item.id.in_(ch))).all()
         pts = sorted(((item_time(it), it) for it in rows_), key=lambda x: (x[0], x[1].id))
         e = effect(pts, vt)
@@ -520,11 +534,69 @@ def impact(db: Session, start: datetime, end: datetime) -> dict:
         "not_true": m(misleading, "claims"),
         "publisher_corrected": {**m(corrected, "claims"), "items": m(corrected_items, "items"),
                                 "pct": round(100 * len(corrected) / n, 1) if n else None},
+        "edited_other": {**m([x for x in other_edit if x not in corrected], "claims"), "items": m(other_items, "items")},
         "spread_measured": m(measured, "claims"),
         "spread_dropped": {**m(dropped, "claims"), "pct": round(100 * len(dropped) / len(measured), 1) if measured else None},
-        "method": ("«صحّحه ناشره»: خبر ظهرت فيه الشائعة عُدّل أو حُذف بعد اعتماد الحكم. "
-                   f"«هبط انتشارها»: عدد الأخبار في {count_ar(EFFECT_HOURS, 'hour')} بعد الحكم أقل منه في {count_ar(EFFECT_HOURS, 'hour')} قبله."),
+        "spread_baseline": _spread_baseline(db, start, end, claims),
+        "method": ("«صحّحه ناشره»: خبر ظهرت فيه الشائعة حُذف، أو اختفت منه الجملة التي طابقت الشائعة أو تغيّرت، بعد اعتماد الحكم. "
+                   "أي تعديل آخر (تصويب، صورة، تحديث الصفحة) يُعدّ «عُدّل لسبب آخر». "
+                   f"«هبط انتشارها»: عدد الأخبار في {count_ar(EFFECT_HOURS, 'hour')} بعد الحكم أقل منه في {count_ar(EFFECT_HOURS, 'hour')} قبله، "
+                   "ويُقارن بشائعات لم نتحقق منها في الفترة نفسها وبالعمر نفسه."),
+        "caveat": CAUSAL_CAVEAT,
     }
+
+
+CAUSAL_CAVEAT = "هذه الأرقام وصفية لا سببية: تقول ما حدث بعد التحقق، لا أن التحقق سببه."
+_SENT = re.compile(r"(?<=[.!؟?\n])\s+")
+
+
+def _sentences(t: str) -> list[str]:
+    return [x for x in (normalize_ar(p).strip() for p in _SENT.split(t or "")) if len(x) > 8]
+
+
+def _overlap(a: str, b: str) -> float:
+    ta, tb = set(a.split()), set(b.split())
+    return len(ta & tb) / max(1, min(len(ta), len(tb))) if ta and tb else 0.0
+
+
+def _claim_sentence_changed(db: Session, c: Claim, ver: ItemVersion) -> bool:
+    """هل غيّر هذا التعديل الجملة التي طابقت الشائعة؟ تُطابَق الشائعة على النسخة السابقة ثم يُبحث عن جملتها في الجديدة."""
+    import difflib
+
+    prev = db.scalars(select(ItemVersion).where(ItemVersion.item_id == ver.item_id, ItemVersion.version < ver.version)
+                      .order_by(ItemVersion.version.desc()).limit(1)).first()
+    if prev is None:
+        return False
+    claim = c.norm or normalize_ar(c.text)
+    old = _sentences(f"{prev.title}\n{prev.text}")
+    best = max(old, key=lambda x: _overlap(claim, x), default="")
+    if not best or _overlap(claim, best) < 0.5:
+        return False  # الشائعة لم تكن في نص الخبر نفسه (في عنوان آخر أو صورة): لا نعدّه تصحيحًا
+    new = _sentences(f"{ver.title}\n{ver.text}")
+    return not any(difflib.SequenceMatcher(None, best, x).ratio() >= 0.9 for x in new)
+
+
+def _spread_baseline(db: Session, start: datetime, end: datetime, checked: dict) -> dict:
+    """خط أساس: شائعات لم يُعتمد لها حكم في الفترة نفسها، يُقاس انتشارها حول العمر نفسه (وسيط زمن التحقق)."""
+    delays = [h for h in (_hours(_aware(claim_seen(c)), vt) for c, vt in checked.values()) if h >= 0]
+    if not delays:
+        return {"measured": 0, "dropped": 0, "pct": None}
+    age = timedelta(hours=statistics.median(delays))
+    rows = db.scalars(_claims_q().where(Claim.created_at >= start, Claim.created_at < end, Claim.id.not_in(list(checked) or [-1]))
+                      .order_by(Claim.id).limit(500)).all()
+    measured = dropped = 0
+    for c in rows:
+        if final_verdict(c) is not None:
+            continue
+        ids = [a.item_id for a in c.appearances]
+        if not ids:
+            continue
+        its = db.execute(select(*_ITEM_TIME_COLS).where(Item.id.in_(ids))).all()
+        e = effect(sorted(((item_time(it), it) for it in its), key=lambda x: (x[0], x[1].id)), _aware(claim_seen(c)) + age)
+        if e and e["before"]["n"]:
+            measured += 1
+            dropped += e["after"]["n"] < e["before"]["n"]
+    return {"measured": measured, "dropped": dropped, "pct": round(100 * dropped / measured, 1) if measured else None}
 
 
 # ---------- الفلاتر والتفصيل ----------
