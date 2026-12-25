@@ -517,6 +517,9 @@ def card_data(db: Session, c: Claim, link: str = "") -> dict:
     from marsad.core import naming
     from marsad.observatory import public_out
 
+        from marsad.reach.cards import alt_text  # النص البديل للبطاقة لمنصات تقبله (r5 N7)
+
+        files.append(("نص بديل.txt", alt_text(db, c).encode("utf-8")))
     v = next((v for v in reversed(c.verdicts) if v.status == "approved"), None)
     if v is None:
         raise HTTPException(422, "البطاقة لأحكام الشائعات المعتمدة فقط")

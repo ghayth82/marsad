@@ -196,7 +196,7 @@ def build(db: Session, c, v=None, link: str = "", auto: bool = True) -> dict:
     pub = (v.published_url or "").strip()
     url = pub if public_url_ok(pub) else ""
     extra = (link or "").strip()
-    links = [x for x in dict.fromkeys([url, extra]) if x]
+    links = [x for x in dict.fromkeys([url, extra, _page_link(db, c, url)]) if x]
     fact = truth(db, c, v, auto=auto)
     claim80 = neutral_claim(db, c, 80, auto)
     claim140 = neutral_claim(db, c, 140, auto)
@@ -219,16 +219,16 @@ def build(db: Session, c, v=None, link: str = "", auto: bool = True) -> dict:
     # إكس: الحكم والحقيقة أولًا، ثم ما يُتداول قصيرًا، ثم «(مُصحَّح بتاريخ …)» والرابط
     corr_x = f"(مُصحَّح {date_ar(_corr_at(db, c, tz))})" if corr else ""
     tail = " ".join(x for x in [corr_x, links[0] if links else ""] if x)
-    room = X_LIMIT - len(short) - len(tail) - 4
+    room = X_LIMIT - len(short) - x_len(tail) - 4  # إكس يعدّ كل رابط 23 حرفًا مهما طال (r5 N13)
     x_claim = f"يُتداول: «{neutral_claim(db, c, max(30, min(80, room // 3)), auto)}»"
     x_fact = cut(fact, max(0, room - len(x_claim) - 2)) if fact else ""
     x = " ".join(p for p in [f"{short}:", x_fact, x_claim, tail] if p)
-    if len(x) > X_LIMIT:
-        x = cut(x, X_LIMIT)
+    if x_len(x) > X_LIMIT:
+        x = cut(x, X_LIMIT - (len(x) - x_len(x)) if len(x) > x_len(x) else X_LIMIT)
     return {"label": short, "label_full": full, "sublabel": v.sublabel or "", "truth": fact, "claim": claim140,
             "claim_short": claim80, "correction": corr, "org": org["name"], "org_missing": org["missing"], "org_setup": org["setup"],
             "date": when, "link": url, "links": links, "how": how, "grade_plain": GRADE_PLAIN.get(v.evidence_grade, ""),
-            "share": "\n".join(share), "whatsapp": wa_text, "x": x, "x_len": len(x), "verdict_id": v.id,
+            "share": "\n".join(share), "whatsapp": wa_text, "x": x, "x_len": x_len(x), "verdict_id": v.id,
             "link_hint": "" if url else "أضف رابط المقال المنشور في «النشر ← رابط المقال» ليظهر في الردود والبطاقة."}
 
 
@@ -262,6 +262,33 @@ def review(db: Session, c, v=None, built: dict | None = None) -> dict:
     secret = withheld_reasons(db, [c]).get(c.id, "")
     secret = "" if secret == "تذكر أشخاصًا عاديين" else secret  # السري والمرتبط بتحقيق: لا يخرج نص قبل تأكيد صريح
     needs = bool(open_) or ((bool(flagged) or bool(secret)) and not reviewed)
+_URL = re.compile(r"https?://\S+")
+
+
+def x_len(t: str) -> int:
+    """طول النص كما يعدّه إكس: كل رابط 23 حرفًا."""
+    return len(_URL.sub("x" * 23, t or ""))
+
+
+def _page_link(db: Session, c, article: str) -> str:
+    """رابط صفحة «كيف تحققنا» في الردود والبطاقة حين تكون الصفحة فعّالة و«عنوان الصفحات العامة» مكتوبًا (r5 N12):
+    رابط المقال أولًا إن وُجد، و«الرابطان معًا» خيار في «الإدارة ← الوصول والتفاعل»."""
+    try:
+        from marsad.core.public_page import internal_host, public_base
+        from marsad.deskx import pages
+        from marsad.reach import core as reach
+
+        base = public_base(db)
+        if not base or internal_host(base) or not pages.settings(db)["verdict_pages"]:
+            return ""
+        if article and reach.settings(db)["links_mode"] != "both":
+            return ""
+        p = pages.page_for(db, c)
+        return f"{base}/public/v/{p.token}" if p is not None else ""
+    except Exception:  # noqa: BLE001 — الرابط الإضافي لا يوقف المخارج
+        return ""
+
+
     return {"names": names, "open": len(open_), "flagged": len(flagged), "reviewed": reviewed and not open_, "needs_review": needs,
             "hash": h, "private_people": privacy.is_private(c), "secret": secret,
             "message": "" if not needs else ("في النص أسماء قد تكون لأشخاص عاديين. قرّر في كل اسم (استبدله أو أبقِه) ثم اضغط «راجعتُ الخصوصية»."

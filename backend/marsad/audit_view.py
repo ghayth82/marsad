@@ -389,3 +389,19 @@ def meta(db: Session) -> dict:
     return {"actions": [{"key": a, "label": action_ar(a)} for a in used],
             "groups": [{"key": ",".join(v), "label": k} for k, v in sorted(groups.items())],
             "people": [{"id": u.id, "name": u.full_name or u.email} for u in db.scalars(select(User).order_by(User.full_name))]}
+
+
+# الوصول والتفاعل وقدرات التحقق الجديدة (K6، 25 ديسمبر)
+ACTIONS.update({
+    "reach.config": "تغيير إعدادات الوصول والتفاعل", "card.code": "إصدار «رمز التحقق» لبطاقة نتيجة",
+    "card.logo": "رفع شعار الجهة للبطاقات", "card.logo_removed": "إزالة شعار الجهة من البطاقات",
+    "card.og": "حفظ صورة معاينة المشاركة لصفحة الحكم", "public.voice": "إنشاء رد صوتي (تجريبي)",
+    "prebunk.draft": "كتابة «تنبيه مسبق»", "prebunk.edit": "تعديل «تنبيه مسبق»", "prebunk.approve": "اعتماد «تنبيه مسبق» ونشر صفحته",
+    "prebunk.withdraw": "سحب «تنبيه مسبق»", "public.static_export": "تصدير الصفحات العامة ملفات ثابتة",
+    "public.static_uploaded": "تأكيد «رفعتها» للصفحات العامة المصدّرة", "public.republish_kit": "تنزيل حزمة إعادة النشر للشركاء",
+    "reach.networks_scan": "فحص معرّفات المواقع (مواقع يديرها الطرف نفسه؟)", "audio_source.add": "إضافة بث صوتي",
+    "audio_source.update": "تعديل بث صوتي أو إيقافه", "labs.compare": "مقارنة صورتين", "labs.forensics": "فحوص إضافية للصورة",
+    "labs.ai_local": "الكاشف المحلي للصور المولّدة", "reach.landmarks_import": "استيراد مستخرج OpenStreetMap للمعالم",
+})
+GROUPS.update({"reach": "الوصول والتفاعل", "card": "الوصول والتفاعل", "prebunk": "التنبيه المسبق", "audio_source": "البث الصوتي"})
+TARGET.update({"prebunk": "تنبيه مسبق", "audio_source": "بث صوتي"})

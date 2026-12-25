@@ -41,3 +41,4 @@ from marsad.models.quality import EvalExample, EvalRun, FactcheckReview  # noqa:
 from marsad.models.newsroom import (  # noqa: F401 — إدارة غرفة الأخبار (K5)
     CoalitionItem, Desk, DeskMember, Handoff, Project, ProjectLink, ShiftSlot, StaffTraining,
 )
+from marsad.models.reach import AudioSource, CardCode, OsmFeature, Prebunk, ReachCount, SiteSignal  # noqa: F401 — الوصول والتفاعل (K6)
