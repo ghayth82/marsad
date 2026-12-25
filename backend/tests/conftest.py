@@ -10,6 +10,25 @@ from fastapi.testclient import TestClient
 
 
 @pytest.fixture(autouse=True)
+def _no_internet(monkeypatch):
+    """الاختبارات لا تصل إلى الإنترنت أبدًا: مصدر وهمي مثل «https://4.example/feed» من نوع تيليغرام
+    كان يُفحص أحيانًا في GitHub (حيث الشبكة مفتوحة) فيجلب قناة حقيقية وتُسجَّل منها شائعات، فتختلف الأعداد.
+    المسموح: هذا الجهاز وحده (مواقع الاختبار وقاعدة PostgreSQL وMeilisearch)."""
+    import socket
+
+    real = socket.getaddrinfo
+    local = {"localhost", "127.0.0.1", "::1", "0.0.0.0", None, ""}
+
+    def guarded(host, *a, **k):
+        h = host.decode() if isinstance(host, bytes) else host
+        if h in local or (isinstance(h, str) and (h.endswith(".localhost") or h.startswith("127."))):
+            return real(host, *a, **k)
+        raise socket.gaierror(socket.EAI_NONAME, f"no internet in tests: {h}")
+
+    monkeypatch.setattr(socket, "getaddrinfo", guarded)
+
+
+@pytest.fixture(autouse=True)
 def _private_fetch(monkeypatch):
     """مواقع الاختبار تعمل على 127.0.0.1؛ منع العناوين الداخلية يُختبر صراحةً في test_fetch_safety.py."""
     monkeypatch.setenv("MARSAD_ALLOW_PRIVATE_FETCH", "1")
