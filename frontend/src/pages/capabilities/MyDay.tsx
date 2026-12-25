@@ -1,6 +1,6 @@
 // «ماذا فعلتُ اليوم»: ما عملتَ عليه اليوم من سجل العمليات (ادّعاءات، أدلة، أحكام)، وسجل تسليم للمناوبة التالية.
 import { DateField } from "../../ui/DateField";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
@@ -12,14 +12,17 @@ type Day = { date: string; total: number; claims: number; groups: { key: string;
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 export function MyDay() {
-  const [date, setDate] = useState(isoDay(new Date()));
-  const l = useLoad(() => api<Day>(`/api/me/day?date=${date}`), [date], { keep: true });
+  // «اليوم» يحدده الخادم بتوقيت غرفة الأخبار، لا بتوقيت جهاز المستخدم (قد يختلفان قرب منتصف الليل أو في السفر)
+  const [date, setDate] = useState("");
+  const [today, setToday] = useState("");
+  const l = useLoad(() => api<Day>(date ? `/api/me/day?date=${date}` : "/api/me/day"), [date], { keep: true });
   const d = l.data;
+  useEffect(() => { if (d && !date) { setToday(d.date); setDate(d.date); } }, [d, date]);
   return (
     <section className="card" aria-labelledby="day-h" data-my-day style={{ maxWidth: 860 }}>
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <h2 id="day-h" style={{ flex: 1 }}>ماذا فعلتُ اليوم</h2>
-        <DateField label="اليوم" hideLabel compact style={{ width: 190 }} value={date} max={isoDay(new Date())} onChange={(v) => v && setDate(v)} />
+        <DateField label="اليوم" hideLabel compact style={{ width: 190 }} value={date} max={today || isoDay(new Date())} onChange={(v) => v && setDate(v)} />
         <ExportMenu href="/api/me/day" params={{ date }} title="سجل التسليم" label="سجل التسليم للمناوبة" formats={["docx", "print", "text"]} />
       </div>
       <LoadState l={l} what="سجل اليوم" />
