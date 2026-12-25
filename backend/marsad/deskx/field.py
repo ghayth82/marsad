@@ -1,7 +1,10 @@
 """«التقط من الميدان»: صورة أو فيديو من هاتف الصحفي في مكان الحدث، ببصمة تُحسب على الهاتف قبل الرفع.
 
 - الموقع (GPS) اختياري، ويُطلب إذن صريح في كل مرة. الوقت وقت الهاتف ووقت الوصول معًا.
-- البصمة (SHA-256) تُحسب على الهاتف، ثم يحسبها الخادم من جديد: إن تطابقتا فالملف «مختوم ببصمته» ولم يتغير في الطريق.
+- البصمة (SHA-256) تُحسب على الهاتف، ثم يحسبها الخادم من جديد: إن تطابقتا فالملف «لم يتغير في الطريق» (لا أكثر: البصمة
+  يحسبها البرنامج نفسه على الهاتف، فلا تثبت متى ولا أين صُوّر).
+- وقت الهاتف يُقارن بوقت الوصول، ووقت الصورة وموقعها في EXIF بما أرسله الهاتف: فرق أكثر من 24 ساعة أو 50 كم يُعلَّم،
+  و«مشاهدة مباشرة من الصحفي» لا تُكتب إلا إن وصلت اللقطة خلال ثلاث ساعات من التقاطها ولا اختلاف فيها.
 - دون اتصال تبقى اللقطة في طابور على الهاتف وتُرفع حين يعود الاتصال؛ رقم اللقطة (client_id) يمنع رفعها مرتين.
 - النسخة التي تُنشر للجمهور تُعاد كتابتها دون بيانات EXIF (ومنها الموقع).
 """
@@ -21,6 +24,11 @@ from marsad.models import User
 from marsad.models.claims import Claim, Evidence
 
 TITLE = "مشاهدة مباشرة من الصحفي"
+TITLE_LATE = "لقطة رفعها الصحفي"
+SEALED_AR = "لم تتغير في الطريق"
+LIVE_HOURS = 3
+MISMATCH_HOURS = 24
+MISMATCH_KM = 50
 MAX = 200 * 1024 * 1024
 _HEX = re.compile(r"^[0-9a-f]{64}$")
 
@@ -47,6 +55,69 @@ def _clean_loc(lat, lon, acc) -> dict | None:
     return out
 
 
+def _exif(raw: bytes) -> dict:
+    """وقت التقاط الصورة وموقعها من EXIF إن وُجدا (دون فكّ الصورة كلها)."""
+    from PIL import Image
+
+    out: dict = {}
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            ex = im.getexif()
+            sub = ex.get_ifd(0x8769) if ex else {}
+            t = (sub or {}).get(0x9003) or ex.get(0x0132)  # DateTimeOriginal ثم DateTime
+            if t:
+                try:
+                    out["time"] = datetime.strptime(str(t).strip("\x00 "), "%Y:%m:%d %H:%M:%S")
+                except ValueError:
+                    pass
+            gps = ex.get_ifd(0x8825) if ex else {}
+            if gps and 2 in gps and 4 in gps:
+                def deg(v):
+                    d, m, s_ = (float(x) for x in v)
+                    return d + m / 60 + s_ / 3600
+                lat, lon = deg(gps[2]), deg(gps[4])
+                if gps.get(1) in ("S", b"S"):
+                    lat = -lat
+                if gps.get(3) in ("W", b"W"):
+                    lon = -lon
+                out["lat"], out["lon"] = round(lat, 5), round(lon, 5)
+    except Exception:  # noqa: BLE001 — ملف ليس صورة أو EXIF تالف: لا مقارنة
+        return {}
+    return out
+
+
+def _km(a: dict, b: dict) -> float:
+    from math import asin, cos, radians, sin, sqrt
+
+    la1, lo1, la2, lo2 = map(radians, (a["lat"], a["lon"], b["lat"], b["lon"]))
+    h = sin((la2 - la1) / 2) ** 2 + cos(la1) * cos(la2) * sin((lo2 - lo1) / 2) ** 2
+    return 2 * 6371 * asin(sqrt(h))
+
+
+def checks(when: datetime | None, received: datetime, loc: dict | None, raw: bytes) -> list[str]:
+    """ما يستحق التنبيه في اللقطة: وقت الهاتف بعيد عن وقت الوصول، أو EXIF يخالف الوقت أو الموقع."""
+    from datetime import timezone
+
+    flags = []
+    if when is not None:
+        w = when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+        gap = (received - w).total_seconds() / 3600
+        if gap > MISMATCH_HOURS:
+            flags.append(f"وقت الهاتف يسبق وقت الوصول بـ{round(gap)} ساعة (أكثر من 24 ساعة)")
+        elif gap < -0.25:
+            flags.append("وقت الهاتف بعد وقت الوصول: ساعة الهاتف غير مضبوطة")
+    ex = _exif(raw) if raw[:3] == b"\xff\xd8\xff" or raw[:4] in (b"II*\x00", b"MM\x00*") else {}
+    if ex.get("time") and when is not None:
+        w = when.replace(tzinfo=None) if when.tzinfo is None else when.astimezone(timezone.utc).replace(tzinfo=None)
+        if abs((ex["time"] - w).total_seconds()) / 3600 > MISMATCH_HOURS + 3:  # EXIF بالتوقيت المحلي غالبًا
+            flags.append(f"وقت الصورة في بياناتها ({ex['time']:%d/%m/%Y}) يختلف عن الوقت المرسل")
+    if "lat" in ex and loc:
+        d = _km(ex, loc)
+        if d > MISMATCH_KM:
+            flags.append(f"موقع الصورة في بياناتها يبعد نحو {round(d)} كم عن الموقع المرسل")
+    return flags
+
+
 def capture(db: Session, user: User, raw: bytes, filename: str, *, claim_id: int | None, case_id: int | None,
             device_sha: str = "", captured_at: str = "", lat=None, lon=None, accuracy=None, client_id: str = "",
             note: str = "") -> dict:
@@ -69,8 +140,12 @@ def capture(db: Session, user: User, raw: bytes, filename: str, *, claim_id: int
         except ValueError:
             when = None
     loc = _clean_loc(lat, lon, accuracy)
-    meta = {"client_id": cid, "device_sha": dev, "sealed": sealed, "captured_at": when.isoformat() if when else "",
-            "received_at": utcnow().isoformat(), "location": loc, "consent": bool(loc)}
+    now = utcnow()
+    flags = checks(when, now, loc, raw)
+    live = when is not None and not flags and (now - (when if when.tzinfo else when.replace(tzinfo=now.tzinfo))).total_seconds() <= LIVE_HOURS * 3600
+    title = TITLE if live else TITLE_LATE
+    meta = {"client_id": cid, "device_sha": dev, "sealed": sealed, "sealed_ar": SEALED_AR if sealed else "", "captured_at": when.isoformat() if when else "",
+            "received_at": now.isoformat(), "location": loc, "consent": bool(loc), "live": live, "flags": flags}
     if claim_id:
         c = db.get(Claim, claim_id)
         if c is None:
@@ -85,7 +160,7 @@ def capture(db: Session, user: User, raw: bytes, filename: str, *, claim_id: int
             m = lab.ingest(db, raw, filename or "field.jpg", origin="field", user_id=user.id, seen_at=when, run=True)
         except lab.LabError as x:
             raise FieldError(str(x)) from None
-        e = Evidence(claim_id=c.id, kind="file", title=TITLE, sha256=sha, added_by=user.id, note=(note or "")[:2000],
+        e = Evidence(claim_id=c.id, kind="file", title=title, sha256=sha, added_by=user.id, note=(note or "")[:2000],
                      grade="", data={"media_id": m.id, "media_kind": m.kind, "filename": filename[:200], "field": meta,
                                      **({"place": loc} if loc else {})})
         db.add(e)
@@ -93,7 +168,10 @@ def capture(db: Session, user: User, raw: bytes, filename: str, *, claim_id: int
             c.status = "investigating"
         db.flush()
         record(db, user, "field.capture", "claim", str(c.id), None, {"evidence_id": e.id, "sealed": sealed, "location": bool(loc)})
-        return {"evidence_id": e.id, "claim_id": c.id, "media_id": m.id, "sealed": sealed, "sha256": sha, "duplicate": False}
+        if flags:
+            record(db, user, "field.time_mismatch", "claim", str(c.id), None, {"evidence_id": e.id, "flags": flags})
+        return {"evidence_id": e.id, "claim_id": c.id, "media_id": m.id, "sealed": sealed, "sha256": sha, "duplicate": False,
+                "live": live, "flags": flags, "title": title}
     from marsad.cases import core as cases
     from marsad.models.cases import Case
 
@@ -107,10 +185,61 @@ def capture(db: Session, user: User, raw: bytes, filename: str, *, claim_id: int
         if "نفسها موجودة" in str(x):
             return {"case_id": cs.id, "sealed": sealed, "sha256": sha, "duplicate": True}
         raise FieldError(str(x)) from None
-    cases.custody(db, cs, user, "field", d, detail=f"{TITLE}: {'مختومة ببصمتها' if sealed else 'دون بصمة من الهاتف'}"
-                  + (f"، الموقع {loc['lat']}, {loc['lon']}" if loc else ""))
+    cases.custody(db, cs, user, "field", d, detail=f"{title}: {SEALED_AR if sealed else 'دون بصمة من الهاتف'}"
+                  + (f"، الموقع {loc['lat']}, {loc['lon']}" if loc else "") + ("؛ تنبيه: " + "؛ ".join(flags) if flags else ""))
     record(db, user, "field.capture", "case", str(cs.id), None, {"document": d.number, "sealed": sealed, "location": bool(loc)})
-    return {"case_id": cs.id, "document": d.number, "sealed": sealed, "sha256": sha, "duplicate": False}
+    if flags:
+        record(db, user, "field.time_mismatch", "case", str(cs.id), None, {"document": d.number, "flags": flags})
+    return {"case_id": cs.id, "document": d.number, "sealed": sealed, "sha256": sha, "duplicate": False, "live": live, "flags": flags,
+            "title": title}
+
+
+def _round(loc: dict | None, nd: int) -> dict | None:
+    if not loc or "lat" not in loc:
+        return loc
+    return {"lat": round(float(loc["lat"]), nd), "lon": round(float(loc["lon"]), nd), "coarse": True,
+            "accuracy_note": "موقع تقريبي (نحو 10 كم)" if nd <= 1 else "موقع تقريبي (نحو كيلومتر)"}
+
+
+def coarse_data(d: dict) -> dict:
+    """بيانات اللقطة بموقع تقريبي (منزلة عشرية واحدة ≈ 10 كم): لمن ليس محرّرًا ولا صاحب اللقطة."""
+    out = dict(d)
+    if out.get("place"):
+        out["place"] = _round(out["place"], 1)
+    if isinstance(out.get("field"), dict) and out["field"].get("location"):
+        out["field"] = {**out["field"], "location": _round(out["field"]["location"], 1)}
+    return out
+
+
+COARSEN_DAYS = 30
+
+
+def coarsen_old(db: Session, now: datetime | None = None, limit: int = 500) -> int:
+    """بعد 30 يومًا يصير موقع الصحفي في اللقطات الميدانية تقريبيًا (نحو كيلومتر) في القاعدة نفسها."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    now = now or utcnow()
+    n = 0
+    for e in db.scalars(select(Evidence).where(Evidence.title.in_((TITLE, TITLE_LATE)), Evidence.added_at < now - timedelta(days=COARSEN_DAYS))
+                        .limit(limit * 4)):
+        d = e.data or {}
+        f = d.get("field") or {}
+        if not d.get("place") and not f.get("location"):
+            continue
+        if (d.get("place") or {}).get("coarse") and (f.get("location") or {}).get("coarse", True):
+            continue
+        nd = dict(d)
+        if nd.get("place"):
+            nd["place"] = _round(nd["place"], 2)
+        if f.get("location"):
+            nd["field"] = {**f, "location": _round(f["location"], 2)}
+        e.data = nd
+        n += 1
+        if n >= limit:
+            break
+    return n
 
 
 def public_copy(raw: bytes) -> bytes:

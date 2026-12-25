@@ -141,6 +141,12 @@ def _outlet_domains(db: Session | None, official: bool) -> list[str]:
 
     q = select(Outlet.website).where(Outlet.website != "")
     q = q.where(Outlet.kind.in_(("official", "institution"))) if official else q.where(Outlet.kind.notin_(("official", "institution")))
+    if official:  # الجهة الرسمية «بانتظار التوثيق» لا تصير موقعًا موثّقًا (K2، r2 I2)
+        from marsad.org.officials import pending_ids
+
+        pend = pending_ids(db)
+        if pend:
+            q = q.where(Outlet.id.notin_(pend))
     out = []
     for w in db.scalars(q).all():
         h = host_of(w if "://" in w else "https://" + w)

@@ -104,7 +104,10 @@ function Tips() {
         {d.tips.map((t) => (
           <div key={t.id} className="row" style={{ alignItems: "flex-start" }}>
             <span className="f">
-              <b>{t.code}</b> <span className="mu">· {fmt(t.received_at)}</span><br />
+              <b>{t.code}</b> <span className="mu">· {fmt(t.received_at)}</span>
+              {t.group && <> <span className="pill p-warn" data-tip-group>{t.group.note}</span>
+                {t.status === "new" && <button className="btn sm danger" onClick={async () => { const r = await api<{ rejected: number }>(`/api/tips/${t.id}/reject-group`, { method: "POST", body: { note: "", reply_text: "" } }); setM({ k: "ok", t: `رُفض ${countAr(r.rejected, { one: "بلاغ", two: "بلاغان", few: "بلاغات", many: "بلاغًا" })}.` }); load(); }}>ارفض المجموعة</button>}</>}
+              <br />
               <span style={{ whiteSpace: "pre-wrap" }}>{t.text || <span className="mu">بلا نص</span>}</span>
               {t.urls.map((u) => <div key={u}><a dir="ltr" href={u} target="_blank" rel="noreferrer noopener">{u}</a></div>)}
               {t.media_id && <div><Link to={`/${t.media_kind === "audio" ? "audio-lab" : "media-lab"}/${t.media_id}`}>افتح المرفق في المختبر ({t.media_kind === "image" ? "صورة" : t.media_kind === "video" ? "فيديو" : "صوت"})</Link></div>}

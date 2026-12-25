@@ -22,8 +22,6 @@ import { CopyToTraining } from "../training/Sandbox";
 import { ReplyTemplates } from "../../components/ReplyTemplates";
 import { ReachPanel, SendersPanel, TriageBar } from "../../components/PublicOut";
 import { DeskPublishPanels, DeskWorkPanels } from "../deskx/ClaimPanels";
-import { EnglishOutputs, NewsroomWorkPanel } from "../newsroom/ClaimPanels";
-import { GraphicGuard } from "../newsroom/Widgets";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, cardImages, type FactCheck } from "./ClaimTools";
 import { BundleButton, ClaimReviewPanel, CorrectionNotice, IfcnPanel, ProgressStrip, StatementPanel, labelFull, loadGlossary, steps, sublabelsFor,
   type Glossary } from "./Standards";
@@ -34,13 +32,13 @@ import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
 import { ASSISTANT_PILL, ASSISTANT_SETUP, assistantState, type AssistantState } from "../engines/types";
 
-type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string; self_approved?: boolean };
+type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
 type Proposal = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string;
   blocked?: string; no_new_evidence?: boolean; no_evidence?: boolean };
 type Intake = { relative?: { word: string; date: string; text: string }[]; forwarded_many?: boolean };
 type Node = { item_id: number; parent_item_id: number | null; title: string; outlet: string; url: string; time: string; kind: string; source_kind: string };
 type Ev = { id: number; kind: string; title: string; url: string; sha256: string; grade: string; note: string; is_conclusive: boolean; added_at: string;
-  has_file?: boolean; role?: string; data?: { media_id?: number; media_kind?: string; date_check?: { older: boolean; text: string } | null; gps?: { lat: number; lon: number } | null;
+  has_file?: boolean; data?: { media_id?: number; media_kind?: string; date_check?: { older: boolean; text: string } | null; gps?: { lat: number; lon: number } | null;
     confidential?: string; public_desc?: string; source_level?: string; derived?: boolean } };
 type Full = ClaimRow & { speaker: string; first_item: { id: number; title: string; url: string; outlet: string } | null;
   official_item: { id: number; title: string; url: string } | null; official_suggestions: { item_id: number; title: string; outlet: string; denial: boolean; url: string; tier?: number; tier_ar?: string;
@@ -56,9 +54,6 @@ type Full = ClaimRow & { speaker: string; first_item: { id: number; title: strin
 const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
 const GRADES = ["قاطع", "مؤشر قوي", "لا يكفي"];
 const CONF: [string, string][] = [["public", "يُذكر علنًا"], ["described", "يُوصف دون اسم"], ["internal", "داخلي فقط"]];
-// دور الرابط (r2 B1): «أصل الشائعة» لا يُرسَل إليه القارئ أبدًا، فلا يكسب الموقع المضلِّل زيارات ولا روابط
-const ROLES: [string, string][] = [["verdict", "مصدر الحكم (يُذكر للجمهور)"], ["origin", "أصل الشائعة (حيث نُشرت)"]];
-const ORIGIN_HINT = "«أصل الشائعة» لا يظهر رابطه للجمهور. يظهر فقط «المنشور الأصلي (نسخة مؤرشفة)» إن أرشفته في أرشيف الإنترنت.";
 /** «قاطع» يُكتسب: دليل قاطع له مصدر (يتحقق منه الخادم عند الإرفاق)، وليس نسخة معاد ضغطها. */
 export function hasConclusive(ev: { grade: string; is_conclusive?: boolean; data?: { derived?: boolean } }[]): boolean {
   return ev.some((e) => (e.grade === "قاطع" || e.is_conclusive) && !e.data?.derived);
@@ -110,7 +105,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
   useDocTitle(!idProp && c ? docTitle("شائعة", c.id, c.text) : null);  // اللسان يسمّي الشائعة
   const [msg, setMsg] = useState<Msg | null>(null);
   const [reopened, setReopened] = useState("");
-  const [ev, setEv] = useState({ kind: "note", title: "", url: "", grade: "", note: "", conf: "public", desc: "", level: "", role: "verdict" });
+  const [ev, setEv] = useState({ kind: "note", title: "", url: "", grade: "", note: "", conf: "public", desc: "", level: "" });
   const [editVerdict, setEditVerdict] = useState(false);
   const [vf, setVf] = useState({ label: "", sublabel: "", evidence_grade: "", explanation: "", correction_reason: "" });
   const [edit, setEdit] = useState<{ text: string; speaker: string } | null>(null);
@@ -210,7 +205,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
             <form style={{ display: "flex", flexDirection: "column", gap: 8 }} onSubmit={async (x) => {
               x.preventDefault();
               const body = { kind: ev.kind, title: ev.title, url: ev.url, grade: ev.grade, note: ev.note,
-                data: { confidential: ev.conf, ...(ev.conf === "described" ? { public_desc: ev.desc } : {}), ...(ev.level ? { source_level: ev.level } : {}), ...(ev.url.trim() ? { role: ev.role } : {}) } };
+                data: { confidential: ev.conf, ...(ev.conf === "described" ? { public_desc: ev.desc } : {}), ...(ev.level ? { source_level: ev.level } : {}) } };
               if (await submit(() => run(() => api(`/api/claims/${c.id}/evidence`, { method: "POST", body }), "أُضيف الدليل.", "evidence"))) setEv({ ...ev, title: "", url: "", note: "", desc: "" });
             }}>
               <label className="fld" htmlFor="ev-kind">نوع الدليل
@@ -237,11 +232,6 @@ function Card({ id: idProp }: { id?: string } = {}) {
                     {CONF.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
                   </select></label>
               </div>
-              {ev.url.trim() && <label className="fld" htmlFor="ev-role" style={{ maxWidth: 360 }}>دور هذا الرابط
-                <select id="ev-role" aria-label="دور هذا الرابط" className="inp" value={ev.role} onChange={(x) => setEv({ ...ev, role: x.target.value })}>
-                  {ROLES.map(([k, t]) => <option key={k} value={k}>{t}</option>)}
-                </select></label>}
-              {ev.url.trim() && ev.role === "origin" && <span className="mu" style={{ fontSize: 13 }}>{ORIGIN_HINT}</span>}
               {ev.conf === "described" && <label className="fld" htmlFor="ev-desc">الوصف الذي يظهر للجمهور بدل الاسم
                 <input id="ev-desc" className="inp" value={ev.desc} onChange={(x) => setEv({ ...ev, desc: x.target.value })} placeholder="مثال: مصدر طبي في المستشفى" /></label>}
               {ev.conf === "internal" && <span className="mu" style={{ fontSize: 13 }}>«داخلي فقط»: لا يدخل «كيف تحققنا» ولا التقارير المصدّرة ولا ما يصل إلى الشركاء.</span>}
@@ -275,7 +265,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
           {approvedV && !correcting ? (
             <div className="verdict-done" data-verdict-done>
               <span>الحكم المعتمد: <span className={`pill ${labelPill(approvedV.label)}`}>{labelFull(approvedV)} · {approvedV.evidence_grade}</span></span>
-              {approvedV.approved_at && <span className="mu" style={{ fontSize: 13 }}>اعتُمد {fmt(approvedV.approved_at)}{approvedV.self_approved && <> · <span className="pill p-warn" data-self-approved title="اعتمده كاتبه بنفسه، دون مراجع ثانٍ. يُكتب ذلك في سجل العمليات وفي التصدير.">اعتماد ذاتي</span></>}</span>}
+              {approvedV.approved_at && <span className="mu" style={{ fontSize: 13 }}>اعتُمد {fmt(approvedV.approved_at)}</span>}
               {approvedV.explanation && <p className="mu verdict-expl" dir="auto">{approvedV.explanation}</p>}
               {can("verdicts.propose") && !(c.proposals?.length) && <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setCorrecting(true)}>صحّح الحكم</button>}
             </div>
@@ -302,7 +292,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
                   {!hasConclusive(c.evidence) && <span className="mu" style={{ fontSize: 12 }} data-grade-rule>«قاطع» يُتاح حين يُرفق دليل قاطع له مصدر: رابط أو ملف أو مادة مؤرشفة أو نتيجة فحص من المختبر.</span>}
                   {!c.evidence.length && <span className="mu" style={{ fontSize: 12 }}>لا أدلة مرفقة بعد؛ يرى المحرّر ذلك عند الاعتماد.</span>}</label>
                 <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" aria-label="الشرح" className="inp" rows={4} dir="auto" style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
-                {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر للجمهور في سجل التصحيحات: لا أسماء ولا ملاحظات عمل)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
+                {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر في سجل التصحيحات)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
                   <button className="btn pri" disabled={saving || !vf.label || !vf.evidence_grade || (c.has_approved && vf.correction_reason.trim().length < 5)}>{c.has_approved ? "أرسل التصحيح للاعتماد" : "أرسل الحكم للاعتماد"}</button>
                   {correcting && <button type="button" className="btn" onClick={() => setCorrecting(false)}>إلغاء</button>}
@@ -352,7 +342,6 @@ function Card({ id: idProp }: { id?: string } = {}) {
               <ClaimPlace cid={c.id} />
             </details>
             {worker && <DeskWorkPanels cid={c.id} />}
-            {worker && <NewsroomWorkPanel cid={c.id} />}
             {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
           </> },
           { key: "publish", label: "النشر", body: <>
@@ -360,7 +349,6 @@ function Card({ id: idProp }: { id?: string } = {}) {
             {approved && worker ? <ResultCard cid={c.id} extra={(d, link, el) => <BundleButton cid={c.id} render={async () => ({ ...(await cardImages(d, link, el)), link })} />} />
               : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
             {approved && worker && <ReplyTemplates cid={c.id} />}
-            {approved && worker && <EnglishOutputs cid={c.id} />}
             {approved && <ClaimReviewPanel cid={c.id} status={c.claimreview_status} cr={c.claimreview} can={worker} onDone={load} />}
             {approved && worker && <DeskPublishPanels cid={c.id} />}
             {approved && worker && <StatementPanel cid={c.id} st={c.statement ?? {}} aiReady={can("engines.use")} onDone={load} />}
@@ -368,7 +356,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
           { key: "log", label: "السجل", body: (
             <section className="card">
               <h2>سجل الحكم</h2>
-              {c.history.map((v) => <div key={v.id} className="row"><span className="f">{v.label} · {v.evidence_grade}<br /><span className="mu">{fmt(v.created_at)}</span></span><span className="pill p-n">{v.status === "approved" ? (v.self_approved ? "معتمد · اعتماد ذاتي" : "معتمد") : v.status === "rejected" ? "مرفوض" : v.status === "superseded" ? "مستبدَل" : "مقترح"}</span></div>)}
+              {c.history.map((v) => <div key={v.id} className="row"><span className="f">{v.label} · {v.evidence_grade}<br /><span className="mu">{fmt(v.created_at)}</span></span><span className="pill p-n">{v.status === "approved" ? "معتمد" : v.status === "rejected" ? "مرفوض" : v.status === "superseded" ? "مستبدَل" : "مقترح"}</span></div>)}
               {!c.history.length && <span className="mu">لا أحكام بعد.</span>}
             </section>
           ) },
@@ -514,20 +502,11 @@ function depthOf(nodes: Node[], n: Node): number {
 
 const KIND_AR: Record<string, string> = { note: "ملاحظة", link: "رابط", check: "نتيجة فحص", official: "بيان رسمي", item: "خبر مرصود", file: "ملف" };
 
-/** «مصدر الحكم» أو «أصل الشائعة»، يغيّره الصحفي بضغطة (r2 B1). */
-function EvidenceRole({ e, cid }: { e: Ev; cid: number }) {
-  const [role, setRole] = useState(e.role || "verdict");
-  const [err, setErr] = useState("");
-  const set = (r: string) => api(`/api/claims/${cid}/evidence/${e.id}`, { method: "PATCH", body: { role: r } }).then(() => { setRole(r); setErr(""); }, (x) => setErr((x as Error).message));
-  return (
-    <span className="mu" style={{ fontSize: 12 }} data-evidence-role={role}> · {role === "origin" ? "أصل الشائعة (لا يُربط للجمهور)" : "مصدر الحكم"}{" "}
-      <button type="button" className="btn sm" onClick={() => set(role === "origin" ? "verdict" : "origin")}>{role === "origin" ? "اجعله مصدرًا للحكم" : "هذا أصل الشائعة"}</button>
-      {err && <span className="msg err" role="alert">{err}</span>}</span>
-  );
-}
+type FieldLoc = { lat: number; lon: number; coarse?: boolean; accuracy_note?: string };
+type FieldData = { field?: { flags?: string[]; sealed_ar?: string; location?: FieldLoc | null }; place?: FieldLoc | null };
 
 function EvidenceRow({ e, cid }: { e: Ev; cid: number }) {
-  const d = e.data ?? {};
+  const d = (e.data ?? {}) as NonNullable<Ev["data"]> & FieldData;  // اللقطة الميدانية: تنبيهات الوقت والموقع، والموقع التقريبي (K2)
   return (
     <div className="row" data-evidence={e.id}>
       <span className="f"><b dir="auto">{e.title || KIND_AR[e.kind] || e.kind}</b>{e.url && <> · <a href={e.url} target="_blank" rel="noreferrer noopener">الرابط</a></>}
@@ -537,7 +516,9 @@ function EvidenceRow({ e, cid }: { e: Ev; cid: number }) {
         {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>
           : e.note && <><br /><span className="mu" dir="auto">{e.note}</span></>}
         <EvidenceExtras e={e} />
-        {e.url && <EvidenceRole e={e} cid={cid} />}
+        {d.field?.flags?.length ? <div className="msg warn" data-field-flags style={{ marginTop: 4, padding: "6px 10px" }}>{d.field.flags.join("؛ ")}</div> : null}
+        {d.field?.sealed_ar && <span className="mu"> · {d.field.sealed_ar}</span>}
+        {(d.place?.coarse || d.field?.location?.coarse) && <span className="mu"> · {(d.place ?? d.field?.location)?.accuracy_note}</span>}
         {e.sha256 && <Tech><span className="mu" style={{ fontSize: 12 }}>بصمة الملف (تثبت أنه لم يتغيّر): <bdi dir="ltr">{e.sha256.slice(0, 16)}…</bdi></span></Tech>}
         <TranslatePanel kind="evidence" id={e.id} compact /></span>
       {e.grade && <span className={`pill ${e.grade === "قاطع" ? "p-ok" : e.grade === "مؤشر قوي" ? "p-warn" : e.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{e.grade === "مؤشر" ? gradeText(e.grade) : e.grade}</span>}
@@ -613,7 +594,7 @@ function AttachResult({ m, a }: { m: Media; a: Attached }) {
   return (
     <div className="ev-result" role="status" aria-label="نتيجة الفحص">
       <div className="hd">
-        {m.kind === "image" && <GraphicGuard sha256={m.sha256} compact><img className="ev-thumb" src={`/api/labs/files/${m.sha256}`} alt="" /></GraphicGuard>}
+        {m.kind === "image" && <img className="ev-thumb" src={`/api/labs/files/${m.sha256}`} alt="" />}
         <b>{a.already ? "الملف مرفق بهذه الشائعة من قبل." : "فُحص الملف وأُرفق دليلًا."}</b>
         <span className={`pill ${a.grade === "قاطع" ? "p-ok" : a.grade === "مؤشر قوي" ? "p-warn" : a.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{a.grade_text}</span>
       </div>

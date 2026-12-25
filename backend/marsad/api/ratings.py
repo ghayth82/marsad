@@ -53,7 +53,7 @@ def ranking(kind: str = "news", offset: int = 0, limit: int = 50, _: User = Depe
     if db.new:  # أول فتح على تثبيت جديد: المنهجية الافتراضية تُحفظ مرة واحدة
         db.commit()
     start = utcnow() - timedelta(days=meth.period_days)
-    oq = select(Outlet.id)
+    oq = select(Outlet.id).where(Outlet.kind != "suspect")  # «نراقبه (مشبوه)» خارج مقارنات التقييم (K2)
     if kind:
         oq = oq.where(Outlet.kind == kind)
     active = dict(db.execute(select(Item.outlet_id, func.count(Item.id)).where(Item.captured_at >= start, Item.outlet_id.in_(oq))

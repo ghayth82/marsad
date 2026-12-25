@@ -1,4 +1,5 @@
-"""abuse resistance (K2): سجل العمليات المتسلسل، حصة الرموز الذرية وعناوينها المسموحة، وطلبات الموافقة الثانية
+"""abuse resistance (K2): سجل العمليات المتسلسل، حصة الرموز الذرية وعناوينها المسموحة، وطلبات الموافقة الثانية،
+ومجموعة البلاغات المتشابهة (إغراق محتمل)
 
 Revision ID: 0034_abuse
 Revises: 0033_public_safety
@@ -23,6 +24,9 @@ def upgrade() -> None:
         b.add_column(sa.Column('quota_day', sa.String(length=10), server_default='', nullable=False))
         b.add_column(sa.Column('quota_n', sa.Integer(), server_default='0', nullable=False))
         b.add_column(sa.Column('allow_ips', sa.JSON(), nullable=True))
+    with op.batch_alter_table('tips') as b:
+        b.add_column(sa.Column('group_id', sa.Integer(), nullable=True))
+        b.create_index('ix_tips_group_id', ['group_id'])
     op.create_table(
         'approval_requests',
         sa.Column('id', sa.Integer(), nullable=False),
@@ -45,6 +49,9 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_index('ix_approval_requests_status', table_name='approval_requests')
     op.drop_table('approval_requests')
+    with op.batch_alter_table('tips') as b:
+        b.drop_index('ix_tips_group_id')
+        b.drop_column('group_id')
     with op.batch_alter_table('api_tokens') as b:
         b.drop_column('allow_ips')
         b.drop_column('quota_n')

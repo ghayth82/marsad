@@ -275,6 +275,8 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
                   openapi_url="/api/openapi.json" if docs else None, redoc_url=None)
     app.add_middleware(RetryWhenBusy)
     app.add_middleware(BodyLimit)
+    from marsad.deskx.abuse import PublicBodyLimit; app.add_middleware(PublicBodyLimit)  # noqa: E702 — الصفحات العامة: 9 ميغابايت وتُحسب المحاولة (K2)
+    from marsad.deskx.abuse import install_log_filter; install_log_filter()  # noqa: E702 — سجل الوصول دون عناوين ولا صفحات عامة (K2)
     from marsad.core.idempotency import Idempotency
 
     app.add_middleware(Idempotency)  # ضغطتان على زر واحد = طلب واحد (ترويسة Idempotency-Key من الواجهة)

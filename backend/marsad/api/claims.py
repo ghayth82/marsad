@@ -122,6 +122,17 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool =
     return _with_names(db, [claim_row(c) for c in _travel(db_query(), db, user)])
 
 
+def _place_for(e, user: User) -> dict:
+    """موقع الصحفي في لقطة ميدانية بدقته للمحرّرين ولمن التقطها وحدهم؛ لغيرهم تقريبي (نحو 10 كم، K2)."""
+    from marsad.deskx.field import coarse_data
+    from marsad.rbac.service import effective_permissions
+
+    d = e.data or {}
+    if not d.get("field") or e.added_by == user.id or "verdicts.approve" in effective_permissions(user):
+        return d
+    return coarse_data(d)
+
+
 def _travel(rows: list[Claim], db: Session, user: User) -> list[Claim]:
     """«القفل السريع»: الشائعات الحساسة (السرية، وما يذكر أشخاصًا عاديين، والمرتبطة بتحقيق) لا تظهر لصاحب القفل حتى يرفعه."""
     from marsad.auth.travel import hiding
@@ -243,7 +254,7 @@ def claim(cid: int, request: Request, user: User = Depends(viewer), db: Session 
             "similar_suggestions": [{"id": i.id, "title": i.title} for i in sugg if i][:10],
             "spread": core.spread_tree(db, c),
             "evidence": [{"id": e.id, "kind": e.kind, "title": e.title, "url": e.url, "item_id": e.item_id, "sha256": e.sha256,
-                          "grade": e.grade, "note": e.note, "is_conclusive": e.is_conclusive, "data": e.data,
+                          "grade": e.grade, "note": e.note, "is_conclusive": e.is_conclusive, "data": _place_for(e, user),
                           "has_file": bool(e.file_path), "role": _role(db, c, e),
                           "added_by": e.added_by, "added_at": e.added_at.isoformat()} for e in c.evidence],
             "history": [_v(v, core.verdict_notes(c)) for v in c.verdicts],
@@ -435,16 +446,30 @@ CONFIDENTIAL = {"public": "يُذكر علنًا", "described": "يُوصف دو
 
 def source_level(db: Session, e: Evidence) -> str:
     """أولي: وثيقة أو ملف أو بيان الجهة نفسها أو مادة من موقعها الرسمي. ثانوي: خبر ينقل عنها. غير ذلك: يختاره الصحفي."""
+    from marsad.org import officials
+
     if e.kind in ("file", "document"):
+        # ملف من بلاغ أو نظام خارجي (كتاب «رسمي» مزوّر مثلًا) لا يُعدّ أوليًا حتى يُكتب مصدره (K2)
+        if _file_origin(db, e) in ("tip", "api") and not (e.data or {}).get("provenance"):
+            return ""
         return "primary"
     if e.kind == "official" and e.url:
-        return "primary"
+        # أولي فقط إن كان موقعه موقع جهة رسمية موثّقة أو نطاقًا حكوميًا معروفًا
+        return "primary" if officials.official_url(db, e.url) else ""
     if e.item_id:
         it = db.get(Item, e.item_id)
         o = db.get(Outlet, it.outlet_id) if it is not None else None
         if o is not None:
-            return "primary" if o.kind in ("official", "institution") else "secondary"
+            return "primary" if officials.is_verified(db, o) else "secondary"  # «منصة تحقق» و«بانتظار التوثيق» ثانوي
     return ""
+
+
+def _file_origin(db: Session, e: Evidence) -> str:
+    from marsad.models.labs import MediaFile
+
+    mid = (e.data or {}).get("media_id")
+    m = db.get(MediaFile, mid) if mid else None
+    return (m.origin if m is not None else "") or ((e.data or {}).get("origin") or "")
 
 
 class EvidencePatch(BaseModel):

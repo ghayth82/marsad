@@ -32,7 +32,7 @@ export const SECTIONS: Section[] = [
   { path: "/ratings", ar: "تقييم المواقع", en: "Site ratings", any: ["ratings.view", "ratings.configure"], icon: "ratings" },
   { path: "/engines", ar: "المساعد الذكي", en: "AI assistant", any: ["engines.use", "engines.manage"], icon: "engines" },
   { path: "/training", ar: "التدريب", en: "Training", any: ["training.participate", "training.manage"], icon: "training" },
-  { path: "/admin", ar: "الإدارة", en: "Admin", any: ["users.manage", "system.manage", "audit.view", "api.manage"], icon: "admin" },
+  { path: "/admin", ar: "الإدارة", en: "Admin", any: ["users.manage", "system.manage", "audit.view", "api.manage", "verdicts.approve"], icon: "admin" },  // المحرّر: «الأمان» وحده (الموافقة الثانية)
   { path: "/me", ar: "تفضيلاتي", en: "My preferences", any: [], icon: "admin" },
   { path: "/help", ar: "الدليل", en: "Help", any: [], icon: "help", hidden: true },
   { path: "/search", ar: "البحث", en: "Search", any: [], icon: "help", hidden: true },

@@ -33,6 +33,8 @@ class Tip(Base):
     received_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
     # مطابقة البلاغ بأحكام سابقة معتمدة (0027): [{claim_id أو partner_id، score، label...}]؛ يُحسب عند الوصول
     matches: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # أول بلاغ متشابه وصل خلال عشر دقائق (0034): البلاغات المتشابهة تظهر صفًا واحدًا «قد يكون إغراقًا منسّقًا»
+    group_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # الرد على المبلّغ (0028): {"kind": result|correction، "verdict_id"، "text"، "status": pending|held|sent، "why"، "sent": [...]}
     reply_state: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 

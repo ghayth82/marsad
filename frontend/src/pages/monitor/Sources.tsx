@@ -9,7 +9,8 @@ import { agoAr, countAr, durationAr, fmtDateTimeAr, W } from "../../lib/i18n";
 
 type Src = { id: number; url: string; kind: string; kind_ar: string; read_url: string; title: string; tags: string[]; check_minutes: number;
   active: boolean; status: "new" | "ok" | "error" | "paused"; last_checked_at: string | null; last_item_at: string | null; last_error: string; silent: boolean; checking?: boolean };
-type Outlet = { id: number; name: string; kind: string; country: string; website: string; logo_url: string; tags: string[]; items: number; sources: Src[] };
+type Outlet = { id: number; name: string; kind: string; country: string; website: string; logo_url: string; tags: string[]; items: number; sources: Src[];
+  official_status?: { verified: boolean; why?: string } | null };
 // بلد الموقع يحدد توقيت وقت النشر الظاهر في صفحاته («21:45 بتوقيت مصر»)
 const COUNTRY_BY_TLD: Record<string, string> = { eg: "مصر", sa: "السعودية", ae: "الإمارات", qa: "قطر", kw: "الكويت", bh: "البحرين", om: "سلطنة عُمان",
   iq: "العراق", lb: "لبنان", sy: "سوريا", ps: "فلسطين", tr: "تركيا", ma: "المغرب", dz: "الجزائر", tn: "تونس", ly: "ليبيا", sd: "السودان" };
@@ -131,6 +132,8 @@ export function OutletRow({ o, manage, initiallyOpen, run }: { o: Outlet; manage
         <b>{o.name}</b>
         {o.country ? <span className="mu">{o.country}</span> : <span className="pill p-warn" title="يُفترض توقيت عمّان لوقت النشر">البلد غير محدد</span>}
         {o.kind === "factcheck" && <span className="pill p-ac" title="حكمها مصدر ثانوي: «مؤشر قوي» على الأكثر" data-outlet-factcheck>منصة تحقق</span>}
+        {o.kind === "suspect" && <span className="pill p-bad" title="نتابعه لأنه مشبوه: ليس موقعًا معروفًا ولا رسميًا، ولا يدخل مقارنات التقييم">نراقبه (مشبوه)</span>}
+        {o.official_status && !o.official_status.verified && <span className="pill p-warn" data-official-pending title={o.official_status.why}>جهة رسمية بانتظار التوثيق</span>}
         {o.tags.map((t) => <span key={t} className="pill p-n">{t}</span>)}
         <span className="mu">· {countAr(o.items, { ...W.item, zero: "لا أخبار بعد" })}</span>
         {o.sources.map((s) => <span key={s.id} className={`pill ${s.status === "ok" ? "p-n" : STATUS[s.status][0]}`} title={`${readHow(s)} · ${STATUS[s.status][1]}`}>{s.kind_ar}{s.status !== "ok" ? ` · ${STATUS[s.status][1]}` : ""}</span>)}
@@ -143,7 +146,11 @@ export function OutletRow({ o, manage, initiallyOpen, run }: { o: Outlet; manage
               {!(o.kind in OUTLET_KINDS) && <option value={o.kind}>{o.kind}</option>}
             </select>
             {o.kind === "factcheck" && <span className="mu">حكم منصة تحقق أخرى مصدر ثانوي و«مؤشر قوي» على الأكثر: ارجع إلى مصادرها الأولية.</span>}
+            {o.official_status && !o.official_status.verified && <span className="mu">بانتظار التوثيق: {o.official_status.why}. لا تُعدّ مصدرًا أوليًا حتى يوثّقها محرّر.</span>}
           </label>
+        )}
+        {o.official_status && !o.official_status.verified && manage && (
+          <button className="btn sm" style={{ marginTop: 8 }} title="للمحرّر الذي يملك صلاحية الاعتماد" onClick={() => run(() => api(`/api/outlets/${o.id}/verify-official`, { method: "POST" }), `وُثّقت «${o.name}» جهة رسمية.`, o.id)}>وثّق الجهة (تأكدتُ من موقعها)</button>
         )}
         {manage && (
           <label className="fld" style={{ maxWidth: 360, marginTop: 8 }}>بلد الموقع: يُقرأ وقت النشر الظاهر في صفحاته بتوقيته
@@ -214,11 +221,11 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
       onAdded(`أُضيف «${r.source.title}» دون فحص. سيحاول الرصد قراءته بانتظام، وتظهر حالته في الجدول.`);
     } catch (x) { setErr(x as DetailError); } finally { setBusy(false); }
   };
-  const add = async () => {
+  const add = async (confirm_lookalike = false) => {
     if (!d) return;
     setErr(null); setBusy(true);
     try {
-      const r = await apiDetail<{ also: unknown[]; skipped?: { url: string; reason: string }[] }>("/api/sources", { method: "POST", body: { url: d.url, outlet_name: name, country, tags: tagList(), also } });
+      const r = await apiDetail<{ also: unknown[]; skipped?: { url: string; reason: string }[] }>("/api/sources", { method: "POST", body: { url: d.url, outlet_name: name, country, tags: tagList(), also, confirm_lookalike } });
       setD(null); setUrl(""); setTags("");
       onAdded(`أُضيف المصدر${r.also.length ? ` و${countAr(r.also.length, { one: "صفحة", two: "صفحتان", few: "صفحات", many: "صفحة", fem: true })} من صفحاته` : ""}، وبدأ رصده الآن.` +
         (r.skipped?.length ? ` لم يُضف منها (${r.skipped.length}): ${r.skipped.map((x) => `${x.url} (${x.reason})`).join("، ")}` : ""));
@@ -234,6 +241,8 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
       </form>
       <span className="mu" style={{ fontSize: 13 }}>موقع إخباري، أو قناة تيليغرام أو يوتيوب، أو حساب على X أو فيسبوك أو إنستغرام أو تيك توك (يكفي ‎@الاسم).</span>
       <ErrorBox err={err} onForce={force} />
+      {!!err?.data?.lookalikes && d && <div className="row" data-lookalike><button className="btn sm danger" onClick={() => add(true)}>أعرف ذلك، أضِفه للرصد</button>
+        <span className="mu">يُرصد كالمعتاد، ولا يُعدّ موقعًا معروفًا. إن كان مقلِّدًا اختر له نوع «نراقبه (مشبوه)».</span></div>}
       {d?.duplicate && (
         <div className="msg warn" role="alert">هذا المصدر مضاف من قبل: «{d.duplicate.title}»{d.duplicate.outlet ? ` (${d.duplicate.outlet})` : ""}.{" "}
           <Link to={`/sources?outlet=${d.duplicate.outlet_id}`}>افتحه في المصادر</Link></div>
@@ -262,7 +271,7 @@ function PasteLink({ onAdded }: { onAdded: (t: string) => void }) {
               ))}</div>
             </fieldset>
           )}
-          <div><button className="btn pri" disabled={busy || !!d.duplicate} onClick={add}>إضافة وبدء الرصد</button></div>
+          <div><button className="btn pri" disabled={busy || !!d.duplicate} onClick={() => add()}>إضافة وبدء الرصد</button></div>
         </div>
       )}
     </section>

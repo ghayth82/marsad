@@ -88,7 +88,7 @@ def list_tips(status: str = "new", _: User = Depends(require("claims.create")), 
     counts = {s: db.query(Tip).filter(Tip.status == s).count() for s in ("new", "claim", "answered", "rejected")}
     from marsad.reports import alerts
 
-    return {"tips": [tips.view(t) for t in db.scalars(q).all()], "counts": counts, "bot": alerts.bot_info(db)}
+    return {"tips": tips.grouped([tips.view(t) for t in db.scalars(q).all()]), "counts": counts, "bot": alerts.bot_info(db)}
 
 
 @router.post("/tips/poll")
@@ -135,6 +135,15 @@ def tip_reject(tid: int, body: TipRejectIn, user: User = Depends(require("claims
         raise HTTPException(422, str(e)) from None
     db.commit()
     return tips.view(t)
+
+
+@router.post("/tips/{tid}/reject-group")
+def reject_group(tid: int, body: TipRejectIn, user: User = Depends(require("claims.create")), db: Session = Depends(get_db)):
+    """«ارفض المجموعة»: البلاغات المتشابهة التي وصلت معًا (إغراق محتمل) تُرفض دفعة واحدة، دون رد على أصحابها."""
+    head = _tip(db, tid)
+    n = tips.reject_group(db, user, head, body.note)
+    db.commit()
+    return {"rejected": n}
 
 
 # ---------- الرد على المبلّغ (قرار غيث D1) ----------

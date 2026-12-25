@@ -404,7 +404,7 @@ def capabilities_tick(timestamp: int) -> dict:
 @bp.task(name="security.tick", queue="system")
 def security_tick(timestamp: int) -> dict:
     """كل خمس دقائق: ختم سطور سجل العمليات بالتسلسل، وختم رأسه زمنيًا مرة في اليوم (إن فُعّلت جهة الختم)،
-    والموجز الأسبوعي للعمليات الحساسة «من رأى ماذا»."""
+    والموجز الأسبوعي للعمليات الحساسة «من رأى ماذا»، وتقريب موقع الصحفي في اللقطات الميدانية بعد 30 يومًا."""
     from marsad import audit
     from marsad.db import get_db
     from marsad.org import sensitive
@@ -416,6 +416,10 @@ def security_tick(timestamp: int) -> dict:
         out["anchored"] = audit.anchor_daily(db)
         db.commit()
         out["digest"] = sensitive.weekly(db)
+        db.commit()
+        from marsad.deskx import field
+
+        out["coarsened"] = field.coarsen_old(db)  # موقع الصحفي في اللقطات بعد 30 يومًا: تقريبي
         db.commit()
         return out
     finally:
@@ -448,5 +452,21 @@ def search_reconcile(timestamp: int) -> dict:
     db = next(get_db())
     try:
         return search_health.reconcile(db)
+    finally:
+        db.close()
+
+
+# ---------- البث الصوتي (K6) ----------
+
+@bp.periodic(cron="*/10 * * * *", periodic_id="audio-sources-tick")
+@bp.task(name="reach.audio_tick", queue=QUEUE_HEAVY)
+def audio_sources_tick(timestamp: int) -> dict:
+    """كل عشر دقائق: حلقات البودكاست الجديدة (كل ساعة لكل مصدر)، وتسجيل البث المباشر في نوافذه قطعًا من 30 ثانية تُفرَّغ وتُحذف."""
+    from marsad.db import get_db
+    from marsad.reach import audio
+
+    db = next(get_db())
+    try:
+        return audio.tick(db)
     finally:
         db.close()

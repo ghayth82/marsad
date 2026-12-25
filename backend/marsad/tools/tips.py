@@ -354,11 +354,43 @@ def purge(db: Session, now=None) -> int:
     return len(rows)
 
 
+def grouped(rows: list[dict]) -> list[dict]:
+    """البلاغات المتشابهة التي وصلت خلال عشر دقائق صف واحد: «×37 بلاغًا متشابهًا خلال 10 دقائق — قد يكون إغراقًا منسّقًا»."""
+    from marsad.core.arabic import count_ar
+
+    heads = {r["id"]: r for r in rows}
+    out = []
+    for r in rows:
+        g = r.get("group_id")
+        if g and g in heads:
+            h = heads[g]
+            h.setdefault("group", {"count": 1, "ids": [h["id"]]})
+            h["group"]["count"] += 1
+            h["group"]["ids"].append(r["id"])
+            continue
+        out.append(r)
+    for r in out:
+        if r.get("group"):
+            r["group"]["note"] = (f"×{r['group']['count']} — {count_ar(r['group']['count'], ('بلاغ', 'بلاغان', 'بلاغات', 'بلاغًا', False))} "
+                                  "متشابهة خلال 10 دقائق — قد يكون إغراقًا منسّقًا")
+    return out
+
+
+def reject_group(db: Session, user: User, head: Tip, note: str = "") -> int:
+    gid = head.group_id or head.id
+    n = 0
+    for t in db.scalars(select(Tip).where(Tip.status == "new", (Tip.id == gid) | (Tip.group_id == gid))):
+        t.status, t.note, t.handled_by = "rejected", (note or "رُفض ضمن مجموعة بلاغات متشابهة (إغراق محتمل)")[:2000], user.id
+        n += 1
+    record(db, user, "tip.reject", "tip", head.code, {"status": "new"}, {"note": note, "group": gid, "count": n})
+    return n
+
+
 def view(t: Tip) -> dict:
     return {"id": t.id, "code": t.code, "text": t.text, "urls": t.urls, "media_id": t.media_id, "media_kind": t.media_kind,
             "status": t.status, "claim_id": t.claim_id, "reply_on_verdict": t.reply_on_verdict, "replied_at": t.replied_at.isoformat() if t.replied_at else None,
             "reply_text": t.reply_text, "note": t.note, "can_reply": t.chat_ref is not None or t.channel == "web", "received_at": t.received_at.isoformat(),
-            "matches": len([m for m in (t.matches or []) if m.get("kind") == "ours"]), "reply": _reply_view(t)}
+            "matches": len([m for m in (t.matches or []) if m.get("kind") == "ours"]), "reply": _reply_view(t), "group_id": t.group_id}
 
 
 def _reply_view(t: Tip) -> dict | None:

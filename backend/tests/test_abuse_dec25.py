@@ -285,3 +285,274 @@ def test_quick_lock_signs_out_hides_cases_and_releases_with_code(admin, make_cli
     assert j2.post("/api/me/quick-lock/release", json={"code": code}).status_code == 200
     assert [c["id"] for c in j2.get("/api/cases").json()] == [cid]
     assert j2.get(f"/api/claims/{conf}").status_code == 200
+
+
+# ---------- نموذج البلاغات العام (r2 B3، B4، B5، I1) ----------
+
+def _tip_on(admin):
+    from marsad.deskx import pages
+
+    pages._RL.clear()
+    assert admin.put("/api/admin/public-pages", json={"tip_form": True}).status_code == 200
+
+
+def _token_of(html):
+    import re
+
+    return re.search(r'name="form_token" value="([^"]+)"', html).group(1)
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.tip_guard
+def test_tip_form_token_timing_replay_and_cross_site(admin, make_client, monkeypatch):
+    import time as _t
+
+    from marsad.deskx import abuse
+
+    _tip_on(admin)
+    pub = make_client()
+    tok = _token_of(pub.get("/public/tip").text)
+    data = {"text": "رسالة تقول إن الدوام معطل غدًا في كل المدارس", "form_token": tok}
+    r = pub.post("/public/tip", data=data, follow_redirects=False)
+    assert r.status_code == 422 and "بسرعة كبيرة" in r.text  # أقل من 3 ثوانٍ
+    real = _t.time
+    monkeypatch.setattr(abuse.time, "time", lambda: real() + 5)
+    assert pub.post("/public/tip", data=data, follow_redirects=False).status_code == 303
+    r = pub.post("/public/tip", data=data, follow_redirects=False)
+    assert r.status_code == 422 and "من قبل" in r.text  # لا يُستعمل الرمز مرتين
+    assert pub.post("/public/tip", data={"text": "بلا رمز نموذج إطلاقًا"}, follow_redirects=False).status_code == 422
+    tok2 = _token_of(pub.get("/public/tip").text)
+    monkeypatch.setattr(abuse.time, "time", lambda: real() + 10)
+    r = pub.post("/public/tip", data={**data, "form_token": tok2}, headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
+                 follow_redirects=False)
+    assert r.status_code == 403 and "صفحة النموذج نفسها" in r.text
+    forged = tok2.rsplit(".", 1)[0] + ".000000000000000000000000"
+    assert pub.post("/public/tip", data={**data, "form_token": forged}, follow_redirects=False).status_code == 422
+
+
+@pytest.mark.tip_guard
+def test_tip_surge_asks_question_and_single_alert(admin, make_client, monkeypatch):
+    import re
+    import time as _t
+
+    from marsad.deskx import abuse
+
+    _tip_on(admin)
+    for _ in range(abuse.SURGE_PER_MIN + 1):
+        abuse.note_tip()
+    assert abuse.surge()
+    pub = make_client()
+    html = pub.get("/public/tip").text
+    assert "كم يساوي" in html and 'name="answer"' in html
+    q = re.search(r"كم يساوي (\S+) \+ (\S+)؟", html)
+    nums = {v: k for k, v in abuse.WORDS.items()}
+    ans = nums[q.group(1)] + nums[q.group(2)]
+    tok = _token_of(html)
+    real = _t.time
+    monkeypatch.setattr(abuse.time, "time", lambda: real() + 5)
+    d = {"text": "خبر عن رفع سعر الخبز في كل المخابز", "form_token": tok}
+    assert pub.post("/public/tip", data={**d, "answer": str(ans + 1)}, follow_redirects=False).status_code == 422
+    tok = _token_of(pub.get("/public/tip").text)
+    monkeypatch.setattr(abuse.time, "time", lambda: real() + 10)
+    q = re.search(r"كم يساوي (\S+) \+ (\S+)؟", pub.get("/public/tip").text)  # كل صفحة سؤالها
+    assert q
+
+
+def test_tip_flood_grouped_one_row_and_single_alert(admin, make_client):
+    from marsad.deskx import abuse
+
+    _tip_on(admin)
+    from marsad.deskx import pages
+
+    for i in range(6):
+        pages._RL.clear()
+        pub = make_client()
+        assert pub.post("/public/tip", data={"text": "عاجل الحكومة تقرر رفع أسعار الخبز في كل المحافظات اعتبارا من الأحد القادم"},
+                        follow_redirects=False).status_code == 303
+    rows = admin.get("/api/tips").json()["tips"]
+    assert len(rows) == 1 and rows[0]["group"]["count"] == 6 and "إغراقًا منسّقًا" in rows[0]["group"]["note"]
+    notes = json.dumps(admin.get("/api/me/notifications").json(), ensure_ascii=False)
+    assert notes.count("بلاغ جديد من النموذج العام") == 1  # المتشابه لا يصنع تنبيهًا لكل بلاغ
+    r = admin.post(f"/api/tips/{rows[0]['id']}/reject-group", json={"note": ""}).json()
+    assert r["rejected"] == 6
+    # موجة: تنبيه واحد مجمّع
+    abuse.reset()
+    for _ in range(abuse.SURGE_PER_MIN):
+        abuse.note_tip()
+    pages._RL.clear()
+    make_client().post("/public/tip", data={"text": "بلاغ مختلف تمامًا عن انقطاع الماء في الحي الشرقي"}, follow_redirects=False)
+    notes = json.dumps(admin.get("/api/me/notifications").json(), ensure_ascii=False)
+    assert "موجة بلاغات" in notes
+
+
+def test_public_body_limit_counts_against_rate(admin, make_client):
+    from marsad.deskx import abuse, pages
+
+    _tip_on(admin)
+    pub = make_client()
+    big = b"x" * (abuse.PUBLIC_MAX_BODY + 10)
+    codes = [pub.post("/public/tip", data={"text": "بلاغ"}, files={"image": ("a.png", big, "image/png")}).status_code
+             for _ in range(pages.TIP_PER_HOUR)]
+    assert set(codes) == {413}
+    r = pub.post("/public/tip", data={"text": "بلاغ عادي بعد المحاولات الكبيرة"}, follow_redirects=False)
+    assert r.status_code == 429  # المحاولات الكبيرة حُسبت على حد الجهاز
+
+
+def test_decompression_bomb_rejected_before_decode(admin, make_client):
+    import io
+
+    from PIL import Image
+
+    from marsad.labs import media
+
+    _tip_on(admin)
+    b = io.BytesIO()
+    Image.new("L", (9000, 3000)).save(b, "PNG")  # 27 ميغابكسل في ملف صغير
+    r = make_client().post("/public/tip", data={"text": "صورة"}, files={"image": ("b.png", b.getvalue(), "image/png")})
+    assert r.status_code == 422 and "كبيرة جدًا بالبكسل" in r.text
+    b2 = io.BytesIO()
+    Image.new("L", (17000, 100)).save(b2, "PNG")
+    try:
+        media.image_hashes(b2.getvalue())
+        raise AssertionError("قُبلت")
+    except media.LabError as e:
+        assert "كبيرة جدًا" in str(e)
+
+
+def test_external_alert_has_no_tip_text_and_defanged_links():
+    from marsad.deskx.abuse import defang, external_text
+
+    t = external_text("tip.new", "📨 بلاغ جديد من النموذج العام W-1A2B: اضغط https://evil.example/login للمنحة\n/tips")
+    assert "evil" not in t and "W-1A2B" in t and "افتح البرنامج" in t
+    assert defang("زر https://evil.example.com/a?b=1 الآن") == "زر hxxps://evil[.]example[.]com/a?b=1 الآن"
+    assert "hxxps://" in external_text("rumor.spike", "انتشار https://x.example/1")
+
+
+def test_access_log_filter_drops_public_and_masks_ip():
+    import logging
+
+    from marsad.deskx.abuse import PublicLogFilter
+
+    f = PublicLogFilter()
+    rec = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("203.0.113.9:0", "GET", "/public/tip/status/W-1", "1.1", 200), None)
+    assert f.filter(rec) is False
+    rec = logging.LogRecord("uvicorn.access", logging.INFO, "", 0, '%s - "%s %s HTTP/%s" %d', ("203.0.113.9:0", "GET", "/api/claims", "1.1", 200), None)
+    assert f.filter(rec) and "203.0.113.9" not in rec.getMessage()
+
+
+def test_health_reports_access_log_and_audit_head(admin):
+    h = admin.get("/api/admin/system-health").json()
+    assert "security" in h and "access_log" in h["security"]
+
+
+# ---------- اللقطة الميدانية (r2 B13، I8) ----------
+
+def _png():
+    import io
+
+    from PIL import Image
+
+    b = io.BytesIO()
+    Image.new("RGB", (40, 30), (200, 10, 10)).save(b, "PNG")
+    return b.getvalue()
+
+
+def test_field_capture_old_phone_time_flagged_not_live(admin, make_client):
+    import hashlib
+
+    cid = admin.post("/api/claims", json={"text": "شائعة ميدانية عن حريق في سوق الخضار المركزي"}).json()["id"]
+    raw = _png()
+    sha = hashlib.sha256(raw).hexdigest()
+    r = admin.post("/api/field/capture", data={"claim_id": str(cid), "device_sha": sha, "captured_at": "2019-03-01T10:00:00+03:00",
+                                               "lat": "31.95", "lon": "35.93", "client_id": "old-1"},
+                   files={"file": ("a.png", raw, "image/png")}).json()
+    assert r["sealed"] and not r["live"] and r["title"] == "لقطة رفعها الصحفي" and "أكثر من 24 ساعة" in r["flags"][0]
+    ev = next(e for e in admin.get(f"/api/claims/{cid}").json()["evidence"] if e["id"] == r["evidence_id"])
+    assert ev["title"] == "لقطة رفعها الصحفي" and ev["data"]["field"]["sealed_ar"] == "لم تتغير في الطريق"
+    assert ev["data"]["place"]["lat"] == 31.95  # المحرّر يرى الموقع الدقيق
+    # صحفي آخر يرى موقعًا تقريبيًا
+    j, _ = invite_user(admin, make_client, "j2@example.com", ["journalist"])
+    ev2 = next(e for e in j.get(f"/api/claims/{cid}").json()["evidence"] if e["id"] == r["evidence_id"])
+    assert ev2["data"]["place"]["coarse"] and ev2["data"]["place"]["lat"] == round(31.95, 1)
+    # بعد 30 يومًا يصير تقريبيًا في القاعدة
+    from marsad.deskx import field
+
+    db = _db()
+    assert field.coarsen_old(db, now=datetime.now(timezone.utc) + timedelta(days=31)) == 1
+    db.commit()
+    db.close()
+    ev3 = next(e for e in admin.get(f"/api/claims/{cid}").json()["evidence"] if e["id"] == r["evidence_id"])
+    assert ev3["data"]["place"]["coarse"] and ev3["data"]["place"]["lat"] == 31.95
+
+
+def test_field_exif_location_mismatch_flagged():
+    import io
+
+    from PIL import Image
+
+    from marsad.deskx import field
+
+    b = io.BytesIO()
+    im = Image.new("RGB", (20, 20))
+    ex = Image.Exif()
+    gps = {1: "N", 2: (29.0, 31.0, 0.0), 3: "E", 4: (35.0, 0.0, 0.0)}  # العقبة
+    ex[0x8825] = gps
+    im.save(b, "JPEG", exif=ex)
+    now = datetime.now(timezone.utc)
+    flags = field.checks(now - timedelta(minutes=5), now, {"lat": 31.95, "lon": 35.93}, b.getvalue())
+    assert any("كم عن الموقع المرسل" in f for f in flags)
+
+
+# ---------- الجهات الرسمية الموثّقة (r2 I2، I3) ----------
+
+def test_lookalike_outlet_needs_confirmation_and_official_pending(admin, make_client):
+    r = admin.post("/api/outlets", json={"name": "وكالة بترا", "kind": "official", "website": "https://petra-gov.jo"})
+    assert r.status_code == 409 and r.json()["lookalikes"] and "تأكد" in r.json()["detail"]
+    r = admin.post("/api/outlets", json={"name": "وكالة بترا", "kind": "official", "website": "https://petra-gov.jo", "confirm_lookalike": True})
+    assert r.status_code == 200 and r.json()["official_status"]["verified"] is False
+    oid = r.json()["id"]
+    ok = admin.post("/api/outlets", json={"name": "وزارة الصحة", "kind": "official", "website": "https://moh.gov.jo"}).json()
+    assert ok["official_status"]["verified"]
+    from marsad.org import officials
+
+    db = _db()
+    from marsad.models.monitoring import Outlet
+
+    assert not officials.is_verified(db, db.get(Outlet, oid)) and officials.is_verified(db, db.get(Outlet, ok["id"]))
+    assert not officials.official_url(db, "https://petra-gov.jo/news/1") and officials.official_url(db, "https://www.moh.gov.jo/x")
+    db.close()
+    # صحفي يملك إدارة المصادر دون الاعتماد: لا يوثّق
+    assert admin.post(f"/api/outlets/{oid}/verify-official").status_code == 200
+    db = _db()
+    assert officials.is_verified(db, db.get(Outlet, oid))
+    db.close()
+    s = admin.post("/api/outlets", json={"name": "صفحة مقلِّدة", "kind": "suspect", "website": "https://petra-news.jo.example", "confirm_lookalike": True})
+    assert s.status_code == 200 and s.json()["kind"] == "suspect"
+
+
+def test_official_evidence_from_unverified_domain_not_primary(admin):
+    cid = admin.post("/api/claims", json={"text": "شائعة عن قرار حكومي جديد برفع الضرائب على الخبز"}).json()["id"]
+    admin.post(f"/api/claims/{cid}/evidence", json={"kind": "official", "title": "بيان الوزارة", "url": "https://moe.gov.jo/x"})
+    admin.post(f"/api/claims/{cid}/evidence", json={"kind": "official", "title": "كتاب رسمي", "url": "https://ministry-jo.example/doc"})
+    ev = {e["title"]: e for e in admin.get(f"/api/claims/{cid}").json()["evidence"]}
+    assert ev["بيان الوزارة"]["data"]["source_level"] == "primary"
+    assert ev["كتاب رسمي"]["data"].get("source_level", "") != "primary"
+
+
+# ---------- الحكم القديم في الردود الجاهزة (r2 I7) ----------
+
+def test_stale_verdict_or_changed_facts_need_confirmation():
+    from types import SimpleNamespace
+
+    from marsad import tipline
+
+    now = datetime.now(timezone.utc)
+    v = SimpleNamespace(status="approved", approved_at=now - timedelta(days=214))
+    c = SimpleNamespace(text="تعطيل المدارس في عمّان يوم 12 بسبب الثلج", verdicts=[v])
+    st = tipline.staleness("تعطيل المدارس في إربد يوم 27 بسبب الثلج", c)
+    assert st["needs_confirm"] and "214" in st["age_text"] and len(st["diffs"]) == 2
+    v.approved_at = now
+    st = tipline.staleness("تعطيل المدارس في عمّان يوم 12 بسبب الثلج", c)
+    assert not st["needs_confirm"]

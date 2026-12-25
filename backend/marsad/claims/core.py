@@ -871,6 +871,9 @@ def official_suggestions(db: Session, c: Claim, limit: int = 5) -> list[dict]:
         q = q.where(Item.captured_at >= c.first_seen_at - timedelta(days=3))
     counters = set((c.meta or {}).get("counter_items") or [])
     linked = {a.item_id for a in c.appearances if a.kind == "first"}
+    from marsad.org.officials import pending_ids
+
+    pending = pending_ids(db)  # جهات رسمية «بانتظار التوثيق» (K2)
     for it, o in db.execute(q.order_by(Item.id.desc()).limit(3000)).all():
         if it.id in linked:
             continue
@@ -881,7 +884,7 @@ def official_suggestions(db: Session, c: Claim, limit: int = 5) -> list[dict]:
         s = cosine(sig, signature(it.title or "", it.text or "", canon=True))
         if s < 0.2 and it.id not in counters:
             continue
-        if o.kind in ("official", "institution"):
+        if o.kind in ("official", "institution") and o.id not in pending:
             tier, tier_ar = 0, "مصدر أولي: الجهة نفسها"
         elif o.kind == "factcheck" or (it.id in counters and not neg):
             tier, tier_ar = 2, "تحقق منشور من جهة أخرى"

@@ -284,25 +284,25 @@ def test_whatsapp_sender_encrypted_hidden_reveal_audited_and_admin_control(admin
     assert "0781112233" not in card["text"]  # ولا رقم هاتف في نص الشائعة
     s = admin.get(f"/api/claims/{cid}/senders").json()
     assert s["store"] == "encrypted" and s["can_view"] is False and s["senders"][0]["label"] == "المرسل 1"
-    assert admin.post(f"/api/claims/{cid}/senders/reveal", json={}).status_code == 403  # الافتراضي: لا أحد، ولو المدير
+    assert admin.post(f"/api/claims/{cid}/senders/reveal", json={"reason": "تحقق من مصدر الرسالة"}).status_code == 403  # الافتراضي: لا أحد، ولو المدير
     # المرسل نفسه مرة ثانية: يُعرف التكرار دون الرقم
     c2 = admin.post("/api/claims", json={"text": WA.replace("وزارة التربية تعلن", "الحكومة تقرر").replace("0781112233", "")}).json()["id"]
     assert admin.get(f"/api/claims/{c2}/senders").json()["senders"][0]["others"] == [cid]
     # المدير يمنح شخصًا بعينه
     ed, me = invite_user(admin, make_client, "ed@example.com", ["editor"])
-    assert ed.post(f"/api/claims/{cid}/senders/reveal", json={}).status_code == 403
+    assert ed.post(f"/api/claims/{cid}/senders/reveal", json={"reason": "تحقق من مصدر الرسالة"}).status_code == 403
     uid = next(u["id"] for u in admin.get("/api/admin/users").json() if u["email"] == "ed@example.com")
     v = admin.post("/api/admin/privacy/senders/grants", json={"subject": "user", "subject_id": uid, "expires_at": "31/12/2030"}).json()
     assert v["grants"][0]["name"] and v["permission"] == "رؤية أرقام المرسلين"
-    r = ed.post(f"/api/claims/{cid}/senders/reveal", json={}).json()
+    r = ed.post(f"/api/claims/{cid}/senders/reveal", json={"reason": "تحقق من مصدر الرسالة"}).json()
     assert r["senders"][0]["sender"] == "+962 79 123 4567"
     audit = json.dumps(admin.get("/api/admin/audit?limit=50").json(), ensure_ascii=False)
     assert "sender.reveal" in audit or "إظهار رقم مرسل" in audit
     # الرؤية: «المدير والمحرّرون» تسري على السابق فورًا
     admin.delete(f"/api/admin/privacy/senders/grants/{v['grants'][0]['id']}")
-    assert ed.post(f"/api/claims/{cid}/senders/reveal", json={}).status_code == 403
+    assert ed.post(f"/api/claims/{cid}/senders/reveal", json={"reason": "تحقق من مصدر الرسالة"}).status_code == 403
     assert admin.put("/api/admin/privacy/senders", json={"view": "editors"}).status_code == 200
-    assert ed.post(f"/api/claims/{cid}/senders/reveal", json={}).status_code == 200
+    assert ed.post(f"/api/claims/{cid}/senders/reveal", json={"reason": "تحقق من مصدر الرسالة"}).status_code == 200
     # التحويل إلى «لا يُحفظ» يسأل: احذف أو أبقِ
     r = admin.put("/api/admin/privacy/senders", json={"store": "none"})
     assert r.status_code == 409 and r.json()["ask"] == "delete_existing"

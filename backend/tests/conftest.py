@@ -42,6 +42,17 @@ def _prepublish_gate(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _tip_guard(request, monkeypatch):
+    """رمز نموذج البلاغات العام (3 ثوانٍ على الأقل بين فتح الصفحة والإرسال) يُختبر صراحةً (علامة tip_guard)؛
+    بقية الاختبارات ترسل مباشرة. حالة «موجة البلاغات» تبدأ نظيفة في كل اختبار."""
+    from marsad.deskx import abuse
+
+    abuse.reset()
+    if request.node.get_closest_marker("tip_guard") is None:
+        monkeypatch.setattr(abuse, "check", lambda *a, **k: None)
+
+
+@pytest.fixture(autouse=True)
 def _totp_clock(request, monkeypatch):
     """كل رمز يُقبل مرة واحدة (auth/totp_store): كل رمز يولّده اختبار بـ TOTP.now() يأخذ خطوة زمنية جديدة،
     والخادم يرى الساعة نفسها، فلا يُرفض رمز صحيح لأنه في الثلاثين ثانية نفسها. اختبار إعادة الاستعمال صريح."""

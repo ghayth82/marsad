@@ -151,7 +151,10 @@ def dispatch(db: Session, now: datetime | None = None, max_age_hours: int = 6) -
                 continue
             if _quiet(prefs, now) and n.kind not in ("rumor.spike", "rumor.return") and not on_duty:
                 continue  # ساعات الهدوء: يُؤجَّل (يُرسل حين تنتهي، ما دام أحدث من 6 ساعات)
-            r = tg_call(token, "sendMessage", chat_id=chat, text=f"{ICON.get(n.kind, '•')} {n.text}"[:4000], disable_web_page_preview=True)
+            from marsad.deskx.abuse import external_text  # البلاغات دون نصها، والروابط معطّلة (K2)
+
+            r = tg_call(token, "sendMessage", chat_id=chat, text=f"{ICON.get(n.kind, '•')} {external_text(n.kind, n.text)}"[:4000],
+                        disable_web_page_preview=True)
             ok = bool(r.get("ok"))
             db.add(AlertDelivery(notification_id=n.id, user_id=u.id, channel="telegram", status="sent" if ok else "failed",
                                  detail="" if ok else str(r.get("description", ""))[:300]))

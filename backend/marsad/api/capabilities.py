@@ -101,6 +101,7 @@ def tip_matches(tid: int, refresh: bool = False, _: User = Depends(any_of("claim
 class TipReplyIn(BaseModel):
     claim_id: int
     text: str = Field("", max_length=3500)
+    confirmed: bool = False  # «تأكدتُ أن الوقائع لم تتغير» لحكم قديم أو وقائع مختلفة (K2)
 
 
 @router.post("/tips/{tid}/reply-match")
@@ -110,7 +111,7 @@ def tip_reply_match(tid: int, body: TipReplyIn, user: User = Depends(any_of("cla
     from marsad.tools import tips as tips_mod
 
     try:
-        t = tipline.send_match(db, user, _tip(db, tid), body.claim_id, body.text)
+        t = tipline.send_match(db, user, _tip(db, tid), body.claim_id, body.text, body.confirmed)
     except tipline.TiplineError as e:
         raise HTTPException(422, str(e)) from None
     db.commit()

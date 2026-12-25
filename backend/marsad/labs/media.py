@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import threading
 import re
 import json
 import os
@@ -132,12 +133,22 @@ BAD_IMAGE = "الملف ليس صورة صالحة: قد يكون تالفًا �
 HUGE_IMAGE = "الصورة كبيرة جدًا بالبكسل؛ صغّرها ثم أعد المحاولة."
 
 
+MAX_PIXELS = 64_000_000  # أكبر من صور هواتف 50 ميغابكسل؛ ما فوقه يُرفض قبل فكّه (قنبلة ضغط صغيرة الحجم، K2)
+MAX_SIDE = 16000
+_DECODE = threading.BoundedSemaphore(2)  # صورتان كبيرتان تُفكّان معًا على الأكثر: لا تمتلئ ذاكرة خادم صغير
+
+
 def _open_image(src):
-    """Image.open برسائل مفهومة: صورة ضخمة بالبكسل (قنبلة ضغط) أو تالفة."""
+    """Image.open برسائل مفهومة: صورة ضخمة بالبكسل (قنبلة ضغط) أو تالفة. الأبعاد تُفحص من رأس الملف قبل أي فكّ."""
     try:
-        return Image.open(io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src)
+        im = Image.open(io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src)
     except Image.DecompressionBombError:
         raise LabError(HUGE_IMAGE) from None
+    w, h = im.size
+    if w * h > MAX_PIXELS or max(w, h) > MAX_SIDE:
+        im.close()
+        raise LabError(HUGE_IMAGE)
+    return im
 
 
 def sniff(raw: bytes | None, filename: str, path: Path | None = None) -> tuple[str, str, str]:
@@ -183,7 +194,7 @@ def sha256_file(path: Path) -> str:
 def image_hashes(src) -> tuple[int, int, str, str]:
     """(العرض، الارتفاع، phash، dhash) أو LabError مفهومة لصورة تالفة أو ضخمة."""
     try:
-        with _open_image(src) as im:
+        with _open_image(src) as im, _DECODE:
             im.load()
             return im.width, im.height, phash(im), dhash(im)
     except LabError:

@@ -90,6 +90,19 @@ ACTIONS: dict[str, str] = {
     "tip.reply_mode": "تغيير طريقة الرد على المبلّغين",
     "partner.withheld": "حُجب حكم عن الشركاء", "api.token.limit": "تعديل الحد اليومي لرمز الواجهة البرمجية",
     "claim.triage": "فرز شائعة أرسلها شريك",
+    # مقاومة الإساءة وأمن الشركاء (K2)
+    "approval.request": "طلب موافقة شخص ثانٍ", "approval.decide": "قرار في طلب موافقة ثانية", "approval.used": "تنفيذ عملية بعد موافقة ثانية",
+    "travel.prepare": "تجهيز رمز الرجوع للقفل السريع", "travel.lock": "القفل السريع", "travel.release": "رفع القفل السريع",
+    "travel.release_failed": "محاولة خاطئة لرفع القفل السريع",
+    "federation.token_add": "رمز موجز لمرصد شريك", "federation.token_revoke": "إلغاء رمز موجز لمرصد شريك",
+    "federation.change_decide": "قرار في حكم غيّره مرصد شريك",
+    "api.token.blocked_ip": "رمز وصول استُعمل من عنوان غير مسموح", "api.token.ips": "تعديل العناوين المسموحة لرمز وصول",
+    "api.trace": "تتبّع موجز مسرَّب إلى رمزه", "privacy.cloud_unblock": "السماح بإرسال بيانات التحقيقات إلى خدمات سحابية",
+    "export.large": "تصدير كبير", "vault.unlock_off_hours": "فتح دفتر المصادر خارج ساعات العمل",
+    "tip.surge": "موجة بلاغات (إغراق محتمل)", "tip.blocked": "بلاغ مرفوض من النموذج العام",
+    "official.verify": "توثيق جهة رسمية", "official.pending": "جهة رسمية بانتظار التوثيق",
+    "sender.reveal_reason": "سبب إظهار رقم مرسل",
+    "field.time_mismatch": "لقطة ميدانية بوقت هاتف أو موقع مختلف",
     "sender.reveal": "إظهار رقم مرسل رسالة واتساب", "sender.match": "بحث برقم بين مرسلي رسائل واتساب", "senders.config": "تغيير حفظ أرقام المرسلين أو من يراها",
     "senders.grant": "منح «رؤية أرقام المرسلين»", "senders.revoke": "سحب «رؤية أرقام المرسلين»",
     "public.copy": "نسخ رد عام أو تنزيل بطاقة نتيجة",
@@ -420,7 +433,7 @@ ACTIONS.update({
     "reach.networks_scan": "فحص معرّفات المواقع (مواقع يديرها الطرف نفسه؟)", "audio_source.add": "إضافة بث صوتي",
     "audio_source.update": "تعديل بث صوتي أو إيقافه", "labs.compare": "مقارنة صورتين", "labs.forensics": "فحوص إضافية للصورة",
     "labs.ai_local": "الكاشف المحلي للصور المولّدة", "reach.landmarks_import": "استيراد مستخرج OpenStreetMap للمعالم",
+    "labs.location_view": "إظهار موقع التقاط صورة من بلاغ عام",
 })
 GROUPS.update({"reach": "الوصول والتفاعل", "card": "الوصول والتفاعل", "prebunk": "التنبيه المسبق", "audio_source": "البث الصوتي"})
 TARGET.update({"prebunk": "تنبيه مسبق", "audio_source": "بث صوتي"})
-    "labs.location_view": "إظهار موقع التقاط صورة من بلاغ عام",

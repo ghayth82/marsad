@@ -60,8 +60,11 @@ def source_out(s: Source) -> dict:
 
 def outlet_out(db: Session, o: Outlet, items: int | None = None) -> dict:
     n = items if items is not None else db.scalar(select(func.count(Item.id)).where(Item.outlet_id == o.id))
+    from marsad.org import officials
+
     return {"id": o.id, "name": o.name, "kind": o.kind, "country": o.country, "website": o.website,
-            "logo_url": o.logo_url, "tags": o.tags, "items": n, "sources": [source_out(s) for s in o.sources]}
+            "logo_url": o.logo_url, "tags": o.tags, "items": n, "sources": [source_out(s) for s in o.sources],
+            "official_status": officials.status(db, o)}
 
 
 def _pub_src(i: Item) -> str:
@@ -131,7 +134,7 @@ def outlets(response: Response, limit: int | None = None, offset: int = 0, field
     return {"total": total, "outlets": out} if envelope else out
 
 
-OUTLET_KINDS = ("news", "official", "party", "public_figure", "institution", "factcheck", "channel", "other")
+OUTLET_KINDS = ("news", "official", "party", "public_figure", "institution", "factcheck", "channel", "suspect", "other")
 
 
 class OutletIn(BaseModel):
@@ -140,6 +143,7 @@ class OutletIn(BaseModel):
     country: str = Field("", max_length=80)
     website: str = Field("", max_length=2000)
     tags: list[str] = []
+    confirm_lookalike: bool = False  # «أضِفها رغم الشبه»: موقع يشبه موقعًا معروفًا وليس هو (K2)
 
     @field_validator("name")
     @classmethod
@@ -182,26 +186,67 @@ class OutletIn(BaseModel):
 
 @router.post("/outlets")
 def create_outlet(body: OutletIn, actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
-    o = Outlet(**body.model_dump())
+    from marsad.org import officials
+
+    look = [] if body.confirm_lookalike else officials.lookalike_warning(db, body.website)
+    if look:
+        return _lookalike(look)
+    o = Outlet(**body.model_dump(exclude={"confirm_lookalike"}))
     db.add(o)
     db.flush()
     record(db, actor, "outlet.create", "outlet", str(o.id), None, {"name": o.name})
+    st = officials.on_set(db, actor, o, None, confirm_lookalike=True)  # الجهة الرسمية: موثّقة أو «بانتظار التوثيق»
     db.commit()
-    return outlet_out(db, o)
+    return {**outlet_out(db, o), **({"official_status": st} if st else {})}
+
+
+def _aware(t):
+    from datetime import timezone
+
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def _lookalike(look: list[dict]) -> JSONResponse:
+    """409 مع الشبه: الواجهة تعرضه وتطلب التأكيد (confirm_lookalike)."""
+    return JSONResponse({"detail": "موقع هذه الجهة " + "؛ ".join(x["why"] for x in look[:2])
+                                   + ". تأكد أنه الموقع الصحيح قبل إضافته، أو اختر نوع «نراقبه (مشبوه)».",
+                         "lookalikes": look[:5], "confirm_field": "confirm_lookalike"}, status_code=409)
 
 
 @router.put("/outlets/{oid}")
 def update_outlet(oid: int, body: OutletIn, actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
+    from marsad.org import officials
+
     o = db.get(Outlet, oid) or _404()
-    old_country = o.country
-    for k, v in body.model_dump().items():
+    old_country, old_kind, old_site = o.country, o.kind, o.website
+    if body.website != old_site and not body.confirm_lookalike:
+        look = officials.lookalike_warning(db, body.website)
+        if look:
+            return _lookalike(look)
+    for k, v in body.model_dump(exclude={"confirm_lookalike"}).items():
         setattr(o, k, v)
-    record(db, actor, "outlet.update", "outlet", str(oid), {"country": old_country}, body.model_dump())
+    record(db, actor, "outlet.update", "outlet", str(oid), {"country": old_country}, body.model_dump(exclude={"confirm_lookalike"}))
+    if o.kind != old_kind or o.website != old_site:
+        officials.on_set(db, actor, o, old_kind if o.website == old_site else None, confirm_lookalike=True)
     db.commit()
     if old_country != o.country:  # التوقيت تغيّر: تُعاد قراءة الأوقات الظاهرة في صفحات الجهة من الأرشيف
         from marsad.monitor.pubtime import refresh_from_archive
 
         refresh_from_archive(db, outlet_id=oid, recheck_text=True)
+    return outlet_out(db, o)
+
+
+@router.post("/outlets/{oid}/verify-official")
+def verify_official(oid: int, actor: User = Depends(require("verdicts.approve")), db: Session = Depends(get_db)):
+    """«وثّق الجهة»: محرّر يؤكد أن الجهة الرسمية وموقعها صحيحان، فتصير مصدرًا أوليًا وموقعًا موثّقًا (K2)."""
+    from marsad.org import officials
+
+    o = db.get(Outlet, oid) or _404()
+    try:
+        officials.verify(db, actor, o)
+    except officials.OfficialError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
     return outlet_out(db, o)
 
 
@@ -264,6 +309,7 @@ class SourceIn(BaseModel):
     tags: list[str] = []
     meta: dict = {}
     also: list[str] = []  # روابط المنصات المكتشفة لإضافتها لنفس الجهة
+    confirm_lookalike: bool = False  # موقع يشبه موقعًا معروفًا وليس هو: يُضاف بعد التأكيد (K2)
 
 
 SHARED_HOSTS = {"t.me", "x.com", "youtube.com", "youtu.be", "facebook.com", "instagram.com", "tiktok.com", "fb.com"}
@@ -349,17 +395,28 @@ def _add_source(db: Session, actor: User, body: SourceIn, idx: SourceIndex | Non
     if idx.duplicate(info["url"]):
         raise HTTPException(409, "هذا المصدر مضاف مسبقًا")
     same_host = None if body.outlet_id or body.outlet_name else idx.outlet_for_host(info["url"])
+    from marsad.org import officials
+
+    if not body.outlet_id and same_host is None and not body.confirm_lookalike and info["kind"] not in ("telegram", "youtube", "social", "gdelt"):
+        look = officials.lookalike_warning(db, info["url"])
+        if look:
+            raise officials.OfficialError("هذا الموقع " + "؛ ".join(x["why"] for x in look[:2])
+                                          + ". تأكد أنه الموقع الصحيح قبل رصده، أو اختر نوع «نراقبه (مشبوه)».", look)
     if body.outlet_id:
         outlet = db.get(Outlet, body.outlet_id) or _404()
     elif same_host is not None:
         outlet = same_host
     else:
+        before_ids = set(idx.names.values())
         outlet = idx.outlet_named(clean_input(body.outlet_name or info["outlet_name"]) or outlet_name_from_host(info["url"]),
                                   website=info["url"] if info["kind"] not in ("telegram", "youtube", "social") else "",
                                   logo=info.get("logo_url", ""), kind=outlet_kind_for(info["url"], body.outlet_kind))
         if body.country and not outlet.country:
             outlet.country = body.country
         outlet.tags = sorted(set(outlet.tags or []) | set(body.tags))
+        if outlet.kind in officials.OFFICIAL_KINDS and outlet.id and outlet.id not in before_ids \
+                and (outlet.created_at is None or (utcnow() - _aware(outlet.created_at)).total_seconds() < 60):
+            officials.on_set(db, actor, outlet, None, confirm_lookalike=True)  # جهة رسمية جديدة: موثّقة أو «بانتظار التوثيق»
     s = Source(outlet_id=outlet.id, url=info["url"], kind=info["kind"], read_url=info["read_url"],
                title=body.title or info["title"], check_minutes=body.check_minutes, tags=body.tags,
                meta={**info.get("meta", {}), **body.meta}, status="paused" if info["kind"] == "social" else "new")
@@ -372,6 +429,8 @@ def _add_source(db: Session, actor: User, body: SourceIn, idx: SourceIndex | Non
 
 @router.post("/sources")
 def create_source(body: SourceIn, bg: BackgroundTasks, actor: User = Depends(manage_sources), db: Session = Depends(get_db)):
+    from marsad.org import officials
+
     try:
         s = _add_source(db, actor, body)
         extra, skipped = [], []
@@ -384,6 +443,9 @@ def create_source(body: SourceIn, bg: BackgroundTasks, actor: User = Depends(man
                 skipped.append({"url": u, "reason": str(e.detail)})
             except (ValueError, FetchError) as e:
                 skipped.append({"url": u, "reason": str(e)})
+    except officials.OfficialError as e:
+        db.rollback()
+        return JSONResponse({"detail": str(e), "lookalikes": e.lookalikes[:5], "confirm_field": "confirm_lookalike"}, status_code=409)
     except (ValueError, FetchError) as e:
         db.rollback()
         try:
@@ -583,7 +645,8 @@ def _import_rows(db: Session, actor: User, rows: list[dict], do_discover: bool =
                     url=norm, outlet_name=r.get("outlet") or r.get("name") or None,
                     outlet_kind=r.get("outlet_kind") or r.get("kind_outlet") or "news",
                     country=r.get("country", "") or "", kind=kind, read_url=read, title=r.get("title") or r.get("name"),
-                    check_minutes=_minutes(r.get("check_minutes")), tags=source_import.tags_value(r.get("tags")), meta=meta), idx)
+                    check_minutes=_minutes(r.get("check_minutes")), tags=source_import.tags_value(r.get("tags")), meta=meta,
+                    confirm_lookalike=True), idx)  # الاستيراد لا يتوقف؛ الجهة الرسمية الشبيهة تُحفظ «بانتظار التوثيق»
             added.append(s.id)
             results.append({"line": line, "url": norm, "status": "added", "reason": "", "source_id": s.id})
         except HTTPException as e:

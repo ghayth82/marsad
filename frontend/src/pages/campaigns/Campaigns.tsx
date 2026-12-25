@@ -109,9 +109,12 @@ function Detail({ id, onChanged }: { id: string; onChanged: () => unknown }) {
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <h2 style={{ flex: 1 }}>مجموعة #{c.id}</h2>
         {(c.tier === "near" || (c.near_accounts?.length ?? 0) > 0) && <span className="pill p-warn" title="أعادت حسابات صياغة النص بكلمتين أو بالعامية">حسابات متقاربة{c.tier !== "near" && c.near_accounts?.length ? ` (${c.near_accounts.length})` : ""}</span>}
+        {(c.tier === "slow" || c.tier === "image") && <span className="pill p-warn">{c.tier_ar}</span>}
+        {!!c.hidden && <span className="pill p-bad" data-hidden-chars title={c.hidden_note}>حروف مخفية ({c.hidden})</span>}
         <span className={`pill ${PILL[c.status] ?? "p-n"}`}>{c.status_ar}</span>
       </div>
       <div className="msg warn">{c.note_ar}</div>
+      {!!c.hidden && <div className="msg err">{c.hidden_note}: {c.hidden} من المنشورات. هذا بذاته مؤشر على تنسيق.</div>}
       <h3 style={{ fontSize: 15, margin: "10px 0 4px" }}>النص المشترك</h3>
       <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }} dir="auto">{c.text}</p>
       <span className="mu">{summary(c)} · أدنى تشابه بين المنشورات وأولها {pct(c.similarity)}</span>

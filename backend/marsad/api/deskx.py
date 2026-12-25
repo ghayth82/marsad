@@ -810,10 +810,6 @@ def public_verdict(token: str, request: Request, db: Session = Depends(get_db)):
     # برامج معاينة الروابط (واتساب، إكس، تيليغرام…) والمستخدمون الداخلون لا يُعدّون مشاهدات (r5 B13)
     count = not is_preview_bot(request.headers.get("user-agent", "")) and not request.cookies.get(SESSION_COOKIE)
     html = pages.verdict_html(db, token[:64], count=count)
-    if html and count:
-        from marsad.reach import public as reach_pub
-
-        reach_pub.count_verdict(db, request, token[:64])  # أعداد مجمّعة لـ«أثر هذا الحكم»: يوم وقناة فقط (r5 N3)
     try:
         db.commit()
     except Exception:  # noqa: BLE001 — العدّاد لا يمنع العرض
@@ -822,7 +818,7 @@ def public_verdict(token: str, request: Request, db: Session = Depends(get_db)):
 
 
 @public.get("/public/live/{token}", include_in_schema=False)
-def public_live(token: str, request: Request, db: Session = Depends(get_db)):
+def public_live(token: str, db: Session = Depends(get_db)):
     from marsad.deskx import crisis, pages
     from marsad.models.deskx import CrisisEvent
 
@@ -831,13 +827,6 @@ def public_live(token: str, request: Request, db: Session = Depends(get_db)):
     e = db.scalar(select(CrisisEvent).where(CrisisEvent.public_token == token[:64]))
     if e is None:
         return _closed(db)
-    from marsad.reach import public as reach_pub
-
-    reach_pub.count_view(db, request, "live", e.id)
-    try:
-        db.commit()
-    except Exception:  # noqa: BLE001 — العدّاد لا يمنع العرض
-        db.rollback()
     return _html(crisis.public_html(db, e, _tz(db)))
 
 
@@ -852,17 +841,26 @@ def public_tip_form(db: Session = Depends(get_db)):
 
 @public.post("/public/tip", include_in_schema=False)
 def public_tip_submit(request: Request, text: str = Form(""), link: str = Form(""), contact: str = Form(""), website: str = Form(""),
-                      image: UploadFile | None = File(None), confirm: str = Form(""), db: Session = Depends(get_db)):
+                      image: UploadFile | None = File(None), form_token: str = Form(""), answer: str = Form(""),
+                      db: Session = Depends(get_db)):
     from marsad.deskx import pages
 
     if not pages.settings(db)["tip_form"]:
         return _closed(db)
-    if not confirm and not website.strip() and not (image is not None and image.filename):  # «قد تكون هذه هي» قبل الإرسال (r1 N2)
-        from marsad.reach import public as reach_pub
+    from marsad.deskx import abuse  # من موقع آخر، أو برمز نموذج مفقود أو سريع أو مستعمل: يُرفض (K2)
 
-        sug = reach_pub.tip_suggestions_page(db, text, link, contact)
-        if sug:
-            return _html(sug, db=db)
+    vals = {"text": text, "link": link, "contact": contact}
+    if abuse.cross_site(request.headers, request.headers.get("host", ""), _public_base(db)):
+        record(db, None, "tip.blocked", "tip", "", None, {"why": "cross_site"})
+        db.commit()
+        return _html(pages.tip_form_html(db, "لا نقبل البلاغ إلا من صفحة النموذج نفسها. افتحها ثم أرسل.", vals), 403, db=db)
+    if not website.strip():  # حقل البرامج الآلية يُعالج كما كان (رد كأن شيئًا لم يحدث)
+        try:
+            abuse.check(form_token, answer)
+        except abuse.Blocked as e:
+            if not pages.rate_ok(client_ip(request), "tip-bad", 30):
+                return _html(pages.tip_form_html(db, "أرسلت بلاغات كثيرة في وقت قصير. حاول ثانية بعد ساعة.", vals), 429, db=db)
+            return _html(pages.tip_form_html(db, str(e), vals), 422, db=db)
     raw = None
     if image is not None and image.filename:
         f = image.file
@@ -879,6 +877,15 @@ def public_tip_submit(request: Request, text: str = Form(""), link: str = Form("
     record(db, None, "tip.web", "tip", code)
     db.commit()
     return RedirectResponse(f"/public/tip/status/{code}?new=1", status_code=303)
+
+
+def _public_base(db: Session) -> str:
+    try:
+        from marsad.core import public_page as pp
+
+        return pp.public_base(db) or ""
+    except Exception:  # noqa: BLE001 — دون عنوان عام مضبوط يُقارن بعنوان الطلب وحده
+        return ""
 
 
 @public.get("/public/tip/status", include_in_schema=False)

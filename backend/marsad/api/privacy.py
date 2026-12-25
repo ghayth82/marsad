@@ -38,6 +38,7 @@ def claim_senders(cid: int, user: User = Depends(current_user), db: Session = De
 
 class RevealIn(BaseModel):
     position: int | None = None
+    reason: str = Field(..., min_length=5, max_length=300)  # سبب مكتوب لكل إظهار (K2، r2 I4)
 
 
 @router.post("/claims/{cid}/senders/reveal")
@@ -48,6 +49,11 @@ def reveal(cid: int, body: RevealIn, user: User = Depends(current_user), db: Ses
     except senders.SenderError as e:
         db.rollback()
         raise HTTPException(403 if "لا تملك" in str(e) else 422, str(e)) from None
+    from marsad.audit import record
+    from marsad.org import sensitive
+
+    record(db, user, "sender.reveal_reason", "claim", str(c.id), None, {"reason": body.reason.strip()})
+    sensitive.alert(db, user, "sender.reveal", f"أظهر رقم مرسل في الشائعة #{c.id} — السبب: {body.reason.strip()[:200]}")
     db.commit()
     return {"senders": out, "note": "سُجّل هذا الإظهار في سجل العمليات."}
 

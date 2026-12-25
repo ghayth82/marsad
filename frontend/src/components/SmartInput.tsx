@@ -39,7 +39,7 @@ export function previewText(t: string, max = PREVIEW_MAX): { text: string; cut: 
 // ---------- خطأ مفهوم ----------
 
 export class DetailError extends Error {
-  constructor(message: string, public status: number, public data: { details?: string; can_force?: boolean; code?: string; url?: string } = {}) {
+  constructor(message: string, public status: number, public data: { details?: string; can_force?: boolean; code?: string; url?: string; lookalikes?: { domain: string; why: string }[] } = {}) {
     super(message);
   }
 }

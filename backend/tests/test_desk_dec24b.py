@@ -231,7 +231,10 @@ def test_field_capture_sealed_location_idempotent(admin):
     cid = _claim(admin)
     raw = _png()
     sha = hashlib.sha256(raw).hexdigest()
-    form = {"claim_id": str(cid), "device_sha": sha, "captured_at": "2026-12-24T10:00:00+03:00", "lat": "31.95", "lon": "35.93",
+    from datetime import datetime, timedelta, timezone
+
+    recent = (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()  # «مشاهدة مباشرة» لما وصل خلال ثلاث ساعات (K2)
+    form = {"claim_id": str(cid), "device_sha": sha, "captured_at": recent, "lat": "31.95", "lon": "35.93",
             "accuracy": "12", "client_id": "abc-123"}
     r = admin.post("/api/field/capture", data=form, files={"file": ("ميدان.png", raw, "image/png")})
     assert r.status_code == 200, r.text

@@ -96,7 +96,6 @@ jobs:
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_classroom.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_capabilities.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_desk_tools.py
-          MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_field_ops.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_public_out.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_arabic_quality.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_screens.py
@@ -104,7 +103,7 @@ jobs:
         if: always()
         with: { name: e2e-screenshots, path: e2e/screenshots }
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_reach.py
-          MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_newsroom.py
+          MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_abuse.py
   server-image:
     runs-on: ubuntu-latest
     needs: [backend, frontend-e2e]

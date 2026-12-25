@@ -30,6 +30,7 @@ dependencies = [
 
 [project.scripts]
 marsad = "marsad.evaluate:cli"  # «marsad eval»: فحص جودة التحليل العربي (K3)
+
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27"]
 
@@ -41,6 +42,7 @@ markers = [
   "prepublish_gate: يشغّل فرض قائمة «قبل النشر» في الخادم",
   "perf: قياس أداء بميزانية سخية (يُستثنى بـ -m \"not perf\" إن ازدحم الجهاز)",
   "real_totp_clock: ساعة حقيقية لرموز التحقق بخطوتين (اختبار إعادة استعمال الرمز)",
+  "tip_guard: يشغّل رمز نموذج البلاغات العام وحده الزمني (لا يُرسل قبل 3 ثوانٍ)",
   "scale: بيانات كبيرة (عشرات الآلاف من المواد) بميزانية وقت وذاكرة؛ تعمل في CI في مهمة منفصلة",
 ]
 

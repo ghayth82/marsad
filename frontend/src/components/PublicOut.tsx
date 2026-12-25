@@ -103,6 +103,7 @@ export function SendersPanel({ cid }: { cid: number }) {
   const [s, setS] = useState<{ senders: Sender[]; can_view: boolean; store: string } | null>(null);
   const [shown, setShown] = useState<Record<number, string>>({});
   const [err, setErr] = useState("");
+  const [why, setWhy] = useState("");  // سبب الإظهار: مكتوب، ويصل إلى بقية المدراء والمحرّرين (K2)
   useEffect(() => { api<{ senders: Sender[]; can_view: boolean; store: string }>(`/api/claims/${cid}/senders`).then(setS).catch(() => setS(null)); }, [cid]);
   if (!s?.senders.length) return null;
   return (
@@ -112,10 +113,11 @@ export function SendersPanel({ cid }: { cid: number }) {
           {x.label} (رسالة واتساب ملصوقة): {x.stored === "encrypted" ? "الرقم محفوظ مشفّرًا ومخفي" : "بصمة فقط، دون الرقم"}
           {x.others.length > 0 && <> · أرسل أيضًا: {x.others.map((o, i) => <span key={o}>{i ? "، " : ""}<a href={`/claims/${o}`}>#{o}</a></span>)}</>}
           {shown[x.position] && <> · <b dir="ltr">{shown[x.position]}</b></>}
-          {x.can_reveal && !shown[x.position] && <> <button type="button" className="btn sm" onClick={async () => {
+          {x.can_reveal && !shown[x.position] && <> <input className="inp" style={{ width: 220, display: "inline-block" }} aria-label="سبب إظهار الرقم"
+            placeholder="سبب الإظهار (يُسجَّل ويصل للمدراء)" value={why} onChange={(e) => setWhy(e.target.value)} /> <button type="button" className="btn sm" disabled={why.trim().length < 5} onClick={async () => {
             setErr("");
             try {
-              const r = await api<{ senders: { position: number; sender: string }[] }>(`/api/claims/${cid}/senders/reveal`, { method: "POST", body: { position: x.position } });
+              const r = await api<{ senders: { position: number; sender: string }[] }>(`/api/claims/${cid}/senders/reveal`, { method: "POST", body: { position: x.position, reason: why.trim() } });
               setShown({ ...shown, ...Object.fromEntries(r.senders.map((y) => [y.position, y.sender])) });
             } catch (e) { setErr((e as Error).message); }
           }}>أظهر الرقم (يُسجَّل)</button></>}

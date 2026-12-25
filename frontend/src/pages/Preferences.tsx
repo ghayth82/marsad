@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { QuickLock } from "../components/QuickLock";
 import { PasswordInput } from "../ui/PasswordInput";
 import QRCode from "qrcode";
 import { useSearchParams } from "react-router-dom";

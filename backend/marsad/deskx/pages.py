@@ -313,6 +313,8 @@ def _code(db: Session) -> str:
 
 
 def tip_form_html(db: Session, error: str = "", values: dict | None = None) -> str:
+    from marsad.deskx import abuse  # رمز النموذج وسؤال الحساب أثناء الموجة (K2)
+
     v = values or {}
     err = f'<p class="box red" role="alert">{escape(error)}</p>' if error else ""
     body = f"""<h1>أرسل لنا ما تشك فيه</h1>
@@ -373,8 +375,11 @@ def submit_tip(db: Session, ip: str, text: str, link: str, contact: str, honeypo
     if image:
         from marsad.labs import media as lab
 
+        from marsad.deskx import abuse
+
         try:
-            m = lab.ingest(db, image, f"بلاغ{ext}", origin="tip", run=False)
+            with abuse.UPLOAD_SLOT:  # صورة عامة واحدة تُفك في كل مرة
+                m = lab.ingest(db, image, f"بلاغ{ext}", origin="tip", run=False)
             tip.media_id, tip.media_kind = m.id, m.kind
         except lab.LabError:
             tip.note = "تعذّر قراءة الصورة المرفقة"
@@ -387,7 +392,19 @@ def submit_tip(db: Session, ip: str, text: str, link: str, contact: str, honeypo
     except Exception:  # noqa: BLE001 — المطابقة لا توقف استلام البلاغ
         ours = []
     hint = f" — يطابق حكمًا سابقًا (#{ours[0]['claim_id']})" if ours else ""
-    db.add(Notification(kind="tip.new", text=f"📨 بلاغ جديد من النموذج العام {tip.code}: {(t or 'صورة')[:120]}{hint}\n/tips"))
+    from marsad.deskx import abuse
+
+    tip.group_id = abuse.group_of(db, tip)  # البلاغات المتشابهة خلال عشر دقائق صف واحد (K2)
+    started = abuse.note_tip()
+    if started:
+        from marsad.audit import record
+
+        record(db, None, "tip.surge", "tip", tip.code)
+        db.add(Notification(kind="tip.surge", text=f"📨 موجة بلاغات: أكثر من {abuse.SURGE_PER_MIN} بلاغًا في دقيقة من النموذج العام — "
+                                                   "قد يكون إغراقًا منسّقًا. صار النموذج يطلب جوابًا قصيرًا لنصف ساعة، "
+                                                   "وتُجمع البلاغات المتشابهة في صف واحد.\n/tips"))
+    elif tip.group_id is None and not abuse.surge():
+        db.add(Notification(kind="tip.new", text=f"📨 بلاغ جديد من النموذج العام {tip.code}: {(t or 'صورة')[:120]}{hint}\n/tips"))
     return tip.code, ""
 
 

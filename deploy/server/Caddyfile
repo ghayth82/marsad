@@ -11,8 +11,15 @@
 		Referrer-Policy same-origin
 		-Server
 	}
-	request_body {
+	# الصفحات العامة (نموذج البلاغات): 9 ميغابايت؛ رفع الملفات داخل البرنامج (بعد الدخول) حتى 2 غيغابايت
+	@public path /public/*
+	request_body @public {
+		max_size 9MB
+	}
+	@private not path /public/*
+	request_body @private {
 		max_size 2GB
 	}
+	# لا سجل وصول (log) هنا عمدًا: عنوان الزائر لا يُحفظ بجانب رقم متابعة بلاغه
 	reverse_proxy api:8000
 }
