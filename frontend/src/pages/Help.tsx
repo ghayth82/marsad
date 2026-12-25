@@ -305,7 +305,7 @@ export function sectionsFor(allowed: (path: string) => boolean, can: (p: string)
 
 export function Help() {
   const loc = useLocation();
-  if (loc.pathname.startsWith("/help/manual")) return <Manual />;
+  if (loc.pathname.startsWith("/help/manual")) return <Suspense fallback={<span className="mu" role="status">يُحمَّل الدليل…</span>}><Manual /></Suspense>;
   return <HelpIndex />;
 }
 

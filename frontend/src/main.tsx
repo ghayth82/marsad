@@ -112,9 +112,9 @@ function prefetchPages() {
   const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
 const Help = page("Help");
 const Prebunks = page("Prebunks"), LabTools = page("LabTools"), AudioSources = page("AudioSources");  // K6
+  if (saveData()) return;  // «وفّر البيانات» في الهاتف، أو «اتصال محدود»: الصفحات تُجلب حين تُفتح فقط
   setTimeout(() => (idle ? idle(go) : go()), 4000);
 }
-  if (saveData()) return;  // «وفّر البيانات» في الهاتف، أو «اتصال محدود»: الصفحات تُجلب حين تُفتح فقط
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
 const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share", "/observatory", "/contacts", "/foi", "/mission", "/live-session", "/my-day", "/first-check"]);
