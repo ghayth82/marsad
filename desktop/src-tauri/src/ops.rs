@@ -1,0 +1,376 @@
+// منطق الغلاف الذي لا يحتاج Tauri (يُختبر وحده: cargo test --lib لا يلزم، انظر اختبارات أسفل الملف):
+// - مراحل البدء (logs/startup.json): الانتظار ما دام الخادم يتقدّم، لا قتله بعد 120 ثانية أثناء نسخة الأمان أو الترحيل.
+// - منفذ ثابت للمتصفح وإضافة «أرسل إلى المرصد» (8080–8099، يُحفظ أول مرة).
+// - الأسرار: كتابة ذرية مع نسخة ‎.bak، ولا توليد جديد فوق ملف تلف، وورقة الاسترداد لمجلد بيانات موجود.
+// - التحديث من ملف: الإصدار النشط في updates/active.json، والرجوع.
+// - «جهاز متواضع»: Meilisearch وPostgreSQL أخف.
+// - عدّاد توقف الخادم الداخلي (logs/crashes.json).
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
+
+use serde_json::{json, Value};
+
+pub fn read_json(p: &Path) -> Option<Value> {
+    fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
+}
+
+/// كتابة لا تترك ملفًا نصف مكتوب إن انقطعت الكهرباء: ملف مؤقت ثم إعادة تسمية.
+pub fn write_atomic(p: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let tmp = p.with_extension("tmp");
+    fs::write(&tmp, bytes)?;
+    fs::rename(&tmp, p)
+}
+
+// ---------- مراحل البدء ----------
+
+pub struct Progress {
+    pub phase: String,
+    pub text: String,
+    pub age: Duration,
+}
+
+pub fn startup_progress(logs: &Path) -> Option<Progress> {
+    let p = logs.join("startup.json");
+    let v = read_json(&p)?;
+    let age = fs::metadata(&p).ok()?.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok()).unwrap_or_default();
+    Some(Progress {
+        phase: v["phase"].as_str().unwrap_or_default().to_string(),
+        text: v["text"].as_str().unwrap_or_default().to_string(),
+        age,
+    })
+}
+
+pub const STALL: Duration = Duration::from_secs(180);
+pub const MAX_START: Duration = Duration::from_secs(2 * 3600);
+
+pub enum Wait {
+    Ready,
+    Exited,
+    Stalled,
+}
+
+/// ينتظر جاهزية الخادم ما دامت عمليته حية ومراحل بدئه تتقدّم (آخر كتابة في startup.json قبل أقل من 3 دقائق).
+/// دون أي تقدّم 3 دقائق متتالية: «توقف». الحد الأعلى ساعتان (نسخة أمان لقاعدة كبيرة على قرص HDD).
+pub fn wait_ready(logs: &Path, healthy: &dyn Fn() -> bool, alive: &mut dyn FnMut() -> bool, report: &dyn Fn(&str)) -> Wait {
+    let start = Instant::now();
+    let mut last_text = String::new();
+    let mut last_progress = Instant::now();
+    loop {
+        if healthy() {
+            return Wait::Ready;
+        }
+        if !alive() {
+            return Wait::Exited;
+        }
+        if let Some(p) = startup_progress(logs) {
+            if p.age < STALL {
+                last_progress = Instant::now();
+                if !p.text.is_empty() && p.text != last_text && p.phase != "ready" {
+                    report(&p.text);
+                    last_text = p.text.clone();
+                }
+            }
+        }
+        if last_progress.elapsed() > STALL || start.elapsed() > MAX_START {
+            return Wait::Stalled;
+        }
+        std::thread::sleep(Duration::from_millis(700));
+    }
+}
+
+// ---------- المنفذ الثابت ----------
+
+pub const PORT_FIRST: u16 = 8080;
+pub const PORT_LAST: u16 = 8099;
+
+/// المنفذ المحفوظ إن كان حرًا، وإلا أول منفذ حر في 8080–8099 (ويُحفظ)، وإلا None.
+pub fn stable_port(config: &Path, is_free: &dyn Fn(u16) -> bool) -> Option<u16> {
+    let f = config.join("port.json");
+    let saved = read_json(&f).and_then(|v| v["port"].as_u64()).map(|p| p as u16);
+    if let Some(p) = saved {
+        if is_free(p) {
+            return Some(p);
+        }
+    }
+    let p = (PORT_FIRST..=PORT_LAST).find(|p| is_free(*p))?;
+    let _ = write_atomic(&f, json!({ "port": p, "previous": saved }).to_string().as_bytes());
+    Some(p)
+}
+
+// ---------- الأسرار ----------
+
+pub const SHEET: &str = "استرداد-المرصد.txt";
+
+pub enum Secrets {
+    Found(Value),
+    /// لا ملف أسرار ولا مجلد بيانات سابق: تثبيت جديد
+    New,
+    /// ملف الأسرار تالف (ونسخته الاحتياطية): لا نولّد غيره فوقه
+    Corrupt(String),
+    /// مجلد بيانات موجود دون أسراره (أُعيد تثبيت ويندوز): تلزم ورقة الاسترداد
+    NeedSheet(PathBuf),
+}
+
+fn valid(v: &Value) -> bool {
+    ["pg_password", "secret_key"].iter().all(|k| v[*k].as_str().map(|s| !s.is_empty()).unwrap_or(false))
+}
+
+/// «secret_key=…» سطرًا سطرًا (ورقة الاسترداد من «صحة النظام»).
+pub fn parse_sheet(text: &str) -> Option<Value> {
+    let mut v = json!({});
+    for line in text.lines() {
+        if let Some((k, val)) = line.trim().split_once('=') {
+            let k = k.trim();
+            if ["secret_key", "pg_password", "meili_key"].contains(&k) && !val.trim().is_empty() {
+                v[k] = Value::String(val.trim().to_string());
+            }
+        }
+    }
+    if valid(&v) {
+        Some(v)
+    } else {
+        None
+    }
+}
+
+pub fn load_secrets(config: &Path, data_root: &Path) -> Secrets {
+    let main = config.join("secrets.json");
+    let bak = config.join("secrets.json.bak");
+    for p in [&main, &bak] {
+        if let Some(v) = read_json(p) {
+            if valid(&v) {
+                if p == &bak {
+                    let _ = write_atomic(&main, serde_json::to_string_pretty(&v).unwrap().as_bytes());
+                }
+                return Secrets::Found(v);
+            }
+        }
+    }
+    if main.exists() {
+        return Secrets::Corrupt(format!(
+            "ملف مفاتيح هذا الجهاز تالف ({}). لم نولّد مفاتيح جديدة فوقه حتى لا تضيع بياناتك المشفّرة. \
+             ضع ورقة الاسترداد باسم «{SHEET}» في مجلد البيانات ({}) ثم شغّل البرنامج.",
+            main.display(),
+            data_root.display()
+        ));
+    }
+    if data_root.join("db").join("PG_VERSION").exists() {
+        for d in [data_root, config] {
+            let f = d.join(SHEET);
+            if let Some(v) = fs::read_to_string(&f).ok().and_then(|t| parse_sheet(&t)) {
+                let mut v = v;
+                if v["meili_key"].as_str().unwrap_or_default().is_empty() {
+                    v["meili_key"] = Value::String(String::new());
+                }
+                let _ = fs::rename(&f, f.with_file_name("استرداد-المرصد (استُعمل - انقله أو احذفه).txt"));
+                return Secrets::Found(v);
+            }
+        }
+        return Secrets::NeedSheet(data_root.to_path_buf());
+    }
+    Secrets::New
+}
+
+pub fn save_secrets(config: &Path, v: &Value) -> std::io::Result<()> {
+    let body = serde_json::to_string_pretty(v).unwrap();
+    write_atomic(&config.join("secrets.json"), body.as_bytes())?;
+    write_atomic(&config.join("secrets.json.bak"), body.as_bytes())
+}
+
+// ---------- التحديث من ملف ----------
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Active {
+    pub state: String,
+    pub version: String,
+    pub dir: String,
+    pub previous_dir: String,
+    pub previous_version: String,
+    pub reason: String,
+}
+
+pub fn active(data_root: &Path) -> Option<Active> {
+    let v = read_json(&data_root.join("updates").join("active.json"))?;
+    let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    Some(Active { state: s("state"), version: s("version"), dir: s("dir"), previous_dir: s("previous_dir"),
+                  previous_version: s("previous_version"), reason: s("reason") })
+}
+
+pub fn set_state(data_root: &Path, state: &str, reason: &str) {
+    let p = data_root.join("updates").join("active.json");
+    if let Some(mut v) = read_json(&p) {
+        v["state"] = Value::String(state.into());
+        if !reason.is_empty() {
+            v["reason"] = Value::String(reason.into());
+        }
+        let _ = write_atomic(&p, serde_json::to_string_pretty(&v).unwrap().as_bytes());
+    }
+}
+
+/// مجلد الموارد الذي يعمل منه الخادم الداخلي والواجهة: المضمَّن مع المثبِّت، أو إصدار طُبّق من ملف.
+pub fn resources_for(bundled: &Path, data_root: &Path, dir: &str) -> PathBuf {
+    if dir.is_empty() {
+        return bundled.to_path_buf();
+    }
+    let d = data_root.join("updates").join(dir);
+    if d.join("marsad-server").is_dir() && d.join("web").is_dir() {
+        d
+    } else {
+        bundled.to_path_buf()
+    }
+}
+
+/// المجلد الذي يعمل منه الإصدار حسب حالة التحديث: الجديد (pending/active) أو السابق (rollback وما بعده).
+pub fn chosen_dir(a: &Option<Active>) -> String {
+    match a {
+        Some(a) if a.state == "pending" || a.state == "active" => a.dir.clone(),
+        Some(a) => a.previous_dir.clone(),
+        None => String::new(),
+    }
+}
+
+pub fn db_snapshot_name(version: &str) -> String {
+    let clean: String = version.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    format!("marsad_pre_{clean}")
+}
+
+// ---------- «جهاز متواضع» ----------
+
+pub fn meili_args(low: bool) -> Vec<String> {
+    // Meilisearch يأخذ افتراضيًا حتى ثلثي الذاكرة أثناء الفهرسة: حد دائم، وأصغر على الجهاز المتواضع
+    if low {
+        vec!["--max-indexing-memory".into(), "512Mb".into(), "--max-indexing-threads".into(), "1".into()]
+    } else {
+        vec!["--max-indexing-memory".into(), "1Gb".into(), "--max-indexing-threads".into(), "2".into()]
+    }
+}
+
+pub fn pg_options(port: u16, low: bool) -> String {
+    let base = format!("-p {port} -h 127.0.0.1");
+    if low {
+        format!("{base} -c shared_buffers=64MB -c max_connections=20 -c work_mem=4MB")
+    } else {
+        base
+    }
+}
+
+// ---------- توقف الخادم الداخلي ----------
+
+pub fn record_crash(logs: &Path, what: &str) -> u64 {
+    let p = logs.join("crashes.json");
+    let mut v = read_json(&p).unwrap_or_else(|| json!({"count": 0}));
+    let n = v["count"].as_u64().unwrap_or(0) + 1;
+    v["count"] = json!(n);
+    v["last_what"] = Value::String(what.into());
+    v["last_unix"] = json!(SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0));
+    let _ = write_atomic(&p, v.to_string().as_bytes());
+    n
+}
+
+pub fn log_tail(path: &Path, n: usize) -> String {
+    let t = fs::read_to_string(path).unwrap_or_default();
+    let lines: Vec<&str> = t.lines().rev().take(n).collect();
+    lines.into_iter().rev().collect::<Vec<_>>().join("\n")
+}
+
+// ---------- القرص الثابت (ويندوز) ----------
+
+#[cfg(windows)]
+pub fn is_fixed_drive(root: &str) -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDriveTypeW(root: *const u16) -> u32;
+    }
+    let w: Vec<u16> = root.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe { GetDriveTypeW(w.as_ptr()) == 3 } // DRIVE_FIXED
+}
+
+#[cfg(not(windows))]
+pub fn is_fixed_drive(_root: &str) -> bool {
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("marsad-ops-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn port_is_saved_and_reused() {
+        let d = tmp("port");
+        assert_eq!(stable_port(&d, &|p| p != 8080), Some(8081));
+        assert_eq!(stable_port(&d, &|_| true), Some(8081)); // المحفوظ ما دام حرًا
+        assert_eq!(stable_port(&d, &|p| p != 8081), Some(8080));
+        assert_eq!(stable_port(&d, &|_| false), None);
+    }
+
+    #[test]
+    fn secrets_never_regenerated_over_corrupt_file_and_sheet_recovers() {
+        let c = tmp("cfg");
+        let data = tmp("data");
+        assert!(matches!(load_secrets(&c, &data), Secrets::New));
+        let v = json!({"pg_password": "p", "secret_key": "s", "meili_key": "m"});
+        save_secrets(&c, &v).unwrap();
+        assert!(matches!(load_secrets(&c, &data), Secrets::Found(_)));
+        fs::write(c.join("secrets.json"), "{نصف").unwrap();
+        assert!(matches!(load_secrets(&c, &data), Secrets::Found(_))); // من النسخة ‎.bak
+        fs::write(c.join("secrets.json"), "{نصف").unwrap();
+        fs::write(c.join("secrets.json.bak"), "{نصف").unwrap();
+        assert!(matches!(load_secrets(&c, &data), Secrets::Corrupt(_)));
+        // ويندوز أُعيد تثبيته: لا إعدادات، والبيانات موجودة
+        let c2 = tmp("cfg2");
+        fs::create_dir_all(data.join("db")).unwrap();
+        fs::write(data.join("db").join("PG_VERSION"), "17").unwrap();
+        assert!(matches!(load_secrets(&c2, &data), Secrets::NeedSheet(_)));
+        fs::write(data.join(SHEET), "مرصد التحقق — ورقة الاسترداد\nsecret_key=s\npg_password=p\nmeili_key=m\n").unwrap();
+        match load_secrets(&c2, &data) {
+            Secrets::Found(v) => assert_eq!(v["secret_key"], "s"),
+            _ => panic!("الورقة لم تُقرأ"),
+        }
+        assert!(!data.join(SHEET).exists());
+    }
+
+    #[test]
+    fn update_resources_fall_back_to_bundled() {
+        let data = tmp("upd");
+        let bundled = PathBuf::from("/opt/res");
+        assert_eq!(resources_for(&bundled, &data, ""), bundled);
+        assert_eq!(resources_for(&bundled, &data, "versions/9.0.0"), bundled); // ناقص
+        let v = data.join("updates").join("versions").join("9.0.0");
+        fs::create_dir_all(v.join("marsad-server")).unwrap();
+        fs::create_dir_all(v.join("web")).unwrap();
+        assert_eq!(resources_for(&bundled, &data, "versions/9.0.0"), v);
+        fs::write(data.join("updates").join("active.json"), r#"{"state":"pending","version":"9.0.0","dir":"versions/9.0.0"}"#).unwrap();
+        set_state(&data, "active", "");
+        assert_eq!(active(&data).unwrap().state, "active");
+        assert_eq!(db_snapshot_name("9.0.0-rc1"), "marsad_pre_9_0_0_rc1");
+    }
+
+    #[test]
+    fn wait_keeps_waiting_while_progress_advances() {
+        let logs = tmp("logs");
+        fs::write(logs.join("startup.json"), r#"{"phase":"backup","text":"نسخة أمان…"}"#).unwrap();
+        let seen = std::cell::RefCell::new(Vec::<String>::new());
+        let n = std::cell::Cell::new(0);
+        let r = wait_ready(&logs, &|| { n.set(n.get() + 1); n.get() > 3 }, &mut || true, &|t| seen.borrow_mut().push(t.into()));
+        assert!(matches!(r, Wait::Ready));
+        assert_eq!(seen.borrow().as_slice(), ["نسخة أمان…"]);
+        let r = wait_ready(&logs, &|| false, &mut || false, &|_| {});
+        assert!(matches!(r, Wait::Exited));
+    }
+
+    #[test]
+    fn low_spec_caps() {
+        assert!(meili_args(true).contains(&"512Mb".to_string()));
+        assert!(pg_options(5432, true).contains("shared_buffers=64MB"));
+        assert_eq!(pg_options(5432, false), "-p 5432 -h 127.0.0.1");
+    }
+}

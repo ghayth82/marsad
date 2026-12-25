@@ -24,6 +24,19 @@ jobs:
         with: { workspaces: desktop/src-tauri }
       - uses: ilammy/msvc-dev-cmd@v1
 
+      - name: رقم الإصدار من مصدر واحد (backend/marsad/VERSION)
+        run: |
+          # الرقم نفسه في «صحة النظام» وملف التشخيص والمُثبِّت وملف التحديث
+          $ver = (Get-Content backend/marsad/VERSION -Raw).Trim()
+          $build = @{ version = $ver; commit = "$env:GITHUB_SHA"; built_at = (Get-Date).ToUniversalTime().ToString("s") + "Z" } | ConvertTo-Json -Compress
+          Set-Content -NoNewline -Encoding utf8NoBOM backend/marsad/_build.json $build
+          $conf = Get-Content desktop/src-tauri/tauri.conf.json -Raw -Encoding utf8
+          ($conf -replace '"version": "[^"]*"', ('"version": "' + $ver + '"')) | Set-Content -NoNewline -Encoding utf8NoBOM desktop/src-tauri/tauri.conf.json
+          $cargo = Get-Content desktop/src-tauri/Cargo.toml -Raw -Encoding utf8
+          ($cargo -replace '(?m)^version = "[^"]*"', ('version = "' + $ver + '"')) | Set-Content -NoNewline -Encoding utf8NoBOM desktop/src-tauri/Cargo.toml
+          Write-Host "الإصدار $ver ($env:GITHUB_SHA)"
+          "MARSAD_BUILD_VERSION=$ver" | Out-File -Append $env:GITHUB_ENV
+
       - name: الواجهة
         run: |
           cd frontend; npm ci --no-audit --no-fund; npm run build
@@ -74,6 +87,9 @@ jobs:
           Pop-Location
           Remove-Item -Recurse -Force "$dst/include"
           Get-ChildItem $dst -Recurse -Include *.pdb | Remove-Item -Force
+          # مُثبِّت أصغر: ملفات الربط (‎.lib) والترجمات والوثائق لا يحتاجها التشغيل
+          Get-ChildItem "$dst/lib" -Filter *.lib -ErrorAction SilentlyContinue | Remove-Item -Force
+          foreach ($d in 'share/locale','share/doc','doc') { if (Test-Path "$dst/$d") { Remove-Item -Recurse -Force "$dst/$d" } }
           & "$dst/bin/postgres.exe" --version
           if (-not (Test-Path "$dst/share/extension/vector.control")) { throw "pgvector لم يُثبَّت" }
           if (-not (Test-Path "$dst/share/extension/pg_trgm.control")) { throw "pg_trgm غير موجود: فهارس البحث النصي لن تُنشأ" }
@@ -113,6 +129,9 @@ jobs:
           & "$t/ffmpeg/ffprobe.exe" -version | Select-Object -First 1
           $env:TESSDATA_PREFIX = "$t/tesseract/tessdata"; & "$t/tesseract/tesseract.exe" --list-langs
 
+      - name: اختبارات منطق الغلاف (المنفذ الثابت، الأسرار، الرجوع، مراحل البدء)
+        run: cd desktop/src-tauri; cargo test --quiet
+
       - name: بناء البرنامج والمُثبِّت (Tauri)
         run: |
           cd desktop; npm ci --no-audit --no-fund
@@ -128,6 +147,23 @@ jobs:
           Compress-Archive -Path $p -DestinationPath out/Marsad-Portable.zip
           Copy-Item (Get-ChildItem desktop/src-tauri/target/release/bundle/nsis/*.exe | Select-Object -First 1) out/Marsad-Setup.exe
           Get-ChildItem out | Format-Table Name, Length
+
+      - name: ملف التحديث (‎.marsad-update) وبصمته
+        env: { MARSAD_UPDATE_SIGNING_KEY: "${{ secrets.MARSAD_UPDATE_SIGNING_KEY }}" }
+        run: |
+          # ما يتغيّر بين الإصدارات فقط (الخادم الداخلي والواجهة): عشرات الميغابايت بدل المُثبِّت كاملًا
+          python scripts/make_update.py $env:RES out
+          Get-Content out/*.sha256
+
+      - name: "فحص النسخة المحمولة في مجلد باسم عربي (مسار المستخدم العربي)"
+        timeout-minutes: 8
+        run: |
+          $ar = "out/مرصد محمول"
+          Copy-Item -Recurse out/Marsad-Portable $ar
+          $p = Start-Process "$ar/marsad.exe" -ArgumentList '--selftest' -Wait -PassThru -NoNewWindow `
+               -RedirectStandardOutput out/arabic-selftest.txt -RedirectStandardError out/arabic-selftest-err.txt
+          Get-Content out/arabic-selftest.txt, out/arabic-selftest-err.txt
+          if ($p.ExitCode -ne 0) { throw "فشل الفحص في مسار عربي" }
 
       - name: "فحص النسخة المحمولة (حالة 42)"
         timeout-minutes: 8
@@ -157,6 +193,8 @@ jobs:
           path: |
             out/Marsad-Setup.exe
             out/Marsad-Portable.zip
+            out/*.marsad-update
+            out/*.marsad-update.sha256
           retention-days: 30
       - uses: actions/upload-artifact@v4
         if: failure() || cancelled()

@@ -244,7 +244,8 @@ def rollback(db: Session, actor=None) -> dict:
     a = active()
     if a.get("state") not in ("active", "pending") or not a.get("safety_backup"):
         raise UpdateError("لا إصدار سابق للرجوع إليه من هنا (لم يُطبَّق تحديث من ملف على هذا الجهاز).")
-    a.update(state="rollback", requested_at=_now())
+    # لم يعمل الإصدار الجديد بعد (لم يُعد تشغيل البرنامج): إلغاء التحديث فقط، فالقاعدة لم تتغيّر
+    a.update(state="cancelled" if a.get("state") == "pending" else "rollback", requested_at=_now())
     _write_active(a)
     record(db, actor, "update.rollback", "system", a.get("version", ""), {"version": a.get("version")},
            {"version": a.get("previous_version"), "restore": Path(a["safety_backup"]).name})

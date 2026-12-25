@@ -12,6 +12,7 @@ use std::fs::{self, OpenOptions};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -25,6 +26,7 @@ use tauri_plugin_autostart::ManagerExt;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
+mod ops;
 mod pgversion;
 
 const EXE: &str = if cfg!(windows) { ".exe" } else { "" };
@@ -84,7 +86,8 @@ fn default_data_dir(l: &Layout) -> String {
     #[cfg(windows)]
     {
         let d = Path::new("D:\\Marsad");
-        if Path::new("D:\\").exists() && writable(d) {
+        // D: وحده إن كان قرصًا ثابتًا: كثير من الحواسيب D: فيها ذاكرة USB أو بطاقة SD موصولة لحظة أول تشغيل
+        if Path::new("D:\\").exists() && ops::is_fixed_drive("D:\\") && writable(d) {
             return d.to_string_lossy().into_owned();
         }
     }
@@ -101,15 +104,33 @@ fn read_json(p: &Path) -> Option<Value> {
     fs::read_to_string(p).ok().and_then(|s| serde_json::from_str(s.trim_start_matches('\u{feff}')).ok())
 }
 
-/// أسرار هذا الجهاز: كلمة مرور القاعدة ومفاتيح البحث والتشفير. تُولَّد مرة واحدة.
-fn secrets(l: &Layout) -> Result<Value, String> {
-    let p = l.config.join("secrets.json");
-    if let Some(v) = read_json(&p) {
-        return Ok(v);
+/// أسرار هذا الجهاز: كلمة مرور القاعدة ومفاتيح البحث والتشفير. تُولَّد مرة واحدة، وتُكتب كتابة ذرية مع نسخة ‎.bak.
+/// لا تُولَّد أبدًا فوق ملف تالف، ومجلد بيانات موجود بلا أسراره (أُعيد تثبيت ويندوز) يُفتح بورقة الاسترداد (ops.rs).
+fn secrets(l: &Layout, data_root: &Path) -> Result<Value, String> {
+    let fresh = |v: &Value| ops::save_secrets(&l.config, v).map_err(|e| format!("تعذّر حفظ الإعدادات: {e}"));
+    match ops::load_secrets(&l.config, data_root) {
+        ops::Secrets::Found(mut v) => {
+            if v["meili_key"].as_str().unwrap_or_default().is_empty() {
+                v["meili_key"] = Value::String(random_hex()); // فهرس البحث يُبنى من جديد
+            }
+            if ops::read_json(&l.config.join("secrets.json")).map(|x| x != v).unwrap_or(true) {
+                fresh(&v)?;
+            }
+            Ok(v)
+        }
+        ops::Secrets::New => {
+            let v = json!({"pg_password": random_hex(), "meili_key": random_hex(), "secret_key": random_hex()});
+            fresh(&v)?;
+            Ok(v)
+        }
+        ops::Secrets::Corrupt(msg) => Err(msg),
+        ops::Secrets::NeedSheet(dir) => Err(format!(
+            "وجدنا بياناتك السابقة في:\n{}\nلكن مفاتيحها ليست على هذا الجهاز (أُعيد تثبيت ويندوز أو حُذف مجلد الإعدادات).\n\
+             افتح «ورقة الاسترداد» التي طبعتها، وانسخ أسطرها في ملف نصي باسم «{}» داخل ذلك المجلد، ثم شغّل البرنامج من جديد.\n\
+             بياناتك لم تُمس.",
+            dir.display(), ops::SHEET
+        )),
     }
-    let v = json!({"pg_password": random_hex(), "meili_key": random_hex(), "secret_key": random_hex()});
-    fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| format!("تعذّر حفظ الإعدادات: {e}"))?;
-    Ok(v)
 }
 
 fn first_run_files(l: &Layout) -> Result<bool, String> {
@@ -130,7 +151,11 @@ struct Running {
     pg_ctl: PathBuf,
     pg_data: PathBuf,
     url: String,
+    logs: PathBuf,
 }
+
+/// بداية رسالة خطأ تعني «أعد التشغيل مرة» (الرجوع التلقائي إلى الإصدار السابق).
+const RETRY: &str = "\u{1}retry:";
 
 fn hidden(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
@@ -203,10 +228,8 @@ fn wait_health(url: &str, timeout: Duration) -> bool {
 }
 
 fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
-    let sec = secrets(l)?;
-    let s = |k: &str| sec[k].as_str().unwrap_or_default().to_string();
     let mode = if l.portable { "portable" } else { "desktop" };
-    let server = l.resources.join("marsad-server").join(format!("marsad-server{EXE}"));
+    let bundled_server = l.resources.join("marsad-server").join(format!("marsad-server{EXE}"));
     // الأدوات المضمَّنة (ffmpeg وTesseract والمحرك المحلي llama.cpp) تسبق PATH الجهاز
     let tools = l.resources.join("tools");
     let mut paths = vec![tools.join("ffmpeg"), tools.join("tesseract"), tools.join("llama")];
@@ -222,7 +245,7 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
 
     // 1) طلب تغيير المكان (إن وُجد) وإنشاء المجلدات الناقصة
     report("تجهيز مجلدات البيانات…");
-    let mut prep = Command::new(&server);
+    let mut prep = Command::new(&bundled_server);
     prep.arg("prepare");
     prep.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     base_env(&mut prep);
@@ -237,6 +260,14 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
         .ok_or("لم يُحدَّد مجلد البيانات")?;
     let logs = data_root.join("logs");
     let _ = fs::create_dir_all(&logs);
+    // «جهاز متواضع» (ذاكرة أقل من 12 غيغابايت أو قرص HDD): يقوله الخادم الداخلي في prepare
+    let low = stdout.lines().any(|x| x.trim() == "MARSAD_LOW_SPEC=1");
+    let sec = secrets(l, &data_root)?;
+    let s = |k: &str| sec[k].as_str().unwrap_or_default().to_string();
+    // التحديث من ملف: الإصدار الجديد من مجلد البيانات، أو السابق عند الرجوع (updates/active.json)
+    let act = ops::active(&data_root);
+    let res = ops::resources_for(&l.resources, &data_root, &ops::chosen_dir(&act));
+    let server = res.join("marsad-server").join(format!("marsad-server{EXE}"));
 
     // 2) قاعدة البيانات المضمَّنة
     report("تشغيل قاعدة البيانات…");
@@ -266,9 +297,12 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
         let _ = fs::remove_file(&pwfile);
         r?;
     }
-    // نسخة سابقة لم تُغلق بشكل صحيح؟ أوقفها أولًا
+    // نسخة سابقة لم تُغلق بشكل صحيح؟ أوقفها أولًا (وننتظرها إن كانت تستعيد نفسها بعد انقطاع الكهرباء، لا نقطعها)
     if quiet_status(Command::new(&pg_ctl).arg("status").arg("-D").arg(&pg_data)) {
-        quiet_status(Command::new(&pg_ctl).arg("stop").arg("-D").arg(&pg_data).args(["-m", "fast", "-w"]));
+        report("إغلاق قاعدة بيانات بقيت تعمل من تشغيل سابق… قد يأخذ دقائق إن كانت تستعيد نفسها بعد انقطاع الكهرباء.");
+        quiet_status(Command::new(&pg_ctl).arg("stop").arg("-D").arg(&pg_data).args(["-m", "fast", "-w", "-t", "1800"]));
+    } else if pg_data.join("postmaster.pid").exists() {
+        report("يستعيد قاعدة البيانات بعد انقطاع الكهرباء أو إطفاء غير سليم… قد يأخذ دقائق على قرص بطيء. لا تطفئ الجهاز.");
     }
     let pg_port = free_port(54329);
     rotate_log(&logs, "postgres.log");
@@ -277,9 +311,9 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
     let started = hidden(
         Command::new(&pg_ctl)
             .arg("start").arg("-D").arg(&pg_data)
-            .arg("-o").arg(format!("-p {pg_port} -h 127.0.0.1"))
+            .arg("-o").arg(ops::pg_options(pg_port, low))
             .arg("-l").arg(logs.join("postgres.log"))
-            .args(["-w", "-t", "90"])
+            .args(["-w", "-t", "1800"]) // الاستعادة بعد انقطاع الكهرباء على قرص HDD قد تتجاوز 90 ثانية
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null()),
@@ -304,6 +338,34 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
         }
     }
 
+    // التحديث من ملف: نسخة من القاعدة كما هي قبل أول تشغيل للإصدار الجديد (نسخ ملفات داخل PostgreSQL، ثوانٍ)،
+    // والرجوع يعيد تسميتها «marsad» ويحفظ الحالية باسم آخر (لا يُحذف شيء)
+    if let Some(a) = &act {
+        let psql = |sql: &str| run_quiet(
+            Command::new(pgbin.join(format!("psql{EXE}")))
+                .args(["-h", "127.0.0.1", "-p", &pg_port.to_string(), "-U", "marsad", "-d", "postgres", "-v", "ON_ERROR_STOP=1", "-c", sql])
+                .env("PGPASSWORD", s("pg_password")),
+            "psql",
+        );
+        let snap = ops::db_snapshot_name(&a.version);
+        if a.state == "pending" {
+            report(&format!("تجهيز الإصدار {}: نسخة من قاعدة البيانات قبله…", a.version));
+            if let Err(e) = psql(&format!("CREATE DATABASE \"{snap}\" TEMPLATE marsad")) {
+                if !e.contains("already exists") {
+                    ops::set_state(&data_root, "failed", &format!("تعذّرت نسخة القاعدة قبل التحديث: {e}"));
+                    return Err(format!("{RETRY}لم يُطبَّق التحديث: تعذّرت نسخة القاعدة قبله. يعمل الإصدار السابق.\n{e}"));
+                }
+            }
+        } else if a.state == "rollback" {
+            report(&format!("الرجوع إلى الإصدار {}… القاعدة الحالية تُحفظ باسم آخر ولا تُحذف.", a.previous_version));
+            let kept = format!("marsad_after_{}_{}", snap.trim_start_matches("marsad_pre_"), pgversion::stamp_now().replace(|c: char| !c.is_ascii_alphanumeric(), ""));
+            psql(&format!("ALTER DATABASE marsad RENAME TO \"{kept}\""))
+                .and_then(|_| psql(&format!("ALTER DATABASE \"{snap}\" RENAME TO marsad")))
+                .map_err(|e| format!("تعذّر الرجوع إلى الإصدار السابق: {e}"))?;
+            ops::set_state(&data_root, if a.reason.is_empty() { "rolled_back" } else { "failed" }, "");
+        }
+    }
+
     let mut children = Vec::new();
 
     // 3) محرك البحث
@@ -321,6 +383,7 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
                 .arg("--http-addr").arg(format!("127.0.0.1:{meili_port}"))
                 .arg("--master-key").arg(s("meili_key"))
                 .args(["--no-analytics", "--env", "production"])
+                .args(ops::meili_args(low)) // حد لذاكرة الفهرسة (الافتراضي حتى ثلثي ذاكرة الجهاز)
                 .current_dir(&search_dir)
                 .stdout(log_file(&logs, "meilisearch.log"))
                 .stderr(log_file(&logs, "meilisearch.log")),
@@ -332,7 +395,8 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
 
     // 4) الخادم الداخلي (الواجهة والعامل في عملية واحدة)
     report("تشغيل الخادم…");
-    let port = free_port(8080);
+    // منفذ ثابت (يُحفظ أول مرة): الإضافة والإشارات المرجعية وطابور الميدان مرتبطة بالعنوان ومنفذه
+    let port = ops::stable_port(&l.config, &|p| TcpListener::bind(("127.0.0.1", p)).is_ok()).unwrap_or_else(|| free_port(8080));
     let url = format!("http://127.0.0.1:{port}/");
     let mut cmd = Command::new(&server);
     cmd.args(["serve", "--port", &port.to_string()]);
@@ -341,7 +405,7 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
         "MARSAD_DATABASE_URL",
         format!("postgresql+psycopg://marsad:{}@127.0.0.1:{pg_port}/marsad", s("pg_password")),
     )
-    .env("MARSAD_STATIC_DIR", l.resources.join("web"))
+    .env("MARSAD_STATIC_DIR", res.join("web"))
     .env("PYTHONUTF8", "1")
     .env("PYTHONIOENCODING", "utf-8")
     .env("MARSAD_MEILI_URL", &meili_url)
@@ -349,11 +413,35 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
     .env("MARSAD_SECRET_KEY", s("secret_key"))
     .stdout(log_file(&logs, "server.log"))
     .stderr(log_file(&logs, "server.log"));
+    if low {
+        cmd.env("MARSAD_DB_POOL", "3").env("MARSAD_WORKER_MONITOR", "2");
+    }
+    let _ = fs::remove_file(logs.join("startup.json")); // مراحل هذا التشغيل وحده
     children.push(hidden(&mut cmd).spawn().map_err(|e| format!("تعذّر تشغيل الخادم: {e}"))?);
 
-    let running = Running { children, pg_ctl, pg_data, url: url.clone() };
+    let mut running = Running { children, pg_ctl, pg_data, url: url.clone(), logs: logs.clone() };
     report("انتظار جاهزية البرنامج…");
-    if !wait_health(&url, Duration::from_secs(120)) {
+    // لا مهلة ثابتة: ما دام الخادم حيًا ونسخة الأمان أو الترحيل يتقدّمان ننتظر ونعرض المرحلة (ops.rs)
+    let health_url = url.clone();
+    let waited = ops::wait_ready(
+        &logs,
+        &|| wait_health(&health_url, Duration::from_millis(1)),
+        &mut || running.children.last_mut().map(|c| matches!(c.try_wait(), Ok(None))).unwrap_or(false),
+        report,
+    );
+    if let Some(a) = &act {
+        if a.state == "pending" {
+            if matches!(waited, ops::Wait::Ready) {
+                ops::set_state(&data_root, "active", "");
+            } else {
+                stop(running);
+                let why = ops::log_tail(&logs.join("server.log"), 8);
+                ops::set_state(&data_root, "rollback", &format!("لم يبدأ الإصدار {}: {}", a.version, why.lines().last().unwrap_or("")));
+                return Err(format!("{RETRY}لم يبدأ الإصدار الجديد {}. يرجع البرنامج وحده إلى الإصدار السابق…", a.version));
+            }
+        }
+    }
+    if !matches!(waited, ops::Wait::Ready) {
         stop(running);
         // فحص ما قبل التحديث (مساحة القرص والذاكرة لنسخة الأمان) يكتب سببه هنا بلغة مفهومة
         if let Ok(why) = fs::read_to_string(logs.join("update-blocked.txt")) {
@@ -427,6 +515,8 @@ fn stop(mut r: Running) {
 
 struct AppState {
     running: Mutex<Option<Running>>,
+    gen: AtomicU64,
+    fails: AtomicU64,
 }
 
 fn show_main(app: &AppHandle) {
@@ -446,7 +536,15 @@ fn splash(app: &AppHandle, func: &str, text: &str) {
 fn boot(app: AppHandle) {
     let l = layout();
     let report = |t: &str| splash(&app, "marsadStatus", t);
-    match start(&l, &report) {
+    let gen = app.state::<AppState>().gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let mut result = start(&l, &report);
+    if let Err(e) = &result {
+        if let Some(msg) = e.strip_prefix(RETRY) {
+            report(msg);
+            result = start(&l, &report); // الإصدار السابق (والقاعدة التي سبقت التحديث)
+        }
+    }
+    match result {
         Ok(r) => {
             let url = r.url.clone();
             if let Err(e) = grant_server(&app, &url) {
@@ -459,8 +557,48 @@ fn boot(app: AppHandle) {
                     let _ = w.navigate(u);
                 }
             }
+            let a = app.clone();
+            std::thread::spawn(move || watchdog(a, gen));
         }
-        Err(e) => splash(&app, "marsadError", &e),
+        Err(e) => splash(&app, "marsadError", e.trim_start_matches(RETRY)),
+    }
+}
+
+/// المراقب: كل خمس ثوانٍ يسأل هل ما زال الخادم الداخلي ومحرك البحث يعملان. من توقف (نفدت الذاكرة، عطل) يُعاد تشغيل
+/// البرنامج كله (حتى 3 مرات بمهلة تطول)، ثم تظهر «توقف الخادم الداخلي» مع آخر سطور سجله، بدل صفحة ميتة دون رسالة.
+fn watchdog(app: AppHandle, gen: u64) {
+    let mut ticks = 0u64;
+    loop {
+        std::thread::sleep(Duration::from_secs(5));
+        if app.state::<AppState>().gen.load(Ordering::SeqCst) != gen {
+            return; // أُعيد التشغيل من مكان آخر: لهذا التشغيل مراقبه
+        }
+        ticks += 1;
+        if ticks == 120 {
+            app.state::<AppState>().fails.store(0, Ordering::SeqCst); // عشر دقائق دون توقف: يبدأ العدّ من جديد
+        }
+        let dead = {
+            let mut g = app.state::<AppState>().running.lock().unwrap();
+            match g.as_mut() {
+                None => return,
+                Some(r) => r.children.iter_mut().any(|c| !matches!(c.try_wait(), Ok(None))).then(|| r.logs.clone()),
+            }
+        };
+        let Some(logs) = dead else { continue };
+        let fails = app.state::<AppState>().fails.fetch_add(1, Ordering::SeqCst) + 1;
+        let n = ops::record_crash(&logs, "server");
+        if fails > 3 {
+            shutdown(&app);
+            let tail = ops::log_tail(&logs.join("server.log"), 15);
+            splash(&app, "marsadError", &format!(
+                "توقف الخادم الداخلي ({n} مرة). أعد التشغيل من الأيقونة بجانب الساعة، وإن تكرر فأرسل ملفات السجل للمسؤول:\n{}\n\nآخر السجل:\n{tail}",
+                logs.display()));
+            return;
+        }
+        std::thread::sleep(Duration::from_secs(5 * fails));
+        let a = app.clone();
+        restart(a); // يبدأ مراقبًا جديدًا ويعيد العدّ من جديد
+        return;
     }
 }
 
@@ -528,7 +666,7 @@ async fn restart_services(app: AppHandle) {
 #[tauri::command]
 fn desktop_info() -> Value {
     let l = layout();
-    json!({"portable": l.portable, "config": l.config, "exe_dir": l.exe_dir})
+    json!({"portable": l.portable, "config": l.config, "exe_dir": l.exe_dir, "version": env!("CARGO_PKG_VERSION")})
 }
 
 // ---------- الفحص الآلي ----------
@@ -571,14 +709,11 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
         ))
-        .manage(AppState { running: Mutex::new(None) })
+        .manage(AppState { running: Mutex::new(None), gen: AtomicU64::new(0), fails: AtomicU64::new(0) })
         .invoke_handler(tauri::generate_handler![pick_folder, restart_services, desktop_info])
         .setup(move |app| {
             let l = layout();
             let first = first_run_files(&l).unwrap_or(false);
-            if first && !l.portable {
-                let _ = app.autolaunch().enable(); // يبدأ مع ويندوز ليستمر الرصد
-            }
             let handle = app.handle().clone();
             let open = MenuItem::with_id(&handle, "open", "فتح مرصد التحقق", true, None::<&str>)?;
             let browser = MenuItem::with_id(&handle, "browser", "فتح في المتصفح", true, None::<&str>)?;
@@ -591,6 +726,22 @@ fn main() {
             let sep = PredefinedMenuItem::separator(&handle)?;
             let menu = Menu::with_items(&handle, &[&open, &browser, &auto, &sep, &restart_i, &quit])?;
             let auto_item = auto.clone();
+            if first && !l.portable {
+                // نسأل بدل التفعيل الصامت: على حاسوب متواضع قد لا يريد الصحفي أن يبدأ البرنامج مع كل تشغيل
+                let (h, item) = (handle.clone(), auto.clone());
+                std::thread::spawn(move || {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+                    let yes = h.dialog()
+                        .message("هل يبدأ مرصد التحقق مع تشغيل ويندوز؟ هكذا يستمر رصد المصادر دون أن تفتحه بنفسك. يمكنك تغيير ذلك لاحقًا من الأيقونة بجانب الساعة ← «التشغيل مع ويندوز».\n\nموافق = نعم، إلغاء = لا")
+                        .title("التشغيل مع ويندوز")
+                        .kind(MessageDialogKind::Info)
+                        .buttons(MessageDialogButtons::OkCancel)
+                        .blocking_show();
+                    if yes && h.autolaunch().enable().is_ok() {
+                        let _ = item.set_checked(true);
+                    }
+                });
+            }
             TrayIconBuilder::with_id("marsad")
                 .icon(app.default_window_icon().unwrap().clone())
                 .tooltip("مرصد التحقق")
@@ -629,6 +780,17 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = e {
                 api.prevent_close();
                 let _ = w.hide();
+                // أول مرة فقط: يعرف الصحفي أن البرنامج لم يُغلق (يبقى الرصد يعمل)
+                let flag = layout().config.join("hidden-once");
+                if !flag.exists() {
+                    let _ = fs::write(&flag, b"1");
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    w.app_handle().dialog()
+                        .message("مرصد التحقق ما زال يعمل في الخلفية ليستمر الرصد. افتحه من أيقونته بجانب الساعة، وللخروج تمامًا: «إيقاف البرنامج والخروج».")
+                        .title("يعمل في الخلفية")
+                        .kind(MessageDialogKind::Info)
+                        .show(|_| {});
+                }
             }
         })
         .build(tauri::generate_context!())

@@ -460,7 +460,11 @@ def test_update_file_needs_matching_fingerprint_then_stages_and_rolls_back(admin
     assert a["state"] == "pending" and a["version"] == "9.0.0" and Path(a["safety_backup"]).exists()
     assert (updates.updates_dir() / "versions" / "9.0.0" / "web" / "index.html").read_bytes() == b"<html>new</html>"
     r = admin.post("/api/admin/updates/rollback", json={"password": "correct-horse-1"})
-    assert r.status_code == 200 and updates.active()["state"] == "rollback"
+    assert r.status_code == 200 and updates.active()["state"] == "cancelled"  # لم يُعد التشغيل بعد: إلغاء فقط
+    a = updates.active()
+    a["state"] = "active"
+    updates._write_active(a)
+    assert admin.post("/api/admin/updates/rollback", json={"password": "correct-horse-1"}).json()["state"] == "rollback"
     acts = [x["action"] for x in admin.get("/api/admin/audit").json()["rows"]] if "rows" in admin.get("/api/admin/audit").json() else []
     assert not acts or {"update.staged", "update.rollback"} <= set(acts)
 
@@ -671,3 +675,32 @@ def test_ops_status_for_everyone(admin, make_client):
     u, _ = invite_user(admin, make_client, "rep@example.com", ["journalist"])
     s = u.get("/api/ops/status").json()
     assert {"offline", "metered", "clock", "version", "newsroom_tz_ar"} <= set(s) and "update_available" not in s
+
+
+# ---------- I11: رفع الميدان على قطع يُستأنف ----------
+
+def test_field_chunked_upload_resumes_and_seals(admin):
+    import io as _io
+
+    from PIL import Image
+
+    cid = admin.post("/api/claims", json={"text": "صورة من مكان الحدث تُتداول اليوم"}).json()["id"]
+    b = _io.BytesIO()
+    Image.new("RGB", (300, 300), (10, 200, 10)).save(b, "PNG")
+    raw = b.getvalue()
+    sha = hashlib.sha256(raw).hexdigest()
+    up = admin.post("/api/field/upload", json={"size": len(raw), "name": "ميدان.png"}).json()
+    uid = up["id"]
+    half = len(raw) // 2
+    put = lambda off, body: admin.put(f"/api/field/upload/{uid}", content=body,  # noqa: E731
+                                      headers={"X-Offset": str(off), "Content-Type": "application/octet-stream"})
+    assert put(0, raw[:half]).json()["received"] == half
+    assert put(0, raw[:half]).json()["received"] == half  # وصلت مرتين (انقطع الرد): لا تُكتب مرتين
+    assert put(half + 5, raw[half:]).status_code == 409
+    assert admin.get(f"/api/field/upload/{uid}").json()["received"] == half  # الهاتف يسأل «كم وصل؟»
+    assert admin.post(f"/api/field/upload/{uid}/finish", data={"claim_id": str(cid), "device_sha": sha}).status_code == 409  # لم يكتمل
+    assert put(half, raw[half:]).json()["received"] == len(raw)
+    r = admin.post(f"/api/field/upload/{uid}/finish", data={"claim_id": str(cid), "device_sha": sha, "client_id": "ch-1"})
+    assert r.status_code == 200, r.text
+    assert r.json()["sealed"] is True
+    assert admin.get(f"/api/field/upload/{uid}").status_code == 404
