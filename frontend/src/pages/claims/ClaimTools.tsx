@@ -5,11 +5,13 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
 import "../../styles/export.css";
-import { fmtDateTimeAr } from "../../lib/i18n";
+import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 
 export type FactCheck = { checked_at: string; configured: boolean; error: string; note?: string;
   global: { claim: string; claimant: string; publisher: string; rating: string; date: string; url: string; title: string }[];
-  local: { claim_id: number; text: string; label: string; score: number; link: string }[] } | null;
+  local: { claim_id: number; text: string; label: string; score: number; link: string }[];
+  archive?: { id: number; claim: string; outlet: string; rating: string; suggested: string; url: string; score: number; date: string | null;
+    differs_ar?: string }[] } | null;
 
 export function FactCheckPanel({ cid, fc, can, onDone }: { cid: number; fc: FactCheck; can: boolean; onDone: () => void }) {
   const [busy, setBusy] = useState(false);
@@ -22,7 +24,7 @@ export function FactCheckPanel({ cid, fc, can, onDone }: { cid: number; fc: Fact
         {can && <button className="btn sm" disabled={busy} onClick={go}>{busy ? "يبحث…" : fc ? "ابحث مجددًا" : "ابحث الآن"}</button>}
       </div>
       {err && <div className="msg err">{err}</div>}
-      {!fc ? <span className="mu">يبحث في قاعدة تحققات Google العالمية وفي سجل البرنامج.</span> : (<>
+      {!fc ? <span className="mu">يبحث في قاعدة تحققات Google العالمية، وفي أرشيف منصات التحقق التي نرصدها (دون شبكة)، وفي سجل البرنامج.</span> : (<>
         {fc.note && <div className="msg warn">{fc.note}</div>}
         {fc.error && <div className="msg err">{fc.error}</div>}
         {fc.configured && !fc.error && !fc.global.length && <span className="mu">لا نتائج في قواعد التحقق العالمية.</span>}
@@ -33,6 +35,16 @@ export function FactCheckPanel({ cid, fc, can, onDone }: { cid: number; fc: Fact
             <span className="pill p-warn">{g.rating}</span>
           </div>
         ))}
+        <h3>في أرشيف منصات التحقق (على هذا الجهاز)</h3>
+        {!(fc.archive?.length) && <span className="mu">لا حكم مشابه في أرشيف منصات التحقق التي نرصدها.</span>}
+        {(fc.archive ?? []).map((a) => (
+          <div key={a.id} className="row" data-fc-archive>
+            <span className="f"><a href={a.url} target="_blank" rel="noreferrer noopener">{a.claim}</a><br />
+              <span className="mu">{a.outlet}{a.date ? ` · ${fmtDateAr(a.date)}` : ""}{a.suggested ? ` · أقرب أحكامنا: ${a.suggested} (اقتراح)` : ""}{a.differs_ar ? ` · ${a.differs_ar}` : ""}</span></span>
+            {a.rating && <span className="pill p-warn">{a.rating}</span>}
+          </div>
+        ))}
+        {(fc.archive?.length ?? 0) > 0 && <span className="mu" style={{ fontSize: 12 }}>حكم منصة تحقق أخرى مصدر ثانوي («مؤشر قوي» على الأكثر): ارجع إلى مصادرها الأولية. لا يُعاد نشره باسمنا.</span>}
         <h3>في سجل البرنامج</h3>
         {!fc.local.length && <span className="mu">لا شائعة مشابهة بحكم معتمد.</span>}
         {fc.local.map((l) => <div key={l.claim_id} className="row"><Link className="f" to={l.link}>{l.text}</Link><span className="pill p-ac">{l.label}</span></div>)}

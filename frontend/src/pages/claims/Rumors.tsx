@@ -8,10 +8,11 @@ import { RumorReturn } from "../../components/RumorReturn";
 import { countAr, fmtDateAr } from "../../lib/i18n";
 import { summary, type CampaignRow } from "../campaigns/campaignsLib";
 import "../../styles/intake.css";
+import { AddExample, ArabiziHelper, CheckableSuggestion, NearButDifferent, type SimRow } from "./IntakeHelpers";
 import { LoadState, useLoad, useSubmit, wait } from "../../ui/LoadState";
 
 type Sim = { clean: string; length: number; removed: string[]; whatsapp: { sender: string; time: string | null } | null; links: string[]; phones: string[];
-  similar: { id: number; text: string; score: number; verdict: string | null; link: string }[] };
+  similar: SimRow[]; arabizi?: boolean; dialect?: string; checkable?: string };
 const APPEAR = { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا" };
 const TIMES = { one: "مرة", two: "مرتين", few: "مرات", many: "مرة", fem: true };
 
@@ -65,6 +66,7 @@ export function Rumors() {
   }, [q, status, chip], { keep: true });
   const claims = l.data ?? [];
   const [text, setText] = useState("");
+  const [original, setOriginal] = useState("");  // نص العربيزي الأصلي إن حُوّل إلى العربية
   const [err, setErr] = useState("");
   const [sim, setSim] = useState<{ text: string; r: Sim } | null>(null);
   const [busy, guard] = useSubmit();
@@ -79,12 +81,14 @@ export function Rumors() {
     return () => clearTimeout(t);
   }, [text]);
   const cur = sim && sim.text === text ? sim.r : null;
+  const same = (cur?.similar ?? []).filter((s) => !s.differs?.length);  // «شبيهة لكن تختلف» لا تمنع التسجيل
+  useEffect(() => { if (!text.trim()) setOriginal(""); }, [text]);
   const tooShort = text.trim().length < 10 || (cur !== null && cur.length < 10);
   const add = (e?: React.FormEvent) => {
     e?.preventDefault();
     return guard(async () => {
       setErr("");
-      try { const c = await api<ClaimRow>("/api/claims", { method: "POST", body: { text } }); nav(`/claims/${c.id}`); }
+      try { const c = await api<ClaimRow>("/api/claims", { method: "POST", body: { text, ...(original ? { original } : {}) } }); nav(`/claims/${c.id}`); }
       catch (x) { setErr((x as Error).message); }
     });
   };
@@ -139,18 +143,23 @@ export function Rumors() {
               <span className="mu">سيُحفظ هكذا (والأصل محفوظ معه){cur.whatsapp ? `، وأول ظهور وقت رسالة ${cur.whatsapp.sender}` : ""}:</span>
               <p className="smart-clean">{cur.clean.length > 5000 ? cur.clean.slice(0, 5000) + "…" : cur.clean}</p>
             </>}
-            {cur && cur.similar.length > 0 && (
+            {cur?.arabizi && !original && <ArabiziHelper text={text} onUse={(ar, orig) => { setOriginal(orig); setText(ar); }} />}
+            {original && <span className="mu" data-arabizi-original>الأصل بالعربيزي محفوظ معها: «{original.slice(0, 120)}»</span>}
+            {cur && !cur.arabizi && cur.checkable && cur.checkable !== text.trim() && <CheckableSuggestion text={cur.checkable} onUse={setText} />}
+            {same.length > 0 && (
               <div className="msg warn similar-warn" role="alert">
-                <b>شائعة مشابهة موجودة: «{cur.similar[0].text}»{cur.similar[0].verdict ? ` (الحكم: ${cur.similar[0].verdict})` : ""}</b>
+                <b>شائعة مشابهة موجودة: «{same[0].text}»{same[0].verdict ? ` (الحكم: ${same[0].verdict})` : ""}</b>
                 <div className="smart-actions">
-                  <Link className="btn sm pri" to={cur.similar[0].link}>افتحها</Link>
+                  <Link className="btn sm pri" to={same[0].link}>افتحها</Link>
                   <button type="button" className="btn sm" disabled={busy || tooShort} onClick={() => add()}>سجّلها رغم ذلك</button>
+                  <AddExample task="match" text={text} expected={{ ref: same[0].text, same: false }} label="ليست هي (أضف كمثال للفحص)" />
                 </div>
               </div>
             )}
+            {cur && <NearButDifferent rows={cur.similar.filter((s) => s.differs?.length)} />}
             <RumorReturn text={text} />
             {err && <div className="msg err">{err}</div>}
-            {!(cur && cur.similar.length > 0) && <button className="btn pri" disabled={tooShort || busy}>تسجيل وفتح البطاقة</button>}
+            {!(same.length > 0) && <button className="btn pri" disabled={tooShort || busy}>تسجيل وفتح البطاقة</button>}
             {tooShort && <span className="why-disabled" role="note">اكتب جملة كاملة: 10 أحرف على الأقل{cur && text.trim().length >= 10 ? " (بعد حذف الرموز وزوائد واتساب)" : ""}.</span>}
           </form>
         )}

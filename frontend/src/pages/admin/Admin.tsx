@@ -11,6 +11,7 @@ import { Users } from "./Users";
 import { Privacy } from "./Privacy";
 import { Partners } from "./Partners";
 import { DeskAdmin } from "../deskx/Admin";
+import { Quality } from "./Quality";
 
 export function Admin() {
   const can = useCan();
@@ -26,6 +27,7 @@ export function Admin() {
     { to: "privacy", label: "حماية البيانات الشخصية", ok: can("users.manage") || can("system.manage") },
     { to: "partners", label: "المراصد الشريكة والمطابقة", ok: can("users.manage") || can("system.manage") },
     { to: "public", label: "الصفحات العامة والطقس", ok: can("users.manage") || can("system.manage") },
+    { to: "quality", label: "جودة التحليل العربي", ok: can("system.manage") },
   ].filter((t) => t.ok);
   if (!tabs.length) return <Forbidden />;
   return (
@@ -46,6 +48,7 @@ export function Admin() {
         <Route path="privacy" element={can("users.manage") || can("system.manage") ? <Privacy /> : <Forbidden />} />
         <Route path="public" element={can("users.manage") || can("system.manage") ? <DeskAdmin /> : <Forbidden />} />
         <Route path="partners" element={can("users.manage") || can("system.manage") ? <Partners /> : <Forbidden />} />
+        <Route path="quality" element={can("system.manage") ? <Quality /> : <Forbidden />} />
         <Route path="*" element={<Navigate to={`/admin/${tabs[0].to}`} replace />} />
       </Routes>
     </>

@@ -28,6 +28,10 @@ jobs:
             || { echo "::warning::requirements.lock أقدم من آخر الإصدارات المتاحة (لا يمنع البناء). أعد توليده: uv pip compile pyproject.toml --universal --generate-hashes --python-version 3.12 -o requirements.lock"; cat /tmp/lockdiff.txt; }
       - name: فحص الكود (ruff)
         run: cd backend && ruff check --output-format=github marsad tests
+      - name: جودة التحليل العربي (يفشل إن نزل رقم أكثر من 3 نقاط عن marsad/eval/baseline.json)
+        run: |
+          cd backend && python -m marsad.evaluate --gate --no-ocr
+          python -m marsad.evaluate --task ocr || true  # قراءة الصور للعلم فقط: تختلف بين إصدارات Tesseract
       - name: الاختبارات على SQLite (مع تقرير التغطية)
         run: |
           cd backend && python -m pytest -q --cov=marsad --cov-report=term:skip-covered --cov-report=xml:coverage.xml
@@ -93,6 +97,7 @@ jobs:
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_capabilities.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_desk_tools.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_public_out.py
+          MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_arabic_quality.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_screens.py
       - uses: actions/upload-artifact@v4
         if: always()

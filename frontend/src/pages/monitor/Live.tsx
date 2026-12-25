@@ -12,7 +12,7 @@ import { useCan } from "../../session";
 
 type It = { id: number; url: string; title: string; excerpt: string; source_title: string; source_kind: string; published_at: string | null; published_date_only?: boolean; published_tz?: string; published_tz_label?: string; published_tz_assumed?: boolean;
   captured_at: string; status: "live" | "edited" | "deleted"; version: number; media: { type: string; url: string }[]; author: string;
-  worthiness?: number; reasons?: string[] };
+  worthiness?: number; reasons?: string[]; harm?: number; harm_reasons?: string[]; why_top?: string[]; reach?: number; in_campaign?: boolean };
 type Status = { sources: number; ok: number; error: number; items_24h: number; captured_24h?: number; edited_24h: number; deleted_24h: number; items_total: number };
 
 /** الفترات السريعة: من بداية اليوم بتوقيت الجهاز. */
@@ -98,7 +98,7 @@ export function Live() {
             <button type="button" className={`chip${by === "captured" && !worthy ? " on" : ""}`} aria-pressed={by === "captured" && !worthy}
               onClick={() => setParam("by", "captured")} title="الوقت الذي رصد فيه البرنامج الخبر">تاريخ الرصد</button>
             <button type="button" className={`chip${worthy ? " on" : ""}`} aria-pressed={worthy} data-worthy-sort
-              onClick={() => setParam("by", "worthy")} title="ما فيه رقم أو نسبة أو جهة رسمية أو حكم مطلق أولًا: أين يوجد ما يُفحص، لا ما هو كاذب">الأجدر بالتحقق</button>
+              onClick={() => setParam("by", "worthy")} title="ما يمكن فحصه (رقم، جهة رسمية، حكم مطلق) × «خطر محتمل» (صحة، أطفال، مال، سلامة، تحريض) × الانتشار أولًا: أين يوجد ما يُفحص، لا ما هو كاذب">الأجدر بالتحقق</button>
           </div>
           <span style={{ flex: 1 }} />
           {data && <span className="mu live-count" aria-live="polite">{count}</span>}
@@ -127,6 +127,8 @@ export function Live() {
               ? <>رُصد {fmtDateTimeAr(i.captured_at)}{i.published_at ? <small> · نُشر {fmtPublished(i.published_at, i.published_date_only, i, true)}</small> : null}</>
               : <>{i.published_at ? <>نُشر {fmtPublished(i.published_at, i.published_date_only, i, true)}</> : <>رُصد {fmtDateTimeAr(i.captured_at)} (وقت النشر غير معلن)</>}{i.published_at && <small> · رُصد {fmtDateTimeAr(i.captured_at)}</small>}</>}</span></span>
             {worthy && !!i.reasons?.length && <span className="worthy-why" style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{i.reasons.slice(0, 3).map((r) => <span key={r} className="pill p-ac">{r}</span>)}</span>}
+            {worthy && !!i.harm_reasons?.length && <span className="pill p-warn" data-harm title="الضرر لو كان الخبر كاذبًا (قواعد ظاهرة)">خطر محتمل: {i.harm_reasons.join("، ")}</span>}
+            {worthy && !!i.why_top?.length && <span className="mu" data-why-top style={{ fontSize: 12 }}>لماذا في الأعلى؟ {i.why_top.join(" · ")}</span>}
             {i.status === "edited" && <span className="pill p-warn">عُدّل ({i.version - 1})</span>}
             {i.status === "deleted" && <span className="pill p-bad">محذوف</span>}
             {i.media.some((m) => m.type === "video") && <span className="pill p-n">فيديو</span>}

@@ -116,7 +116,7 @@ function ThresholdField({ value, busy, onSave }: { value: number; busy: boolean;
     <div className="fld" data-threshold>
       <label htmlFor="sem-thr">حد التشابه: {Math.round(v * 100)}٪</label>
       <input id="sem-thr" type="range" min={0.5} max={0.99} step={0.01} value={v} disabled={busy} onChange={(e) => setV(Number(e.target.value))} />
-      <span className="mu" style={{ fontSize: 13 }}>الافتراضي 80٪. ارفعه إن ظهرت تطابقات لا تشبه الشائعة حقًا، واخفضه إن فاتتك صياغات قريبة. يُعرض كل تطابق عليك، والقرار لك.</span>
+      <span className="mu" style={{ fontSize: 13 }}>الافتراضي حد النموذج المعايَر (75٪ لـ EmbeddingGemma، و68٪ لـ BGE-M3)، و«احسب أفضل حد لهذا النموذج» في «جودة التحليل العربي». ارفعه إن ظهرت تطابقات لا تشبه الشائعة حقًا، واخفضه إن فاتتك صياغات قريبة. يُعرض كل تطابق عليك، والقرار لك.</span>
       <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} disabled={busy || Math.abs(v - value) < 0.005} onClick={() => onSave(Math.round(v * 100) / 100)}>احفظ الحد</button>
     </div>
   );

@@ -22,6 +22,9 @@ const KIND_READ: Record<string, string> = { rss: "خلاصة الأخبار", si
 // الأسماء نفسها في التصدير ولوحة الرئيسية والتقارير: «متوقف» لخطأ، «موقوف يدويًا» لما أوقفه المحرر
 const STATUS: Record<Src["status"], [string, string]> = { ok: ["p-ok", "يعمل"], error: ["p-bad", "متوقف"], paused: ["p-n", "موقوف يدويًا"], new: ["p-warn", "بانتظار أول فحص"] };
 /** «تُقرأ من خلاصة الأخبار» بدل المصطلح التقني. */
+// أنواع الجهات كما في الخادم (api/sources.py OUTLET_KINDS)
+const OUTLET_KINDS: Record<string, string> = { news: "موقع إخباري", official: "جهة رسمية", party: "حزب", public_figure: "شخصية عامة",
+  institution: "مؤسسة", factcheck: "منصة تحقق", channel: "قناة أو حساب على منصة", suspect: "نراقبه (مشبوه)", other: "أخرى" };
 const readHow = (s: { kind: string; kind_ar: string }) => (s.kind === "rss" || s.kind === "sitemap" ? `تُقرأ من ${s.kind_ar}` : s.kind_ar);
 const PAGE = 300; // أول دفعة تظهر فورًا، والباقي يُحمَّل بعدها على دفعات
 const SHOW = 50; // ما يُرسم من القائمة في المرة الواحدة («عرض المزيد»)
@@ -127,11 +130,21 @@ export function OutletRow({ o, manage, initiallyOpen, run }: { o: Outlet; manage
       <summary style={{ cursor: "pointer", display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
         <b>{o.name}</b>
         {o.country ? <span className="mu">{o.country}</span> : <span className="pill p-warn" title="يُفترض توقيت عمّان لوقت النشر">البلد غير محدد</span>}
+        {o.kind === "factcheck" && <span className="pill p-ac" title="حكمها مصدر ثانوي: «مؤشر قوي» على الأكثر" data-outlet-factcheck>منصة تحقق</span>}
         {o.tags.map((t) => <span key={t} className="pill p-n">{t}</span>)}
         <span className="mu">· {countAr(o.items, { ...W.item, zero: "لا أخبار بعد" })}</span>
         {o.sources.map((s) => <span key={s.id} className={`pill ${s.status === "ok" ? "p-n" : STATUS[s.status][0]}`} title={`${readHow(s)} · ${STATUS[s.status][1]}`}>{s.kind_ar}{s.status !== "ok" ? ` · ${STATUS[s.status][1]}` : ""}</span>)}
       </summary>
       {open && (<>
+        {manage && (
+          <label className="fld" style={{ maxWidth: 360, marginTop: 8 }}>نوع الجهة
+            <select className="inp" aria-label={`نوع ${o.name}`} value={o.kind} onChange={(e) => run(() => api(`/api/outlets/${o.id}`, { method: "PUT", body: { name: o.name, kind: e.target.value, country: o.country, website: o.website, tags: o.tags } }), `حُفظ نوع «${o.name}»: ${OUTLET_KINDS[e.target.value] ?? e.target.value}.`, o.id)}>
+              {Object.entries(OUTLET_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              {!(o.kind in OUTLET_KINDS) && <option value={o.kind}>{o.kind}</option>}
+            </select>
+            {o.kind === "factcheck" && <span className="mu">حكم منصة تحقق أخرى مصدر ثانوي و«مؤشر قوي» على الأكثر: ارجع إلى مصادرها الأولية.</span>}
+          </label>
+        )}
         {manage && (
           <label className="fld" style={{ maxWidth: 360, marginTop: 8 }}>بلد الموقع: يُقرأ وقت النشر الظاهر في صفحاته بتوقيته
             <select className="inp" aria-label={`بلد ${o.name}`} value={o.country || ""} onChange={(e) => run(() => api(`/api/outlets/${o.id}`, { method: "PUT", body: { name: o.name, kind: o.kind, country: e.target.value, website: o.website, tags: o.tags } }), `حُفظ بلد «${o.name}»: ${e.target.value || "غير محدد"}.`, o.id)}>

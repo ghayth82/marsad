@@ -218,7 +218,10 @@ export function MediaLab() {
             )}
             {(hasText(ocr?.result.text) || tags.length > 0) && (
               <section className="card">
-                {hasText(ocr?.result.text) && <><h2>النص في الصورة</h2><p style={{ whiteSpace: "pre-wrap" }}>{ocr!.result.text}</p></>}
+                {hasText(ocr?.result.text) && <><h2>النص في الصورة</h2>
+                  <p style={{ whiteSpace: "pre-wrap" }} dir="auto">{Array.isArray(ocr!.result.lines) && (ocr!.result.lines as string[]).length ? (ocr!.result.lines as string[]).join("\n") : ocr!.result.text}</p>
+                  {Array.isArray(ocr!.result.check_numbers) && (ocr!.result.check_numbers as string[]).length > 0 &&
+                    <div className="msg warn" role="status" data-check-numbers>تحقق من هذا الرقم يدويًا: {(ocr!.result.check_numbers as string[]).join("، ")} (قراءة غير مؤكدة)</div>}</>}
                 {tags.length > 0 && (
                   <details>
                     <summary className="mu">كل البيانات الوصفية ({tags.length})</summary>

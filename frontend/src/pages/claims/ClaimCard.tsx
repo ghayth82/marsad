@@ -1,3 +1,4 @@
+import { AddExample } from "./IntakeHelpers";
 import { useEffect, useRef, useState } from "react";
 import { ClaimMiniBar } from "./ClaimMiniBar";
 import { NetAwareError, useRecovered } from "../../ui/NetError";
@@ -40,7 +41,9 @@ type Ev = { id: number; kind: string; title: string; url: string; sha256: string
   has_file?: boolean; data?: { media_id?: number; media_kind?: string; date_check?: { older: boolean; text: string } | null; gps?: { lat: number; lon: number } | null;
     confidential?: string; public_desc?: string; source_level?: string; derived?: boolean } };
 type Full = ClaimRow & { speaker: string; first_item: { id: number; title: string; url: string; outlet: string } | null;
-  official_item: { id: number; title: string; url: string } | null; official_suggestions: { item_id: number; title: string; outlet: string; denial: boolean; url: string; tier?: number; tier_ar?: string }[];
+  official_item: { id: number; title: string; url: string } | null; official_suggestions: { item_id: number; title: string; outlet: string; denial: boolean; url: string; tier?: number; tier_ar?: string;
+    denial_word?: string; cap?: string; hint?: string }[];
+  dialect?: string; arabizi_original?: string;
   spread: { nodes: Node[]; coordination: { start: string; outlets: string[]; note: string }[] }; evidence: Ev[]; history: V[]; claimreview: object | null;
   proposals: Proposal[]; disagreement: boolean;
   factcheck: FactCheck; tip: string | null; assignee_id: number | null; priority: string; due_at: string | null; has_approved: boolean; transcript: { media_id: number; start: number } | null;
@@ -177,9 +180,13 @@ function Card({ id: idProp }: { id?: string } = {}) {
             <span className={`pill ${STATUS[c.status]?.[0]}`}>{STATUS[c.status]?.[1]}</span>
             {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{labelFull(c.verdict as V)} · {c.verdict.evidence_grade}{c.verdict.status === "proposed" ? " (مقترح)" : ""}</span>}
             <span className="pill p-n">{countAr(c.appearances, { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا", zero: "لا ظهور مرصود" })}</span>{c.returns > 0 && <span className="pill p-bad">عاد {countAr(c.returns, TIMES)}</span>}
+            {c.dialect && c.dialect !== "فصحى" && <span className="pill p-n" data-dialect title="تقدير آلي من الكلمات العامية">{c.dialect}</span>}
           </div>
+          {c.arabizi_original && <span className="mu" data-arabizi-original>الأصل بالعربيزي: «{c.arabizi_original.slice(0, 200)}»</span>}
           {(intake.relative?.length ?? 0) > 0 && <span className="mu" data-relative-dates>
-            {intake.relative!.map((r) => `«${r.word}» أي ${r.text}`).join(" · ")} (محسوبة من وقت الرسالة)</span>}
+            {intake.relative!.map((r) => `«${r.word}» أي ${r.text}`).join(" · ")} (محسوبة من وقت الرسالة)
+            {can("claims.create") && <> <AddExample task="dates" text={c.text} expected={{ dates: [] }} label="التاريخ خطأ؟ أضف كمثال للفحص"
+              hint="يُحفظ النص مثالًا على تاريخ قُرئ خطأً (بعد حذف الأرقام والأسماء الخاصة)، ويراجعه المدير في «جودة التحليل العربي»." /></>}</span>}
           {intake.forwarded_many && <span className="mu">وصلت رسالة معاد توجيهها كثيرًا على واتساب (علامة انتشار).</span>}
           {worker && <SendersPanel cid={c.id} />}
           {c.status === "triage" && <TriageBar cid={c.id} canDecide={can("verdicts.approve")} onDone={load} />}
@@ -318,7 +325,8 @@ function Card({ id: idProp }: { id?: string } = {}) {
               <h2>البيان الرسمي</h2>
               {c.official_item ? <a href={c.official_item.url} target="_blank" rel="noreferrer noopener">{c.official_item.title}</a> : <span className="mu">لم يُربط بيان.</span>}
               {c.official_suggestions.map((s) => (
-                <div key={s.item_id} className="row"><span className="f">{s.title}<br /><span className="mu">{s.outlet}{s.denial ? " · ينفي" : ""}{s.tier_ar ? ` · ${s.tier_ar}` : ""}</span></span>
+                <div key={s.item_id} className="row"><span className="f">{s.title}<br /><span className="mu">{s.outlet}{s.denial ? " · ينفي" : ""}{s.tier_ar ? ` · ${s.tier_ar}` : ""}{s.denial_word ? ` · عبارة النفي: «${s.denial_word}»` : ""}</span>
+                  {s.cap && <span className="mu" data-other-factcheck style={{ display: "block", fontSize: 12 }}>{s.hint} (درجته «{s.cap}» على الأكثر)</span>}</span>
                   {can("claims.create") && <button className="btn sm" onClick={() => run(() => api(`/api/claims/${c.id}`, { method: "PUT", body: { official_item_id: s.item_id } }), "رُبط البيان.", "official")}>ربط</button>}</div>
               ))}
               <ActionMsg msg={msg} at="official" />

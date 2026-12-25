@@ -8,7 +8,8 @@ import { fmtDateTimeAr } from "../../lib/i18n";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
 import { AudioNav } from "../labs/AudioLab";
 
-type Seg = { id: number; seq: number; start: number; at: string; text: string; reasons: string[]; why: string; score: number; worthy: boolean; claim_id: number | null };
+type Seg = { id: number; seq: number; start: number; at: string; text: string; reasons: string[]; why: string; score: number; worthy: boolean; claim_id: number | null;
+  harm?: number; harm_reasons?: string[] };
 type Avail = { available: boolean; engine: string; reason: string };
 type Sess = { id: number; title: string; source: string; status: string; created_at: string; segments: Seg[]; worthy: number; transcription: Avail };
 
@@ -144,7 +145,8 @@ function LiveSessionView({ id }: { id: number }) {
           <div key={g.id} className={`row${g.worthy ? " worthy" : ""}`} style={{ alignItems: "flex-start", flexWrap: "wrap" }} data-segment>
             <span className="mu" dir="ltr" style={{ minWidth: 64 }}>{g.at}</span>
             <span className="f"><span dir="auto" style={g.worthy ? { fontWeight: 600 } : undefined}>{g.text}</span>
-              {g.worthy && <span className="mu" style={{ display: "block", fontSize: 12 }}>يستحق التحقق: {g.why}</span>}</span>
+              {g.worthy && <span className="mu" style={{ display: "block", fontSize: 12 }}>يستحق التحقق: {g.why}</span>}
+              {(g.harm_reasons?.length ?? 0) > 0 && <span className="pill p-warn" data-harm style={{ fontSize: 12 }}>خطر محتمل: {g.harm_reasons!.join("، ")}</span>}</span>
             {g.claim_id ? <Link className="btn sm" to={`/claims/${g.claim_id}`}>الشائعة #{g.claim_id}</Link>
               : <button className={`btn sm${g.worthy ? " pri" : ""}`} disabled={busy} onClick={() => toClaim(g)}>سجّلها شائعة</button>}
           </div>
@@ -152,7 +154,7 @@ function LiveSessionView({ id }: { id: number }) {
       </section>
       <section className="card side">
         <h2>كيف تُرتَّب الجمل</h2>
-        <span className="mu">قواعد ظاهرة: «فيه رقم»، «فيه نسبة»، «مقارنة»، «حكم مطلق»، «يذكر جهة رسمية»، «واقعة منسوبة». الإبراز يقول أين يوجد ما يُفحص، لا ما هو كاذب. التحية والرأي لا تُبرز.</span>
+        <span className="mu">قواعد ظاهرة: «فيه رقم»، «فيه نسبة»، «مقارنة»، «حكم مطلق»، «يذكر جهة رسمية»، «واقعة منسوبة»، «حدث يمكن تأكيده» (بالعامية أيضًا: «رح يقطعوا»). و«خطر محتمل» (صحة وعلاج، أطفال، مال وروابط، سلامة عامة، تحريض، ضغط للنشر) يُبرز الجملة حتى لو قلّت علامات الفحص. الإبراز يقول أين يوجد ما يُفحص أولًا، لا ما هو كاذب. التحية والرأي لا تُبرز.</span>
         <span className="mu">الصوت لا يُحفظ: كل قطعة تُفرَّغ ثم تُحذف. للتسجيل الكامل ارفعه في «الصوت».</span>
         <button className="btn sm" onClick={() => nav("/live-session")}>كل الجلسات</button>
       </section>
