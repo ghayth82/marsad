@@ -63,6 +63,16 @@ say "الجدار الناري: الويب (80، 443) والدخول الإدا�
 ufw allow 22/tcp >/dev/null; ufw allow 80/tcp >/dev/null; ufw allow 443/tcp >/dev/null
 ufw --force enable >/dev/null
 
+# ---------- خادم صغير (2–4 غيغابايت) ----------
+RAM_MB="$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)"
+if (( RAM_MB < 4096 )) && ! swapon --show | grep -q .; then
+  say "الذاكرة ${RAM_MB} ميغابايت: ملف تبادل 2 غيغابايت يمنع توقف البرنامج حين تمتلئ..."
+  fallocate -l 2G /swapfile 2>/dev/null || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+  chmod 600 /swapfile && mkswap /swapfile >/dev/null && swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+apt-get install -y -qq rsync >/dev/null || true  # النسخة خارج الخادم (MARSAD_OFFSITE) اختيارية
+
 # ---------- المجلدات والإعدادات ----------
 say "إنشاء المجلدات في $MARSAD_DIR..."
 mkdir -p "$MARSAD_DIR"/{data,backups/db,backups/archive,config}
@@ -85,6 +95,16 @@ MEILI_MASTER_KEY=$(secret)
 MARSAD_SECRET_KEY=$(secret)
 MARSAD_SETUP_CODE=$(setup_code)
 ENV
+fi
+# حدود الذاكرة حسب الخادم (تُكتب مرة؛ عدّلها في .env إن أردت): 4 غيغابايت فأقل = «خادم صغير»
+if ! grep -q '^MARSAD_PG_MEM=' "$MARSAD_DIR/.env"; then
+  if (( RAM_MB <= 4096 )); then
+    printf '%s\n' MARSAD_PG_MEM=768m MARSAD_PG_SHARED_BUFFERS=128MB MARSAD_PG_MAX_CONN=40 MARSAD_PG_WORK_MEM=4MB \
+      MARSAD_API_MEM=900m MARSAD_WORKER_MEM=900m MARSAD_MEILI_MEM=600m MARSAD_MEILI_INDEXING_MEMORY=256Mb \
+      MARSAD_MEILI_INDEXING_THREADS=1 MARSAD_WORKER_MONITOR=2 MARSAD_DB_POOL=3 >> "$MARSAD_DIR/.env"
+  else
+    printf '%s\n' MARSAD_PG_MEM=$(( RAM_MB / 4 ))m MARSAD_PG_SHARED_BUFFERS=$(( RAM_MB / 16 ))MB >> "$MARSAD_DIR/.env"
+  fi
 fi
 
 # ---------- التنزيل والتشغيل ----------

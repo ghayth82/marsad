@@ -5,6 +5,7 @@ export type FieldItem = {
   id: string; name: string; type: string; blob: Blob; sha: string; captured_at: string;
   target: { claim_id?: number; case_id?: number; label: string };
   loc: { lat: number; lon: number; accuracy: number } | null; note: string; tries: number; error?: string;
+  upload_id?: string; sent?: number;  // الرفع على قطع: رقمه وما وصل منه (يُستأنف بعد انقطاع أو إعادة فتح الهاتف)
 };
 
 export interface Store {
@@ -89,4 +90,40 @@ export function formOf(x: FieldItem): FormData {
   if (x.note) f.append("note", x.note);
   if (x.loc) { f.append("lat", String(x.loc.lat)); f.append("lon", String(x.loc.lon)); f.append("accuracy", String(x.loc.accuracy)); }
   return f;
+}
+
+
+/** الملف الأكبر من هذا يُرفع على قطع من ميغابايت واحد (يُستأنف إن انقطع)؛ الأصغر دفعة واحدة. */
+export const CHUNKED_ABOVE = 4 * 1024 * 1024;
+export const CHUNK = 1024 * 1024;
+
+type Http = {
+  json: <T>(path: string, method: string, body?: unknown) => Promise<T>;
+  put: (path: string, offset: number, chunk: Blob) => Promise<{ received: number }>;
+  form: <T>(path: string, f: FormData) => Promise<T>;
+};
+
+/** رفع يُستأنف: يسأل الخادم «كم وصل؟» ثم يكمل من هناك. save يحفظ التقدّم في الطابور (فيستأنف بعد إعادة فتح الهاتف). */
+export async function chunkedUpload(x: FieldItem, http: Http, save: (x: FieldItem) => Promise<void>, onProgress?: (sent: number, total: number) => void):
+  Promise<{ sealed: boolean; duplicate: boolean }> {
+  let id = x.upload_id;
+  let at = 0;
+  if (id) {
+    try { at = (await http.json<{ received: number }>(`/api/field/upload/${id}`, "GET")).received; }
+    catch (e) { if ((e as { status?: number }).status === 0) throw e; id = undefined; }  // انتهى رفع قديم: يبدأ من جديد
+  }
+  if (!id) {
+    id = (await http.json<{ id: string }>("/api/field/upload", "POST", { size: x.blob.size, name: x.name })).id;
+    at = 0;
+    await save({ ...x, upload_id: id, sent: 0 });
+  }
+  while (at < x.blob.size) {
+    const r = await http.put(`/api/field/upload/${id}`, at, x.blob.slice(at, at + CHUNK));
+    at = r.received;
+    onProgress?.(at, x.blob.size);
+    await save({ ...x, upload_id: id, sent: at });
+  }
+  const f = formOf(x);
+  f.delete("file");
+  return http.form(`/api/field/upload/${id}/finish`, f);
 }

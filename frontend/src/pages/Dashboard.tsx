@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { visibleInterval } from "../lib/visible";
 import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api";
 import { useSession } from "../session";
@@ -52,10 +53,9 @@ export function Dashboard() {
   const learner = !!me && isLearner(me.access, me.preferences.view_as_role);
   const load = () => (learner ? Promise.resolve(null) : api<Dash>("/api/dashboard")).then((x) => { setD(x); setErr(""); }).catch((e) => setErr((e as Error).message));
   useEffect(() => {
-    load();
-    const t = setInterval(load, 60000);
+    const stop = visibleInterval(load, 60000);  // الصفحة مخفية: لا استطلاع (K4)
     addEventListener(DATA_CHANGED, load); // ما يُضاف من «ابدأ بما لديك» يظهر في البطاقات فورًا
-    return () => { clearInterval(t); removeEventListener(DATA_CHANGED, load); };
+    return () => { stop(); removeEventListener(DATA_CHANGED, load); };
   }, [learner]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!me) return null;
   // المتدرّب والمدرّس: رئيسية التدريب، دون بطاقات العمل الصحفي ولا صندوق اللصق

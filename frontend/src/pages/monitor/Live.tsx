@@ -7,6 +7,7 @@ import { SplitPane } from "../../ui/SplitPane";
 import { ExportMenu } from "../../components/ExportMenu";
 import { useOnReconnect } from "../../ui/LoadState";
 import { api } from "../../api";
+import { visibleInterval } from "../../lib/visible";
 import { useCan } from "../../session";
 
 type It = { id: number; url: string; title: string; excerpt: string; source_title: string; source_kind: string; published_at: string | null; published_date_only?: boolean; published_tz?: string; published_tz_label?: string; published_tz_assumed?: boolean;
@@ -53,7 +54,7 @@ export function Live() {
     }
     api<Status>("/api/monitor/status").then(setSt).catch(() => {});
   }, [params]);
-  useEffect(() => { load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
+  useEffect(() => visibleInterval(load, 20000), [load]);  // تبويب في الخلفية أو نافذة مخفية: لا طلبات
   useOnReconnect(() => { if (err) load(); });  // عادت الشبكة: الأخبار تُحمَّل فورًا لا بعد 20 ثانية
 
   /** يغيّر مرشّحًا ويُبقي الباقي (والقارئ المفتوح) كما هو. */

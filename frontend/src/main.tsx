@@ -11,7 +11,7 @@ import "@fontsource/ibm-plex-sans-arabic/600.css";
 import "@fontsource/ibm-plex-sans-arabic/700.css";
 import "./theme.css";
 import "./styles/onboarding.css";
-import { StrictMode, Suspense, lazy, type ComponentType } from "react";
+import { StrictMode, Suspense, lazy, useMemo, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
 import { ItemPage } from "./components/Reader";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
@@ -25,7 +25,11 @@ import { SessionProvider, useSession } from "./session";
 import { Forbidden } from "./ui/Forbidden";
 import { PageNotFound } from "./ui/LoadState";
 import { SessionExpired } from "./components/SessionExpired";
-import { Help } from "./pages/Help";
+import { ErrorBoundary } from "./ui/ErrorBoundary";
+import { installPreloadRecovery, withRetry } from "./lib/chunkRetry";
+import { saveData } from "./lib/netsave";
+import { offlineAllowed } from "./lib/offlineIdentity";
+import { NeedsConnection } from "./components/OpsBanner";
 
 // الصفحات الثقيلة تُحمَّل حين تُفتح أول مرة (ملفات منفصلة)، فتفتح الواجهة أسرع. بعد هدوء الصفحة تُجلب كلها في الخلفية
 // ليحفظها عامل الخدمة فتعمل دون شبكة كما كانت.
@@ -58,6 +62,7 @@ const PAGES = {
   LiveSessions: () => import("./pages/capabilities/LiveSession").then((m) => ({ default: m.LiveSessions as ComponentType })),
   MyDay: () => import("./pages/capabilities/MyDay").then((m) => ({ default: m.MyDay as ComponentType })),
   FirstCheck: () => import("./pages/capabilities/FirstCheck").then((m) => ({ default: m.FirstCheck as ComponentType })),
+  Help: () => import("./pages/Help").then((m) => ({ default: m.Help as ComponentType })),  // الدليل ليس في الواجهة الأولى
   // أدوات المكتب (J5)
   LinkCheck: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.LinkCheck as ComponentType })),
   Crisis: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.Crisis as ComponentType })),
@@ -66,9 +71,11 @@ const PAGES = {
   LegalRegister: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.LegalRegister as ComponentType })),
 };
 function page(name: keyof typeof PAGES) {
-  const C = lazy(PAGES[name]);
+  // ملف لم يصل يُطلب مرتين أخريين، ثم «تعذّر تحميل هذه الصفحة — أعد المحاولة» بدل شاشة بيضاء (K4)
   return function Page() {
-    return <Suspense fallback={<span className="mu" role="status">يُحمَّل…</span>}><C /></Suspense>;
+    const [n, setN] = useState(0);
+    const C = useMemo(() => lazy(() => withRetry(PAGES[name])), [n]);
+    return <ErrorBoundary onRetry={() => setN((x) => x + 1)}><Suspense fallback={<span className="mu" role="status">يُحمَّل…</span>}><C /></Suspense></ErrorBoundary>;
   };
 }
 const Admin = page("Admin");
@@ -103,8 +110,11 @@ const LinkCheck = page("LinkCheck"), Crisis = page("Crisis"), Election = page("E
 function prefetchPages() {
   const go = () => Object.values(PAGES).forEach((load) => { load().catch(() => {}); });
   const idle = (window as unknown as { requestIdleCallback?: (f: () => void) => void }).requestIdleCallback;
+const Help = page("Help");
+const Prebunks = page("Prebunks"), LabTools = page("LabTools"), AudioSources = page("AudioSources");  // K6
   setTimeout(() => (idle ? idle(go) : go()), 4000);
 }
+  if (saveData()) return;  // «وفّر البيانات» في الهاتف، أو «اتصال محدود»: الصفحات تُجلب حين تُفتح فقط
 
 // الأقسام المبنية؛ ما عداها صفحة «قيد البناء» إلى أن يُبنى.
 const BUILT = new Set(["/", "/me", "/search", "/admin", "/engines", "/sources", "/live", "/stories", "/entities", "/rumors", "/claims", "/media-lab", "/audio-lab", "/ratings", "/cases", "/story-builder", "/reports", "/stats", "/tools", "/training", "/help", "/campaigns", "/share", "/observatory", "/contacts", "/foi", "/mission", "/live-session", "/my-day", "/first-check"]);
@@ -122,6 +132,8 @@ function Routed() {
   return (
     <>
     <SessionExpired />
+  // دون اتصال بهوية محفوظة على الجهاز: «التقط من الميدان» والدليل فقط، وكل ما عداهما «يحتاج اتصالًا»
+  if (me.offline_identity && !offlineAllowed(loc.pathname)) return <Routes><Route element={<Shell />}><Route path="*" element={<NeedsConnection />} /></Route></Routes>;
     <Routes>
       <Route element={<Shell />}>
         <Route index element={<Dashboard />} />
@@ -180,6 +192,7 @@ createRoot(document.getElementById("root")!).render(
       <SessionProvider>
         <Routed />
       </SessionProvider>
+installPreloadRecovery();
     </BrowserRouter>
   </StrictMode>,
 );

@@ -4,9 +4,15 @@
 # الإعدادات:  ./config  (مكان التخزين ومعلومات الأقراص)
 name: marsad
 
+# سجلات الحاويات بحد أعلى (5 ملفات × 10 ميغابايت لكل خدمة)؛ الافتراضي json-file يكبر بلا حد على قرص الخادم
+x-logging: &logging
+  driver: local
+  options: { max-size: 10m, max-file: "5" }
+
 x-app: &app
   image: ${MARSAD_IMAGE:?}  # إصدار ثابت يضعه install.sh و«marsad update» في .env (لا latest)
   restart: unless-stopped
+  logging: *logging
   env_file: .env
   environment:
     MARSAD_DATABASE_URL: postgresql+psycopg://marsad:${POSTGRES_PASSWORD}@postgres:5432/marsad
@@ -24,6 +30,8 @@ services:
   caddy:
     image: caddy:2.8
     restart: unless-stopped
+    logging: *logging
+    mem_limit: 256m
     ports: ["80:80", "443:443"]
     environment:
       MARSAD_DOMAIN: ${MARSAD_DOMAIN:?}
@@ -36,15 +44,21 @@ services:
 
   api:
     <<: *app
+    mem_limit: ${MARSAD_API_MEM:-1500m}  # خادم صغير (4 غيغابايت): الحدود في .env يضعها install.sh حسب الذاكرة
 
   worker:
     <<: *app
     command: ["python", "-m", "marsad.worker"]
     healthcheck: { disable: true }
+    mem_limit: ${MARSAD_WORKER_MEM:-1500m}  # MARSAD_WORKER_MONITOR في .env: فحوص المصادر معًا (2 على خادم صغير)
 
   postgres:
     image: pgvector/pgvector:pg17
     restart: unless-stopped
+    logging: *logging
+    mem_limit: ${MARSAD_PG_MEM:-2g}
+    command: ["postgres", "-c", "shared_buffers=${MARSAD_PG_SHARED_BUFFERS:-256MB}", "-c", "max_connections=${MARSAD_PG_MAX_CONN:-60}",
+              "-c", "work_mem=${MARSAD_PG_WORK_MEM:-8MB}"]
     environment:
       POSTGRES_USER: marsad
       POSTGRES_DB: marsad
@@ -60,8 +74,12 @@ services:
   meilisearch:
     image: getmeili/meilisearch:v1.12.8
     restart: unless-stopped
+    logging: *logging
+    mem_limit: ${MARSAD_MEILI_MEM:-1g}
     environment:
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:?}
+      MEILI_MAX_INDEXING_MEMORY: ${MARSAD_MEILI_INDEXING_MEMORY:-512Mb}  # الافتراضي ثلثا ذاكرة الخادم
+      MEILI_MAX_INDEXING_THREADS: ${MARSAD_MEILI_INDEXING_THREADS:-2}
       MEILI_NO_ANALYTICS: "true"
       MEILI_ENV: production
     volumes: [meilidata:/meili_data]

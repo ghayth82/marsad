@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { api } from "../api";
+import { visibleInterval } from "../lib/visible";
 import { countAr, fmtDateTimeAr, W } from "../lib/i18n";
 
 type Note = { id: number; kind: string; text: string; link: string; external: boolean; read: boolean; created_at: string };
@@ -26,7 +27,7 @@ export function Bell({ en }: { en?: boolean }) {
     api<Data>("/api/me/notifications").then((d) => { setData(d); setErr(""); })
       .catch(() => setErr("تعذّر تحميل التنبيهات. تحقّق من الاتصال ثم أعد فتح القائمة."));
   }, []);
-  useEffect(() => { load(); const t = setInterval(load, 60000); return () => clearInterval(t); }, [load]);
+  useEffect(() => visibleInterval(load, 60000), [load]);  // الصفحة مخفية: لا استطلاع، ومرة حين تعود
   useEffect(() => { setOpen(false); }, [loc.pathname]);
   useEffect(() => {
     if (!open) return;

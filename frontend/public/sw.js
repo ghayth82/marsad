@@ -13,9 +13,13 @@ self.addEventListener("install", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
-  // كل ذاكرة لا تخص هذا البناء تُحذف (marsad-shell-v1 القديمة ومعها ما تراكم فيها)، إلا ما وصل من «مشاركة»
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== SHELL && k !== SHARE).map((k) => caches.delete(k))))
-    .then(() => self.clients.claim()));
+  // ذاكرة البناء السابق تبقى (واحدة فقط): تبويب فُتح قبل التحديث يطلب ملفات صفحاته بأسمائها القديمة، فيجدها هنا
+  // بدل شاشة بيضاء. ما أقدم منها يُحذف (marsad-shell-v1 القديمة ومعها ما تراكم فيها)، وما وصل من «مشاركة» يبقى.
+  e.waitUntil(caches.keys().then((keys) => {
+    const shells = keys.filter((k) => k.startsWith("marsad-shell-") && k !== SHELL);
+    const keep = new Set([SHELL, SHARE, ...shells.slice(-1)]);
+    return Promise.all(keys.filter((k) => !keep.has(k)).map((k) => caches.delete(k)));
+  }).then(() => self.clients.claim()));
 });
 
 // صفحات يكتبها الخادم نفسه (ليست الواجهة): لا تُحفظ نسخةً للواجهة

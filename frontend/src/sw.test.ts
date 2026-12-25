@@ -9,8 +9,9 @@ describe("sw.js", () => {
     expect(src).toContain("marsad-shell-${BUILD}");
     expect(src).not.toContain('"marsad-shell-v1"');
   });
-  it("deletes caches of other builds on activate and caps entries", () => {
-    expect(src).toMatch(/filter\(\(k\) => k !== SHELL && k !== SHARE\)/);
+  it("keeps only the previous build's cache on activate (open tabs still find their old chunks) and caps entries", () => {
+    expect(src).toContain("shells.slice(-1)");
+    expect(src).toMatch(/new Set\(\[SHELL, SHARE/);
     expect(src).toContain("MAX_ENTRIES");
   });
   it("never replaces the app shell with a server-rendered page (certificate, public bulletin)", () => {

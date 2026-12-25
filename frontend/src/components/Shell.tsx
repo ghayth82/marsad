@@ -15,6 +15,8 @@ import { HelpDrawer } from "../pages/Help";
 import { UserMenu } from "./UserMenu";
 import { ConfirmHost } from "../ui/confirm";
 import { AppBanners } from "./AppBanners";
+import { OpsBanner } from "./OpsBanner";
+import { SampleBand } from "../pages/newsroom/Widgets";
 
 const COLLAPSE_KEY = "marsad.nav.collapsed";
 const PHONE_SLOTS = 5;
@@ -226,6 +228,7 @@ export function Shell() {
         <main className="body" id="main" tabIndex={-1}>
           <AppBanners />
           {ap.hints && intro && <p className="page-intro">{loc.pathname === "/" && isLearner(me.access, p.view_as_role)
+          <OpsBanner />
             ? "صفحتك الرئيسية: دروسك وتمارينك وصفوفك، وما ينتظرك منها الآن." : intro[1]}</p>}
           <Outlet />
           <ReaderDrawer />

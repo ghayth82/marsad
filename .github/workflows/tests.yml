@@ -59,7 +59,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: "الواجهة — فحص الأنواع والاختبارات والبناء"
-        run: cd frontend && npm ci && npx vitest run && npm run build
+        run: cd frontend && npm ci && npx vitest run && npm run build && node scripts/bundle-budget.mjs dist
       - name: الثغرات المعروفة في مكتبات الواجهة (توقف البناء فقط لمكتبة مباشرة عالية الخطورة لها إصلاح)
         run: cd frontend && python ../scripts/audit_deps.py npm .
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-ara

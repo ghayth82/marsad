@@ -3,6 +3,7 @@ import { visiblePermissions } from "./nav";
 import { api, ApiError, OFFLINE_EVT, ONLINE_EVT, type Me, type Prefs } from "./api";
 import "./lib/install"; // يلتقط عرض «تثبيت التطبيق» من المتصفح مبكرًا
 import { startActivityPings } from "./lib/activity";
+import { clearIdentity, loadIdentity, saveIdentity } from "./lib/offlineIdentity";
 
 type Ctx = {
   me: Me | null;
@@ -42,16 +43,20 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       // أولًا: هل في المتصفح جلسة؟ فلا يُطلب /api/me ليرجع 401 (خطأ أحمر في وحدة تحكم المتصفح عند كل بدء)
       const st = await api<{ needs_setup: boolean; signed_in?: boolean }>("/api/setup");
-      if (st && st.signed_in === false) { setMe(null); setNeedsSetup(st.needs_setup); setOffline(false); return; }
-      setMe(await api<Me>("/api/me"));
+      if (st && st.signed_in === false) { clearIdentity(); setMe(null); setNeedsSetup(st.needs_setup); setOffline(false); return; }
+      const m = await api<Me>("/api/me");
+      saveIdentity(m);  // للعمل دون اتصال: الاسم والصلاحيات فقط (K4)
+      setMe(m);
       setOffline(false);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) {
+        clearIdentity();
         setMe(null); setOffline(false);
         const s = await api<{ needs_setup: boolean }>("/api/setup").catch(() => ({ needs_setup: false }));
         setNeedsSetup(s.needs_setup);
       } else if (isOfflineError(e)) {
         setOffline(true);  // تبقى الجلسة كما هي؛ لا شاشة دخول لأن الخادم لا يُجيب
+        setMe((cur) => cur ?? loadIdentity());  // فُتح البرنامج دون شبكة: «التقط من الميدان» يعمل بالهوية المحفوظة
       } else {
         setOffline(false);
       }
@@ -85,6 +90,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const logout = useCallback(async () => {
     await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+    clearIdentity();
     setMe(null);
     // صفحة الدخول بعنوانها، ومن جديد: لا يبقى في الذاكرة شيء من عمل الحساب السابق
     window.location.assign("/login");

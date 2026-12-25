@@ -3,12 +3,15 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, apiForm } from "../../api";
 import { ClaimPicker, type PickedClaim } from "../../components/ClaimPicker";
-import { countAr, W } from "../../lib/i18n";
+import { countAr, sizeAr, W } from "../../lib/i18n";
 import { useCan } from "../../session";
 import { askConfirm } from "../../ui/confirm";
 import { DateField } from "../../ui/DateField";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
-import { type FieldItem, flush, formOf, idbStore, newId, sha256Hex } from "./fieldQueue";
+import { CHUNKED_ABOVE, chunkedUpload, type FieldItem, flush, formOf, idbStore, newId } from "./fieldQueue";
+import { sha256File } from "../../lib/sha256";
+import { saveData } from "../../lib/netsave";
+import { ApiError, netStatus } from "../../api";
 
 type M = { k: "ok" | "err" | "warn"; t: string } | null;
 const Msg = ({ m }: { m: M }) => (m ? <div className={`msg ${m.k}`} role={m.k === "err" ? "alert" : "status"}>{m.t}</div> : null);
@@ -306,6 +309,29 @@ function SpeakerView({ eid, roles }: { eid: number; roles: string[] }) {
 
 const store = idbStore();
 
+/** المتصفح يسمح بالموقع في هذه الصفحة؟ سياسة الصلاحيات تتبع الصفحة التي فُتحت أولًا، فإن فُتح البرنامج من الرئيسية
+ * ثم انتقل إلى هنا فالموقع مغلق: نعيد فتح /field نفسها مرة واحدة (K4). */
+function geoAllowedByPolicy(): boolean | null {
+  const d = document as Document & { featurePolicy?: { allowsFeature: (f: string) => boolean }; permissionsPolicy?: { allowsFeature: (f: string) => boolean } };
+  const pol = d.permissionsPolicy ?? d.featurePolicy;
+  return pol ? pol.allowsFeature("geolocation") : null;
+}
+
+const fieldHttp = {
+  json: <T,>(path: string, method: string, body?: unknown) => api<T>(path, { method, body }),
+  form: <T,>(path: string, f: FormData) => apiForm<T>(path, f),
+  put: async (path: string, offset: number, chunk: Blob) => {
+    let r: Response;
+    try {
+      r = await fetch(path, { method: "PUT", credentials: "same-origin", body: chunk,
+        headers: { "X-Marsad": "1", "X-Offset": String(offset), "Content-Type": "application/octet-stream" } });
+    } catch { netStatus(false); throw new ApiError(0, "تعذّر الاتصال بالخادم"); }
+    const d = await r.json().catch(() => null);
+    if (!r.ok) throw new ApiError(r.status, typeof d?.detail === "string" ? d.detail : "تعذّر رفع جزء من الملف");
+    return d as { received: number };
+  },
+};
+
 export function Field() {
   const can = useCan();
   const [claim, setClaim] = useState<PickedClaim | null>(null);
@@ -315,12 +341,23 @@ export function Field() {
   const [queue, setQueue] = useState<FieldItem[]>([]);
   const [m, setM] = useState<M>(null);
   const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<Record<string, number>>({});
+  const [hashing, setHashing] = useState<number | null>(null);
+  const [persisted, setPersisted] = useState<boolean | null>(null);
   const refresh = () => store.all().then(setQueue).catch(() => setQueue([]));
+  useEffect(() => {
+    if (geoAllowedByPolicy() === false && !sessionStorage.getItem("marsad.field-reopened")) {
+      sessionStorage.setItem("marsad.field-reopened", "1");
+      location.replace("/field");  // تُفتح الصفحة نفسها فتحًا كاملًا فيُسمح بالموقع فيها وحدها
+    }
+  }, []);
   const send = async () => {
     setBusy(true);
     try {
-      const r = await flush(store, (x) => apiForm<{ sealed: boolean; duplicate: boolean }>("/api/field/capture", formOf(x)));
-      if (r.sent) setM({ k: "ok", t: `رُفعت ${countAr(r.sent, SHOT)}. المختومة ببصمتها: ${r.sealed} من ${r.sent}.` });
+      const r = await flush(store, (x) => x.blob.size > CHUNKED_ABOVE
+        ? chunkedUpload(x, fieldHttp, store.put, (sent, total) => setProgress((p) => ({ ...p, [x.id]: Math.round((sent / total) * 100) })))
+        : apiForm<{ sealed: boolean; duplicate: boolean }>("/api/field/capture", formOf(x)));
+      if (r.sent) setM({ k: "ok", t: `رُفعت ${countAr(r.sent, SHOT)}. ما لم يتغير في الطريق: ${r.sealed} من ${r.sent}.` });
       else if (r.left) setM({ k: "warn", t: "لا اتصال الآن: اللقطات محفوظة على هاتفك، وتُرفع وحدها حين يعود الاتصال." });
     } finally { setBusy(false); await refresh(); }
   };
@@ -329,7 +366,10 @@ export function Field() {
     if (!f) return;
     setM(null);
     if (!claim && !caseId) { setM({ k: "err", t: "اختر الشائعة أو اكتب رقم التحقيق أولًا." }); return; }
-    const sha = await sha256Hex(await f.arrayBuffer());
+    if (f.size > 100 * 1024 * 1024 && saveData()
+        && !(await askConfirm({ title: "ملف كبير على اتصال محدود", message: `حجم الملف ${sizeAr(f.size)}. رفعه يستهلك من باقتك. يبقى على هاتفك ويُرفع على أجزاء، ويمكنك قصّه أولًا.`, ok: "احفظه وارفعه" }))) return;
+    setHashing(0);
+    const sha = await sha256File(f, (p) => setHashing(Math.round(p * 100))).finally(() => setHashing(null));  // قطعًا: فيديو كبير لا يملأ ذاكرة الهاتف
     let loc: FieldItem["loc"] = null;
     if (useLoc && "geolocation" in navigator) {
       loc = await new Promise((res) => navigator.geolocation.getCurrentPosition(
@@ -339,6 +379,10 @@ export function Field() {
     const item: FieldItem = { id: newId(), name: f.name || "field.jpg", type: f.type, blob: f, sha, captured_at: new Date().toISOString(),
       target: claim ? { claim_id: claim.id, label: claim.text } : { case_id: Number(caseId), label: `تحقيق ${caseId}` }, loc, note, tries: 0 };
     await store.put(item);
+    if (persisted === null && navigator.storage?.persist) {
+      // تخزين دائم: المتصفح لا يمسح اللقطات المنتظرة حين تضيق مساحة الهاتف
+      setPersisted(await navigator.storage.persist().catch(() => false));
+    }
     setUseLoc(false);
     setNote("");
     await refresh();
@@ -356,9 +400,13 @@ export function Field() {
       <label className="btn pri" style={{ alignSelf: "flex-start" }}>📷 التقط صورة أو فيديو
         <input type="file" accept="image/*,video/*" capture="environment" hidden onChange={(e) => { void take(e.target.files?.[0]); e.target.value = ""; }} aria-label="التقط صورة أو فيديو" /></label>
       <Msg m={m} />
+      {hashing !== null && <div className="msg" role="status">تُحسب بصمة الملف على هاتفك… {hashing}%</div>}
       {queue.length > 0 && <div className="msg warn" data-field-queue>{countAr(queue.length, SHOT)} على هاتفك تنتظر الرفع.
         <button className="btn sm" disabled={busy} onClick={() => void send()} style={{ marginInlineStart: 8 }}>أعد المحاولة الآن</button>
-        {queue.filter((x) => x.error).map((x) => <div key={x.id} className="mu">{x.name}: {x.error}</div>)}</div>}
+        {queue.map((x) => <div key={x.id} className="mu" data-field-item>{x.name} · {sizeAr(x.blob.size)}
+          {progress[x.id] != null ? ` · رُفع ${progress[x.id]}%` : x.sent ? ` · رُفع ${Math.round((x.sent / x.blob.size) * 100)}% (يُكمل من هناك)` : ""}
+          {x.error ? `: ${x.error}` : ""}</div>)}</div>}
+      {persisted === false && <span className="mu" style={{ fontSize: 12 }}>المتصفح لم يمنح تخزينًا دائمًا: إن ضاقت مساحة الهاتف قد يمسح اللقطات المنتظرة. ارفعها حين يعود الاتصال، أو ثبّت البرنامج على الشاشة الرئيسية.</span>}
       <span className="mu" style={{ fontSize: 12 }}>النسخة التي تُنشر للجمهور تُنزَّل من مختبر الصور «دون بيانات الموقع».</span>
     </section>
   );

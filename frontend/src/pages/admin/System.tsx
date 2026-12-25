@@ -1,4 +1,5 @@
 import { C2paTrust, LabToolsAdmin } from "./LabTools";
+import { OpsPanels } from "./OpsPanels";  // الإصدار والتحديث والاتصال والصيانة والجهاز (K4)
 import { ReadinessPanel } from "./Readiness";
 import { PasswordInput } from "../../ui/PasswordInput";
 import { askConfirm } from "../../ui/confirm";
@@ -464,6 +465,7 @@ export function SystemHealth() {
           ))}
         </section>
         <HealthMore h={h} reload={load} />
+        <OpsPanels />
       </div>
       {h.indexes.length > 0 && (
         <div className="side">

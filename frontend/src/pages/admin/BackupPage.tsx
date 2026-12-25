@@ -14,6 +14,7 @@ type Schedule = { kind: "manual" | "daily" | "weekly" | "monthly"; time: string;
 type Pkg = {
   id: string; name: string; items: string[]; dest: string; dest_path: string; builtin?: boolean; schedule: Schedule; keep: number; encrypt: boolean; has_passphrase: boolean;
   last_status?: "ok" | "error" | "running"; last_run_at?: string; last_message?: string; last_file?: string; last_size?: number;
+  last_attempt_at?: string; waiting_drive?: boolean; target_removable?: boolean;
 };
 type Found = { path: string; name: string; size: number; created_at: string; package: string; encrypted: boolean };
 type Inspect = { path: string; created_at: string; package: string; encrypted: boolean; same_device: boolean; passphrase_known?: boolean;
@@ -65,9 +66,10 @@ export function BackupPage() {
                 <b>{p.name}</b> {p.builtin && <span className="pill p-ac">تلقائية</span>} {p.encrypt && <span className="pill p-n">مشفّرة</span>}<br />
                 <span className="mu">{p.items.map(label).join("، ")}</span><br />
                 <span className="mu">{when(p.schedule)} · تُحفظ آخر {countAr(p.keep, COPY)} · {p.dest ? <code dir="ltr" style={{ fontSize: 12 }}>{p.dest}</code> : "مجلد «النسخ الاحتياطي»"}</span><br />
-                {p.last_status === "running" && <span className="pill p-warn" role="status">تعمل الآن…</span>}
-                {p.last_status === "ok" && <span className="pill p-ok" role="status">آخر نسخة {fmt(p.last_run_at)} · {p.last_message} · {size(p.last_size)}</span>}
-                {p.last_status === "error" && <span className="pill p-bad" role="status">فشلت {fmt(p.last_run_at)}: {p.last_message}</span>}
+                {p.last_status === "running" && <span className="pill p-warn" role="status">{p.target_removable ? "جارٍ النسخ إلى القرص… لا تنزعه" : "تعمل الآن…"}</span>}
+                {p.last_status === "ok" && <span className="pill p-ok" role="status">آخر نسخة {fmt(p.last_run_at)} · {p.last_message} · {size(p.last_size)}{p.target_removable ? " · انتهت، يمكنك نزع القرص بأمان" : ""}</span>}
+                {p.waiting_drive && p.last_status !== "running" && <span className="pill p-warn" role="status" data-waiting-drive>تنتظر القرص {p.dest}: صِله وتبدأ النسخة وحدها</span>}
+                {p.last_status === "error" && !p.waiting_drive && <span className="pill p-bad" role="status">فشلت {fmt(p.last_attempt_at ?? p.last_run_at)}: {p.last_message} تُعاد المحاولة وحدها كل خمس دقائق.{p.last_run_at ? ` آخر نسخة ناجحة: ${fmt(p.last_run_at)}.` : ""}</span>}
               </span>
               <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <button className="btn sm pri" disabled={p.last_status === "running"} onClick={() => run(p)}>انسخ الآن</button>
@@ -263,8 +265,8 @@ function Restore({ pkgs }: { pkgs: Pkg[] }) {
 
 type HealthRow = { id: string; name: string; last_status?: string; last_run_at?: string; last_message?: string; last_test_at?: string;
   last_test_ok?: boolean; last_test_message?: string; encrypt: boolean; scheduled: boolean; stale?: boolean;
-  last_drill_at?: string; last_drill_ok?: boolean; last_drill_message?: string; last_drill_ok_at?: string };
-type BkHealth = { packages: HealthRow[]; warnings: { id: string; kind: "unencrypted" | "auto_passphrase"; text: string; action: string }[] };
+  last_drill_at?: string; last_drill_ok?: boolean; last_drill_message?: string; last_drill_ok_at?: string; last_attempt_at?: string };
+type BkHealth = { packages: HealthRow[]; warnings: { id: string; kind: "unencrypted" | "auto_passphrase" | "no_external" | "fat32"; text: string; action: string; detail?: string }[] };
 
 /** صحة النسخ: آخر نسخة لكل باقة مجدولة، هل هي مشفّرة، وآخر اختبار استرداد؛ وتنبيه النسخة غير المشفّرة. */
 function BackupHealth({ pkgs, onEdit, reload }: { pkgs: Pkg[]; onEdit: (p: Pkg) => void; reload: () => void }) {
@@ -303,8 +305,8 @@ function BackupHealth({ pkgs, onEdit, reload }: { pkgs: Pkg[]; onEdit: (p: Pkg) 
       {h.warnings.map((w) => {
         const p = pkgs.find((x) => x.id === w.id);
         return (
-          <div key={w.id + w.kind} className={`msg ${w.kind === "unencrypted" ? "err" : "warn"}`} role="alert">
-            {w.text}{" "}
+          <div key={w.id + w.kind} className={`msg ${w.kind === "unencrypted" ? "err" : "warn"}`} role="alert" data-bk-warning={w.kind}>
+            {w.text}{w.detail ? `. ${w.detail}` : ""}{" "}
             {w.kind === "unencrypted" && p && <button className="btn sm" onClick={() => onEdit(p)}>{w.action}</button>}
             {w.kind === "auto_passphrase" && <button className="btn sm" onClick={() => setReveal({ id: w.id, password: "" })}>{w.action}</button>}
           </div>
@@ -326,7 +328,7 @@ function BackupHealth({ pkgs, onEdit, reload }: { pkgs: Pkg[]; onEdit: (p: Pkg) 
       {rows.map((p) => (
         <div className="row" key={p.id} data-health={p.name}>
           <span className="f"><b>{p.name}</b> {p.encrypt ? <span className="pill p-ok">مشفّرة</span> : <span className="pill p-bad">غير مشفّرة</span>}<br />
-            <span className="mu">آخر نسخة: {p.last_run_at ? `${fmt(p.last_run_at)} (${p.last_status === "ok" ? "نجحت" : p.last_status === "running" ? "تعمل" : "فشلت"})` : "لم تُؤخذ بعد"}</span><br />
+            <span className="mu">آخر نسخة ناجحة: {p.last_run_at ? fmt(p.last_run_at) : "لم تُؤخذ بعد"}{p.last_status === "running" ? " · تعمل الآن" : p.last_status === "error" ? ` · آخر محاولة فشلت ${fmt(p.last_attempt_at ?? p.last_run_at)}` : ""}</span><br />
             <span className="mu">آخر اختبار استرداد: {p.last_test_at ? `${fmt(p.last_test_at)} · ${p.last_test_ok ? "نجح" : "لم ينجح"}${p.last_test_message ? ` (${p.last_test_message})` : ""}` : "لم يُختبر بعد"}</span><br />
             <span className="mu" data-drill={p.id}>آخر استرداد تجريبي ناجح: {p.last_drill_ok_at ? fmt(p.last_drill_ok_at) : "لم يُجرَّب بعد"}{p.last_drill_at && p.last_drill_ok === false ? ` · آخر تجربة لم تنجح (${p.last_drill_message})` : ""}</span>
             {p.stale && <><br /><span className="msg warn" style={{ display: "inline-block", marginTop: 4 }}>توقفت هذه النسخة في منتصفها (أُعيد تشغيل البرنامج). شغّلها من جديد.</span></>}</span>

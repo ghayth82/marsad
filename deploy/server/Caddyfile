@@ -1,7 +1,9 @@
 # اسم النطاق من .env. MARSAD_TLS = بريدك (شهادة عامة تلقائية) أو internal (شبكة داخلية).
 {$MARSAD_DOMAIN} {
 	tls {$MARSAD_TLS}
-	encode gzip
+	# zstd للمتصفحات الحديثة وgzip لغيرها؛ ملفات البناء بأسماء فيها بصمتها تُحفظ في المتصفح سنة (لا تتغيّر أبدًا)
+	encode zstd gzip
+	header /assets/* Cache-Control "public, max-age=31536000, immutable"
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff

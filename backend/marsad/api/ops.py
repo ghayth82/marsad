@@ -340,3 +340,114 @@ def offsite_pull_run(actor: User = Depends(manage_system), db: Session = Depends
             raise ValueError(str(e)) from None
 
     return jobs.start("offsite.pull", actor.id, run, title="سحب نسخة الخادم")
+
+
+# ---------- «التقط من الميدان»: رفع يُستأنف على 3G ----------
+# فيديو 150 ميغابايت ينقطع رفعه عند 95% فيبدأ من الصفر. الآن: قطع من 1–2 ميغابايت، والهاتف يسأل «كم وصل؟» ثم يكمل.
+# البصمة يحسبها الخادم من جديد على الملف كاملًا (field.capture) ويقارنها ببصمة الهاتف.
+
+CHUNK_MAX = 4 * 1024 * 1024
+
+
+def _up_dir() -> Path:
+    from marsad.core.paths import ensure_storage
+
+    d = ensure_storage().tmp / "field-uploads"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _up(uid: str, user: User) -> tuple[Path, dict]:
+    import json
+    import re
+
+    if not re.fullmatch(r"[0-9a-f]{32}", uid or ""):
+        raise HTTPException(404, "رفع غير موجود")
+    meta = _up_dir() / f"{uid}.json"
+    try:
+        m = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise HTTPException(404, "انتهى هذا الرفع أو لم يبدأ؛ سيبدأ من جديد.") from None
+    if m.get("owner") != user.id:
+        raise HTTPException(404, "رفع غير موجود")
+    return _up_dir() / f"{uid}.part", m
+
+
+class UploadStartIn(BaseModel):
+    size: int = Field(ge=1)
+    name: str = Field("", max_length=200)
+
+
+def _field_user():
+    from marsad.api.deskx import FIELD
+
+    return FIELD
+
+
+@router.post("/api/field/upload")
+def field_upload_start(body: UploadStartIn, user: User = Depends(_field_user()), db: Session = Depends(get_db)):
+    import json
+    import uuid
+
+    from marsad.deskx import field
+
+    if body.size > field.MAX:
+        raise HTTPException(413, "الملف أكبر من 200 ميغابايت. قصّ الفيديو إلى الجزء المهم.")
+    uid = uuid.uuid4().hex
+    (_up_dir() / f"{uid}.json").write_text(json.dumps({"owner": user.id, "size": body.size, "name": body.name}), encoding="utf-8")
+    (_up_dir() / f"{uid}.part").write_bytes(b"")
+    return {"id": uid, "received": 0, "chunk": 1024 * 1024}
+
+
+@router.get("/api/field/upload/{uid}")
+def field_upload_state(uid: str, user: User = Depends(_field_user())):
+    part, m = _up(uid, user)
+    return {"id": uid, "received": part.stat().st_size if part.exists() else 0, "size": m["size"]}
+
+
+@router.put("/api/field/upload/{uid}")
+async def field_upload_chunk(uid: str, request: Request, user: User = Depends(_field_user())):
+    """قطعة تبدأ عند الموضع X-Offset. قطعة وصلت مرتين (انقطع الرد) لا تُكتب مرتين."""
+    part, m = _up(uid, user)
+    try:
+        off = int(request.headers.get("x-offset", "-1"))
+    except ValueError:
+        off = -1
+    have = part.stat().st_size if part.exists() else 0
+    body = await request.body()
+    if len(body) > CHUNK_MAX:
+        raise HTTPException(413, "القطعة أكبر من المسموح")
+    if off < 0 or off > have:
+        raise HTTPException(409, f"الموضع غير صحيح؛ وصل حتى {have}")
+    if off + len(body) > m["size"]:
+        raise HTTPException(422, "القطعة تتجاوز حجم الملف")
+    if off < have:  # تكرار: نقص ما وصل منه سابقًا
+        body = body[have - off:]
+    with open(part, "ab") as f:
+        f.write(body)
+    return {"received": part.stat().st_size, "size": m["size"]}
+
+
+@router.post("/api/field/upload/{uid}/finish")
+def field_upload_finish(uid: str, claim_id: int | None = Form(None), case_id: int | None = Form(None),
+                        device_sha: str = Form(""), captured_at: str = Form(""), lat: float | None = Form(None),
+                        lon: float | None = Form(None), accuracy: float | None = Form(None), client_id: str = Form(""),
+                        note: str = Form(""), user: User = Depends(_field_user()), db: Session = Depends(get_db)):
+    from marsad.deskx import field
+    from marsad.rbac.service import effective_permissions
+
+    part, m = _up(uid, user)
+    if claim_id and "claims.create" not in effective_permissions(user):
+        raise HTTPException(403, "الإرفاق بالشائعة لمن يملك إنشاء الشائعات")
+    if part.stat().st_size != m["size"]:
+        raise HTTPException(409, f"لم يكتمل الرفع: وصل {part.stat().st_size} من {m['size']}")
+    raw = part.read_bytes()
+    try:
+        r = field.capture(db, user, raw, m.get("name") or "field.jpg", claim_id=claim_id, case_id=case_id, device_sha=device_sha,
+                          captured_at=captured_at, lat=lat, lon=lon, accuracy=accuracy, client_id=client_id, note=note)
+    except field.FieldError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
+    part.unlink(missing_ok=True)
+    (_up_dir() / f"{uid}.json").unlink(missing_ok=True)
+    return r

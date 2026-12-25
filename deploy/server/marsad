@@ -11,6 +11,37 @@ backup() {
   echo "نسخة قاعدة البيانات: $MARSAD_DIR/backups/db/marsad-$stamp.dump"
   # الإبقاء على آخر 14 نسخة
   ls -1t backups/db/*.dump 2>/dev/null | tail -n +15 | xargs -r rm -f
+  backup_files "$stamp"
+  offsite
+}
+
+backup_files() {
+  # الملفات (./data: الصفحات المؤرشفة وصور المختبر ووثائق التحقيقات) لا يحملها pg_dump. نسخة تراكمية بـ GNU tar:
+  # كاملة كل يوم أحد (أو أول مرة)، وما جدّ فقط في بقية الأيام؛ وتبقى آخر سلسلتين كاملتين.
+  local stamp="$1" snap="backups/files/.snapshot" level
+  mkdir -p backups/files
+  if [[ "$(date +%u)" == 7 || ! -f "$snap" ]]; then rm -f "$snap"; level=full; else level=inc; fi
+  tar --listed-incremental="$snap" --exclude='./tmp' --exclude='./logs' --exclude='./models' -czf "backups/files/files-$stamp-$level.tar.gz" -C data .
+  echo "نسخة الملفات ($level): $MARSAD_DIR/backups/files/files-$stamp-$level.tar.gz"
+  # آخر سلسلتين كاملتين وما بعدهما
+  local keep; keep="$(ls -1t backups/files/files-*-full.tar.gz 2>/dev/null | sed -n 2p || true)"
+  if [[ -n "$keep" ]]; then
+    find backups/files -name 'files-*.tar.gz' ! -newer "$keep" ! -samefile "$keep" -delete 2>/dev/null || true
+  fi
+}
+
+offsite() {
+  # نسخة خارج الخادم (اختيارية، مجانية): MARSAD_OFFSITE في .env — هدف rsync عبر SSH لجهاز تملكه غرفة الأخبار
+  # (user@host:/path) أو هدف rclone (remote:path). وحاسوب غرفة الأخبار يستطيع سحب النسخة اليومية من «صحة النظام».
+  local t; t="$(get_env MARSAD_OFFSITE 2>/dev/null || true)"
+  [[ -n "$t" ]] || return 0
+  if [[ "$t" == *:* && "$t" != *://* ]] && command -v rsync >/dev/null && [[ "$t" == *@* ]]; then
+    rsync -a --partial backups/ "$t" && echo "نسخة خارج الخادم (rsync): $t" || echo "تعذّرت النسخة خارج الخادم (rsync): $t" >&2
+  elif command -v rclone >/dev/null; then
+    rclone copy backups "$t" && echo "نسخة خارج الخادم (rclone): $t" || echo "تعذّرت النسخة خارج الخادم (rclone): $t" >&2
+  else
+    echo "MARSAD_OFFSITE مضبوط ولا rsync ولا rclone على الخادم: ثبّت أحدهما (apt install rsync)." >&2
+  fi
 }
 
 restore_test() {
@@ -78,20 +109,52 @@ pin_image() {
   fi
 }
 
+LOG=/var/log/marsad-update.log
+
+healthy() {  # healthy ثوانٍ: ينتظر /api/health (الترحيل ونسخة الأمان قد يأخذان دقائق على خادم صغير)
+  local until=$(( $(date +%s) + $1 ))
+  while (( $(date +%s) < until )); do
+    dc exec -T api python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')" >/dev/null 2>&1 && return 0
+    sleep 5
+  done
+  return 1
+}
+
 update() {
-  local cur new latest
+  local cur new latest free need
+  exec > >(tee -a "$LOG") 2>&1
+  echo "== $(date -Is) marsad update"
   cur="$(get_env MARSAD_IMAGE)"
+  # المساحة: الصورة الجديدة (نحو 1.5 غيغابايت) ونسخة القاعدة
+  free="$(df -Pk "$MARSAD_DIR" | awk 'NR==2{print $4}')"
+  need=$(( 1600000 + $(du -sk backups/db 2>/dev/null | tail -n1 | cut -f1) / 7 ))
+  if (( free < need )); then echo "المساحة الحرة $((free/1024)) ميغابايت ولا تكفي للتحديث (نحو $((need/1024))). أفرغ مساحة ثم أعد."; exit 1; fi
   backup
   set_env MARSAD_PREVIOUS_BACKUP "$(ls -1t backups/db/*.dump | head -n1)"
   latest="${cur%:*}:latest"
-  docker pull -q "$latest" >/dev/null
+  local ok=""
+  for i in 1 2 3; do  # الاتصال الضعيف: ثلاث محاولات، وما نُزّل من الطبقات يبقى
+    if docker pull -q "$latest" >/dev/null; then ok=1; break; fi
+    echo "انقطع التنزيل (محاولة $i من 3)، نعيد بعد 20 ثانية..."; sleep 20
+  done
+  [[ -n "$ok" ]] || { echo "تعذّر تنزيل الإصدار الجديد. البرنامج على إصداره كما هو ($cur)."; exit 1; }
   new="$(pin_image "$latest")"
   if [[ "$new" == "$cur" ]]; then echo "البرنامج على آخر إصدار ($new)."; return; fi
   set_env MARSAD_PREVIOUS_IMAGE "$cur"
   set_env MARSAD_IMAGE "$new"
   dc up -d
+  echo "ينتظر جاهزية الإصدار الجديد (حتى 15 دقيقة: ترقية القاعدة ونسخة الأمان)..."
+  if ! healthy 900; then
+    echo "لم يبدأ الإصدار الجديد $new خلال 15 دقيقة. يرجع البرنامج وحده إلى $cur مع نسخة ما قبل التحديث."
+    dc logs --tail=80 api || true
+    MARSAD_YES=1 rollback
+    exit 1
+  fi
   echo "حُدّث البرنامج: $cur ← $new"
   echo "أُخذت نسخة احتياطية قبل التحديث. للرجوع إلى الإصدار السابق: marsad rollback"
+  # الصور القديمة (نحو 1.5 غيغابايت لكل منها): يبقى الحالي والسابق للرجوع
+  docker image ls --format '{{.Repository}}:{{.Tag}}' "${cur%:*}" | grep -vxF -e "$new" -e "$cur" -e "${cur%:*}:latest" | xargs -r docker image rm >/dev/null 2>&1 || true
+  docker image prune -f >/dev/null 2>&1 || true
 }
 
 rollback() {

@@ -2,13 +2,14 @@
 
 البناء (GitHub Actions) يكتب بجانبه _build.json فيه الالتزام وتاريخ البناء، ويختم به tauri.conf.json، فيرى
 الجميع الرقم نفسه: «صحة النظام»، «؟ ← عن البرنامج»، ملف التشخيص، ملف النقل، وترويسة X-Marsad-Version.
-MARSAD_VERSION في البيئة يتقدّم على الملف (لبناء تجريبي).
+MARSAD_VERSION في البيئة يتقدّم على الملف إن كان رقم إصدار؛ وإن كان بصمة التزام (صورة الخادم) فهو الالتزام.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -31,8 +32,12 @@ def info() -> dict:
             build = json.loads(raw)
         except ValueError:
             build = {}
-    ver = os.environ.get("MARSAD_VERSION") or build.get("version") or _read("VERSION") or "0.0.0"
-    commit = (os.environ.get("MARSAD_COMMIT") or build.get("commit") or "")[:12]
+    env = (os.environ.get("MARSAD_VERSION") or "").strip()
+    # صورة الخادم تحمل MARSAD_VERSION = بصمة الالتزام (marsad update يثبّت الصورة بها): التزام لا رقم إصدار
+    env_commit = env if re.fullmatch(r"[0-9a-f]{7,40}", env) else ""
+    env_ver = env if env and not env_commit and env != "dev" else ""
+    ver = env_ver or build.get("version") or _read("VERSION") or "0.0.0"
+    commit = (os.environ.get("MARSAD_COMMIT") or env_commit or build.get("commit") or "")[:12]
     return {"version": ver, "commit": commit, "built_at": build.get("built_at", ""),
             "label": f"{ver} ({commit[:7]})" if commit else ver}
 
