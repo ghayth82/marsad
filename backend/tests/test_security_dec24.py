@@ -716,6 +716,10 @@ def test_case_evidence_translation_stays_local(admin):
 
 
 def test_system_health_page(admin):
+    from marsad.core import security_mw
+
+    with security_mw._TIMES_LOCK:  # أبطأ 10 مسارات تُجمع لكل العملية: اختبارات سابقة أبطأ قد تملأها
+        security_mw._TIMES.clear()
     admin.get("/api/claims")
     h = admin.get("/api/admin/system-health").json()
     assert h["db_bytes"] and h["disks"][0]["free"] and any(r["route"].startswith("GET /api/") for r in h["slowest"])
