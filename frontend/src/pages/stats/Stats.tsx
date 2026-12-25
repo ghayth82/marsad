@@ -8,6 +8,7 @@ import { useCan } from "../../session";
 import { ExportMenu } from "../../components/ExportMenu";
 import { countAr, durationAr, fmtDateTimeAr, fmtTimeAr, W } from "../../lib/i18n";
 import { Turnaround } from "../deskx/Turnaround";
+import { ImpactMore } from "../newsroom/ImpactMore";
 
 type Stat = { median: number | null; mean: number | null; count: number };
 type Spread = { claim_id: number; text?: string; bucket: string; verdict_at: string | null;
@@ -24,9 +25,10 @@ type Data = {
   sources: { outlets: { outlet_id: number; name: string; items: Metric; edited: Metric; deleted: Metric; edited_pct: number;
     deleted_pct: number; first: Metric; delay_minutes: Stat; uncredited: Metric }[]; note: string; total?: number };
   impact: { verified: Metric; not_true: Metric; publisher_corrected: Metric & { pct: number | null; items: Metric };
-    spread_measured: Metric; spread_dropped: Metric & { pct: number | null }; method: string };
+    edited_other?: Metric & { items: Metric }; spread_baseline?: { measured: number; dropped: number; pct: number | null };
+    spread_measured: Metric; spread_dropped: Metric & { pct: number | null }; method: string; caveat?: string };
   team?: { people: { user_id: number; name: string; created: Metric; proposed: Metric; approved: Metric; hours_to_verdict: Stat }[];
-    review_acceptance_pct: number | null; reviewed: number; engine_agreement: { pairs: number; kappa: number | null; agree_pct: number | null };
+    review_acceptance_pct: number | null; reviewed: number; self_approved?: Metric; engine_agreement: { pairs: number; kappa: number | null; agree_pct: number | null };
     engine_cost_usd?: number; cost_per_verdict_usd?: number | null; note: string };
 };
 type Row = { id: number; title: string; link: string; external: boolean; meta: string; at: string };
@@ -251,7 +253,9 @@ function Team({ d, pick }: P) {
   return (
     <>
       <div className="g4">
-        <Kpi label="قبول المراجع الثاني" value={pct(t.review_acceptance_pct)} sub={t.reviewed ? `من الاقتراحات التي رُوجعت (${t.reviewed})` : "لم يُراجع اقتراح بعد"} />
+        <Kpi label="قبول المراجع الثاني" value={pct(t.review_acceptance_pct)} sub={t.reviewed ? `من الاقتراحات التي راجعها غير كاتبها (${t.reviewed})` : "لم يُراجع اقتراح بعد"} />
+        {t.self_approved && <Kpi label="اعتُمد ذاتيًا" value={t.self_approved.n} sub="اعتمدها كاتبها بنفسه، ولا تدخل «قبول المراجع الثاني»"
+          onClick={t.self_approved.n ? () => pick("أحكام اعتمدها كاتبها بنفسه", t.self_approved!.drill) : undefined} />}
         <Kpi label="اتفاق المحركات مع الحكم النهائي" value={t.engine_agreement.kappa == null ? pct(t.engine_agreement.agree_pct) : `κ ${t.engine_agreement.kappa}`}
           sub={t.engine_agreement.kappa == null ? `أزواج المقارنة: ${t.engine_agreement.pairs} (المقياس يحتاج 5 على الأقل)` : `${t.engine_agreement.agree_pct}٪ تطابق في ${countAr(t.engine_agreement.pairs, W.claim)}`} />
         {t.engine_cost_usd != null && <Kpi label="كلفة المحركات" value={`${t.engine_cost_usd.toFixed(2)} دولار`} sub={t.cost_per_verdict_usd == null ? "لا أحكام معتمدة" : `${t.cost_per_verdict_usd.toFixed(2)} دولار لكل حكم معتمد`} />}
@@ -288,8 +292,11 @@ function Impact({ d, open, qs, canExport }: { d: Data; open: (t: string, m: Metr
         <Kpi label="صحّحه ناشره بعد التحقق" value={pct(i.publisher_corrected.pct)} sub={`${countAr(i.publisher_corrected.n, { ...W.claim, zero: "لا شائعات" })} · عُدّل أو حُذف ${countAr(i.publisher_corrected.items.n, { ...W.item, zero: "لا شيء" })}`} onClick={open("صحّحه ناشره", i.publisher_corrected)} />
         <Kpi label="هبط انتشارها بعد التصحيح" value={i.spread_dropped.n} sub={`من الشائعات التي قيس انتشارها (${i.spread_measured.n}) · ${pct(i.spread_dropped.pct)}`} onClick={open("هبط انتشارها", i.spread_dropped)} />
         <Kpi label="أحكام غير «صحيح»" value={i.not_true.n} onClick={open("أحكام غير «صحيح»", i.not_true)} />
+        {i.edited_other && <Kpi label="عُدّل لسبب آخر" value={i.edited_other.n} sub="تعديل لم يمس جملة الشائعة: لا يُعدّ تصحيحًا" onClick={open("عُدّل لسبب آخر", i.edited_other)} />}
+        {i.spread_baseline && <Kpi label="خط الأساس: شائعات لم نتحقق منها" value={pct(i.spread_baseline.pct)} sub={`هبط انتشار ${i.spread_baseline.dropped} من ${i.spread_baseline.measured} بالعمر نفسه`} />}
       </div>
-      <section className="card"><h2>الطريقة</h2><span className="mu">{i.method}</span></section>
+      <section className="card"><h2>الطريقة</h2><span className="mu">{i.method}</span>{i.caveat && <b className="mu">{i.caveat}</b>}</section>
+      <ImpactMore qs={qs} canExport={canExport} />
     </>
   );
 }

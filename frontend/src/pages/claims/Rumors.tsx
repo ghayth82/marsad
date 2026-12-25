@@ -10,6 +10,7 @@ import { summary, type CampaignRow } from "../campaigns/campaignsLib";
 import "../../styles/intake.css";
 import { AddExample, ArabiziHelper, CheckableSuggestion, NearButDifferent, type SimRow } from "./IntakeHelpers";
 import { LoadState, useLoad, useSubmit, wait } from "../../ui/LoadState";
+import { BulkBar } from "../newsroom/BulkBar";
 
 type Sim = { clean: string; length: number; removed: string[]; whatsapp: { sender: string; time: string | null } | null; links: string[]; phones: string[];
   similar: SimRow[]; arabizi?: boolean; dialect?: string; checkable?: string };
@@ -46,6 +47,7 @@ const ClaimCardPane = lazy(() => import("./ClaimCard").then((m) => ({ default: m
 
 export function Rumors() {
   const can = useCan();
+  const [picked, setPicked] = useState<Set<number>>(new Set());  // تحديد عدة شائعات لإجراء واحد (K5 N9)
   const nav = useNavigate();
   const wide = useMinWidth(1200);  // ≥ 1200: «القائمة | البطاقة» جنبًا إلى جنب، كالقارئ في الرصد
   const [sp, setSp] = useSearchParams();
@@ -120,8 +122,11 @@ export function Rumors() {
           <LoadState l={l} what="الشائعات" />
           {l.data && !claims.length && (q || status || chip) && <span className="mu">لا شائعات تطابق البحث أو الفرز المختار.</span>}
           {l.data && !claims.length && !q && !status && !chip && <span className="mu">لا شائعات بعد. اكتب أول جملة تريد التحقق منها في بطاقة «شائعة جديدة». وتُسجَّل شائعات تلقائيًا من الأخبار المرصودة.</span>}
+          {can("verdicts.approve") && <BulkBar ids={[...picked]} onDone={() => { setPicked(new Set()); void l.reload(); }} />}
           {claims.map((c) => (
             <div key={c.id} className={`row${open === String(c.id) ? " on" : ""}`} aria-current={open === String(c.id) ? "true" : undefined}>
+              {can("verdicts.approve") && ["new", "assigned", "investigating", "proposed"].includes(c.status) &&
+                <input type="checkbox" aria-label={`حدّد الشائعة ${c.id}`} checked={picked.has(c.id)} onChange={() => { const n = new Set(picked); if (n.has(c.id)) n.delete(c.id); else n.add(c.id); setPicked(n); }} />}
               <span className="f"><Link to={openLink(c.id)}>{c.text}</Link><br />
                 <span className="mu">{countAr(c.appearances, { ...APPEAR, zero: "لم تظهر في الأخبار بعد" })}{c.returns ? ` · عادت ${countAr(c.returns, TIMES)}` : ""}{c.origin === "auto" ? " · رُصدت تلقائيًا" : ""}{seenLine(c)}</span></span>
               {c.priority === "urgent" && <span className="pill p-bad">عاجل</span>}{c.priority === "high" && <span className="pill p-warn">مهم</span>}

@@ -155,6 +155,7 @@ export function ApprovalDesk() {
                   <span><span className={`pill ${labelPill(p.label)}`}>{labelFull(p)}</span> · {p.evidence_grade}</span>
                   <span style={{ fontSize: 14 }} dir="auto">{p.explanation}</span>
                   <span className="mu" style={{ fontSize: 12 }}>صاحب الاقتراح: {p.author || "—"}{p.self ? " (أنت)" : ""}{p.created_at ? ` · ${fmtDateTimeAr(p.created_at)}` : ""}</span>
+                  {p.self && !p.blocked && <span className="pill p-warn" style={{ alignSelf: "flex-start" }} data-self-approved>اعتمادك له «اعتماد ذاتي»: يُكتب على الحكم وفي السجل والتصدير</span>}
                   {p.no_new_evidence && <input className="inp" value={notes[p.id] ?? ""} onChange={(e) => setNotes({ ...notes, [p.id]: e.target.value })}
                     placeholder="لماذا تعتمد التصحيح دون دليل جديد؟ (يُحفظ مع اسمك)" aria-label="سبب اعتماد التصحيح دون دليل جديد" />}
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>

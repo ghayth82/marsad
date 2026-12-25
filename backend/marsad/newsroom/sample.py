@@ -78,7 +78,7 @@ def load(db: Session, actor) -> dict:
                   created_by=actor.id, tags=["تجريبي"], meta={"sample": True},
                   priority=["normal", "high", "urgent"][n % 3])
         if st in ("assigned", "investigating", "proposed"):
-            c.assignee_id, c.assigned_at, c.due_at = actor.id, seen, seen + timedelta(hours=24)
+            c.assignee_id, c.assigned_at, c.due_at = actor.id, seen, now + timedelta(hours=2 + n % 30)  # مهل قادمة لا منتهية كلها
         db.add(c)
         db.flush()
         ids["claims"].append(c.id)

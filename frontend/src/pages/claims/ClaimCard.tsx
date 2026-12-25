@@ -22,6 +22,8 @@ import { CopyToTraining } from "../training/Sandbox";
 import { ReplyTemplates } from "../../components/ReplyTemplates";
 import { ReachPanel, SendersPanel, TriageBar } from "../../components/PublicOut";
 import { DeskPublishPanels, DeskWorkPanels } from "../deskx/ClaimPanels";
+import { EnglishOutputs, NewsroomWorkPanel } from "../newsroom/ClaimPanels";
+import { GraphicGuard } from "../newsroom/Widgets";
 import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, cardImages, type FactCheck } from "./ClaimTools";
 import { BundleButton, ClaimReviewPanel, CorrectionNotice, IfcnPanel, ProgressStrip, StatementPanel, labelFull, loadGlossary, steps, sublabelsFor,
   type Glossary } from "./Standards";
@@ -32,7 +34,7 @@ import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
 import { ASSISTANT_PILL, ASSISTANT_SETUP, assistantState, type AssistantState } from "../engines/types";
 
-type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
+type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string; self_approved?: boolean };
 type Proposal = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string;
   blocked?: string; no_new_evidence?: boolean; no_evidence?: boolean };
 type Intake = { relative?: { word: string; date: string; text: string }[]; forwarded_many?: boolean };
@@ -265,7 +267,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
           {approvedV && !correcting ? (
             <div className="verdict-done" data-verdict-done>
               <span>الحكم المعتمد: <span className={`pill ${labelPill(approvedV.label)}`}>{labelFull(approvedV)} · {approvedV.evidence_grade}</span></span>
-              {approvedV.approved_at && <span className="mu" style={{ fontSize: 13 }}>اعتُمد {fmt(approvedV.approved_at)}</span>}
+              {approvedV.approved_at && <span className="mu" style={{ fontSize: 13 }}>اعتُمد {fmt(approvedV.approved_at)}{approvedV.self_approved && <> · <span className="pill p-warn" data-self-approved title="اعتمده كاتبه بنفسه، دون مراجع ثانٍ. يُكتب ذلك في سجل العمليات وفي التصدير.">اعتماد ذاتي</span></>}</span>}
               {approvedV.explanation && <p className="mu verdict-expl" dir="auto">{approvedV.explanation}</p>}
               {can("verdicts.propose") && !(c.proposals?.length) && <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setCorrecting(true)}>صحّح الحكم</button>}
             </div>
@@ -342,6 +344,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
               <ClaimPlace cid={c.id} />
             </details>
             {worker && <DeskWorkPanels cid={c.id} />}
+            {worker && <NewsroomWorkPanel cid={c.id} />}
             {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
           </> },
           { key: "publish", label: "النشر", body: <>
@@ -349,6 +352,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
             {approved && worker ? <ResultCard cid={c.id} extra={(d, link, el) => <BundleButton cid={c.id} render={async () => ({ ...(await cardImages(d, link, el)), link })} />} />
               : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
             {approved && worker && <ReplyTemplates cid={c.id} />}
+            {approved && worker && <EnglishOutputs cid={c.id} />}
             {approved && <ClaimReviewPanel cid={c.id} status={c.claimreview_status} cr={c.claimreview} can={worker} onDone={load} />}
             {approved && worker && <DeskPublishPanels cid={c.id} />}
             {approved && worker && <StatementPanel cid={c.id} st={c.statement ?? {}} aiReady={can("engines.use")} onDone={load} />}
@@ -356,7 +360,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
           { key: "log", label: "السجل", body: (
             <section className="card">
               <h2>سجل الحكم</h2>
-              {c.history.map((v) => <div key={v.id} className="row"><span className="f">{v.label} · {v.evidence_grade}<br /><span className="mu">{fmt(v.created_at)}</span></span><span className="pill p-n">{v.status === "approved" ? "معتمد" : v.status === "rejected" ? "مرفوض" : v.status === "superseded" ? "مستبدَل" : "مقترح"}</span></div>)}
+              {c.history.map((v) => <div key={v.id} className="row"><span className="f">{v.label} · {v.evidence_grade}<br /><span className="mu">{fmt(v.created_at)}</span></span><span className="pill p-n">{v.status === "approved" ? (v.self_approved ? "معتمد · اعتماد ذاتي" : "معتمد") : v.status === "rejected" ? "مرفوض" : v.status === "superseded" ? "مستبدَل" : "مقترح"}</span></div>)}
               {!c.history.length && <span className="mu">لا أحكام بعد.</span>}
             </section>
           ) },
@@ -588,7 +592,7 @@ function AttachResult({ m, a }: { m: Media; a: Attached }) {
   return (
     <div className="ev-result" role="status" aria-label="نتيجة الفحص">
       <div className="hd">
-        {m.kind === "image" && <img className="ev-thumb" src={`/api/labs/files/${m.sha256}`} alt="" />}
+        {m.kind === "image" && <GraphicGuard sha256={m.sha256} compact><img className="ev-thumb" src={`/api/labs/files/${m.sha256}`} alt="" /></GraphicGuard>}
         <b>{a.already ? "الملف مرفق بهذه الشائعة من قبل." : "فُحص الملف وأُرفق دليلًا."}</b>
         <span className={`pill ${a.grade === "قاطع" ? "p-ok" : a.grade === "مؤشر قوي" ? "p-warn" : a.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{a.grade_text}</span>
       </div>

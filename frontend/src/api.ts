@@ -87,6 +87,8 @@ export type Appearance = {
   hints: boolean;
   easy?: boolean;  // «العربية الميسّرة»: تلميحات أقصر، و«تفاصيل فنية» مخفية في كل البرنامج
   big?: boolean;  // «واجهة كبيرة وبسيطة»: أزرار أكبر واللوحات الثانوية مطوية
+  blur_graphic?: boolean;  // «اعرض الصور القاسية مموّهة دائمًا» (K5)
+  break_minutes?: number;  // تذكير «خذ استراحة» مع المحتوى القاسي (0 = متوقف)
 };
 
 export const DEFAULT_APPEARANCE: Appearance = { font: "noto", leading: "comfy", read_scale: 1, read_width: "medium", accent: "teal", contrast: false, density: "comfortable", hints: true, easy: false };

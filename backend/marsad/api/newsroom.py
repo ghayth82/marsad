@@ -660,7 +660,10 @@ def joint(cid: int, body: JointIn, user: User = Depends(editor), db: Session = D
 def coalition_view(days: int = 90, _: User = Depends(viewer), db: Session = Depends(get_db)):
     from marsad.newsroom import coalition
 
-    return {**coalition.report(db, max(7, min(730, days))), "disarm": coalition.DISARM}
+    from marsad.models.capabilities import PartnerFeed
+
+    return {**coalition.report(db, max(7, min(730, days))), "disarm": coalition.DISARM,
+            "feeds": [{"id": f.id, "name": f.name} for f in db.scalars(select(PartnerFeed).order_by(PartnerFeed.name))]}
 
 
 @router.get("/coalition/export")

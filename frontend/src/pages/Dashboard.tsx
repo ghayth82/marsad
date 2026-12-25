@@ -8,6 +8,7 @@ import { SmartInput } from "../components/SmartInput";
 import { countAr, fmtDateTimeAr, W } from "../lib/i18n";
 import { DATA_CHANGED } from "../lib/events";
 import { NeedsDecision } from "../components/NeedsDecision";
+import { PendingHandoffs } from "./newsroom/Widgets";
 import { ExpectedCard } from "./observatory/Seasons";
 import { LoadError } from "../ui/LoadState";
 import { isLearner, visiblePermissions } from "../nav";
@@ -115,6 +116,7 @@ export function Dashboard() {
       {/* «ماذا تريد أن تفعل؟» ومعها خطوات «ابدأ من هنا» تحت صندوق الإدخال مباشرة: دعوة واحدة واضحة للعمل */}
       <Goals onTour={() => nav("/?tour=1")} />
       {err && <LoadError text={`تعذّر تحديث بطاقات الرئيسية. ${err}`} onRetry={load} />}
+      <PendingHandoffs />
       <NeedsDecision />
       {canSeasons && <ExpectedCard />}
       {perms.has("claims.create") && <SendCard />}

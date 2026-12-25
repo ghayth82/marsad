@@ -207,6 +207,9 @@ export function Preferences() {
           <div className="g4">
             <label className="chk"><input type="checkbox" aria-label="التلميحات" checked={a.hints} onChange={(e) => ap({ hints: e.target.checked })} />التلميحات: شرح قصير لكل زر وعنوان عند الوقوف عليه، وسطر تعريف أعلى كل صفحة (زر المصباح في الأعلى يفعل الشيء نفسه)</label>
             <label className="chk" data-easy-toggle><input type="checkbox" aria-label="وضع العربية الميسّرة" checked={!!a.easy} onChange={(e) => ap({ easy: e.target.checked })} />وضع العربية الميسّرة: تلميحات أقصر بجملة واحدة، وتُخفى كل «تفاصيل فنية» (البصمات وأسماء النماذج وبيانات الملفات) في البرنامج كله</label>
+            <label className="chk" data-blur-graphic><input type="checkbox" checked={a.blur_graphic !== false} onChange={(e) => ap({ blur_graphic: e.target.checked })} />اعرض الصور القاسية مموّهة دائمًا: ما عُلّم «محتوى قاسٍ» يظهر مموّهًا ورماديًا وصوته مكتوم حتى تضغطه</label>
+            <label className="fld" style={{ maxWidth: 360 }}>ذكّرني بأخذ استراحة بعد (دقائق مع محتوى قاسٍ، 0 = لا)
+              <input className="inp" type="number" min={0} max={240} value={a.break_minutes ?? 0} onChange={(e) => ap({ break_minutes: Math.max(0, Math.min(240, Number(e.target.value) || 0)) })} /></label>
             <div><a className="btn" href="/?tour=1">أعد الجولة التعريفية</a></div>
           </div>
 

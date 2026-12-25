@@ -226,6 +226,7 @@ export function Shell() {
         {dest && dest.sections.length > 1 && <SubTabs sections={dest.sections} tab={tab} label={label} en={en} />}
         <div className="sr-only" aria-live="polite" aria-atomic="true">{announced}</div>
         <main className="body" id="main" tabIndex={-1}>
+          <SampleBand />
           <AppBanners />
           <OpsBanner />
           {ap.hints && intro && <p className="page-intro">{loc.pathname === "/" && isLearner(me.access, p.view_as_role)

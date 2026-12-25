@@ -6,7 +6,7 @@ import { api } from "../../api";
 import type { Readiness } from "../../components/AppBanners";
 import { useSubmit } from "../../ui/LoadState";
 
-const STEPS = ["اسم غرفة الأخبار", "نسخة على قرص آخر", "عبارة مرور النسخ", "من يعتمد الأحكام", "المصادر المقترحة"];
+const STEPS = ["اسم غرفة الأخبار", "نسخة على قرص آخر", "عبارة مرور النسخ", "من يعتمد الأحكام", "المصادر المقترحة", "بلد غرفة الأخبار", "سياستكم التحريرية (اختياري)"];
 
 export function SetupWizard({ r, reload }: { r: Readiness; reload: () => unknown }) {
   const [i, setI] = useState(0);
@@ -20,11 +20,13 @@ export function SetupWizard({ r, reload }: { r: Readiness; reload: () => unknown
   });
   const ack = (key: string, t: string) => run(() => api("/api/onboarding/ack", { method: "POST", body: { key } }), t);
   const next = () => { setM(null); setI(Math.min(i + 1, STEPS.length - 1)); };
-  const done = ["newsroom", "backup_offdisk", "passphrase_saved", "approvers", "sources"].map(ok);
+  const done = ["newsroom", "backup_offdisk", "passphrase_saved", "approvers", "sources", "country", "policy"].map(ok);
+  const [country, setCountry] = useState<{ code: string; choices: { code: string; name: string; complete: boolean }[] } | null>(null);
+  useEffect(() => { if (i === 5 && !country) api<{ code: string; choices: { code: string; name: string; complete: boolean }[] }>("/api/newsroom/country").then(setCountry).catch(() => {}); }, [i, country]);
   return (
     <section className="card" id="setup" aria-labelledby="wz-h" data-setup-wizard>
       <h2 id="wz-h">إعداد البرنامج لغرفة أخبارك</h2>
-      <span className="mu">خمس خطوات قصيرة، كلها اختيارية. تخطَّ ما لا تحتاجه الآن؛ تبقى هنا في «صحة النظام» لتعود إليها.</span>
+      <span className="mu">سبع خطوات قصيرة، كلها اختيارية. تخطَّ ما لا تحتاجه الآن؛ تبقى هنا في «صحة النظام» لتعود إليها.</span>
       <ol className="chips" style={{ listStyle: "none", padding: 0, display: "flex", gap: 6, flexWrap: "wrap" }} aria-label="خطوات الإعداد">
         {STEPS.map((s, k) => <li key={s}><button type="button" className={`chip${k === i ? " on" : ""}`} aria-current={k === i ? "step" : undefined}
           onClick={() => { setM(null); setI(k); }}>{done[k] ? "✓ " : `${k + 1}. `}{s}<span className="sr-only">{done[k] ? ": تمّ" : ""}</span></button></li>)}
@@ -73,6 +75,21 @@ export function SetupWizard({ r, reload }: { r: Readiness; reload: () => unknown
           <button className="btn pri" disabled={busy || ok("sources")} onClick={() => run(() => api("/api/sources/seed", { method: "POST" }), "أُضيفت المصادر المقترحة.")}>أضف القائمة المقترحة (50)</button>
           <Link className="btn" to="/sources">أضف مصادري بنفسي</Link>
         </div>
+      </div>}
+      {i === 5 && <div className="fld" data-step="country">
+        <b>بلد غرفة الأخبار</b>
+        <span className="mu">يحدد الأماكن والمواسم والجهات الرسمية وهيئة الانتخابات. الأردن الحزمة الكاملة؛ غيره قالب تكمله لاحقًا من «الإدارة ← غرفة الأخبار».</span>
+        <select className="inp" style={{ maxWidth: 260 }} aria-label="البلد" value={country?.code ?? "jo"} disabled={busy || !country}
+          onChange={(e) => { const code = e.target.value; run(async () => { await api("/api/newsroom/country", { method: "PUT", body: { code } }); setCountry(country && { ...country, code }); }, "حُفظ البلد، وأُضيفت مواسمه وجهاته الرسمية."); }}>
+          {country?.choices.map((c) => <option key={c.code} value={c.code}>{c.name}{c.complete ? "" : " (قالب)"}</option>)}
+        </select>
+        <div className="row" style={{ gap: 8 }}><button className="btn" onClick={next}>التالي</button>
+          <Link className="btn" to="/admin/newsroom">جرّب على بيانات تجريبية أولًا</Link></div>
+      </div>}
+      {i === 6 && <div className="fld" data-step="policy">
+        <b>سياستكم التحريرية (اختياري)</b>
+        <span className="mu">صفحة واحدة تجمع كل قاعدة تحريرية يطبقها البرنامج (المراجعة الثنائية، المهل، الاعتراضات، «قبل النشر»، الرد على المبلّغين)، مع سببها، وتصدّرها مستند Word، ومنها نص المنهجية لصفحة الشفافية.</span>
+        <div className="row" style={{ gap: 8 }}><Link className="btn pri" to="/admin/newsroom/policy">افتح «السياسة التحريرية»</Link></div>
       </div>}
       {m && <div className={`msg ${m.k}`} role={m.k === "err" ? "alert" : "status"}>{m.t}</div>}
       <div className="row" style={{ gap: 8, flexWrap: "wrap", borderTop: "1px solid var(--bd)", paddingTop: 8 }}>

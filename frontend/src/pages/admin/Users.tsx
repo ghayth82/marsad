@@ -5,6 +5,7 @@ import { api, type Access } from "../../api";
 import { useSubmit } from "../../ui/LoadState";
 import { useSession } from "../../session";
 import { countAr, fmtDateAr } from "../../lib/i18n";
+import { InviteTeam, OffboardBox } from "../newsroom/Offboard";
 
 export type Role = { key: string; id: number; name_ar: string; description: string; builtin: boolean; priority: number; permissions: string[] };
 export type Perm = { key: string; ar: string; group: string };
@@ -68,7 +69,7 @@ export function Users() {
           <UserEditor key={open} user={users.find((u) => u.id === open)!} roles={roles} perms={perms} onSaved={load} />
         )}
       </div>
-      <div className="side"><NewUser roles={roles} onCreated={load} /></div>
+      <div className="side"><NewUser roles={roles} onCreated={load} /><InviteTeam onCreated={load} /></div>
     </div>
   );
 }
@@ -155,6 +156,7 @@ function UserEditor({ user, roles, perms, onSaved }: { user: U; roles: Role[]; p
   const [msg, setMsg] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
   const [link, setLink] = useState("");
   const [resetLink, setResetLink] = useState(false);
+  const [offboard, setOffboard] = useState(false);
   const run = async (fn: () => Promise<unknown>, ok: string) => {
     setMsg(null);
     try { await fn(); await onSaved(); if (user.id === me?.id) await refresh(); setMsg({ kind: "ok", text: ok }); }
@@ -207,8 +209,11 @@ function UserEditor({ user, roles, perms, onSaved }: { user: U; roles: Role[]; p
         }}>إعادة تعيين كلمة المرور</button>}
         {user.locked && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/unlock`, { method: "POST" }), "فُتح الحساب، ويستطيع الدخول الآن.")}>فتح القفل</button>}
         {user.totp_enabled && <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/totp`, { method: "DELETE" }), "أُلغي التحقق بخطوتين لهذا الحساب. يدخل بكلمة المرور، ويمكنه تفعيله من جديد من «تفضيلاتي».")}>إعادة ضبط التحقق بخطوتين</button>}
-        <button className={`btn sm ${user.is_active ? "danger" : ""}`} onClick={async () => { if (user.is_active && !(await askConfirm({ title: "إيقاف الحساب", message: `إيقاف حساب «${user.full_name || user.email}»؟ لن يستطيع الدخول، ويبقى عمله محفوظًا. يمكنك تفعيله لاحقًا.`, ok: "أوقف الحساب", danger: true }))) return; run(() => api(`/api/admin/users/${user.id}/active`, { method: "PUT", body: { active: !user.is_active } }), user.is_active ? "أُوقف الحساب، وعمله محفوظ." : "فُعّل الحساب، ويستطيع الدخول الآن."); }}>{user.is_active ? "إيقاف الحساب" : "تفعيل الحساب"}</button>
+        {user.is_active ? <button className="btn sm danger" aria-expanded={offboard} onClick={() => setOffboard(!offboard)}>إيقاف الحساب…</button>
+          : <button className="btn sm" onClick={() => run(() => api(`/api/admin/users/${user.id}/active`, { method: "PUT", body: { active: true } }), "فُعّل الحساب، ويستطيع الدخول الآن.")}>تفعيل الحساب</button>}
+        {!user.is_active && <button className="btn sm" aria-expanded={offboard} onClick={() => setOffboard(!offboard)}>عمله المفتوح</button>}
       </div>
+      {offboard && <OffboardBox userId={user.id} onDone={onSaved} />}
       {link && <InviteBox link={link} reset={resetLink} />}
     </section>
   );

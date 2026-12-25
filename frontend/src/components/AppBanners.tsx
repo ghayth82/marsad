@@ -35,7 +35,7 @@ export function AppBanners() {
       )}
       {setup?.wizard_open && !onHealth && (
         <div className="msg app-banner" role="region" aria-label="إعداد البرنامج" data-banner="setup">
-          <span style={{ flex: 1 }}>أكمل إعداد البرنامج لغرفة أخبارك: {setup.done} من {setup.total} جاهزة. خمس خطوات قصيرة، وكلها اختيارية.</span>
+          <span style={{ flex: 1 }}>أكمل إعداد البرنامج لغرفة أخبارك: {setup.done} من {setup.total} جاهزة. سبع خطوات قصيرة، وكلها اختيارية.</span>
           <Link className="btn sm pri" to="/admin/health#setup">أكمل الإعداد</Link>
         </div>
       )}

@@ -14,6 +14,7 @@ import { countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import "../../styles/assistant.css";
 import { AudioNav } from "../labs/AudioLab";
 import { Sealed } from "../../ui/Sealed";
+import { Board } from "../newsroom/Board";
 
 const fmt = (iso: string | null) => fmtDateTimeAr(iso);
 
@@ -415,54 +416,7 @@ function Archive() {
   );
 }
 
-// ---------- سير العمل (البند 14) ----------
-
-type WClaim = { id: number; text: string; state_ar: string; priority: string; priority_ar: string; assignee: string; due_at: string | null; overdue: boolean };
-
-function Board() {
-  const can = useCan();
-  const [d, setD] = useState<{ columns: { key: string; title: string; claims: WClaim[] }[]; sla: Record<string, number>; priorities: Record<string, string> } | null>(null);
-  const [sla, setSla] = useState<Record<string, number> | null>(null);
-  const [m, setM] = useState<{ k: string; t: string } | null>(null);
-  const load = () => api<NonNullable<typeof d>>("/api/workflow/board").then((r) => { setD(r); setSla(r.sla); });
-  useEffect(() => { load(); }, []);
-  if (!d || !sla) return null;
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 12 }}>
-        {d.columns.map((col) => (
-          <section key={col.key} className="card" aria-label={col.title}>
-            <h2>{col.title} <span className="mu">({col.claims.length})</span></h2>
-            {!col.claims.length && <span className="mu">لا شيء.</span>}
-            {col.claims.map((c) => (
-              <Link key={c.id} to={`/claims/${c.id}`} className="card" style={{ padding: 10, gap: 4, textDecoration: "none", color: "var(--tx)", borderColor: c.overdue ? "var(--bad)" : undefined }}>
-                <span style={{ fontSize: 13 }}>{c.text}</span>
-                <span style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
-                  <span className={`pill ${c.priority === "urgent" ? "p-bad" : c.priority === "high" ? "p-warn" : "p-n"}`}>{c.priority_ar}</span>
-                  {c.assignee && <span className="pill p-n">{c.assignee}</span>}
-                  {c.overdue && <span className="pill p-bad">تجاوز المهلة</span>}
-                </span>
-                {c.due_at && <span className="mu" style={{ fontSize: 11 }}>المهلة {fmt(c.due_at)}</span>}
-              </Link>
-            ))}
-          </section>
-        ))}
-      </div>
-      <section className="card">
-        <h2>المهل بالساعات</h2>
-        <span className="mu">تبدأ المهلة حين تُسند الشائعة لأحد. يصله تنبيه حين يبقى ربعها، ويصله مع المحرّرين تنبيه حين تنتهي.</span>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "end" }}>
-          {Object.entries(d.priorities).map(([k, ar]) => (
-            <label key={k} className="fld" style={{ width: 120 }}>{ar}<input className="inp" type="number" min={0.25} step={0.25} value={sla[k]} disabled={!can("system.manage")}
-              onChange={(e) => setSla({ ...sla, [k]: Number(e.target.value) })} /></label>
-          ))}
-          {can("system.manage") && <button className="btn sm" onClick={async () => { try { await api("/api/workflow/sla", { method: "PUT", body: sla }); setM({ k: "ok", t: "حُفظت المهل." }); } catch (x) { setM({ k: "err", t: (x as Error).message }); } }}>حفظ</button>}
-        </div>
-        <Msg m={m} />
-      </section>
-    </div>
-  );
-}
+// ---------- سير العمل (البند 14): اللوحة في pages/newsroom/Board.tsx (K5 N9) ----------
 
 // ---------- سجل التصحيحات ----------
 

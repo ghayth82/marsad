@@ -180,6 +180,14 @@ def readiness(db: Session) -> dict:
                    "detail": f"{n_src} مصدرًا." if n_src else "لا مصادر بعد، فلا يُرصد شيء. أضف القائمة المقترحة بضغطة.",
                    "fix": "/sources", "fix_label": "أضف المصادر"})
 
+    from marsad.newsroom.impact import missed_twice
+
+    missed = missed_twice(db)  # يظهر فقط حين لم يتحقق هدف شهرين متتاليين (K5 N12)
+    if missed:
+        checks.append({"key": "targets", "ok": False, "title": "الأهداف تتحقق",
+                       "detail": "لم تتحقق شهرين متتاليين: " + "، ".join(missed) + ".",
+                       "fix": "/admin/newsroom/impact", "fix_label": "الأثر والأهداف"})
+
     done = sum(1 for c in checks if c["ok"])
     wizard_open = not st.get("wizard_done") and not st.get("wizard_skipped")
     return {"checks": checks, "done": done, "total": len(checks), "wizard_open": wizard_open, "state": st}

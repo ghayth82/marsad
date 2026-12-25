@@ -8,7 +8,7 @@ import { countAr, fmtDateTimeAr } from "../lib/i18n";
 import { useCan } from "../session";
 
 type Row = { id: number; text: string; link: string; labels?: string[]; assignee?: string; priority_ar?: string; due_at?: string };
-type D = { pending: Row[]; disagreements: Row[]; overdue: Row[]; total: number };
+type D = { pending: Row[]; disagreements: Row[]; overdue: Row[]; orphaned?: Row[]; total: number };
 const ITEM = { one: "أمر", two: "أمران", few: "أمور", many: "أمرًا" };
 
 export function NeedsDecision() {
@@ -32,6 +32,7 @@ export function NeedsDecision() {
       {(d.pending.length + d.disagreements.length) > 0 && <Link className="btn sm pri" style={{ alignSelf: "flex-start" }} to="/claims/desk">افتح مكتب الاعتماد</Link>}
       {sec("اقتراحات مختلفة على شائعة واحدة", d.disagreements, (r) => `المقترح: ${(r.labels ?? []).join(" / ")} — اختر واحدًا`)}
       {sec("أحكام بانتظار اعتمادك", d.pending, (r) => `المقترح: ${(r.labels ?? []).join(" / ")}`)}
+      {sec("مُسندة لحساب موقوف", d.orphaned ?? [], (r) => `${r.assignee || ""} موقوف — انقلها من «الإدارة ← المستخدمون» أو من لوحة سير العمل`)}
       {sec("تجاوزت مهلتها", d.overdue, (r) => `${r.assignee || "غير مُسند"} · ${r.priority_ar ?? ""} · المهلة ${r.due_at ? fmtDateTimeAr(r.due_at) : ""}`)}
     </section>
   );

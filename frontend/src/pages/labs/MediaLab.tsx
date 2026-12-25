@@ -14,6 +14,7 @@ import { type Attached, Checks, fileUrl, fmt, gradePill, gradeText, hasText, lab
 import { Keyframes } from "./Keyframes";
 import { PlaceTime } from "./PlaceTime";
 import { Sealed } from "../../ui/Sealed";
+import { GraphicGuard, GraphicToggle } from "../newsroom/Widgets";
 
 const ENGINE_NAMES = ["Google Lens", "TinEye", "Yandex", "Bing", "غير ذلك"];
 
@@ -174,13 +175,16 @@ export function MediaLab() {
                 <h2 style={{ flex: 1 }}>{m.filename || (m.kind === "video" ? "فيديو" : "صورة")}</h2>
                 <button className="btn sm" onClick={() => nav(claimId ? `/media-lab?claim=${claimId}` : "/media-lab")}>ملف جديد</button>
               </div>
+              <GraphicGuard sha256={m.sha256}>
               {m.kind === "image" && (
                 <div style={{ position: "relative" }}>
                   <img src={heat && ela?.result.heatmap ? fileUrl(ela.result.heatmap) : fileUrl(m.sha256)} alt="معاينة الملف"
                        style={{ maxWidth: "100%", maxHeight: 420, borderRadius: 8, display: "block" }} />
                 </div>
               )}
-              {m.kind === "video" && <video src={fileUrl(m.sha256)} controls style={{ maxWidth: "100%", maxHeight: 420 }} />}
+              {m.kind === "video" && <video src={fileUrl(m.sha256)} controls muted style={{ maxWidth: "100%", maxHeight: 420 }} />}
+              </GraphicGuard>
+              <GraphicToggle sha256={m.sha256} />
               <div className="mu" style={{ fontSize: 12 }}>
                 {m.kind === "video" ? `${mmss(m.duration)} · ` : ""}{m.width}×{m.height} · أُرشف {fmt(m.seen_at)}
                 {m.url ? <> · المصدر: <a href={m.url} target="_blank" rel="noreferrer noopener">رابط</a></> : " · رفع يدوي"} · <Sealed hash={m.sha256} />
