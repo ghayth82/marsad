@@ -93,3 +93,22 @@ export function SendersAdmin() {
     </section>
   );
 }
+
+type Rule = { rule: string; kept: number; replaced: number; total: number; kept_pct: number };
+
+/** «دقة قواعد الخصوصية» (r3 I8): كم مرة أبقى المحررون ما أبرزته كل قاعدة في 90 يومًا. أرقام فقط، ولا يتغير شيء آليًا. */
+export function PrivacyPrecision() {
+  const [d, setD] = useState<{ days: number; rules: Rule[] } | null>(null);
+  useEffect(() => { api<{ days: number; rules: Rule[] }>("/api/admin/privacy/precision").then(setD).catch(() => setD(null)); }, []);
+  if (!d) return null;
+  return (
+    <section className="card" aria-labelledby="pp-h" data-privacy-precision>
+      <h2 id="pp-h">دقة قواعد الخصوصية</h2>
+      <span className="mu">لكل قاعدة أبرزت اسمًا في «فحص الخصوصية»: كم مرة أبقاه المحررون وكم مرة استبدلوه، في آخر {d.days} يومًا. قاعدة يُبقى ما تبرزه غالبًا قد تحتاج تعديلًا؛ لا يتغير شيء وحده.</span>
+      {!d.rules.length ? <span className="mu">لا قرارات بعد.</span> : (
+        <table className="tbl"><thead><tr><th>القاعدة</th><th>أُبقي</th><th>استُبدل</th><th>نسبة الإبقاء</th></tr></thead>
+          <tbody>{d.rules.map((r) => <tr key={r.rule}><td>{r.rule}</td><td>{r.kept}</td><td>{r.replaced}</td><td>{r.kept_pct}%</td></tr>)}</tbody></table>
+      )}
+    </section>
+  );
+}

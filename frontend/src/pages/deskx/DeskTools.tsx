@@ -1,6 +1,7 @@
 // أدوات المكتب: فاحص الروابط، الحدث الجاري، مكتب الانتخابات، من الميدان، سجل المخاطر القانونية، حق الرد.
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
+import { INTERNAL_WARNING, usePublicBase } from "../../lib/publicUrl";
 import { api, apiForm } from "../../api";
 import { ClaimPicker, type PickedClaim } from "../../components/ClaimPicker";
 import { countAr, sizeAr, W } from "../../lib/i18n";
@@ -25,7 +26,13 @@ type Hop = { url: string; host: string; status: number | null; how: string; erro
 type Sig = { level: "ok" | "warn" | "info"; text: string };
 export type LinkResult = { url: string; final: string; final_host: string; domain: string; short: boolean; hops: Hop[]; signals: Sig[];
   age: { ok: boolean; registered?: string; registered_ar?: string; age_days?: number; message?: string; source?: string };
-  archive: string; grade: string; note: string };
+  archive: string; grade: string; note: string; mode?: string; mode_ar?: string; opened_warning?: string;
+  archived?: { ok: boolean; url?: string; date?: string; message?: string } | null };
+const LINK_MODES: [string, string, string][] = [
+  ["direct", "افتحه من البرنامج", "يتبع التحويلات ويعرف تاريخ التسجيل. صاحب الرابط قد يعرف أن أحدًا فتحه، ومن أين."],
+  ["archive", "عبر الأرشيف", "لا يصل أي طلب إلى موقع الرابط: نسأل أرشيف الإنترنت عن نسخة محفوظة، ونحلّل شكل الرابط."],
+  ["offline", "دون فتح", "تحليل شكل الرابط وحده (نطاقات مقلِّدة، «@»، حروف متشابهة) دون أي طلب."],
+];
 
 export function LinkCheck() {
   const can = useCan();
@@ -33,22 +40,30 @@ export function LinkCheck() {
   const [r, setR] = useState<LinkResult | null>(null);
   const [m, setM] = useState<M>(null);
   const [claim, setClaim] = useState<PickedClaim | null>(null);
+  const [mode, setMode] = useState("direct");
   const [busy, submit] = useSubmit();
   const run = (e: React.FormEvent) => { e.preventDefault(); setM(null); void submit(async () => {
-    try { setR(await api<LinkResult>("/api/desk/link-check", { method: "POST", body: { url } })); } catch (x) { setR(null); setM({ k: "err", t: (x as Error).message }); }
+    try { setR(await api<LinkResult>("/api/desk/link-check", { method: "POST", body: { url, mode } })); } catch (x) { setR(null); setM({ k: "err", t: (x as Error).message }); }
   }); };
   const attach = () => submit(async () => {
-    try { const a = await api<{ claim_id: number }>("/api/desk/link-check/attach", { method: "POST", body: { url, claim_id: claim!.id } }); setM({ k: "ok", t: `أُرفق الفحص دليلًا بدرجة «مؤشر» في الشائعة #${a.claim_id}.` }); }
+    try { const a = await api<{ claim_id: number }>("/api/desk/link-check/attach", { method: "POST", body: { url, mode, claim_id: claim!.id } }); setM({ k: "ok", t: `أُرفق الفحص دليلًا بدرجة «مؤشر» في الشائعة #${a.claim_id}.` }); }
     catch (x) { setM({ k: "err", t: (x as Error).message }); }
   });
   return (
     <section className="card" style={PAGE} aria-labelledby="lc-h" data-link-check>
       <h2 id="lc-h">افحص الرابط</h2>
-      <span className="mu">الصق رابطًا وصلك في واتساب أو تيليغرام. يفتحه البرنامج بنفسه دون متصفحك ودون تشغيل أي شيفرة، ويريك إلى أين يأخذك ومنذ متى سُجّل موقعه وهل يقلّد موقعًا معروفًا.</span>
+      <span className="mu">الصق رابطًا وصلك في واتساب أو تيليغرام. يفتحه البرنامج بنفسه دون متصفحك ودون تشغيل أي شيفرة، وبترويسة متصفح عادية لا اسم البرنامج، ويريك إلى أين يأخذك ومنذ متى سُجّل موقعه وهل يقلّد موقعًا معروفًا.</span>
       <form onSubmit={run} className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <input className="inp" dir="ltr" style={{ flex: "1 1 260px" }} value={url} onChange={(e) => setUrl(e.target.value)} placeholder="bit.ly/3xYzAbc" aria-label="الرابط" />
         <button className="btn pri" disabled={busy || url.trim().length < 3}>{busy ? "يُفحص…" : "افحص الرابط"}</button>
       </form>
+      <fieldset className="row" style={{ gap: 10, flexWrap: "wrap", border: 0, padding: 0, margin: 0 }} data-link-mode>
+        <legend className="mu" style={{ fontSize: 13 }}>طريقة الفحص</legend>
+        {LINK_MODES.map(([k, ar, hint]) => (
+          <label key={k} className="row" style={{ gap: 4 }} title={hint}><input type="radio" name="lc-mode" value={k} checked={mode === k} onChange={() => setMode(k)} />{ar}</label>
+        ))}
+      </fieldset>
+      <span className="mu" style={{ fontSize: 12 }}>{LINK_MODES.find((x) => x[0] === mode)?.[2]}</span>
       <Msg m={m} />
       {r && (
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }} role="status" aria-label="نتيجة فحص الرابط">
@@ -61,7 +76,9 @@ export function LinkCheck() {
             <ol className="lc-hops">{r.hops.map((h, i) => <li key={i}><span dir="ltr" style={{ wordBreak: "break-all" }}>{h.url}</span>
               <span className="mu"> {h.status ? `· ${h.status}` : ""}{h.how ? ` · ${h.how}` : ""}{h.error ? ` · ${h.error}` : ""}</span></li>)}</ol>
           </details>
+          {r.archived?.ok && r.archived.url && <a href={r.archived.url} target="_blank" rel="noreferrer noopener">افتح النسخة المحفوظة ({r.archived.date})</a>}
           <a href={r.archive} target="_blank" rel="noreferrer noopener">ابحث عن نسخة مؤرشفة منه (أرشيف الإنترنت)</a>
+          {r.opened_warning && <span className="mu" style={{ fontSize: 12 }}>{r.opened_warning}</span>}
           <span className="mu" style={{ fontSize: 12 }}>{r.note}</span>
           {can("claims.create") && (
             <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -78,9 +95,11 @@ export function LinkCheck() {
 // ---------- الحدث الجاري ----------
 
 type CrisisLink = { id: number; kind: string; kind_ar: string; ref_id: number; title: string; link: string; extra: string; note: string };
-type Entry = { id: number; text: string; status: string; at: string; date: string };
+type Suspect = { text: string; why: string; suggestion: string };
+type Entry = { id: number; text: string; status: string; at: string; date: string; suspects?: Suspect[] };
 type Event = { id: number; title: string; kind: string; kind_ar: string; status: string; known: string; unknown: string; public: boolean;
-  public_path: string; created: string; counts: Record<string, number>; links?: CrisisLink[]; entries?: Entry[] };
+  public_path: string; created: string; counts: Record<string, number>; links?: CrisisLink[]; entries?: Entry[];
+  summary?: { approved: boolean; known: string; unknown: string; stale: boolean; suspects: Suspect[] } };
 
 export function Crisis() {
   const { id } = useParams();
@@ -135,6 +154,7 @@ function CrisisRoom({ id }: { id: number }) {
   const [handover, setHandover] = useState("");
   const [m, setM] = useState<M>(null);
   const [busy, submit] = useSubmit();
+  const pb = usePublicBase();
   const act = (fn: () => Promise<Event>, ok = "") => submit(async () => {
     setM(null);
     try { setE(await fn()); if (ok) setM({ k: "ok", t: ok }); } catch (x) { setM({ k: "err", t: (x as Error).message }); }
@@ -158,6 +178,14 @@ function CrisisRoom({ id }: { id: number }) {
           <button className="btn sm" onClick={() => submit(async () => setHandover((await api<{ text: string }>(`/api/crisis/${id}/handover`)).text))}>جهّز تسليم المناوبة</button>
           {(editor) && <button className="btn sm" onClick={() => put({ status: e.status === "active" ? "closed" : "active" }, e.status === "active" ? "أُغلق الحدث." : "أُعيد فتح الحدث.")}>{e.status === "active" ? "أنهِ الحدث" : "أعد فتحه"}</button>}
         </div>
+        {editor && <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }} data-crisis-summary>
+          <span className="mu f" style={{ fontSize: 13 }}>{e.summary?.approved ? (e.summary.stale ? "الملخص تغيّر بعد اعتماده للصفحة العامة: اعتمده من جديد ليظهر الجديد." : "الملخص معتمد ويظهر أعلى الصفحة العامة.") : "الملخص لا يظهر للجمهور حتى يعتمده محرّر."}</span>
+          <button className="btn sm" disabled={busy} onClick={() => act(async () => {
+            try { return await api<Event>(`/api/crisis/${id}/summary/approve`, { method: "POST", body: {} }); }
+            catch (err) { if (await askConfirm({ title: "مراجعة الخصوصية", message: `${(err as Error).message} هل راجعت الأسماء وتريد الاعتماد؟`, ok: "راجعتُ الخصوصية، اعتمد" })) return api<Event>(`/api/crisis/${id}/summary/approve`, { method: "POST", body: { privacy_ok: true } }); throw err; }
+          }, "اعتُمد الملخص للصفحة العامة.")}>اعتمد الملخص للصفحة العامة</button>
+          {e.summary?.approved && <button className="btn sm" disabled={busy} onClick={() => act(() => api<Event>(`/api/crisis/${id}/summary`, { method: "DELETE" }), "سُحب الملخص من الصفحة العامة.")}>اسحبه</button>}
+        </div>}
         {handover && <><textarea className="inp" rows={8} readOnly value={handover} aria-label="تسليم المناوبة" />
           <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => navigator.clipboard?.writeText(handover).then(() => setM({ k: "ok", t: "نُسخ التسليم." }), () => undefined)}>انسخ التسليم</button></>}
         <Msg m={m} />
@@ -194,7 +222,8 @@ function CrisisRoom({ id }: { id: number }) {
           <div key={x.id} className="row" data-entry={x.status}>
             <span className="mu" dir="ltr">{x.at}</span><span className="f">{x.text}</span>
             <span className={`pill ${x.status === "approved" ? "p-ok" : "p-n"}`}>{x.status === "approved" ? "منشور" : x.status === "withdrawn" ? "مسحوب" : "ينتظر الاعتماد"}</span>
-            {editor && x.status === "draft" && <button className="btn sm" onClick={() => act(async () => {
+            {editor && x.status === "draft" && !!x.suspects?.length && <EntryNames x={x} busy={busy} onApprove={(names) => act(() => api<Event>(`/api/crisis/entries/${x.id}/approve`, { method: "POST", body: { names } }), "اعتُمد السطر.")} />}
+            {editor && x.status === "draft" && !x.suspects?.length && <button className="btn sm" onClick={() => act(async () => {
               try { return await api<Event>(`/api/crisis/entries/${x.id}/approve`, { method: "POST", body: {} }); }
               catch (err) { if (await askConfirm({ title: "مراجعة الخصوصية", message: `${(err as Error).message} هل راجعت الأسماء وتريد الاعتماد؟`, ok: "راجعتُ الخصوصية، اعتمد" })) return api<Event>(`/api/crisis/entries/${x.id}/approve`, { method: "POST", body: { privacy_ok: true } }); throw err; }
             }, "اعتُمد السطر.")}>اعتمد</button>}
@@ -204,8 +233,27 @@ function CrisisRoom({ id }: { id: number }) {
         {editor && <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={e.public} onChange={(x) => { const on = x.target.checked; setE({ ...e, public: on }); void act(async () => {
           try { return await api<Event>(`/api/crisis/${id}/public`, { method: "PUT", body: { public: on } }); } catch (err) { setE({ ...e, public: !on }); throw err; } }); }} />
           الصفحة العامة مفعّلة</label>}
-        {e.public && <span>الرابط العام: <a href={e.public_path} target="_blank" rel="noreferrer noopener" dir="ltr">{location.origin}{e.public_path}</a></span>}
+        {e.public && <span>الرابط العام: <a href={e.public_path} target="_blank" rel="noreferrer noopener" dir="ltr">{pb.url(e.public_path)}</a></span>}
+        {e.public && pb.internal(e.public_path) && <div className="msg warn" role="note">{INTERNAL_WARNING}</div>}
       </section>
+    </div>
+  );
+}
+
+/** سطر فيه أسماء مُبرزة: قرار في كل اسم كما في فحص خصوصية البطاقة («استبدله بـ«مواطن»» أو «أبقِه»)، ثم الاعتماد (r5 B9). */
+function EntryNames({ x, busy, onApprove }: { x: Entry; busy: boolean; onApprove: (names: Record<string, string>) => void }) {
+  const [names, setNames] = useState<Record<string, string>>({});
+  const all = (x.suspects ?? []).every((n) => names[n.text]);
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, flexBasis: "100%" }} data-entry-names>
+      {(x.suspects ?? []).map((n) => (
+        <div key={n.text} className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          <b>{n.text}</b><span className="mu" style={{ fontSize: 12 }}>{n.why}</span>
+          <button type="button" className={`btn sm${names[n.text] === n.suggestion ? " pri" : ""}`} aria-pressed={names[n.text] === n.suggestion} onClick={() => setNames({ ...names, [n.text]: n.suggestion })}>استبدله بـ«{n.suggestion}»</button>
+          <button type="button" className={`btn sm${names[n.text] === "keep" ? " pri" : ""}`} aria-pressed={names[n.text] === "keep"} onClick={() => setNames({ ...names, [n.text]: "keep" })}>أبقِه</button>
+        </div>
+      ))}
+      <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} disabled={busy || !all} onClick={() => onApprove(names)}>{all ? "اعتمد السطر" : "قرّر في كل اسم ثم اعتمد"}</button>
     </div>
   );
 }

@@ -147,3 +147,11 @@ def claim_copied(cid: int, what: str = "", user: User = Depends(current_user), d
     record(db, user, "public.copy", "claim", str(c.id), None, {"what": what[:20]})
     db.commit()
     return {"ok": True}
+
+
+@router.get("/admin/privacy/precision")
+def privacy_precision(days: int = 90, _: User = Depends(admin), db: Session = Depends(get_db)):
+    """«دقة قواعد الخصوصية» (r3 I8): كم مرة أبقى المحررون ما أبرزته كل قاعدة. أرقام فقط، ولا يتغير شيء آليًا."""
+    from marsad.observatory import public_out
+
+    return {"days": max(1, min(days, 365)), "rules": public_out.rule_precision(db, max(1, min(days, 365)))}

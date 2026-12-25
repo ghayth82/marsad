@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
 import "../../styles/export.css";
+import { layoutFooter, safeZone } from "./cardLayout";
 import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 
 export type FactCheck = { checked_at: string; configured: boolean; error: string; note?: string;
@@ -105,6 +106,8 @@ export type CardData = { claim: string; claim_short?: string; truth?: string; la
   files?: { square: string; story: string }; how?: string; sublabel?: string; label_full?: string; correction?: string; link?: string; link_hint?: string;
   org_setup?: string; share?: string; privacy?: PublicPrivacy };
 
+const GRADE_PLAIN: Record<string, string> = { "قاطع": "أدلة حاسمة", "مؤشر قوي": "أدلة قوية", "مؤشر": "أدلة أولية", "لا يكفي": "الأدلة لا تكفي بعد" };
+
 /** لون الحكم بمعناه، ثابت في كل الأنماط: الكاذب أحمر، الصحيح أخضر، وما بينهما كهرماني. */
 export function verdictColor(label: string): { bg: string; fg: string; tone: "bad" | "ok" | "mid" } {
   const l = label.replace(/[\u064B-\u0652]/g, "");
@@ -158,7 +161,9 @@ export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boo
   ctx.fillStyle = vc.bg; ctx.fillRect(0, 0, W, 18);
   ctx.direction = "rtl"; ctx.textAlign = "right";
   const R = W - 80, max = W - 160;
-  let y = tall ? 220 : 120;
+  // التذييل يُقاس أولًا (r5 B5): الجهة والتاريخ ثم الرابط كلٌّ في سطره، داخل المنطقة الآمنة في العمودية (B6)
+  const foot = layoutFooter(ctx, `${d.org} · ${d.date}`, link || d.link || "", max, H, tall, font);
+  let y = tall ? safeZone(H, true).top + 60 : 120;
   ctx.fillStyle = mu; ctx.font = font(600, 38); ctx.fillText("نتيجة التحقق", R, y);
   y += 120;
   ctx.font = font(700, 76);
@@ -172,6 +177,10 @@ export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boo
     y += 70; ctx.fillStyle = tx; ctx.font = font(700, tall ? 58 : 50);
     for (const l of clip(wrap(ctx, truth, max), tall ? 6 : 4)) { y += tall ? 82 : 70; ctx.fillText(l, R, y); }
   }
+  const grade = GRADE_PLAIN[d.grade] || "";
+  if (grade && (tall || H > W)) {  // في العمودية والطولية: «قوة الأدلة» بدل فراغ في الوسط (r5 B6)
+    y += tall ? 80 : 64; ctx.fillStyle = mu; ctx.font = font(600, tall ? 36 : 32); ctx.fillText(`قوة الأدلة: ${grade}`, R, y);
+  }
   // ما يُتداول: أصغر وباهت ومشطوب، بعد الحقيقة
   y += tall ? 110 : 80;
   ctx.fillStyle = mu; ctx.font = font(700, 32); ctx.fillText("يُتداول:", R, y);
@@ -180,7 +189,9 @@ export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boo
     y += tall ? 56 : 50; ctx.fillStyle = mu; ctx.fillText(l, R, y);
     const w = ctx.measureText(l).width; ctx.fillStyle = mu; ctx.fillRect(R - w, y - 12, w, 3);
   }
-  const bottom = H - 200;
+  const corrLines = d.correction ? (ctx.font = font(600, 30), clip(wrap(ctx, d.correction, max), 2)) : [];
+  const corrTop = foot.top - corrLines.length * 40 - (corrLines.length ? 8 : 0);
+  const bottom = corrTop - 20;
   if (d.how && tall && y + 160 < bottom) {
     y += 110;
     ctx.fillStyle = vc.bg; ctx.fillRect(R - 8, y - 34, 8, 44);
@@ -189,14 +200,13 @@ export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boo
     const room = Math.max(0, Math.floor((bottom - y) / 54));
     for (const l of clip(wrap(ctx, d.how, W - 180), room)) { y += 54; ctx.fillText(l, R - 24, y); }
   }
-  if (d.correction) {
+  if (corrLines.length) {  // سطران فوق التذييل مباشرة
     ctx.fillStyle = "#B45309"; ctx.font = font(600, 30);
-    ctx.fillText(clip(wrap(ctx, d.correction, max), 1)[0], R, H - 160);
+    corrLines.forEach((l, i) => ctx.fillText(l, R, corrTop + 30 + i * 40));
   }
-  ctx.fillStyle = mu; ctx.font = font(600, 34);
-  ctx.fillText(`${d.org} · ${d.date}`, R, H - 100);
-  const url = link || d.link || "";
-  if (url) { ctx.textAlign = "left"; ctx.direction = "ltr"; ctx.font = font(600, 28); ctx.fillText(url.replace(/^https?:\/\//, ""), 80, H - 100); }
+  ctx.fillStyle = mu; ctx.font = font(600, foot.org.size);
+  for (const l of foot.org.lines) ctx.fillText(l.text, R, l.y);
+  if (foot.url) { ctx.direction = "ltr"; ctx.font = font(600, 28); ctx.fillText(foot.url.text, R, foot.url.y); ctx.direction = "rtl"; }
 }
 
 /** البطاقتان المربعة والعمودية صورتين (للحزمة الجاهزة للنشر)، بالنمط المختار. */

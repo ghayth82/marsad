@@ -36,6 +36,13 @@ def viewer(user: User = Depends(current_user)) -> User:
     return user
 
 
+def _role(db: Session, c: Claim, e: Evidence) -> str:
+    """«مصدر الحكم» أو «أصل الشائعة» (r2 B1): ما اختاره الصحفي، وإلا القاعدة في deskx/public."""
+    from marsad.deskx.public import evidence_role
+
+    return evidence_role(db, c, e)
+
+
 def _404():
     raise HTTPException(404, "غير موجود")
 
@@ -237,7 +244,7 @@ def claim(cid: int, request: Request, user: User = Depends(viewer), db: Session 
             "spread": core.spread_tree(db, c),
             "evidence": [{"id": e.id, "kind": e.kind, "title": e.title, "url": e.url, "item_id": e.item_id, "sha256": e.sha256,
                           "grade": e.grade, "note": e.note, "is_conclusive": e.is_conclusive, "data": e.data,
-                          "has_file": bool(e.file_path),
+                          "has_file": bool(e.file_path), "role": _role(db, c, e),
                           "added_by": e.added_by, "added_at": e.added_at.isoformat()} for e in c.evidence],
             "history": [_v(v, core.verdict_notes(c)) for v in c.verdicts],
             # كل الاقتراحات المنتظرة، وهل تختلف: الخلاف يُعرض على الصحفي والقرار له
@@ -441,6 +448,8 @@ def source_level(db: Session, e: Evidence) -> str:
 
 
 class EvidencePatch(BaseModel):
+    role: str | None = None  # verdict «مصدر الحكم» | origin «أصل الشائعة» (r2 B1)
+    archive_url: str | None = Field(None, max_length=1000)  # نسخة مؤرشفة عامة لأصل الشائعة
     confidential: str | None = None
     public_desc: str | None = Field(None, max_length=300)
     source_level: str | None = None
@@ -468,6 +477,15 @@ def patch_evidence(cid: int, eid: int, body: EvidencePatch, user: User = Depends
             data.pop("public_desc", None)
         else:
             data["confidential"], data["public_desc"] = body.confidential, desc
+    if body.role is not None:  # دور الدليل: «أصل الشائعة» لا يُربط للجمهور إلا بنسخة مؤرشفة (r2 B1)
+        if body.role not in ("verdict", "origin"):
+            raise HTTPException(422, "اختر: «مصدر الحكم» أو «أصل الشائعة».")
+        data["role"] = body.role
+    if body.archive_url is not None:
+        u = body.archive_url.strip()
+        if u and not u.startswith("https://"):
+            raise HTTPException(422, "النسخة المؤرشفة رابط يبدأ بـ https (web.archive.org أو archive.ph).")
+        data["archive_url"] = u
     if body.source_level is not None:
         if body.source_level not in ("", "primary", "secondary"):
             raise HTTPException(422, "نوع المصدر: «أولي» أو «ثانوي».")

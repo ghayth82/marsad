@@ -2,10 +2,11 @@
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { INTERNAL_WARNING, internalHost, loadPublicBase, publicUrl } from "../../lib/publicUrl";
 import { useLoad, useSubmit } from "../../ui/LoadState";
 import { LoadState } from "../../ui/LoadState";
 
-type Pages = { verdict_pages: boolean; tip_form: boolean };
+type Pages = { verdict_pages: boolean; tip_form: boolean; public_base?: string; public_base_warning?: string; allowed_numbers?: string[]; builtin_numbers?: string[] };
 type Src = { name: string; terms: string; url: string; needs_key: boolean };
 type W = { source: string; sources: Record<string, Src>; era5_key: boolean; era5_masked: string };
 type M = { k: "ok" | "err"; t: string } | null;
@@ -19,9 +20,18 @@ export function DeskAdmin() {
   const [qr, setQr] = useState("");
   const [m, setM] = useState<M>(null);
   const [busy, submit] = useSubmit();
-  useEffect(() => { if (p.data) setPages(p.data); }, [p.data]);
+  const [base, setBase] = useState("");
+  const [nums, setNums] = useState("");
+  useEffect(() => { if (p.data) { setPages(p.data); setBase(p.data.public_base || ""); setNums((p.data.allowed_numbers || []).join("\n")); } }, [p.data]);
   useEffect(() => { if (w.data) setSrc(w.data.source); }, [w.data]);
-  const tipUrl = `${location.origin}/public/tip`;
+  const tipUrl = publicUrl("/public/tip", pages?.public_base || "");
+  const saveAddress = () => submit(async () => {
+    try {
+      const r = await api<Pages>("/api/admin/public-pages", { method: "PUT", body: { public_base: base.trim(), allowed_numbers: nums.split(/\n|،|,/).map((x) => x.trim()).filter(Boolean) } });
+      setPages(r); setBase(r.public_base || ""); loadPublicBase(true);
+      setM({ k: "ok", t: r.public_base_warning ? `حُفظ. ${r.public_base_warning}` : "حُفظ العنوان العام والأرقام الرسمية." });
+    } catch (x) { setM({ k: "err", t: (x as Error).message }); }
+  });
   useEffect(() => { if (pages?.tip_form) QRCode.toDataURL(tipUrl, { margin: 1, width: 280 }).then(setQr).catch(() => setQr("")); }, [pages?.tip_form, tipUrl]);
   const savePages = (key: keyof Pages, on: boolean) => {
     setPages((cur) => (cur ? { ...cur, [key]: on } : cur));  // يظهر الاختيار فورًا، ويُعاد إن رفضه الخادم
@@ -44,8 +54,17 @@ export function DeskAdmin() {
           <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={pages.tip_form} onChange={(e) => savePages("tip_form", e.target.checked)} />
             نموذج البلاغات العام (بديل مجاني حتى يجهز حساب واتساب للأعمال)</label>
           <span className="mu" style={{ fontSize: 13 }}>نص ورابط وصورة واحدة. حد للمحاولات من كل جهاز، وحقل خفي يصطاد البرامج الآلية، ولا ملفات تعريف ولا تتبّع. البلاغات تصل «أدوات التحقق ← البلاغات».</span>
+          <label style={{ fontWeight: 600, marginTop: 8 }} htmlFor="pub-base">عنوان الصفحات العامة</label>
+          <span className="mu" style={{ fontSize: 13 }}>العنوان الذي يفتحه الجمهور (موقعكم أو نطاق الصفحات العامة)، مثل https://fact.example.org. منه تُبنى رموز QR والروابط في الردود والبطاقات.</span>
+          <input id="pub-base" className="inp" dir="ltr" placeholder="https://fact.example.org" value={base} onChange={(e) => setBase(e.target.value)} />
+          {pages.public_base_warning && <div className="msg warn" role="note">{pages.public_base_warning}</div>}
+          <label style={{ fontWeight: 600, marginTop: 8 }} htmlFor="pub-nums">أرقام رسمية مسموحة في النص العام</label>
+          <span className="mu" style={{ fontSize: 13 }}>كل الهواتف تُحذف من الصفحات العامة تلقائيًا، إلا هذه: خطوط الطوارئ والجهات الرسمية التي يحتاجها الناس في أزمة (رقم في كل سطر). {(pages.builtin_numbers || []).join("، ")} مسموح دائمًا.</span>
+          <textarea id="pub-nums" className="inp" dir="ltr" rows={3} placeholder="06 5600600" value={nums} onChange={(e) => setNums(e.target.value)} />
+          <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} disabled={busy} onClick={saveAddress}>احفظ العنوان والأرقام</button>
           {pages.tip_form && <div className="row" style={{ gap: 10, alignItems: "center", flexWrap: "wrap" }}>
             <a href={tipUrl} target="_blank" rel="noreferrer noopener" dir="ltr">{tipUrl}</a>
+            {internalHost(tipUrl) && <div className="msg warn" role="note" style={{ flexBasis: "100%" }}>{INTERNAL_WARNING}</div>}
             {qr && <><img src={qr} alt="رمز QR لنموذج البلاغات" width={120} height={120} /><a className="btn sm" href={qr} download="رمز QR - نموذج البلاغات.png">نزّل رمز QR</a></>}
             <span className="mu" style={{ fontSize: 12 }}>ضع الرابط في موقعكم أو في وصف حسابكم على إنستغرام.</span>
           </div>}

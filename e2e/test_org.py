@@ -81,7 +81,7 @@ def main() -> int:
         fld("درجة الدليل").locator("select").select_option("مؤشر قوي")
         fld("الشرح").locator("textarea").fill("الجسر انهار فعلًا لكن في طريق آخر.")
         expect(page.get_by_role("button", name="أرسل التصحيح للاعتماد")).to_be_disabled()
-        page.get_by_label("سبب التصحيح (يظهر في سجل التصحيحات)").fill("وصلت صورة أصلية من الدفاع المدني")
+        page.get_by_label("سبب التصحيح (يظهر للجمهور في سجل التصحيحات: لا أسماء ولا ملاحظات عمل)").fill("وصلت صورة أصلية من الدفاع المدني")
         page.get_by_role("button", name="أرسل التصحيح للاعتماد").click()
         expect(page.get_by_text("اقتُرح التصحيح، وينتظر اعتماد محرّر.")).to_be_visible()
         # غيث لا يعتمد تصحيحه بنفسه (العينان الأربع): يعتمده المراجع من البطاقة نفسها

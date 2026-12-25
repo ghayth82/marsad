@@ -19,7 +19,7 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy.orm import Session
 
 PUBLIC_CSP = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'",
-              "Referrer-Policy": "no-referrer"}
+              "Referrer-Policy": "same-origin"}
 BASE_KEY = "public.base_url"
 
 CSS = """body{font-family:system-ui,'Noto Sans Arabic',Tahoma,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;line-height:1.8;color:#18202a;background:#fff}

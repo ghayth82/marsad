@@ -160,3 +160,32 @@ def public_sources(db: Session, c, v=None) -> list[dict]:
             seen.add(k)
             res.append(x)
     return res[:15]
+
+
+# ---------- «كيف تحققنا» للنشر في الحزمة (r2 B11) ----------
+
+def public_report_doc(db: Session, c):
+    """تقرير عام للحزمة الجاهزة للنشر: من القالب الواحد بعد فحص الخصوصية فقط (الحكم وسطر الحقيقة أولًا، ثم ما يُتداول،
+    والتصحيح، و«كيف تحققنا» المعتمد، ومصادر الحكم العامة). لا أسماء صحفيين ولا ملاحظات داخلية ولا عنوان البرنامج."""
+    from marsad.core.exports import Doc
+
+    b = build(db, c)
+    blocks: list[tuple] = [("h", b["label_full"] or b["label"])]
+    if b["truth"]:
+        blocks.append(("p", b["truth"]))
+    blocks.append(("p", f"يُتداول: «{b['claim']}»"))
+    if b["correction"]:
+        blocks.append(("notice", b["correction"]))
+    if b.get("grade_plain"):
+        blocks.append(("p", f"قوة الأدلة: {b['grade_plain']}"))
+    if b["how"]:
+        blocks.append(("h", "كيف تحققنا"))
+        blocks += [("p", x.strip()) for x in b["how"].split("\n") if x.strip()]
+    src = public_sources(db, c)
+    if src:
+        blocks.append(("h", "المصادر"))
+        blocks.append(("list", [(x["text"], x["url"]) if x["url"] else x["text"] for x in src]))
+    blocks.append(("p", f"{b['org']}{' · ' + b['date'] if b['date'] else ''}"))
+    if b["link"]:
+        blocks.append(("list", [("المقال الكامل", b["link"])]))
+    return Doc(f"كيف تحققنا — {b['label']}", blocks, {"name": "كيف تحققنا للنشر"})

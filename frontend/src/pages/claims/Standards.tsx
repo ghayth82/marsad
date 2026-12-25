@@ -110,16 +110,24 @@ export function IfcnPanel({ cid, why, prefill, contact, can, onDone }: { cid: nu
 
 // ---------- رابط المقال المنشور وClaimReview ----------
 
-type CRStatus = { ready: boolean; missing: string; published_url: string };
+type CRStatus = { ready: boolean; missing: string; published_url: string; inherited?: boolean; inherited_hint?: string;
+  speaker?: string; speaker_type?: string; speaker_type_set?: string; lang?: string; lang_set?: string };
+const SPEAKER_TYPES: [string, string][] = [["", "تلقائيًا من الاسم"], ["person", "شخص"], ["org", "جهة"], ["anon", "حساب مجهول (لا يُذكر)"]];
+const LANGS: [string, string][] = [["", "تلقائيًا من الحروف"], ["ar", "العربية"], ["en", "الإنجليزية"]];
 
 export function ClaimReviewPanel({ cid, status, cr, can, onDone }: { cid: number; status: CRStatus; cr: object | null; can: boolean; onDone: () => unknown }) {
   const [url, setUrl] = useState(status.published_url);
   const [msg, setMsg] = useState<{ k: string; t: string } | null>(null);
   const [busy, submit] = useSubmit();
+  const saveMeta = (body: { speaker_type?: string; lang?: string }) => submit(async () => {
+    setMsg(null);
+    try { await api(`/api/claims/${cid}/standards`, { method: "PUT", body }); setMsg({ k: "ok", t: "حُفظ." }); await onDone(); }
+    catch (x) { setMsg({ k: "err", t: (x as Error).message }); }
+  });
   return (
     <section className="card" aria-label="لمواقع التحقق" data-claimreview>
       <h2>لمواقع التحقق (ClaimReview)</h2>
-      <span className="mu">تقرؤه محركات البحث ومنصات التحقق. يُصدَّر برابط مقالكم المنشور للقراء فقط، لا برابط البرنامج.</span>
+      <span className="mu">صيغة مفتوحة يقرؤها Google Fact Check Explorer ومحركات بحث وأدوات ذكاء اصطناعي أخرى وشركاؤكم. يُصدَّر برابط مقالكم المنشور للقراء فقط، لا برابط البرنامج.</span>
       <form style={{ display: "flex", gap: 8, flexWrap: "wrap" }} onSubmit={(e) => { e.preventDefault(); submit(async () => {
         setMsg(null);
         try { await api(`/api/claims/${cid}/published-url`, { method: "PUT", body: { url: url.trim() } }); setMsg({ k: "ok", t: "حُفظ رابط المقال." }); await onDone(); }
@@ -130,6 +138,17 @@ export function ClaimReviewPanel({ cid, status, cr, can, onDone }: { cid: number
         {can && <button className="btn sm" disabled={busy}>احفظ الرابط</button>}
       </form>
       {!status.ready && <div className="msg warn" role="note">{status.missing}</div>}
+      {status.inherited_hint && <div className="msg" role="note" data-url-inherited>{status.inherited_hint}</div>}
+      <div className="row" style={{ gap: 10, flexWrap: "wrap", alignItems: "end" }} data-cr-meta>
+        {status.speaker && <label className="fld" style={{ width: 220 }}>نوع القائل («{status.speaker}»)
+          <select className="inp" value={status.speaker_type_set ?? ""} disabled={!can || busy} onChange={(e) => saveMeta({ speaker_type: e.target.value })}>
+            {SPEAKER_TYPES.map(([k, ar]) => <option key={k} value={k}>{ar}{!k && status.speaker_type ? ` (${SPEAKER_TYPES.find((x) => x[0] === status.speaker_type)?.[1] ?? ""})` : ""}</option>)}
+          </select></label>}
+        <label className="fld" style={{ width: 200 }}>لغة الشائعة
+          <select className="inp" value={status.lang_set ?? ""} disabled={!can || busy} onChange={(e) => saveMeta({ lang: e.target.value })}>
+            {LANGS.map(([k, ar]) => <option key={k} value={k}>{ar}{!k && status.lang ? ` (${status.lang === "en" ? "الإنجليزية" : "العربية"})` : ""}</option>)}
+          </select></label>
+      </div>
       {cr && <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => {
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([JSON.stringify(cr, null, 1)], { type: "application/json" }));

@@ -224,18 +224,21 @@ def _public_claim(db: Session, c: Claim) -> str:
 
 
 def claimreview_status(db: Session, c: Claim) -> dict:
-    """للبطاقة: هل الحكم جاهز للتصدير، وما ينقصه بكلمات واضحة."""
+    """للبطاقة: هل الحكم جاهز للتصدير، وما ينقصه بكلمات واضحة، ونوع القائل ولغة الشائعة (يختارهما المحرر)."""
     from marsad.claims.core import current_verdict
 
+    m = c.meta or {}
+    extra = {"speaker_type": speaker_type(c), "speaker_type_set": m.get("speaker_type", ""), "lang": claim_lang(c),
+             "lang_set": m.get("lang", ""), "speaker": c.speaker or ""}
     v = current_verdict(c, approved_only=True)
     if v is None:
-        return {"ready": False, "missing": "لا حكم معتمد بعد.", "published_url": ""}
-    if not public_url_ok(v.published_url or ""):
-        return {"ready": False, "published_url": v.published_url or "",
-                "missing": "أضف رابط المقال المنشور على موقعكم (رابط عام يبدأ بـ https)؛ لا يُصدَّر ClaimReview دونه."}
+        return {"ready": False, "missing": "لا حكم معتمد بعد.", "published_url": "", **extra}
     inherited = bool((v.meta or {}).get("published_url_from"))
-    return {"ready": True, "missing": "", "published_url": v.published_url, "inherited": inherited,
-            "inherited_hint": "رابط المقال من الحكم السابق — غيّره إن نشرتم مادة جديدة." if inherited else ""}
+    hint = {"inherited": inherited, "inherited_hint": "رابط المقال من الحكم السابق — غيّره إن نشرتم مادة جديدة." if inherited else ""}
+    if not public_url_ok(v.published_url or ""):
+        return {"ready": False, "published_url": v.published_url or "", **hint, **extra,
+                "missing": "أضف رابط المقال المنشور على موقعكم (رابط عام يبدأ بـ https)؛ لا يُصدَّر ClaimReview دونه."}
+    return {"ready": True, "missing": "", "published_url": v.published_url, **hint, **extra}
 
 
 # ---------- لماذا اخترنا الادّعاء، والتواصل مع صاحبه (IFCN) ----------

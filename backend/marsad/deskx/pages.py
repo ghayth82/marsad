@@ -32,7 +32,9 @@ from marsad.rbac.service import get_setting, set_setting
 
 PAGES_KEY = "public_pages"  # {"verdict_pages": bool, "tip_form": bool}
 CSP = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'",
-       "Referrer-Policy": "no-referrer", "Cache-Control": "no-store"}
+       # same-origin لا no-referrer: لا يُرسل شيء إلى المواقع الخارجية، ويُرسل المتصفح Origin الحقيقي مع نموذج البلاغات
+       # (مع no-referrer يصير Origin «null» فيُرفض البلاغ كأنه من موقع آخر)
+       "Referrer-Policy": "same-origin", "Cache-Control": "no-store"}
 TIP_TEXT_MAX = 4000
 TIP_IMAGE_MAX = 8 * 1024 * 1024
 TIP_PER_HOUR = 5

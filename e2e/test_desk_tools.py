@@ -57,7 +57,16 @@ def main() -> int:
         page.get_by_label("صفحة «كيف تحققنا» لكل حكم منشور، والصفحة المتجددة للحدث الجاري").check()
         page.get_by_label("نموذج البلاغات العام (بديل مجاني حتى يجهز حساب واتساب للأعمال)").check()
         expect(page.get_by_role("img", name="رمز QR لنموذج البلاغات")).to_be_visible()
+        # «عنوان الصفحات العامة» (r5 B11): دونه تنبيه، والعنوان الداخلي يُنبَّه له صراحة
+        expect(page.get_by_text("لم يُكتب «عنوان الصفحات العامة»").first).to_be_visible()
+        page.get_by_label("عنوان الصفحات العامة").fill("http://127.0.0.1:8000")
+        page.get_by_label("أرقام رسمية مسموحة في النص العام").fill("06 5600600")
+        page.get_by_role("button", name="احفظ العنوان والأرقام").click()
+        expect(page.get_by_text("هذا عنوان داخلي").first).to_be_visible()
         page.screenshot(path=SHOTS / "500-desk-admin.png", full_page=True)
+        page.get_by_label("عنوان الصفحات العامة").fill("")
+        page.get_by_role("button", name="احفظ العنوان والأرقام").click()
+        expect(page.get_by_text("لم يُكتب «عنوان الصفحات العامة»").first).to_be_visible()
 
         # ---- افحص الرابط (عنوان رقمي: لا سجل نطاقات)
         page.goto(f"{BASE}/link-check")
@@ -67,6 +76,12 @@ def main() -> int:
         expect(page.get_by_text("عنوان رقمي لا اسم موقع").first).to_be_visible()
         expect(page.get_by_text("مؤشر: لا يكفي وحده للحكم")).to_be_visible()
         page.screenshot(path=SHOTS / "501-link-check.png", full_page=True)
+        # «دون فتح» (r2 B10): لا طلب إلى الرابط، و«@» في الرابط تنبيه صريح
+        page.get_by_label("دون فتح").check()
+        page.get_by_label("الرابط", exact=True).fill("https://moh.gov.jo@evil.xyz/grant")
+        page.get_by_role("button", name="افحص الرابط").click()
+        expect(page.get_by_text("ما قبلها (moh.gov.jo) ليس الموقع").first).to_be_visible(timeout=30000)
+        expect(page.get_by_text("لم يُفتح الرابط نفسه").first).to_be_visible()
 
         # ---- حدث جارٍ
         page.goto(f"{BASE}/crisis")
@@ -76,6 +91,8 @@ def main() -> int:
         page.get_by_label("ما نعرفه").fill("أغلقت الأمانة نفق الصويفية")
         page.get_by_role("button", name="احفظ الملخص").click()
         expect(page.get_by_text("حُفظ.")).to_be_visible()
+        page.get_by_role("button", name="اعتمد الملخص للصفحة العامة").click()
+        expect(page.get_by_text("الملخص معتمد ويظهر أعلى الصفحة العامة.")).to_be_visible()
         page.get_by_role("combobox", name="اختر الشائعة").click()
         page.get_by_role("listbox", name="الشائعات").get_by_role("option").first.click()
         page.get_by_role("button", name="أضف", exact=True).first.click()
@@ -83,7 +100,7 @@ def main() -> int:
         page.get_by_label("سطر جديد").fill("لا صحة لتأخير الرواتب، والصرف في موعده.")
         page.locator("[aria-label='الصفحة المتجددة'] button", has_text="أضف").click()
         expect(page.locator("[data-entry='draft']")).to_have_count(1)
-        page.get_by_role("button", name="اعتمد").click()
+        page.get_by_role("button", name="اعتمد", exact=True).click()
         expect(page.locator("[data-entry='approved']")).to_have_count(1)
         page.get_by_label("الصفحة العامة مفعّلة").check()
         link = page.get_by_role("link", name="/public/live/")
@@ -96,6 +113,8 @@ def main() -> int:
         ap = anon.new_page()
         ap.goto(f"{BASE}{pub_live}")
         expect(ap.get_by_text("لا صحة لتأخير الرواتب")).to_be_visible()
+        expect(ap.get_by_role("heading", name="ما نعرفه")).to_be_visible()
+        expect(ap.get_by_text("آخر تحديث").first).to_be_visible()
         ap.screenshot(path=SHOTS / "503-crisis-public-390.png", full_page=True)
 
         # ---- بطاقة الشائعة: حق الرد والمتحدث والمخاطر القانونية
@@ -162,6 +181,18 @@ def main() -> int:
         ap.get_by_role("button", name="أرسل البلاغ").click()
         expect(ap.get_by_text("وصل بلاغك، شكرًا لك")).to_be_visible()
         ap.screenshot(path=SHOTS / "509-public-tip-390.png", full_page=True)
+        # على هاتف حقيقي (is_mobile، 360): الحقل الخفي لا يوسّع الصفحة (r5 B1)
+        phone = browser.new_context(viewport={"width": 360, "height": 740}, is_mobile=True, device_scale_factor=2, has_touch=True,
+                                    ignore_https_errors=INSECURE)
+        pp = phone.new_page()
+        pp.goto(f"{BASE}/public/tip")
+        sw, iw = pp.evaluate("[document.documentElement.scrollWidth, window.innerWidth]")
+        assert sw <= iw, (sw, iw)
+        pp.get_by_label("ما الذي وصلك؟").fill("صورة تقول إن الجسر انهار")
+        pp.wait_for_timeout(3200)
+        pp.get_by_role("button", name="أرسل البلاغ").click()
+        expect(pp.get_by_text("وصل بلاغك، شكرًا لك")).to_be_visible()
+        pp.screenshot(path=SHOTS / "509b-public-tip-mobile-360.png", full_page=True)
 
         # ---- سرعة الاستجابة
         page.goto(f"{BASE}/stats?tab=turnaround")

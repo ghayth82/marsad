@@ -4,6 +4,7 @@ import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, apiForm } from "../../api";
+import { INTERNAL_WARNING, internalHost, usePublicBase } from "../../lib/publicUrl";
 import { useCan } from "../../session";
 import { DateField } from "../../ui/DateField";
 import { useLoad, useSubmit } from "../../ui/LoadState";
@@ -16,7 +17,7 @@ type Desk = {
   suggestions: { entity_id: number; name: string }[]; roles: string[];
   reply_right: { needed: boolean; applies: boolean; recorded: boolean; speaker: string; label: string; message: string };
   held: boolean; legal_count: number; crisis: { id: number; title: string }[];
-  page: { active: boolean; path: string; views: number } | null; pages: { verdict_pages: boolean; tip_form: boolean }; approved: boolean;
+  page: { active: boolean; path: string; url?: string; views: number; corrected?: boolean; corrected_hint?: string } | null; pages: { verdict_pages: boolean; tip_form: boolean }; approved: boolean;
 };
 type Risk = { id: number; kind: string; kind_ar: string; title: string; details: string; received: string; has_file: boolean; file_name: string;
   review: string; review_ar: string; hold: boolean; status: string; by: string; created: string };
@@ -145,7 +146,7 @@ export function DeskPublishPanels({ cid }: { cid: number }) {
 
 function ArticleSnippet({ cid }: { cid: number }) {
   const [url, setUrl] = useState("");
-  const [s, setS] = useState<{ html: string; has_claimreview: boolean; missing: string; note: string } | null>(null);
+  const [s, setS] = useState<{ html: string; has_claimreview: boolean; missing: string; note: string; validators?: { rich_results?: string; schema?: string } } | null>(null);
   const [m, setM] = useState<M>(null);
   const [busy, submit] = useSubmit();
   const build = () => submit(async () => {
@@ -162,6 +163,9 @@ function ArticleSnippet({ cid }: { cid: number }) {
       </div>
       {s && <>
         {!s.has_claimreview && <div className="msg warn">{s.missing}</div>}
+        {s.validators?.rich_results && <span className="mu" style={{ fontSize: 12 }}>بعد نشر المقال افحصه:{" "}
+          <a href={s.validators.rich_results} target="_blank" rel="noreferrer noopener">Rich Results Test</a> ·{" "}
+          <a href={s.validators.schema} target="_blank" rel="noreferrer noopener">Schema validator</a></span>}
         <textarea className="inp" dir="rtl" rows={8} readOnly value={s.html} aria-label="نص المقال بصيغة HTML" style={{ fontFamily: "monospace", fontSize: 12 }} />
         <button className="btn sm pri" style={{ alignSelf: "flex-start" }} onClick={() => navigator.clipboard?.writeText(s.html).then(() => setM({ k: "ok", t: "نُسخ. الصقه في محرر المقال (وضع HTML أو «نص»)." }), () => setM({ k: "warn", t: "انسخه يدويًا من المربع." }))}>انسخ</button>
       </>}
@@ -175,7 +179,8 @@ function VerdictPagePanel({ cid, d, onDone }: { cid: number; d: Desk; onDone: ()
   const [qr, setQr] = useState("");
   const [m, setM] = useState<M>(null);
   const [busy, submit] = useSubmit();
-  const url = d.page?.active ? `${location.origin}${d.page.path}` : "";
+  const pb = usePublicBase();
+  const url = d.page?.active ? (d.page.url && /^https?:/.test(d.page.url) ? d.page.url : pb.url(d.page.path)) : "";
   useEffect(() => { if (url) QRCode.toDataURL(url, { margin: 1, width: 280 }).then(setQr).catch(() => setQr("")); else setQr(""); }, [url]);
   const act = (method: string, ok: string) => submit(async () => {
     setM(null);
@@ -188,11 +193,14 @@ function VerdictPagePanel({ cid, d, onDone }: { cid: number; d: Desk; onDone: ()
         <span className="mu">صفحة عامة لهذا الحكم برابط لا يُخمَّن: الحكم أولًا، و«كيف تحققنا»، والمصادر العامة، ورابط التصحيحات والبلاغات. لا أسماء صحفيين.</span>
         {url ? <>
           <a href={url} target="_blank" rel="noreferrer noopener" dir="ltr" style={{ wordBreak: "break-all" }}>{url}</a>
+          {internalHost(url) && <div className="msg warn" role="note">{INTERNAL_WARNING}</div>}
+          {d.page?.corrected && <div className="msg warn" role="status">{d.page.corrected_hint}
+            {can("verdicts.approve") && <> <button className="btn sm" disabled={busy} onClick={() => act("POST", "حُدّثت الصفحة: الرابط نفسه يعرض الحكم المصحّح.")}>حدّث الصفحة</button></>}</div>}
           {qr && <img src={qr} alt="رمز QR لصفحة الحكم" width={140} height={140} style={{ alignSelf: "flex-start" }} />}
           <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
             <button className="btn sm" onClick={() => navigator.clipboard?.writeText(url).then(() => setM({ k: "ok", t: "نُسخ الرابط." }), () => undefined)}>انسخ الرابط</button>
             {qr && <a className="btn sm" href={qr} download={`رمز QR - صفحة الحكم ${cid}.png`}>نزّل رمز QR</a>}
-            {can("verdicts.approve") && <button className="btn sm danger" disabled={busy} onClick={() => act("DELETE", "سُحبت الصفحة: تقول الآن «سُحب هذا الحكم أو صُحّح».")}>اسحب الصفحة</button>}
+            {can("verdicts.approve") && <button className="btn sm danger" disabled={busy} onClick={() => act("DELETE", "سُحبت الصفحة: تقول الآن «سُحب هذا الحكم». إن نشرتها ثانية تعود على الرابط نفسه.")}>اسحب الصفحة</button>}
           </div>
           <span className="mu" style={{ fontSize: 12 }}>شوهدت {d.page?.views ?? 0} مرة. ضع الرمز على بطاقة النتيجة أو في المنشور ليصل القارئ إلى المصادر.</span>
         </> : can("verdicts.approve") ? <button className="btn sm pri" style={{ alignSelf: "flex-start" }} disabled={busy} onClick={() => act("POST", "نُشرت صفحة الحكم.")}>انشر صفحة الحكم</button>

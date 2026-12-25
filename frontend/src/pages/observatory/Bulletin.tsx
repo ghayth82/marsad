@@ -1,5 +1,6 @@
 // نشرة الشائعات الأسبوعية: مسودة تلقائية أو بضغطة، يحررها الفريق ويعتمدها المحرر، وتُصدَّر Word وPDF ونصًا.
 // التحرير «ما تراه هو ما يُنشر» (عريض وقوائم فقط)، والنص يُخزَّن بالصيغة البسيطة نفسها (- للبند و**عريض**).
+import { INTERNAL_WARNING, usePublicBase } from "../../lib/publicUrl";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError } from "../../api";
@@ -180,7 +181,8 @@ function TipChannel({ onSaved }: { onSaved: (t: string) => void }) {
 }
 
 function PublicLink() {
-  const url = `${window.location.origin}/public/bulletins`;
+  const pb = usePublicBase();
+  const url = pb.url("/public/bulletins");
   const [copied, setCopied] = useState(false);
   return (
     <div className="fld">
@@ -190,6 +192,7 @@ function PublicLink() {
         <button type="button" className="btn sm" onClick={() => { navigator.clipboard?.writeText(url).then(() => setCopied(true)).catch(() => {}); }}>
           {copied ? "نُسخ" : "انسخ الرابط"}</button>
       </span>
+      {pb.internal("/public/bulletins") && <span className="msg warn" role="note">{INTERNAL_WARNING}</span>}
     </div>
   );
 }

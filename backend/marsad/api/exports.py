@@ -622,6 +622,13 @@ def export_claim(cid: int, request: Request, fmt: str = "docx", auto: bool = Fal
         raise HTTPException(403, "لا تملك صلاحية لهذه الصفحة. اطلبها من المدير.")
     _fmt(fmt, ("docx", "print", "json", "text", "xlsx"))
     d = claim_doc(db, request, cid)
+    if fmt != "json":  # علامة «تقرير داخلي» باسم من نزّله: لا يُرسل إلى فريق النشر أو الناشرين (r2 B11)
+        from marsad.core.arabic import date_ar
+        from marsad.db import utcnow
+
+        who = user.full_name or user.email
+        d.blocks.insert(0, ("notice", f"تقرير داخلي — لا يُنشر ولا يُرسل خارج الفريق. نزّله {who} في "
+                                      f"{date_ar(utcnow().astimezone(ex.context(db).tz))}. للنشر استعمل «حزمة جاهزة للنشر»."))
     # تقرير الادّعاء متاح لمن يرى الادّعاء (قرار للمراجعة)، ويُسجَّل من أخرجه وبأي صيغة
     from marsad.audit import record
 

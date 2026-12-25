@@ -489,13 +489,13 @@ def register(router: APIRouter) -> None:
     @router.post("/claims/{cid}/bundle")
     async def bundle(cid: int, request: Request, square: UploadFile | None = File(None), story: UploadFile | None = File(None),
                      link: str = Form(""), user: User = Depends(current_user), db: Session = Depends(get_db)):
-        """«حزمة جاهزة للنشر»: ملف ZIP فيه البطاقتان المربعة والعمودية ونص المشاركة وتقرير Word وClaimReview (إن وُجد رابط المقال)."""
+        """«حزمة جاهزة للنشر»: ملف ZIP فيه البطاقتان المربعة والعمودية ونص المشاركة و«كيف تحققنا للنشر» (Word من النص المفحوص)
+        وClaimReview (إن وُجد رابط المقال). التقرير الداخلي تنزيل منفصل باسم من نزّله."""
         _need(user, WORK)
         c = _claim(db, cid)
         v = core.current_verdict(c, approved_only=True)
         if v is None:
             raise HTTPException(422, "الحزمة لأحكام الشائعات المعتمدة فقط.")
-        from marsad.api.exports import claim_doc
         from marsad.core import exports as ex
         from marsad.core import naming
 
@@ -520,8 +520,11 @@ def register(router: APIRouter) -> None:
         from marsad.reach.cards import alt_text  # النص البديل للبطاقة لمنصات تقبله (r5 N7)
 
         files.append(("نص بديل.txt", alt_text(db, c).encode("utf-8")))
-        doc = ex.render(claim_doc(db, request, cid), "docx", ctx)
-        files.append((ex.file_name("تقرير ادعاء", c.text[:60], "docx", ctx, doc), doc))
+        # تقرير عام من النص المفحوص وحده؛ التقرير الداخلي (أسماء الفريق والملاحظات والتجاوزات) لا يدخل الحزمة أبدًا (r2 B11)
+        from marsad.deskx.public import public_report_doc
+
+        doc = ex.render(public_report_doc(db, c), "docx", ctx)
+        files.append((ex.file_name("كيف تحققنا للنشر", c.text[:60], "docx", ctx, doc), doc))
         cr = st.claimreview(db, c)
         note = ""
         if cr:

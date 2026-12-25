@@ -349,6 +349,7 @@ def decide(db: Session, user, c, name: str, by: str) -> dict:
         raise ValueError("اختر: استبدله بـ«مواطن» أو «مواطنة» أو «شخص»، أو أبقِه")
     d = decisions(c)
     before = d.get(name, "")
+    why = next((n["why"] for n in suspects(db, c, current_verdict_or_none(c)) if n["text"] == name), "")
     if by:
         d[name] = by
     else:
@@ -357,8 +358,40 @@ def decide(db: Session, user, c, name: str, by: str) -> dict:
     meta.pop(REVIEW_KEY, None)  # أي قرار جديد يحتاج تأكيدًا جديدًا
     c.meta = meta
     record(db, user, "public.privacy_keep" if by == "keep" else "public.privacy_replace", "claim", str(c.id),
-           {"name": name, "decision": before}, {"name": name, "decision": by})
+           {"name": name, "decision": before}, {"name": name, "decision": by, **({"rule": why} if why else {})})
     return review(db, c)
+
+
+def current_verdict_or_none(c):
+    from marsad.claims.core import current_verdict
+
+    return current_verdict(c, approved_only=True)
+
+
+def rule_precision(db: Session, days: int = 90) -> list[dict]:
+    """«دقة قواعد الخصوصية» (r3 I8): لكل قاعدة أبرزت اسمًا، كم مرة أبقاه المحرر وكم مرة استبدله، في آخر `days` يومًا.
+    من قرارات المحررين المسجّلة وحدها، دون أي نص أو اسم. لا يتغير شيء آليًا: الأرقام للمدير يقرر بها."""
+    from datetime import timedelta
+
+    from marsad.db import utcnow
+    from marsad.models.accounts import AuditLog
+
+    since = utcnow() - timedelta(days=days)
+    rows = db.scalars(select(AuditLog).where(AuditLog.action.in_(("public.privacy_keep", "public.privacy_replace")),
+                                             AuditLog.at >= since).limit(20000)).all()
+    agg: dict[str, dict] = {}
+    for a in rows:
+        after = a.after or {}
+        if not after.get("decision"):
+            continue
+        rule = after.get("rule") or "غير مسجّلة (قبل 25 ديسمبر)"
+        x = agg.setdefault(rule, {"rule": rule, "kept": 0, "replaced": 0})
+        x["kept" if after["decision"] == "keep" else "replaced"] += 1
+    out = []
+    for x in agg.values():
+        n = x["kept"] + x["replaced"]
+        out.append({**x, "total": n, "kept_pct": round(100 * x["kept"] / n) if n else 0})
+    return sorted(out, key=lambda x: -x["total"])
 
 
 def confirm(db: Session, user, c) -> dict:

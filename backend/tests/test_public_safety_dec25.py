@@ -274,3 +274,37 @@ def test_self_grant_notifies_other_admins(admin, make_client):
     notes = other.get("/api/me/notifications").json()
     rows = notes.get("items", notes) if isinstance(notes, dict) else notes
     assert any("منح" in (n.get("text") or "") and "نفسه" in (n.get("text") or "") for n in rows)
+
+
+# ---------- r2 B11: الحزمة الجاهزة للنشر دون التقرير الداخلي ----------
+
+def test_bundle_has_public_report_only_and_internal_report_is_watermarked(admin):
+    import io
+    import zipfile
+
+    cid = _claim(admin, "رفع سعر الخبز إلى دينار غدًا")
+    admin.post(f"/api/claims/{cid}/evidence", json={"kind": "link", "title": "اتصال بالناطق", "url": "https://moe.gov.jo/a",
+                                                    "note": "اتصلنا بالناطق الرسمي على 0791234567، ومصدر داخل الوزارة اسمه خالد"})
+    approve(admin, cid, "مفبرك", "لا قرار برفع سعر الخبز، ونفت الوزارة ذلك.")
+    png = b"\x89PNG\r\n\x1a\n" + b"0" * 100
+    r = admin.post(f"/api/claims/{cid}/bundle", files={"square": ("s.png", png, "image/png")})
+    assert r.status_code == 200, r.text
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    docx = next(n for n in z.namelist() if n.endswith(".docx"))
+    assert "كيف تحققنا" in docx and "تقرير ادعاء" not in docx
+    xml = zipfile.ZipFile(io.BytesIO(z.read(docx))).read("word/document.xml").decode("utf-8")
+    assert "0791234567" not in xml and "خالد" not in xml and "/claims/" not in xml and "مفبرك" in xml
+    r = admin.get(f"/api/export/claim/{cid}", params={"fmt": "text"})
+    assert r.status_code == 200 and "تقرير داخلي" in r.text
+
+
+# ---------- r3 I8: دقة قواعد الخصوصية من قرارات المحررين ----------
+
+def test_privacy_rule_precision_from_editor_decisions(admin):
+    cid = _claim(admin, "قال المواطن سامي العمري إن الجسر انهار، وأكد خالد المومني ذلك")
+    approve(admin, cid, "مضلل", "الجسر سليم، وفحصته الأمانة صباح اليوم.")
+    assert admin.post(f"/api/claims/{cid}/public-privacy", json={"name": "سامي العمري", "by": "مواطن"}).status_code == 200
+    assert admin.post(f"/api/claims/{cid}/public-privacy", json={"name": "خالد المومني", "by": "keep"}).status_code == 200
+    r = admin.get("/api/admin/privacy/precision").json()
+    assert sum(x["total"] for x in r["rules"]) == 2 and sum(x["kept"] for x in r["rules"]) == 1
+    assert all("سامي" not in x["rule"] and "خالد" not in x["rule"] for x in r["rules"])
