@@ -56,8 +56,6 @@ export function Tools() {
               {work && <li><Link to="/crisis" data-desk-link="crisis"><b>حدث جارٍ</b><span>غرفة لحدث كبير (منخفض، زلزال، حرب): شائعاته وأخباره وبلاغاته، وما نعرفه وما لم يُتحقق منه، وتسليم المناوبة.</span></Link></li>}
               {work && <li><Link to="/election" data-desk-link="election"><b>مكتب الانتخابات</b><span>اربط ادّعاءات المرشحين والنواب بأصحابها، واضبط الموسم الانتخابي والصمت، وجهّز ادّعاءات الحملات هذا الأسبوع.</span></Link></li>}
               {(can("claims.create") || can("cases.create")) && <li><Link to="/field" data-desk-link="field"><b>التقط من الميدان</b><span>صوّر بهاتفك في مكان الحدث، بختم بصمة الملف وموقعك إن شئت، ويُرفع حين يعود الاتصال.</span></Link></li>}
-              {work && <li><Link to="/prebunk" data-desk-link="prebunk"><b>تنبيه مسبق</b><span>قبل الامتحانات ورمضان والعواصف والانتخابات: «توقّعوا هذه الشائعة» بالحقيقة أولًا وتسمية الحيلة، من أحكام السنوات الماضية.</span></Link></li>}
-              {can("labs.use") && <li><Link to="/lab-tools" data-desk-link="lab-tools"><b>أدوات الصور الإضافية</b><span>قارن صورتين، وأين قد تكون الصورة من الظل، وصور YouTube المصغّرة، والبحث عن المكان بمعالمه.</span></Link></li>}
               {can("verdicts.approve") && <li><Link to="/legal" data-desk-link="legal"><b>المخاطر القانونية وحق الرد</b><span>الإنذارات والشكاوى المفتوحة و«الحفظ القانوني»، والشائعات التي لم يُسجَّل فيها تواصل مع صاحب الادّعاء.</span></Link></li>}
             </ul>
           </section>) : <Navigate to="/" replace />} />
@@ -78,7 +76,8 @@ function Msg({ m }: { m: { k: string; t: string } | null }) { return m ? <div cl
 // ---------- البلاغات ----------
 
 type Tip = { id: number; code: string; text: string; urls: string[]; media_id: number | null; media_kind: string; status: string;
-  claim_id: number | null; replied_at: string | null; reply_text: string; note: string; can_reply: boolean; received_at: string; matches?: number };
+  claim_id: number | null; replied_at: string | null; reply_text: string; note: string; can_reply: boolean; received_at: string; matches?: number;
+  group?: { count: number; ids: number[]; note: string } };
 const TIP_ST: Record<string, string> = { new: "جديد", claim: "صار شائعة", answered: "رُدّ عليه", rejected: "مرفوض" };
 
 function Tips() {

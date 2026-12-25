@@ -327,6 +327,7 @@ def tip_form_html(db: Session, error: str = "", values: dict | None = None) -> s
 <label for="c">كيف نتواصل معك؟ (اختياري: بريد أو هاتف)</label><input id="c" name="contact" maxlength="200" value="{escape(v.get('contact', ''))}">
 <p class="mu">نستعمله فقط لإخبارك بالنتيجة أو سؤالك عن المصدر.</p>
 <div class="hp" aria-hidden="true"><label for="w">لا تملأ هذا الحقل</label><input id="w" name="website" tabindex="-1" autocomplete="off"></div>
+{abuse.form_fields()}
 <button type="submit">أرسل البلاغ</button></form>
 <div class="box mu"><strong>الخصوصية:</strong> لا نستعمل ملفات تعريف (cookies) ولا أدوات تتبّع، ولا نحفظ عنوان جهازك.
 وسيلة التواصل اختيارية، وتُحفظ مشفّرة وتُمحى بعد 90 يومًا. لا ننشر اسمك ولا وسيلة تواصلك. البلاغ نفسه قد نحتفظ به بعد ذلك دون صاحبه.</div>

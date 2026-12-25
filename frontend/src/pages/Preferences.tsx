@@ -435,6 +435,7 @@ function Sessions() {
         </div>
       ))}
       {rows && rows.length > 1 && <div><button className="btn sm" onClick={others}>أنهِ كل الجلسات الأخرى</button></div>}
+      <QuickLock />
       <details onToggle={(e) => { if ((e.target as HTMLDetailsElement).open && !log) api<SecRow[]>("/api/me/security-log").then(setLog).catch(() => setLog([])); }}>
         <summary className="mu" style={{ cursor: "pointer" }}>سجل الأمان الخاص بي</summary>
         {log && !log.length && <p className="mu">لا شيء بعد.</p>}
