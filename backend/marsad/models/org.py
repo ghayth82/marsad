@@ -25,7 +25,11 @@ class ApiToken(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     uses: Mapped[int] = mapped_column(Integer, default=0)
     daily_limit: Mapped[int] = mapped_column(Integer, default=200, server_default="200")  # شائعات يرسلها الشريك في اليوم (0028)
-    quota: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {"day": "2026-12-24", "n": 3}
+    quota: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # {"day": "2026-12-24", "n": 3} (قديم؛ للعرض فقط)
+    # الحصة اليومية بعمودين يُحدَّثان بجملة UPDATE واحدة (0034) فلا يتجاوزها طلبان متزامنان على PostgreSQL
+    quota_day: Mapped[str] = mapped_column(String(10), default="", server_default="")
+    quota_n: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    allow_ips: Mapped[list | None] = mapped_column(JSON, nullable=True)  # عناوين أو شبكات مسموحة (فارغ = أي عنوان)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
@@ -74,3 +78,20 @@ class Correction(Base):
     by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     public: Mapped[bool] = mapped_column(Boolean, default=True)
     at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
+
+
+class ApprovalRequest(Base):
+    """عملية حساسة تنتظر موافقة شخص ثانٍ (قاعدة «العينين الأربع»، 0034)."""
+
+    __tablename__ = "approval_requests"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    action: Mapped[str] = mapped_column(String(60))
+    summary: Mapped[str] = mapped_column(String(400), default="")
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(12), default="pending", index=True)  # pending | approved | rejected | done
+    requested_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

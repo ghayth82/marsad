@@ -25,7 +25,7 @@ from marsad.models.classroom import (  # noqa: F401
     Certificate, ClassInvite, HintUse, PeerReview,
 )
 from marsad.models.tools import OfficialFigure, Promise, Snapshot, Tip  # noqa: F401
-from marsad.models.org import ApiToken, Correction, Webhook, WebhookDelivery  # noqa: F401
+from marsad.models.org import ApiToken, ApprovalRequest, Correction, Webhook, WebhookDelivery  # noqa: F401
 from marsad.models.campaigns import Campaign  # noqa: F401
 from marsad.models.desk import Contact, ContactLink, ContactLog, ContactShare, InfoRequest, PrepublishCheck, Translation  # noqa: F401
 from marsad.models.observatory import Bulletin, ClaimPlace, SeasonRule, VerificationNote  # noqa: F401

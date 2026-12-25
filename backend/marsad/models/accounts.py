@@ -157,3 +157,5 @@ class AuditLog(Base):
     before: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     after: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     ip: Mapped[str] = mapped_column(String(64), default="")
+    # بصمة متسلسلة (0034): sha256 من بصمة السطر السابق ومحتوى هذا السطر؛ يختمها العامل بالترتيب (marsad.audit.seal)
+    chain_hash: Mapped[str] = mapped_column(String(64), default="", server_default="")
