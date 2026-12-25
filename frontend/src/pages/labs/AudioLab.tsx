@@ -15,6 +15,7 @@ export function AudioNav() {
       <NavLink to="/audio-lab" end className={({ isActive }) => (isActive ? "on" : "")}>افحص تسجيلًا</NavLink>
       <NavLink to="/tools/transcripts" className={({ isActive }) => (isActive ? "on" : "")}>تفريغ التسجيلات</NavLink>
       <NavLink to="/live-session" className={({ isActive }) => (isActive ? "on" : "")}>جلسة مباشرة</NavLink>
+      <NavLink to="/audio-sources" className={({ isActive }) => (isActive ? "on" : "")}>البث الصوتي</NavLink>
     </nav>
   );
 }

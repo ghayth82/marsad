@@ -14,6 +14,7 @@ import { type Attached, Checks, fileUrl, fmt, gradePill, gradeText, hasText, lab
 import { Keyframes } from "./Keyframes";
 import { PlaceTime } from "./PlaceTime";
 import { Sealed } from "../../ui/Sealed";
+import { ImageExtras, TipLocationGate } from "../reach/Reach";
 import { GraphicGuard, GraphicToggle } from "../newsroom/Widgets";
 
 const ENGINE_NAMES = ["Google Lens", "TinEye", "Yandex", "Bing", "غير ذلك"];
@@ -132,6 +133,13 @@ function Origin({ m, claimId, tools, onChange }: { m: Media; claimId?: number; t
   );
 }
 
+const gpsRow = (gps: { lat: number; lon: number }) => (
+  <div className="row">
+    <span className="f">موقع الالتقاط<br /><span className="mu" dir="ltr" style={{ fontSize: 12 }}>{gps.lat}, {gps.lon}</span></span>
+    <a className="btn sm" href={mapUrl(gps)} target="_blank" rel="noreferrer noopener">افتح في الخريطة</a>
+  </div>
+);
+
 export function MediaLab() {
   const { id } = useParams();
   const nav = useNavigate();
@@ -193,17 +201,13 @@ export function MediaLab() {
               {ela?.result.heatmap && <label style={{ fontSize: 13 }}><input type="checkbox" checked={heat} onChange={(e) => setHeat(e.target.checked)} /> اعرض خريطة مواضع التعديل المحتملة (مؤشر فقط)</label>}
             </section>
             {(m.kind === "image" || m.kind === "video") && <Origin key={m.id} m={m} claimId={claimId} tools={tools} onChange={setM} />}
+            {m.kind === "image" && <ImageExtras m={m} onChange={() => api<Media>(`/api/labs/media/${m.id}`).then(setM)} />}
             {m.kind === "image" && (taken || saved || gps) && (
               <section className="card" aria-label="متى وأين التُقطت">
                 <h2>متى وأين التُقطت (حسب بيانات الصورة)</h2>
                 {taken && <div className="row"><span className="f">تاريخ الالتقاط</span><b>{fmtDateTimeAr(taken)}</b></div>}
                 {!taken && saved && <div className="row"><span className="f">آخر حفظ للملف<br /><span className="mu" style={{ fontSize: 12 }}>ليس تاريخ التقاط: يكتبه برنامج التحرير عند الحفظ، وهو أضعف.</span></span><b>{fmtDateTimeAr(saved)}</b></div>}
-                {gps && (
-                  <div className="row">
-                    <span className="f">موقع الالتقاط<br /><span className="mu" dir="ltr" style={{ fontSize: 12 }}>{gps.lat}, {gps.lon}</span></span>
-                    <a className="btn sm" href={mapUrl(gps)} target="_blank" rel="noreferrer noopener">افتح في الخريطة</a>
-                  </div>
-                )}
+                {gps && (m.origin === "tip" ? <TipLocationGate mid={m.id}>{gpsRow(gps)}</TipLocationGate> : gpsRow(gps))}
                 <span className="mu" style={{ fontSize: 12 }}>البيانات الوصفية تُعدَّل بسهولة وتحذفها أغلب المنصات: مؤشر لا يكفي وحده للحكم.</span>
               </section>
             )}

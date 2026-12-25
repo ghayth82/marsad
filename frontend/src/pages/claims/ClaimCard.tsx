@@ -31,6 +31,7 @@ import { PREPUBLISH_STATE, openPrepublish, PrepublishPanel, PrepublishRecord, pr
 import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
 import { ASSISTANT_PILL, ASSISTANT_SETUP, assistantState, type AssistantState } from "../engines/types";
+import { CuesPanel, ImpactPanel } from "../reach/Reach";
 
 type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string };
 type Proposal = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string;
@@ -320,6 +321,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
         <MoreTabs tabs={[
           { key: "work", label: "العمل", body: <>
             {/* أول ما يُفحص قبل جمع الأدلة */}
+            <CuesPanel cid={c.id} text={c.text} />
             <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
             <section className="card">
               <h2>البيان الرسمي</h2>
@@ -346,6 +348,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
           </> },
           { key: "publish", label: "النشر", body: <>
             {c.has_approved && worker && <ReachPanel cid={c.id} canSend={can("verdicts.approve")} />}
+            {c.has_approved && worker && <ImpactPanel cid={c.id} />}
             {approved && worker ? <ResultCard cid={c.id} extra={(d, link, el) => <BundleButton cid={c.id} render={async () => ({ ...(await cardImages(d, link, el)), link })} />} />
               : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
             {approved && worker && <ReplyTemplates cid={c.id} />}

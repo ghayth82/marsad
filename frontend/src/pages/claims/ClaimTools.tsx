@@ -5,8 +5,9 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
 import "../../styles/export.css";
-import { layoutFooter, safeZone } from "./cardLayout";
 import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
+import { SIZE_AR, amberFor, cardDims, dataUrlBytes, drawWide, loadImage, overlay, pngWithText, type CardOpts, type CardSize } from "./cardExtras";
+import { layoutFooter, safeZone } from "./cardLayout";
 
 export type FactCheck = { checked_at: string; configured: boolean; error: string; note?: string;
   global: { claim: string; claimant: string; publisher: string; rating: string; date: string; url: string; title: string }[];
@@ -148,16 +149,23 @@ function clip(lines: string[], n: number): string[] {
 
 /** البطاقة بترتيب «الحقيقة أولًا» (شطيرة الحقيقة): الحكم وسطر الحقيقة بأكبر خط، ثم «يُتداول:» بخط أصغر باهت ومشطوب،
  * ثم «كيف تحققنا» (في العمودية)، ثم التصحيح، ثم اسم الجهة ورابط المقال. styleEl: أحد الأنماط الثلاثة. */
-export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean, styleEl?: Element) {
-  const W = 1080, H = tall ? 1920 : 1080;
-  cv.width = W; cv.height = H;
-  const ctx = cv.getContext("2d")!;
+export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boolean, styleEl?: Element, opts: CardOpts = {}) {
+  const size: CardSize = opts.size ?? (tall ? "story" : "square");
+  tall = size === "story";
+  const [W, H] = cardDims(size);
   const css = getComputedStyle(styleEl || document.querySelector(".app") || document.body);
   const v = (k: string, f: string) => css.getPropertyValue(k).trim() || f;
   const bg = v("--sf", "#ffffff"), tx = v("--tx", "#18202a"), mu = v("--mu", "#5b6673");
+  const vc = verdictColor(d.label);
+  if (size === "wide") {  // معاينة الرابط 1200×630 (Open Graph)
+    drawWide(cv, d, { bg, tx, mu, band: vc.bg, fg: vc.fg });
+    overlay(cv.getContext("2d")!, W, H, { ...opts, stamp: null }, mu, vc.bg, d.label);
+    return;
+  }
+  cv.width = W; cv.height = H;
+  const ctx = cv.getContext("2d")!;
   const font = (w: number, s: number) => `${w} ${s}px "Noto Sans Arabic", "IBM Plex Sans Arabic", sans-serif`;
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
-  const vc = verdictColor(d.label);
   ctx.fillStyle = vc.bg; ctx.fillRect(0, 0, W, 18);
   ctx.direction = "rtl"; ctx.textAlign = "right";
   const R = W - 80, max = W - 160;
@@ -200,39 +208,56 @@ export function draw(cv: HTMLCanvasElement, d: CardData, link: string, tall: boo
     const room = Math.max(0, Math.floor((bottom - y) / 54));
     for (const l of clip(wrap(ctx, d.how, W - 180), room)) { y += 54; ctx.fillText(l, R - 24, y); }
   }
-  if (corrLines.length) {  // سطران فوق التذييل مباشرة
-    ctx.fillStyle = "#B45309"; ctx.font = font(600, 30);
+  if (opts.stamp) overlay(ctx, W, H, { stamp: opts.stamp, stampNote: opts.stampNote }, mu, vc.bg, d.label, { top: y + 40, bottom: bottom - 20 });
+  if (corrLines.length) {  // سطران، وبكهرماني فاتح على الخلفية الداكنة (التباين ≈ 8:1)، فوق التذييل مباشرة
+    ctx.fillStyle = amberFor(bg); ctx.font = font(600, 30);
     corrLines.forEach((l, i) => ctx.fillText(l, R, corrTop + 30 + i * 40));
   }
   ctx.fillStyle = mu; ctx.font = font(600, foot.org.size);
   for (const l of foot.org.lines) ctx.fillText(l.text, R, l.y);
   if (foot.url) { ctx.direction = "ltr"; ctx.font = font(600, 28); ctx.fillText(foot.url.text, R, foot.url.y); ctx.direction = "rtl"; }
+  overlay(ctx, W, H, { code: opts.code, logo: opts.logo }, mu, vc.bg, d.label);
 }
 
 /** البطاقتان المربعة والعمودية صورتين (للحزمة الجاهزة للنشر)، بالنمط المختار. */
-export async function cardImages(d: CardData, link: string, styleEl?: Element): Promise<{ square: Blob | null; story: Blob | null }> {
+export async function cardImages(d: CardData, link: string, styleEl?: Element, opts: CardOpts = {}): Promise<{ square: Blob | null; story: Blob | null }> {
   await document.fonts.ready;
-  const one = (tall: boolean) => new Promise<Blob | null>((res) => { const cv = document.createElement("canvas"); draw(cv, d, link, tall, styleEl); cv.toBlob(res, "image/png"); });
+  const one = (tall: boolean) => new Promise<Blob | null>((res) => { const cv = document.createElement("canvas"); draw(cv, d, link, tall, styleEl, opts); cv.toBlob(res, "image/png"); });
   return { square: await one(false), story: await one(true) };
 }
+
+type CardReach = { alt: string; has_logo?: boolean; media?: { id: number; url: string; note?: string } | null; stamp_blocked?: string };
 
 const STYLES = [{ k: "c", ar: "التحقيق" }, { k: "b", ar: "التحريري" }, { k: "a", ar: "الليلي" }] as const;
 
 export function ResultCard({ cid, extra }: { cid: number; extra?: (d: CardData, link: string, styleEl?: Element) => React.ReactNode }) {
   const [d, setD] = useState<CardData | null>(null);
-  const [tall, setTall] = useState(false);
+  const [size, setSize] = useState<CardSize>("square");
+  const tall = size === "story";
+  const [rx, setRx] = useState<CardReach | null>(null);
+  const [stampOn, setStampOn] = useState(false);
+  const [imgs, setImgs] = useState<{ logo: HTMLImageElement | null; stamp: HTMLImageElement | null }>({ logo: null, stamp: null });
   const [link, setLink] = useState("");
   const [style, setStyle] = useState<"a" | "b" | "c">("c");
-  const [copied, setCopied] = useState<"" | "ok" | "manual">("");
+  const [copied, setCopied] = useState<"" | "ok" | "manual" | "alt" | "alt-manual">("");
   const ref = useRef<HTMLCanvasElement>(null);
   const probe = useRef<HTMLDivElement>(null);
   const load = () => api<CardData>(`/api/claims/${cid}/card`).then(setD).catch(() => setD(null));
   useEffect(() => { load(); }, [cid]);  // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
+    api<CardReach>(`/api/reach/claims/${cid}`).then(async (r) => {
+      setRx(r);
+      const logo = r.has_logo ? await loadImage("/api/reach/logo") : null;
+      const stamp = r.media && !r.stamp_blocked ? await loadImage(r.media.url) : null;
+      setImgs({ logo, stamp });
+    }).catch(() => setRx(null));
+  }, [cid]);
+  const opts = (code = ""): CardOpts => ({ size, code, logo: imgs.logo, stamp: stampOn && size !== "square" ? imgs.stamp : null, stampNote: rx?.media?.note });
+  useEffect(() => {
     if (!d || !ref.current) return;
     const cv = ref.current, el = probe.current ?? undefined;
-    document.fonts.ready.then(() => draw(cv, d, link, tall, el));
-  }, [d, tall, link, style]);
+    document.fonts.ready.then(() => draw(cv, d, link, tall, el, opts("•••-•••")));
+  }, [d, size, link, style, imgs, stampOn]);  // eslint-disable-line react-hooks/exhaustive-deps
   if (!d) return null;
   const blocked = !!d.privacy?.needs_review;
   return (
@@ -245,8 +270,7 @@ export function ResultCard({ cid, extra }: { cid: number; extra?: (d: CardData, 
       <OutHints orgSetup={d.org_setup} linkHint={d.link ? "" : d.link_hint} />
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <div className="seg" role="group" aria-label="المقاس">
-          <button className={!tall ? "on" : ""} aria-pressed={!tall} onClick={() => setTall(false)}>مربعة</button>
-          <button className={tall ? "on" : ""} aria-pressed={tall} onClick={() => setTall(true)}>عمودية</button>
+          {(["square", "feed", "story"] as const).map((k) => <button key={k} className={size === k ? "on" : ""} aria-pressed={size === k} onClick={() => setSize(k)}>{SIZE_AR[k]}</button>)}
         </div>
         <div className="seg" role="group" aria-label="نمط البطاقة">
           {STYLES.map((s) => <button key={s.k} className={style === s.k ? "on" : ""} aria-pressed={style === s.k} onClick={() => setStyle(s.k)}>{s.ar}</button>)}
@@ -254,11 +278,27 @@ export function ResultCard({ cid, extra }: { cid: number; extra?: (d: CardData, 
       </div>
       <div ref={probe} className="app" data-pattern={style} data-dark={style === "a" ? "1" : "0"} aria-hidden="true" style={{ display: "none" }} />
       {!d.link && <input className="inp" dir="ltr" placeholder="رابط مختصر لما نشرته (اختياري)" value={link} onChange={(e) => setLink(e.target.value.slice(0, 60))} aria-label="الرابط على البطاقة" />}
-      <canvas ref={ref} role="img" aria-label={`بطاقة: ${d.label_full || d.label}. ${d.truth ?? ""}`} style={{ width: "100%", maxWidth: tall ? 240 : 360, border: "1px solid var(--bd)", borderRadius: 8, alignSelf: "center" }} />
-      <button className="btn sm pri" disabled={blocked} onClick={() => {
-        const a = document.createElement("a"); a.download = (tall ? d.files?.story : d.files?.square) ?? `بطاقة نتيجة ${tall ? "عمودية" : "مربعة"} - ادعاء ${cid}.png`;
-        a.href = ref.current!.toDataURL("image/png"); a.click(); noteCopied(cid, tall ? "story" : "square");
-      }}>نزّل البطاقة ({tall ? "عمودية" : "مربعة"}، النمط {STYLES.find((s) => s.k === style)?.ar})</button>
+      {rx?.media && (rx.stamp_blocked ? <span className="mu" data-stamp-blocked>{rx.stamp_blocked}</span>
+        : <label className="chk" data-stamp><input type="checkbox" checked={stampOn} onChange={(e) => setStampOn(e.target.checked)} />أضف صورة الشائعة مختومة (الطولية والعمودية، نسخة دون بيانات الموقع)</label>)}
+      <canvas ref={ref} role="img" aria-label={rx?.alt || `بطاقة: ${d.label_full || d.label}. ${d.truth ?? ""}`} style={{ width: "100%", maxWidth: tall ? 240 : size === "feed" ? 300 : 360, border: "1px solid var(--bd)", borderRadius: 8, alignSelf: "center" }} />
+      <button className="btn sm pri" disabled={blocked} onClick={async () => {
+        // رمز التحقق يُطبع على البطاقة المنزّلة، والنص البديل يُكتب داخل الملف
+        let code = "";
+        try { code = (await api<{ code: string }>(`/api/reach/claims/${cid}/card-code`, { method: "POST", body: { size } })).code; } catch { code = ""; }
+        const cv = ref.current!;
+        await document.fonts.ready; draw(cv, d, link, tall, probe.current ?? undefined, opts(code));
+        const bytes = pngWithText(dataUrlBytes(cv.toDataURL("image/png")), rx?.alt || "");
+        const a = document.createElement("a");
+        a.download = (size === "story" ? d.files?.story : size === "square" ? d.files?.square : undefined) ?? `بطاقة نتيجة ${SIZE_AR[size]} - ادعاء ${cid}.png`;
+        a.href = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "image/png" })); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        noteCopied(cid, size === "story" ? "story" : "square");
+        draw(cv, d, link, tall, probe.current ?? undefined, opts("•••-•••"));
+      }}>نزّل البطاقة ({SIZE_AR[size]}، النمط {STYLES.find((s) => s.k === style)?.ar})</button>
+      {rx?.alt && <button className="btn sm" disabled={blocked} data-alt-copy onClick={async () => {
+        try { await navigator.clipboard.writeText(rx.alt); setCopied("alt"); } catch { setCopied("alt-manual"); }
+      }}>انسخ النص البديل</button>}
+      {copied === "alt" && <div className="msg ok" role="status">نُسخ النص البديل. الصقه في خانة «النص البديل» عند نشر الصورة على إكس أو فيسبوك أو إنستغرام.</div>}
+      {copied === "alt-manual" && <div className="share-text" aria-label="النص البديل">{rx?.alt}</div>}
       <button className="btn sm" disabled={blocked} onClick={async () => {
         try { await navigator.clipboard.writeText(shareText(d, link)); setCopied("ok"); } catch { setCopied("manual"); }
         noteCopied(cid, "share");

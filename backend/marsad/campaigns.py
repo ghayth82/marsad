@@ -411,7 +411,7 @@ def detect_slow(posts: list[Post], window_hours: float, min_accounts: int, simil
 
 
 TIER_AR = {"copy": "نص منسوخ", "near": "حسابات متقاربة (شبه نسخ)", "slow": "نشر متقطّع على أيام (نص منسوخ)",
-           "image": "الصورة نفسها دون نص"}
+           "image": "الصورة نفسها دون نص", "link": "الرابط نفسه من حسابات مختلفة"}
 HIDDEN_NOTE = "في بعض المنشورات حروف مخفية أو فارسية مدسوسة، وهي حيلة معروفة للتهرّب من كشف النسخ"
 
 
@@ -492,6 +492,10 @@ def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
     taken = {i for f in found for i in f["item_ids"]}
     found += [f for f in detect_slow(posts, s["window_hours"], s["min_accounts"], s["similarity"])
               if not taken & set(f["item_ids"])]
+    from marsad.reach.coord import detect_links  # الرابط الخارجي نفسه بعد فك الروابط المختصرة (r1 N7)
+
+    taken = {i for f in found for i in f["item_ids"]}
+    found += [f for f in detect_links(recent, s["window_hours"], s["min_accounts"]) if not taken & set(f["item_ids"])]
     existing = list(db.scalars(select(Campaign).where(Campaign.detected_at >= since - timedelta(days=7))))
     by_item: dict[int, Campaign] = {}
     for c in existing:
@@ -527,7 +531,7 @@ def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
         made += 1
         if notify:
             mins = (f["last_at"] - f["first_at"]).total_seconds() / 60
-            what = {"near": "نصًا متقاربًا في مفرداته (شبه نسخ)", "image": "الصورة نفسها دون نص",
+            what = {"near": "نصًا متقاربًا في مفرداته (شبه نسخ)", "image": "الصورة نفسها دون نص", "link": "الرابط نفسه",
                     "slow": "النص نفسه متقطّعًا على أيام"}.get(f.get("tier"), "نصًا متقاربًا")
             if f.get("hidden"):
                 what += " (وفي بعضها حروف مخفية)"

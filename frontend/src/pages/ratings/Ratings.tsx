@@ -1,6 +1,7 @@
 // الشاشة 12: تقييم المواقع — داخلي فقط.
 import { useEffect, useState } from "react";
 import { Link, Route, Routes, useNavigate, useParams } from "react-router-dom";
+import { SiteNetworks } from "../reach/Reach";
 import { api } from "../../api";
 import { LoadState, NotFound, useLoad } from "../../ui/LoadState";
 import { useCan } from "../../session";
@@ -106,6 +107,7 @@ function Ranking() {
           </details>
         )}
       </section>
+      <div className="side"><SiteNetworks /></div>
     </div>
   );
 }

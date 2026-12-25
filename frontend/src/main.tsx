@@ -69,6 +69,10 @@ const PAGES = {
   Election: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.Election as ComponentType })),
   Field: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.Field as ComponentType })),
   LegalRegister: () => import("./pages/deskx/DeskTools").then((m) => ({ default: m.LegalRegister as ComponentType })),
+  // الوصول والتفاعل وأدوات الصور الإضافية (K6)
+  Prebunks: () => import("./pages/reach/Reach").then((m) => ({ default: m.Prebunks as ComponentType })),
+  LabTools: () => import("./pages/reach/Reach").then((m) => ({ default: m.LabTools as ComponentType })),
+  AudioSources: () => import("./pages/reach/Reach").then((m) => ({ default: m.AudioSources as ComponentType })),
 };
 function page(name: keyof typeof PAGES) {
   // ملف لم يصل يُطلب مرتين أخريين، ثم «تعذّر تحميل هذه الصفحة — أعد المحاولة» بدل شاشة بيضاء (K4)
@@ -168,6 +172,9 @@ function Routed() {
         <Route path="election/:id?" element={allowed.has("/election") ? <Election /> : <Forbidden />} />
         <Route path="field" element={allowed.has("/field") ? <Field /> : <Forbidden />} />
         <Route path="legal" element={allowed.has("/legal") ? <LegalRegister /> : <Forbidden />} />
+        <Route path="prebunk" element={allowed.has("/prebunk") ? <Prebunks /> : <Forbidden />} />
+        <Route path="lab-tools/:tool?" element={allowed.has("/lab-tools") ? <LabTools /> : <Forbidden />} />
+        <Route path="audio-sources" element={allowed.has("/audio-sources") ? <AudioSources /> : <Forbidden />} />
         <Route path="search" element={<Search />} />
         <Route path="item/:id" element={allowed.has("/live") || allowed.has("/stories") || allowed.has("/entities") ? <ItemPage /> : <Forbidden />} />
         <Route path="ratings/*" element={allowed.has("/ratings") ? <Ratings /> : <Forbidden />} />
