@@ -157,7 +157,11 @@ def _store_in_session(db: Session, token: str | None, priv: bytes) -> None:
 
 def on_password(db: Session, user: User, password: str, token: str | None) -> str:
     """بعد دخول أو قبول دعوة أو إعداد (كلمة المرور معروفة الآن): يفتح الخزنة في الجلسة، وينشئ المفتاح أول مرة،
-    وينقل ما يمكن نقله من المصادر القديمة. يُرجع الحالة: ready | needs_recovery."""
+    وينقل ما يمكن نقله من المصادر القديمة. يُرجع الحالة: ready | needs_recovery | locked."""
+    from marsad.auth.travel import vault_locked
+
+    if vault_locked(db, user):  # «القفل السريع»: لا يفتح الدخول بكلمة المرور الدفتر حتى يُرفع القفل برمز الرجوع
+        return "locked"
     priv = None
     if user.contacts_pub:
         priv = _unwrap_priv(user.contacts_priv_pw, password)
@@ -214,6 +218,10 @@ def unlock(db: Session, user: User, password: str, token: str | None) -> str:
         PasswordHasher().verify(user.password_hash or "", password)
     except (VerifyMismatchError, InvalidHashError):
         raise VaultLocked("كلمة المرور غير صحيحة") from None
+    from marsad.auth.travel import vault_locked
+
+    if vault_locked(db, user):
+        raise VaultLocked("«القفل السريع» مفعّل: ارفعه أولًا برمز الرجوع من «تفضيلاتي ← الجلسات والأجهزة»")
     return on_password(db, user, password, token)
 
 

@@ -144,6 +144,11 @@ def export(fmt: str = "xlsx", user: User = Depends(use), db: Session = Depends(g
     rows = [svc.data_of(c, ring) | {"id": c.id, "last": c.last_contacted_at} for c in vis]
     rows = [d for d in rows if not d.get("locked")]
     record(db, user, "contacts.export", "contact", "", None, {"fmt": fmt, "count": len(rows)})
+    if len(rows) >= 20:  # تصدير كبير من دفتر المصادر يصل تنبيهًا لبقية المدراء والمحرّرين (K2)
+        from marsad.org import sensitive
+
+        record(db, user, "export.large", "contact", "", None, {"what": "دفتر المصادر", "count": len(rows)})
+        sensitive.alert(db, user, "export.large", f"صدّر {len(rows)} مصدرًا من دفتر المصادر")
     db.commit()
     if fmt == "vcf":
         raw = "\r\n".join(svc.vcard(d) for d in rows).encode("utf-8")
@@ -387,6 +392,11 @@ def vault_unlock(body: VaultPassIn, request: Request, user: User = Depends(curre
         st = vault.unlock(db, user, body.password, _token(request))
     except vault.VaultLocked as e:
         _fail(e, 403)
+    from marsad.org import sensitive
+
+    if st == "ready" and sensitive.off_hours():  # فتح الدفتر خارج ساعات العمل يصل تنبيهًا (K2)
+        record(db, user, "vault.unlock_off_hours", "user", str(user.id))
+        sensitive.alert(db, user, "vault.unlock_off_hours", "فتح دفتر المصادر خارج ساعات العمل")
     db.commit()
     if st == "needs_recovery":
         raise HTTPException(409, "تغيّرت كلمة مرورك منذ أُقفل الدفتر (إعادة تعيين من المدير؟). افتحه برمز الاسترداد.")

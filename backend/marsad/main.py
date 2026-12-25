@@ -382,6 +382,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import deskx as deskx_api; app.include_router(deskx_api.router); app.include_router(deskx_api.public)  # noqa: E702 — أدوات المكتب (J5)
     from marsad.api import privacy as privacy_api; app.include_router(privacy_api.router)  # noqa: E702 — الخصوصية (J1)
     from marsad.api import editorial as editorial_api; app.include_router(editorial_api.router)  # noqa: E702 — الملاحظات الداخلية والاعتراضات (J2)
+    from marsad.api import security as security_api; app.include_router(security_api.router)  # noqa: E702 — الأمان والموافقة الثانية والقفل السريع (K2)
 
     if static_dir is None:
         from marsad.core.paths import app_home

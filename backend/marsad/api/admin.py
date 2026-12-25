@@ -358,8 +358,18 @@ def get_privacy(_: User = Depends(manage_system), db: Session = Depends(get_db))
 
 @router.put("/settings/privacy")
 def put_privacy(body: PrivacyIn, actor: User = Depends(manage_system), db: Session = Depends(get_db)):
-    from marsad.engines.service import PRIVACY_KEY
+    from marsad.audit import record
+    from marsad.engines.service import PRIVACY_KEY, block_cloud_personal
+    from marsad.org import sensitive
 
+    if not body.block_cloud_case_data and block_cloud_personal(db):  # رفع المنع حساس: تنبيه، وموافقة ثانية إن فُعّلت (K2)
+        try:
+            sensitive.gate(db, actor, "privacy.cloud_unblock", "السماح بإرسال بيانات التحقيقات إلى خدمات سحابية", {})
+        except sensitive.NeedsApproval as e:
+            db.commit()
+            return sensitive.accepted(e)
+        record(db, actor, "privacy.cloud_unblock", "setting", PRIVACY_KEY)
+        sensitive.alert(db, actor, "privacy.cloud_unblock", "سمح بإرسال بيانات التحقيقات والمصادر إلى خدمات سحابية")
     rbac.set_setting(db, PRIVACY_KEY, body.block_cloud_case_data, actor)
     db.commit()
     return {"block_cloud_case_data": body.block_cloud_case_data}
@@ -785,6 +795,10 @@ def transfer_export(body: TransferIn, actor: User = Depends(require("system.mana
     from marsad.audit import record
 
     record(db, actor, "transfer.export", "file", name, after={"tables": sum(m["tables"].values()), "files": m["files"]})
+    from marsad.org import sensitive
+
+    record(db, actor, "export.large", "file", name, None, {"what": "نقل البرنامج", "count": sum(m["tables"].values())})
+    sensitive.alert(db, actor, "export.large", f"صدّر حزمة نقل البرنامج كاملة ({sum(m['tables'].values())} سجلًا)")
     db.commit()
     return {"name": name, "path": str(out), "size": out.stat().st_size, "records": sum(m["tables"].values()), "files": m["files"],
             "encrypted": True, "expires_hours": transfer.EXPORT_TTL_HOURS,

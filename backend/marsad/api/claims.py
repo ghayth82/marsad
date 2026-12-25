@@ -108,8 +108,20 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool =
         # ما سُجّل للتو قد لا يكون فُهرس بعد (طابور الفهرسة مشغول): يُضاف من القاعدة في أول القائمة
         seen = {c.id for c in rows}
         fresh = [c for c in db_query(utcnow() - timedelta(minutes=10)) if c.id not in seen]
-        return _with_names(db, [claim_row(c) for c in (fresh + rows)[:limit]])
-    return _with_names(db, [claim_row(c) for c in db_query()])
+        return _with_names(db, [claim_row(c) for c in _travel((fresh + rows)[:limit], db, user)])
+    return _with_names(db, [claim_row(c) for c in _travel(db_query(), db, user)])
+
+
+def _travel(rows: list[Claim], db: Session, user: User) -> list[Claim]:
+    """«القفل السريع»: الشائعات الحساسة (السرية، وما يذكر أشخاصًا عاديين، والمرتبطة بتحقيق) لا تظهر لصاحب القفل حتى يرفعه."""
+    from marsad.auth.travel import hiding
+
+    if not rows or not hiding(db, user):
+        return rows
+    from marsad.org.public_api import withheld
+
+    hide = withheld(db, rows)
+    return [c for c in rows if c.id not in hide]
 
 
 def _with_names(db: Session, rows: list[dict]) -> list[dict]:
@@ -181,6 +193,8 @@ _register_standards(router)  # المسارات الثابتة (/claims/glossary
 @router.get("/claims/{cid}")
 def claim(cid: int, request: Request, user: User = Depends(viewer), db: Session = Depends(get_db)):
     c = db.get(Claim, cid) or _404()
+    if not _travel([c], db, user):
+        _404()
     first = db.get(Item, c.first_item_id) if c.first_item_id else None
     official = db.get(Item, c.official_item_id) if c.official_item_id else None
     sugg = [db.get(Item, i) for i in (c.meta or {}).get("suggestions", [])]

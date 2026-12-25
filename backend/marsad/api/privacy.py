@@ -103,6 +103,14 @@ def _date(s: str | None) -> datetime | None:
 
 @router.post("/admin/privacy/senders/grants")
 def add_grant(body: GrantIn, user: User = Depends(admin), db: Session = Depends(get_db)):
+    from marsad.org import sensitive
+
+    try:  # موافقة شخص ثانٍ إن فعّلها المدير في «الأمان» (K2)
+        sensitive.gate(db, user, "senders.grant", f"منح «رؤية أرقام المرسلين» ({body.subject} {body.subject_id})",
+                       {"subject": body.subject, "subject_id": body.subject_id})
+    except sensitive.NeedsApproval as e:
+        db.commit()
+        return sensitive.accepted(e)
     try:
         senders.grant(db, user, body.subject, body.subject_id, _date(body.expires_at))
     except senders.SenderError as e:

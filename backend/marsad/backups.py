@@ -354,7 +354,8 @@ def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, 
             header = {"format": FORMAT, "app": "marsad", "created_at": datetime.now(timezone.utc).isoformat(), "package": name,
                       "revision": revision, "encrypted": bool(box), "kdf": KDF if box else None, "secret_id": _secret_id(),
                       "items": sorted([f"db:{g}" for g in dbs] + [f"files:{g}" for g in file_groups]),
-                      "auto_added": sorted(f"db:{g}" for g in dbs_all - dbs), "tables": counts, "files": files_meta}
+                      "auto_added": sorted(f"db:{g}" for g in dbs_all - dbs), "tables": counts, "files": files_meta,
+                      "audit_head": _audit_head(engine)}  # رأس سجل العمليات المتسلسل: يكشف لاحقًا حذف سطور من آخره
             z.writestr("header.json", json.dumps(header, ensure_ascii=False, indent=1))
     except BaseException:
         tmp.unlink(missing_ok=True)  # لا يبقى نصف نسخة بجانب النسخ السليمة
@@ -367,6 +368,12 @@ def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, 
         if box:
             _drop_legacy_names(store_dir)
     return {"file": str(out), "size": out.stat().st_size, "tables": sum(counts.values()), "files": sum(files_meta.values())}
+
+
+def _audit_head(engine: Engine) -> dict:
+    from marsad.audit import engine_head
+
+    return engine_head(engine)
 
 
 def _drop_legacy_names(store_dir: Path) -> int:

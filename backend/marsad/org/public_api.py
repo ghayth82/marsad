@@ -24,7 +24,9 @@ from marsad.db import utcnow
 from marsad.models import User
 from marsad.models.org import ApiToken, Webhook, WebhookDelivery
 
-SCOPES = {"verdicts.read": "قراءة الأحكام المعتمدة", "claims.read": "قراءة الشائعات", "claims.write": "إنشاء شائعة"}
+SCOPES = {"verdicts.read": "قراءة الأحكام المعتمدة", "claims.read": "قراءة الشائعات ذات الحكم المعتمد وما أرسله الشريك نفسه",
+          "claims.read.open": "قراءة الشائعات قيد التحقق (لم يُعتمد حكمها بعد)", "claims.write": "إنشاء شائعة"}
+READS_PER_MINUTE = 60  # حد القراءة لكل رمز (الأحكام والشائعات)
 EVENTS = {"verdict.approved": "اعتماد حكم", "verdict.corrected": "تصحيح حكم معتمد"}
 BACKOFF_MIN = [0, 1, 5, 30, 120, 720]  # دقائق بين المحاولات
 PREFIX = "mrs_"
@@ -38,8 +40,37 @@ def _hash(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def parse_ips(raw: list[str] | str | None) -> list[str]:
+    """عناوين أو شبكات (مثل 203.0.113.7 أو 198.51.100.0/24). فارغ = أي عنوان."""
+    import ipaddress
+
+    items = raw.replace("،", ",").replace("\n", ",").split(",") if isinstance(raw, str) else list(raw or [])
+    out = []
+    for x in (i.strip() for i in items):
+        if not x:
+            continue
+        try:
+            out.append(str(ipaddress.ip_network(x, strict=False)))
+        except ValueError:
+            raise ApiError_(f"«{x[:60]}» ليس عنوانًا صحيحًا (مثل 203.0.113.7 أو 198.51.100.0/24)") from None
+    return out[:50]
+
+
+def ip_allowed(t: ApiToken, ip: str) -> bool:
+    import ipaddress
+
+    nets = t.allow_ips or []
+    if not nets:
+        return True
+    try:
+        a = ipaddress.ip_address((ip or "").strip())
+    except ValueError:
+        return False
+    return any(a in ipaddress.ip_network(n, strict=False) for n in nets)
+
+
 def create_token(db: Session, actor: User, name: str, scopes: list[str], expires_days: int | None,
-                 daily_limit: int = 200) -> tuple[ApiToken, str]:
+                 daily_limit: int = 200, allow_ips: list[str] | str | None = None) -> tuple[ApiToken, str]:
     scopes = [s for s in dict.fromkeys(scopes) if s in SCOPES]
     if not scopes:
         raise ApiError_("اختر صلاحية واحدة على الأقل")
@@ -49,12 +80,16 @@ def create_token(db: Session, actor: User, name: str, scopes: list[str], expires
     if not 1 <= int(daily_limit or 0) <= 5000:
         raise ApiError_("الحد اليومي بين 1 و5000 شائعة")
     t = ApiToken(name=name.strip()[:120], prefix=raw[:10], token_hash=_hash(raw), scopes=scopes, created_by=actor.id,
-                 daily_limit=int(daily_limit),
+                 daily_limit=int(daily_limit), allow_ips=parse_ips(allow_ips) or None,
                  expires_at=utcnow() + timedelta(days=expires_days) if expires_days else None)
     db.add(t)
     db.flush()
-    record(db, actor, "api.token.create", "api_token", str(t.id), None, {"name": t.name, "scopes": scopes,
+    record(db, actor, "api.token.create", "api_token", str(t.id), None, {"name": t.name, "scopes": scopes, "allow_ips": t.allow_ips,
                                                                          "expires_at": t.expires_at.isoformat() if t.expires_at else None})
+    from marsad.org import sensitive
+
+    sensitive.alert(db, actor, "api.token.create", f"أنشأ رمز وصول للأنظمة الخارجية «{t.name}» بصلاحيات: "
+                    + "، ".join(SCOPES[x] for x in scopes))
     return t, raw
 
 
@@ -63,7 +98,37 @@ def revoke(db: Session, actor: User, t: ApiToken) -> None:
     record(db, actor, "api.token.revoke", "api_token", str(t.id), None, {"name": t.name})
 
 
-def authenticate(db: Session, header: str | None, scope: str) -> ApiToken:
+_reads: dict[int, list[float]] = {}
+
+
+def read_rate_ok(t: ApiToken, per_minute: int | None = None) -> bool:
+    """حد القراءة لكل رمز (في ذاكرة العملية): لا يسحب شريك الأرشيف كله في دقائق."""
+    per_minute = per_minute or READS_PER_MINUTE
+    now = time.monotonic()
+    w = [x for x in _reads.get(t.id, []) if now - x < 60]
+    if len(w) >= per_minute:
+        _reads[t.id] = w
+        return False
+    w.append(now)
+    _reads[t.id] = w
+    return True
+
+
+def canary(t: ApiToken, claim_id: int) -> str:
+    """علامة لكل رمز ولكل شائعة: لا تضر من يستعملها، وتدل على الرمز الذي خرج منه موجز مسرَّب."""
+    key = hashlib.sha256(("marsad-canary:" + crypto.master_secret()).encode()).digest()
+    return hmac.new(key, f"{t.id}|{claim_id}".encode(), hashlib.sha256).hexdigest()[:10]
+
+
+def trace_canary(db: Session, ref: str, claim_id: int) -> ApiToken | None:
+    ref = (ref or "").strip().lower()
+    for t in db.scalars(select(ApiToken)):
+        if hmac.compare_digest(canary(t, claim_id), ref):
+            return t
+    return None
+
+
+def authenticate(db: Session, header: str | None, scope: str, ip: str | None = None) -> ApiToken:
     """يعيد الرمز إن كان صالحًا ويملك الصلاحية، وإلا يرفع خطأ برسالة ورمز HTTP."""
     if not header or not header.lower().startswith("bearer "):
         raise PermissionError("401|أرسل الرمز في الترويسة Authorization: Bearer <الرمز>")
@@ -78,6 +143,9 @@ def authenticate(db: Session, header: str | None, scope: str) -> ApiToken:
         raise PermissionError("401|انتهت صلاحية الرمز")
     if scope not in (t.scopes or []):
         raise PermissionError("403|الرمز لا يملك هذه الصلاحية")
+    if ip is not None and not ip_allowed(t, ip):
+        record(db, None, "api.token.blocked_ip", "api_token", str(t.id), None, {"name": t.name})
+        raise PermissionError("403|هذا الرمز لا يُقبل من هذا العنوان (قائمة العناوين المسموحة)")
     t.last_used_at, t.uses = now, (t.uses or 0) + 1
     return t
 
@@ -88,7 +156,8 @@ def token_view(t: ApiToken) -> dict:
     return {"id": t.id, "name": t.name, "prefix": t.prefix, "scopes": t.scopes, "expires_at": exp.isoformat() if exp else None,
             "revoked": t.revoked_at is not None, "expired": bool(exp and exp <= now), "last_used_at": t.last_used_at.isoformat() if t.last_used_at else None,
             "uses": t.uses, "created_at": t.created_at.isoformat(), "daily_limit": t.daily_limit if t.daily_limit is not None else 200,
-            "used_today": (t.quota or {}).get("n", 0) if (t.quota or {}).get("day") == now.date().isoformat() else 0}
+            "allow_ips": t.allow_ips or [],
+            "used_today": (t.quota_n or 0) if t.quota_day == now.date().isoformat() else 0}
 
 
 # ---------- Webhook ----------
@@ -111,6 +180,9 @@ def create_webhook(db: Session, actor: User, url: str, events: list[str]) -> tup
     db.add(w)
     db.flush()
     record(db, actor, "api.webhook.create", "webhook", str(w.id), None, {"url": w.url, "events": events})
+    from marsad.org import sensitive
+
+    sensitive.alert(db, actor, "api.webhook.create", f"أضاف Webhook يرسل أحكامنا إلى {urlparse(w.url).netloc}")
     return w, secret
 
 
@@ -269,11 +341,18 @@ def emit_verdict(db: Session, event: str, c, v, previous=None) -> int:
 # ---------- حصة الرمز ----------
 
 def take_quota(db: Session, t: ApiToken, n: int = 1) -> None:
-    """حد يومي لما يرسله رمز واحد (الافتراضي 200 شائعة في اليوم بتوقيت UTC)."""
+    """حد يومي لما يرسله رمز واحد (الافتراضي 200 شائعة في اليوم بتوقيت UTC).
+
+    يُحدَّث بجملة UPDATE واحدة مشروطة بالحد: طلبان متزامنان لا يتجاوزانه معًا (PostgreSQL وSQLite)."""
+    from sqlalchemy import case, update
+
     day = utcnow().date().isoformat()
-    q = dict(t.quota or {})
-    used = q.get("n", 0) if q.get("day") == day else 0
     limit = t.daily_limit if t.daily_limit is not None else 200
-    if used + n > limit:
+    res = db.execute(update(ApiToken).where(ApiToken.id == t.id,
+                                            ((ApiToken.quota_day != day) & (n <= limit)) | (ApiToken.quota_n + n <= limit))
+                     .values(quota_n=case((ApiToken.quota_day == day, ApiToken.quota_n + n), else_=n), quota_day=day)
+                     .execution_options(synchronize_session=False))
+    if res.rowcount != 1:
         raise PermissionError(f"429|تجاوز الرمز حده اليومي ({limit} شائعة). حاول غدًا أو اطلب من المدير رفع الحد.")
-    t.quota = {"day": day, "n": used + n}
+    db.commit()
+    db.refresh(t)

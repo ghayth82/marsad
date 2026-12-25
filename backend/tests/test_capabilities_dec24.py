@@ -287,7 +287,8 @@ def test_federation_outgoing_off_by_default_token_and_withheld(admin):
     r = admin.put("/api/federation/outgoing", json={"enabled": True}).json()
     tok = r["token"]
     assert tok and r["enabled"] and r["has_token"]
-    assert admin.get("/api/federation/feed", params={"token": "wrong"}).status_code == 404
+    assert admin.get("/api/federation/feed", headers={"Authorization": "Bearer wrong"}).status_code == 404
+    assert admin.get("/api/federation/feed", params={"token": tok}).status_code == 400  # الرمز في الرابط مرفوض
     f = admin.get("/api/federation/feed", headers={"Authorization": f"Bearer {tok}"}).json()
     texts = [x["claimReviewed"] for x in f["dataFeedElement"]]
     assert texts == ["صورة لفيضان في وسط عمّان اليوم صباحًا"]
@@ -297,7 +298,7 @@ def test_federation_outgoing_off_by_default_token_and_withheld(admin):
     assert "/claims/" not in json.dumps(f)  # لا عنوان داخلي
     assert admin.get("/api/federation").json()["outgoing"]["count"] == 1
     admin.put("/api/federation/outgoing", json={"enabled": False})
-    assert admin.get("/api/federation/feed", params={"token": tok}).status_code == 404
+    assert admin.get("/api/federation/feed", headers={"Authorization": f"Bearer {tok}"}).status_code == 404
 
 
 def test_federation_import_partner_shown_as_partner(admin):

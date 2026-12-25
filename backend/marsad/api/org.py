@@ -178,12 +178,21 @@ class TokenIn(BaseModel):
     scopes: list[str]
     expires_days: int | None = 365
     daily_limit: int = Field(200, ge=1, le=5000)  # شائعات يرسلها الشريك في اليوم
+    allow_ips: str = Field("", max_length=2000)  # عناوين أو شبكات مسموحة، مفصولة بفواصل (فارغ = أي عنوان)
 
 
 @router.post("/api-access/tokens")
 def new_token(body: TokenIn, user: User = Depends(manage), db: Session = Depends(get_db)):
+    from marsad.org import sensitive
+
     try:
-        t, raw = public_api.create_token(db, user, body.name, body.scopes, body.expires_days, body.daily_limit)
+        sensitive.gate(db, user, "api.token.create", f"إنشاء رمز وصول «{body.name.strip()[:80]}» ({'، '.join(body.scopes)})",
+                       {"name": body.name.strip(), "scopes": sorted(body.scopes)})
+    except sensitive.NeedsApproval as e:
+        db.commit()
+        return sensitive.accepted(e)
+    try:
+        t, raw = public_api.create_token(db, user, body.name, body.scopes, body.expires_days, body.daily_limit, body.allow_ips)
     except public_api.ApiError_ as e:
         raise HTTPException(422, str(e)) from None
     db.commit()
@@ -214,6 +223,45 @@ def token_limit(tid: int, body: LimitIn, user: User = Depends(manage), db: Sessi
     before = t.daily_limit
     t.daily_limit = body.daily_limit
     record(db, user, "api.token.limit", "api_token", str(t.id), {"daily_limit": before}, {"daily_limit": t.daily_limit})
+    db.commit()
+    return public_api.token_view(t)
+
+
+class TraceIn(BaseModel):
+    ref: str = Field(..., min_length=6, max_length=20)
+    claim_id: int
+
+
+@router.post("/api-access/trace")
+def trace_leak(body: TraceIn, user: User = Depends(manage), db: Session = Depends(get_db)):
+    """«من أي رمز خرج هذا؟»: كل عنصر يخرج إلى شريك يحمل علامة «ref» خاصة برمزه. الصق العلامة ورقم الشائعة من
+    الموجز المسرَّب لتعرف الرمز."""
+    from marsad.audit import record
+
+    t = public_api.trace_canary(db, body.ref, body.claim_id)
+    record(db, user, "api.trace", "api_token", str(t.id) if t else "", None, {"found": bool(t)})
+    db.commit()
+    return {"found": t is not None, "token": public_api.token_view(t) if t else None}
+
+
+class IpsIn(BaseModel):
+    allow_ips: str = Field("", max_length=2000)
+
+
+@router.put("/api-access/tokens/{tid}/ips")
+def token_ips(tid: int, body: IpsIn, user: User = Depends(manage), db: Session = Depends(get_db)):
+    from marsad.audit import record
+
+    t = db.get(ApiToken, tid)
+    if t is None:
+        raise HTTPException(404, "غير موجود")
+    try:
+        ips = public_api.parse_ips(body.allow_ips)
+    except public_api.ApiError_ as e:
+        raise HTTPException(422, str(e)) from None
+    before = t.allow_ips
+    t.allow_ips = ips or None
+    record(db, user, "api.token.ips", "api_token", str(t.id), {"allow_ips": before}, {"allow_ips": t.allow_ips})
     db.commit()
     return public_api.token_view(t)
 
@@ -316,14 +364,19 @@ def v1_openapi(_: User = Depends(current_user)):
 
 # ---------- الواجهة البرمجية العامة (برموز الوصول) ----------
 
-def token(scope: str):
-    def dep(authorization: str | None = Header(None), db: Session = Depends(get_db)) -> ApiToken:
+def token(scope: str, read: bool = False):
+    """الرمز في الترويسة، بصلاحيته، ومن عنوان مسموح (إن حدّد المدير عناوين). القراءة بحد في الدقيقة لكل رمز."""
+    def dep(request: Request, authorization: str | None = Header(None), db: Session = Depends(get_db)) -> ApiToken:
         try:
-            t = public_api.authenticate(db, authorization, scope)
+            t = public_api.authenticate(db, authorization, scope, ip=request.client.host if request.client else "")
         except PermissionError as e:
             code, msg = str(e).split("|", 1)
+            db.commit()
             raise HTTPException(int(code), msg) from None
         db.commit()
+        if read and not public_api.read_rate_ok(t):
+            raise HTTPException(429, f"تجاوز الرمز حد القراءة ({public_api.READS_PER_MINUTE} طلبًا في الدقيقة). خفّف السحب.",
+                                headers={"Retry-After": "60"})
         return t
 
     return dep
@@ -339,7 +392,8 @@ def _since(since: str | None) -> datetime | None:
 
 
 @v1.get("/verdicts", summary="الأحكام المعتمدة (الأحدث أولًا)")
-def v1_verdicts(since: str | None = None, limit: int = 100, _: ApiToken = Depends(token("verdicts.read")), db: Session = Depends(get_db)):
+def v1_verdicts(since: str | None = None, limit: int = 100, t: ApiToken = Depends(token("verdicts.read", read=True)),
+                db: Session = Depends(get_db)):
     q = select(Verdict).where(Verdict.status == "approved").order_by(Verdict.approved_at.desc()).limit(min(max(limit, 1), 500))
     s = _since(since)
     if s:
@@ -353,7 +407,8 @@ def v1_verdicts(since: str | None = None, limit: int = 100, _: ApiToken = Depend
             rows.append((c, v))
     hide = public_api.withheld(db, [c for c, _ in rows])  # السري والمرتبط بتحقيق لا يخرج من هنا أيضًا (كما في /claims)
     pub = public_out.public_people(db)
-    return {"verdicts": [public_api.partner_payload(db, c, v, public=pub) for c, v in rows if c.id not in hide]}
+    return {"verdicts": [{**public_api.partner_payload(db, c, v, public=pub), "ref": public_api.canary(t, c.id)}
+                         for c, v in rows if c.id not in hide]}
 
 
 def _claim_public(c: Claim, db: Session | None = None) -> dict:
@@ -373,13 +428,32 @@ def _claim_public(c: Claim, db: Session | None = None) -> dict:
     return out
 
 
+def _own(c: Claim, t: ApiToken) -> bool:
+    m = c.meta or {}
+    return m.get("api_token_id") == t.id or (m.get("api_token_id") is None and m.get("api_token") == t.name)
+
+
+def _partner_can_see(c: Claim, t: ApiToken) -> bool:
+    """الشريك يرى ما أرسله هو، والشائعات ذات الحكم المعتمد. ما قيد الفرز أو المستبعد لا يراه غير صاحبه أبدًا،
+    وما قيد التحقق (لم يُعتمد حكمه) لا يراه إلا رمز يملك «claims.read.open»."""
+    if _own(c, t):
+        return True
+    if c.status in ("triage", "dismissed"):
+        return False
+    if claims_core.current_verdict(c, approved_only=True) is not None:
+        return True
+    return "claims.read.open" in (t.scopes or [])
+
+
 @v1.get("/claims", summary="الشائعات (الأحدث أولًا)")
-def v1_claims(since: str | None = None, limit: int = 100, _: ApiToken = Depends(token("claims.read")), db: Session = Depends(get_db)):
-    """لا تظهر هنا الادّعاءات المرتبطة بتحقيق ولا المعلّمة سرية (public_api.withheld)."""
+def v1_claims(since: str | None = None, limit: int = 100, t: ApiToken = Depends(token("claims.read", read=True)),
+              db: Session = Depends(get_db)):
+    """ما أرسله هذا الرمز، والشائعات ذات الحكم المعتمد (وقيد التحقق لمن يملك claims.read.open).
+    لا تظهر هنا الادّعاءات المرتبطة بتحقيق ولا المعلّمة سرية (public_api.withheld)."""
     limit = min(max(limit, 1), 500)
     s = _since(since)
     out, offset = [], 0
-    while len(out) < limit:
+    while len(out) < limit and offset < 20000:
         q = select(Claim).order_by(Claim.created_at.desc(), Claim.id.desc()).offset(offset).limit(limit * 2)
         if s:
             q = q.where(Claim.created_at >= s)
@@ -387,17 +461,17 @@ def v1_claims(since: str | None = None, limit: int = 100, _: ApiToken = Depends(
         if not rows:
             break
         hide = public_api.withheld(db, rows)
-        out += [c for c in rows if c.id not in hide]
+        out += [c for c in rows if c.id not in hide and _partner_can_see(c, t)]
         offset += len(rows)
-    return {"claims": [_claim_public(c, db) for c in out[:limit]]}
+    return {"claims": [{**_claim_public(c, db), "ref": public_api.canary(t, c.id)} for c in out[:limit]]}
 
 
 @v1.get("/claims/{cid}", summary="شائعة واحدة بحكمها المعتمد")
-def v1_claim(cid: int, _: ApiToken = Depends(token("claims.read")), db: Session = Depends(get_db)):
+def v1_claim(cid: int, t: ApiToken = Depends(token("claims.read", read=True)), db: Session = Depends(get_db)):
     c = _claim(db, cid)
-    if public_api.withheld(db, [c]) or c.status == "triage":
+    if public_api.withheld(db, [c]) or not _partner_can_see(c, t):
         raise HTTPException(404, "غير موجود")
-    return _claim_public(c, db)
+    return {**_claim_public(c, db), "ref": public_api.canary(t, c.id)}
 
 
 class V1ClaimIn(BaseModel):
@@ -421,7 +495,7 @@ def v1_create(body: V1ClaimIn, t: ApiToken = Depends(token("claims.write")), db:
         c = claims_core.create_claim(db, None, body.text, speaker=body.speaker, origin="api")
     except claims_core.ClaimError as e:
         raise HTTPException(422, str(e)) from None
-    c.meta = {**(c.meta or {}), "api_token": t.name}
+    c.meta = {**(c.meta or {}), "api_token": t.name, "api_token_id": t.id}
     c.status = "triage"  # «بانتظار الفرز»: لا تدخل قائمة الصحفيين قبل أن يقبلها محرّر
     if body.source_url.startswith(("http://", "https://")):
         db.add(Evidence(claim_id=c.id, kind="link", title=f"المصدر كما أرسله {t.name}", url=body.source_url[:1000]))

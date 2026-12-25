@@ -35,37 +35,105 @@ class FederationError(Exception):
 def outgoing(db: Session) -> dict:
     from marsad.rbac.service import get_setting
 
-    return {"enabled": False, "token_hash": "", **(get_setting(db, OUTGOING, {}) or {})}
+    o = {"enabled": False, "token_hash": "", "tokens": [], **(get_setting(db, OUTGOING, {}) or {})}
+    if o.get("token_hash") and not any(t.get("legacy") for t in o["tokens"]):
+        # رمز مشترك من نسخة سابقة: يبقى صالحًا ويظهر في القائمة باسم واضح ليُلغى وحده
+        o["tokens"] = [{"id": "legacy", "name": "الرمز المشترك القديم (لكل الشركاء)", "hash": o["token_hash"], "legacy": True,
+                        "created_at": "", "last_used_at": o.get("legacy_last_used"), "pulls": o.get("legacy_pulls", 0),
+                        "revoked_at": None}, *o["tokens"]]
+    return o
+
+
+def _token_view(t: dict) -> dict:
+    return {"id": t["id"], "name": t["name"], "created_at": t.get("created_at") or None, "last_used_at": t.get("last_used_at"),
+            "pulls": int(t.get("pulls") or 0), "revoked": bool(t.get("revoked_at")), "legacy": bool(t.get("legacy"))}
 
 
 def outgoing_view(db: Session) -> dict:
     o = outgoing(db)
-    return {"enabled": bool(o["enabled"]), "has_token": bool(o["token_hash"]), "path": "/api/federation/feed",
+    live = [t for t in o["tokens"] if not t.get("revoked_at")]
+    return {"enabled": bool(o["enabled"]), "has_token": bool(live), "path": "/api/federation/feed",
             "count": len(feed_items(db)) if o["enabled"] else None,
+            "tokens": [_token_view(t) for t in o["tokens"]],
             "explain": "الموجز يحوي أحكامكم المعتمدة المنشورة للعامة فقط (برابط مقالها)، دون درجات ولا أسماء أشخاص عاديين "
-                       "ولا شيء من التحقيقات. لا يصل إليه إلا من تعطيه الرمز بنفسك."}
+                       "ولا شيء من التحقيقات. لكل شريك رمزه: تلغيه وحده دون أن ينقطع غيره. يُرسل الرمز في الترويسة "
+                       "Authorization: Bearer فقط، لا في الرابط."}
 
 
-def set_outgoing(db: Session, actor, enabled: bool, new_token: bool = False) -> tuple[dict, str | None]:
-    from marsad.rbac.service import set_setting
+def _save(db: Session, o: dict, actor) -> None:
+    """يحفظ الإعداد دون سطر «تغيير إعداد» في سجل العمليات (فيه بصمات الرموز)؛ كل عملية تُسجَّل باسمها الواضح."""
+    from marsad.audit import quiet_setting
 
+    o = {k: v for k, v in o.items() if k != "tokens"} | {"tokens": [t for t in o["tokens"] if not t.get("legacy")]}
+    quiet_setting(db, OUTGOING, o)
+    db.flush()
+
+
+def set_outgoing(db: Session, actor, enabled: bool, new_token: bool = False, partner: str = "") -> tuple[dict, str | None]:
+    """فتح الموجز وإطفاؤه. «new_token» ينشئ رمزًا لشريك واحد باسمه (لا يُبطل رموز الآخرين)."""
     o = outgoing(db)
     token = None
-    if new_token or (enabled and not o["token_hash"]):
-        token = "mf_" + secrets.token_urlsafe(24)
-        o["token_hash"] = hashlib.sha256(token.encode()).hexdigest()
+    if new_token or (enabled and not any(not t.get("revoked_at") for t in o["tokens"])):
+        token, _ = _new_token(o, partner or "شريك")
     o["enabled"] = bool(enabled)
-    set_setting(db, OUTGOING, o, actor)
-    db.flush()
-    record(db, actor, "federation.outgoing", "setting", OUTGOING, None, {"enabled": o["enabled"], "new_token": bool(token)})
+    _save(db, o, actor)
+    record(db, actor, "federation.outgoing", "setting", OUTGOING, None, {"enabled": o["enabled"], "new_token": bool(token),
+                                                                       "partner": partner or None})
     return outgoing_view(db), token
 
 
-def token_ok(db: Session, token: str | None) -> bool:
+def _new_token(o: dict, name: str) -> tuple[str, dict]:
+    name = " ".join((name or "").split())[:120] or "شريك"
+    token = "mf_" + secrets.token_urlsafe(24)
+    t = {"id": secrets.token_hex(4), "name": name, "hash": hashlib.sha256(token.encode()).hexdigest(),
+         "created_at": utcnow().isoformat(timespec="seconds"), "last_used_at": None, "pulls": 0, "revoked_at": None}
+    o["tokens"] = [*o["tokens"], t]
+    return token, t
+
+
+def add_partner_token(db: Session, actor, name: str) -> tuple[dict, str]:
+    if len(" ".join((name or "").split())) < 2:
+        raise FederationError("اكتب اسم الشريك الذي ستعطيه الرمز")
     o = outgoing(db)
-    if not o["enabled"] or not o["token_hash"] or not token:
-        return False
-    return secrets.compare_digest(hashlib.sha256(token.encode()).hexdigest(), o["token_hash"])
+    token, t = _new_token(o, name)
+    _save(db, o, actor)
+    record(db, actor, "federation.token_add", "setting", OUTGOING, None, {"partner": t["name"], "id": t["id"]})
+    return outgoing_view(db), token
+
+
+def revoke_partner_token(db: Session, actor, tid: str) -> dict:
+    o = outgoing(db)
+    hit = next((t for t in o["tokens"] if t["id"] == tid), None)
+    if hit is None:
+        raise FederationError("الرمز غير موجود")
+    if hit.get("legacy"):
+        o["token_hash"] = ""
+    hit["revoked_at"] = utcnow().isoformat(timespec="seconds")
+    _save(db, o, actor)
+    record(db, actor, "federation.token_revoke", "setting", OUTGOING, None, {"partner": hit["name"], "id": tid})
+    return outgoing_view(db)
+
+
+def token_ok(db: Session, token: str | None) -> bool:
+    return token_owner(db, token) is not None
+
+
+def token_owner(db: Session, token: str | None, touch: bool = False) -> str | None:
+    """اسم الشريك صاحب الرمز إن كان صالحًا والموجز مفتوحًا. «touch» يسجّل آخر سحب وعدد مرات السحب."""
+    o = outgoing(db)
+    if not o["enabled"] or not token:
+        return None
+    h = hashlib.sha256(token.encode()).hexdigest()
+    for t in o["tokens"]:
+        if not t.get("revoked_at") and secrets.compare_digest(h, t["hash"]):
+            if touch:
+                t["last_used_at"] = utcnow().isoformat(timespec="seconds")
+                t["pulls"] = int(t.get("pulls") or 0) + 1
+                if t.get("legacy"):
+                    o["legacy_pulls"], o["legacy_last_used"] = t["pulls"], t["last_used_at"]
+                _save(db, o, None)
+            return t["name"]
+    return None
 
 
 def feed_items(db: Session, limit: int = MAX_ITEMS) -> list[dict]:
@@ -127,9 +195,13 @@ def parse_feed(raw: bytes | str) -> list[dict]:
         auth = x.get("author") if isinstance(x.get("author"), dict) else {}
         url = str(x.get("url") or "")[:1000]
         text = " ".join(str(x["claimReviewed"]).split())[:4000]
+        corr = x.get("correction") if isinstance(x.get("correction"), dict) else {}
         out.append({"ext_id": str(x.get("identifier") or url or hashlib.sha256(text.encode()).hexdigest()[:24])[:300],
                     "claim_text": text, "label": str(rating.get("alternateName") or "")[:40], "url": url,
-                    "reviewed_at": str(x.get("datePublished") or "")[:40], "partner": str(auth.get("name") or "")[:200]})
+                    "reviewed_at": str(x.get("datePublished") or "")[:40], "partner": str(auth.get("name") or "")[:200],
+                    "correction": {"at": str(corr.get("dateModified") or x.get("dateModified") or "")[:40],
+                                   "before": str(corr.get("previousRating") or "")[:40],
+                                   "after": str(corr.get("rating") or "")[:40]} if corr else None})
     return out
 
 
@@ -159,25 +231,159 @@ def add_feed(db: Session, actor, name: str, url: str = "", token: str = "") -> P
     return f
 
 
-def import_items(db: Session, f: PartnerFeed, items: list[dict]) -> dict:
+def import_items(db: Session, f: PartnerFeed, items: list[dict], full: bool = False) -> dict:
+    """يحفظ أحكام الشريك. الاسم المعروض دائمًا هو الاسم الذي سجّله المدير، لا ما يقوله الموجز عن نفسه.
+
+    - تغيّر الحكم مع إشعار تصحيح من الشريك (correction): يُطبَّق ويُحفظ في السجل «صحّح الشريك حكمه من … إلى …».
+    - تغيّر الحكم دون إشعار تصحيح: لا يُطبَّق، بل ينتظر في «تغيّرت أحكام الشريك» حتى يقبله المدير أو يرفضه.
+    - «full» (جلب الموجز كاملًا من رابطه): ما غاب عنه يُعلَّم «سحبه الشريك» ولا يظهر في المطابقة.
+    - حد للجديد في الجلب الواحد بعد أول استيراد، وتنبيه للمدير عند قفزة أو تغيّرات كثيرة.
+    """
     have = {p.ext_id: p for p in db.scalars(select(PartnerVerdict).where(PartnerVerdict.feed_id == f.id))}
-    new = upd = 0
+    first = not have
+    new = upd = held = corrected = skipped = withdrawn = back = 0
+    now = utcnow().isoformat(timespec="seconds")
+    seen: set[str] = set()
+    changed_ids: list[int] = []
     for x in items:
+        seen.add(x["ext_id"])
         p = have.get(x["ext_id"])
         if p is None:
-            p = PartnerVerdict(feed_id=f.id, ext_id=x["ext_id"])
+            if not first and new >= MAX_NEW_PER_FETCH:
+                skipped += 1
+                continue
+            p = PartnerVerdict(feed_id=f.id, ext_id=x["ext_id"], label=x["label"], data={})
             db.add(p)
             have[x["ext_id"]] = p
             new += 1
-        elif (p.claim_text, p.label, p.url) != (x["claim_text"], x["label"], x["url"]):
-            upd += 1
-        p.claim_text, p.norm, p.label, p.url = x["claim_text"], normalize_ar(x["claim_text"]), x["label"], x["url"]
-        p.reviewed_at, p.partner = x["reviewed_at"], x["partner"] or f.name
+        else:
+            d = dict(p.data or {})
+            if d.pop("withdrawn", None):
+                back += 1
+                d.setdefault("history", []).append({"at": now, "event": "عاد إلى الموجز"})
+            if x["label"] != p.label:
+                corr = x.get("correction") or {}
+                hist = d.setdefault("history", [])
+                if corr.get("after") and corr.get("after") == x["label"]:
+                    hist.append({"at": now, "event": "تصحيح", "from": p.label, "to": x["label"], "partner_at": corr.get("at") or ""})
+                    d["correction"] = {"from": p.label, "to": x["label"], "at": corr.get("at") or now}
+                    d.pop("pending", None)
+                    p.label = x["label"]
+                    corrected += 1
+                elif (d.get("pending") or {}).get("label") != x["label"]:
+                    hist.append({"at": now, "event": "تغيّر دون إشعار تصحيح", "from": p.label, "to": x["label"]})
+                    d["pending"] = {"label": x["label"], "at": now}
+                    held += 1
+                if p.id:
+                    changed_ids.append(p.id)
+            elif d.get("pending"):
+                d.pop("pending", None)  # عاد الشريك إلى حكمه الأول
+            if (p.claim_text, p.url) != (x["claim_text"], x["url"]):
+                upd += 1
+                d.setdefault("history", []).append({"at": now, "event": "تغيّر النص أو الرابط", "text": p.claim_text[:300], "url": p.url})
+            d["history"] = d.get("history", [])[-20:]
+            p.data = d
+        d = dict(p.data or {})
+        declared = " ".join((x.get("partner") or "").split())
+        if declared and declared != f.name:
+            d["declared_author"] = declared[:200]
+        else:
+            d.pop("declared_author", None)
+        p.data = d
+        p.claim_text, p.norm, p.url = x["claim_text"], normalize_ar(x["claim_text"]), x["url"]
+        p.reviewed_at, p.partner = x["reviewed_at"], f.name
         p.imported_at = utcnow()
-    f.count = len(have)
-    f.last_fetched_at, f.last_status = utcnow(), f"استُورد {len(items)} حكمًا ({new} جديد)"
+    if full:
+        for ext, p in have.items():
+            d = dict(p.data or {})
+            if ext not in seen and not d.get("withdrawn") and p.id:
+                d["withdrawn"] = now
+                d.setdefault("history", []).append({"at": now, "event": "سحبه الشريك من موجزه"})
+                p.data = d
+                withdrawn += 1
+                changed_ids.append(p.id)
+    f.count = sum(1 for p in have.values() if not (p.data or {}).get("withdrawn"))
+    parts = [f"استُورد {len(items)} حكمًا ({new} جديد)"]
+    if corrected:
+        parts.append(f"{corrected} صحّحه الشريك")
+    if held:
+        parts.append(f"{held} تغيّر دون إشعار تصحيح وينتظر مراجعتك")
+    if withdrawn:
+        parts.append(f"{withdrawn} سحبه الشريك")
+    if skipped:
+        parts.append(f"{skipped} لم يُستورد (أكثر من {MAX_NEW_PER_FETCH} جديد في مرة واحدة)")
+    f.last_fetched_at, f.last_status = utcnow(), " · ".join(parts)[:300]
     db.flush()
-    return {"items": len(items), "new": new, "updated": upd}
+    _alert(db, f, new=new if not first else 0, held=held, corrected=corrected, withdrawn=withdrawn, skipped=skipped,
+           changed_ids=changed_ids)
+    return {"items": len(items), "new": new, "updated": upd, "corrected": corrected, "held": held, "withdrawn": withdrawn,
+            "returned": back, "skipped": skipped}
+
+
+MAX_NEW_PER_FETCH = 300
+ALERT_CHANGES = 3
+ALERT_NEW = 100
+
+
+def _alert(db: Session, f: PartnerFeed, new: int, held: int, corrected: int, withdrawn: int, skipped: int,
+           changed_ids: list[int]) -> None:
+    """تنبيه المدير (federation.*) حين يغيّر الشريك أحكامًا كثيرة أو يقفز عدد الجديد، وتنبيه مكتب البلاغات
+    حين تغيّر حكم شريك استند إليه بلاغ."""
+    from marsad.models.engines import Notification
+
+    bits = []
+    if held + corrected + withdrawn >= ALERT_CHANGES:
+        bits.append(f"غيّر {held + corrected + withdrawn} من أحكامه في جلب واحد ({held} دون إشعار تصحيح، {corrected} تصحيح، "
+                    f"{withdrawn} سحب)")
+    if new >= ALERT_NEW or skipped:
+        bits.append(f"أضاف {new + skipped} حكمًا جديدًا دفعة واحدة")
+    if bits:
+        db.add(Notification(kind="federation.changed", text=f"المرصد الشريك «{f.name}»: " + "؛ ".join(bits)
+                            + ". راجع «تغيّرت أحكام الشريك» /admin/partners"))
+    if changed_ids:
+        from marsad.models.tools import Tip
+
+        ids = set(changed_ids)
+        for t in db.scalars(select(Tip).where(Tip.matches.is_not(None)).order_by(Tip.id.desc()).limit(2000)):
+            if any(isinstance(m, dict) and m.get("partner_id") in ids for m in (t.matches or [])):
+                db.add(Notification(kind="tip.partner_changed",
+                                    text=f"تغيّر حكم المرصد الشريك «{f.name}» الذي طابق البلاغ {t.code or t.id}؛ راجع ردك /tools/tips"))
+
+
+def pending_changes(db: Session, f: PartnerFeed | None = None) -> list[dict]:
+    q = select(PartnerVerdict)
+    if f is not None:
+        q = q.where(PartnerVerdict.feed_id == f.id)
+    names = {x.id: x.name for x in db.scalars(select(PartnerFeed))}
+    out = []
+    for p in db.scalars(q.order_by(PartnerVerdict.id.desc()).limit(20000)):
+        pend = (p.data or {}).get("pending")
+        if pend:
+            out.append({"id": p.id, "feed_id": p.feed_id, "partner": names.get(p.feed_id, ""), "text": p.claim_text[:300],
+                        "label": p.label, "new_label": pend["label"], "at": pend["at"], "url": p.url,
+                        "history": (p.data or {}).get("history", [])[-5:]})
+    return out[:500]
+
+
+def decide_change(db: Session, actor, pid: int, accept: bool) -> dict:
+    p = db.get(PartnerVerdict, pid)
+    if p is None or not (p.data or {}).get("pending"):
+        raise FederationError("لا تغيير ينتظر على هذا الحكم")
+    d = dict(p.data)
+    pend = d.pop("pending")
+    now = utcnow().isoformat(timespec="seconds")
+    d.setdefault("history", []).append({"at": now, "event": "قبله المدير" if accept else "رفضه المدير", "from": p.label,
+                                        "to": pend["label"]})
+    if accept:
+        d["correction"] = {"from": p.label, "to": pend["label"], "at": now}
+        p.label = pend["label"]
+    else:
+        d["rejected"] = pend["label"]
+    p.data = d
+    record(db, actor, "federation.change_decide", "partner_verdict", str(p.id), {"label": d["correction"]["from"] if accept else p.label},
+           {"label": pend["label"], "accepted": accept})
+    db.flush()
+    return {"id": p.id, "label": p.label}
 
 
 def fetch_feed(db: Session, f: PartnerFeed) -> dict:
@@ -202,7 +408,7 @@ def fetch_feed(db: Session, f: PartnerFeed) -> dict:
     if r.status_code >= 400:
         f.last_fetched_at, f.last_status = utcnow(), f"رد الشريك برمز {r.status_code}"
         raise FederationError(f.last_status)
-    return import_items(db, f, parse_feed(r.content))
+    return import_items(db, f, parse_feed(r.content), full=True)
 
 
 def refresh_all(db: Session, every_hours: int = 6) -> int:
@@ -223,9 +429,10 @@ def refresh_all(db: Session, every_hours: int = 6) -> int:
     return n
 
 
-def feed_view(f: PartnerFeed) -> dict:
+def feed_view(f: PartnerFeed, pending: int = 0) -> dict:
     return {"id": f.id, "name": f.name, "url": f.url, "has_token": bool(f.token_enc), "enabled": f.enabled, "count": f.count,
-            "last_fetched_at": f.last_fetched_at.isoformat() if f.last_fetched_at else None, "last_status": f.last_status}
+            "last_fetched_at": f.last_fetched_at.isoformat() if f.last_fetched_at else None, "last_status": f.last_status,
+            "pending": pending}
 
 
 # ---------- المطابقة ----------
@@ -249,9 +456,9 @@ def partner_matches(db: Session, text: str, limit: int = 3, threshold: float = 0
     if not feeds:
         return []
     scores: dict[int, tuple[float, str]] = {}
-    for pid, norm, fid in db.execute(select(PartnerVerdict.id, PartnerVerdict.norm, PartnerVerdict.feed_id)
-                                     .order_by(PartnerVerdict.id.desc()).limit(20000)):
-        if fid not in feeds:
+    for pid, norm, fid, data in db.execute(select(PartnerVerdict.id, PartnerVerdict.norm, PartnerVerdict.feed_id, PartnerVerdict.data)
+                                           .order_by(PartnerVerdict.id.desc()).limit(20000)):
+        if fid not in feeds or (data or {}).get("withdrawn"):
             continue
         s = _lex(t, norm)
         if s >= threshold:
@@ -262,10 +469,26 @@ def partner_matches(db: Session, text: str, limit: int = 3, threshold: float = 0
     out = []
     for pid, (s, by) in sorted(scores.items(), key=lambda x: -x[1][0])[:limit]:
         p = db.get(PartnerVerdict, pid)
-        if p is None or p.feed_id not in feeds:
+        if p is None or p.feed_id not in feeds or (p.data or {}).get("withdrawn"):
             continue
-        out.append({"partner_id": p.id, "partner": p.partner or feeds[p.feed_id].name, "text": p.claim_text[:300],
-                    "verdict": p.label, "url": p.url, "reviewed_at": p.reviewed_at, "score": round(s, 2), "by": by,
-                    "kind": "partner", "banner": f"حكم من مرصد شريك ({p.partner or feeds[p.feed_id].name}): {p.label or 'بلا وصف'}"
-                                                 " — ليس حكمًا لنا؛ تحقّق قبل الاستناد إليه"})
+        out.append(match_view(p, feeds[p.feed_id], s, by))
     return out
+
+
+def match_view(p: PartnerVerdict, f: PartnerFeed, score: float = 0.0, by: str = "words") -> dict:
+    """البانر باسم الشريك كما سجّله المدير دائمًا؛ ما يقوله الموجز عن نفسه يظهر ثانويًا فقط حين يختلف."""
+    d = p.data or {}
+    name = f.name
+    notes = []
+    if d.get("declared_author"):
+        notes.append(f"يقول الموجز إنه من: {d['declared_author']}")
+    if d.get("correction"):
+        notes.append(f"صحّح الشريك حكمه من «{d['correction']['from'] or 'بلا وصف'}» إلى «{d['correction']['to'] or 'بلا وصف'}»")
+    if d.get("pending"):
+        notes.append(f"غيّر الشريك حكمه إلى «{d['pending']['label'] or 'بلا وصف'}» دون إشعار تصحيح، وينتظر مراجعة المدير")
+    banner = f"حكم من مرصد شريك ({name}): {p.label or 'بلا وصف'} — ليس حكمًا لنا؛ تحقّق قبل الاستناد إليه"
+    if notes:
+        banner += " · " + " · ".join(notes)
+    return {"partner_id": p.id, "partner": name, "declared_author": d.get("declared_author") or "", "text": p.claim_text[:300],
+            "verdict": p.label, "url": p.url, "reviewed_at": p.reviewed_at, "score": round(score, 2), "by": by,
+            "kind": "partner", "correction": d.get("correction"), "pending": d.get("pending"), "banner": banner}

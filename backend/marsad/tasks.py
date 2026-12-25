@@ -348,6 +348,28 @@ def capabilities_tick(timestamp: int) -> dict:
 
 
 
+@bp.periodic(cron="*/5 * * * *", periodic_id="security-tick")
+@bp.task(name="security.tick", queue="system")
+def security_tick(timestamp: int) -> dict:
+    """كل خمس دقائق: ختم سطور سجل العمليات بالتسلسل، وختم رأسه زمنيًا مرة في اليوم (إن فُعّلت جهة الختم)،
+    والموجز الأسبوعي للعمليات الحساسة «من رأى ماذا»."""
+    from marsad import audit
+    from marsad.db import get_db
+    from marsad.org import sensitive
+
+    db = next(get_db())
+    try:
+        out = {"sealed": audit.seal(db)}
+        db.commit()
+        out["anchored"] = audit.anchor_daily(db)
+        db.commit()
+        out["digest"] = sensitive.weekly(db)
+        db.commit()
+        return out
+    finally:
+        db.close()
+
+
 # ---------- الموثوقية (J3) ----------
 
 @bp.periodic(cron="13 4 * * *", periodic_id="restore-drill")

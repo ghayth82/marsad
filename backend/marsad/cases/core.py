@@ -75,6 +75,10 @@ def require_access(db: Session, c: Case | None, user: User, need: str = "view") 
     """القضية لأعضائها فقط، ولو كان المستخدم مديرًا للنظام: سرية التحقيقات."""
     if c is None:
         raise CaseError("التحقيق غير موجود أو ليس من تحقيقاتك (التحقيقات لأعضائها وحدهم)", 404)
+    from marsad.auth.travel import hiding
+
+    if hiding(db, user):  # «القفل السريع»: التحقيقات مخفية حتى يُرفع برمز الرجوع
+        raise CaseError("التحقيق غير موجود أو ليس من تحقيقاتك (التحقيقات لأعضائها وحدهم)", 404)
     m = member(db, c, user)
     if m is None:
         raise CaseError("التحقيق غير موجود أو ليس من تحقيقاتك (التحقيقات لأعضائها وحدهم)", 404)  # لا نكشف وجودها
@@ -84,6 +88,10 @@ def require_access(db: Session, c: Case | None, user: User, need: str = "view") 
 
 
 def user_cases(db: Session, user: User) -> list[tuple[Case, str]]:
+    from marsad.auth.travel import hiding
+
+    if hiding(db, user):
+        return []
     rows = db.execute(select(Case, CaseMember.access).join(CaseMember, CaseMember.case_id == Case.id)
                       .where(CaseMember.user_id == user.id).order_by(Case.updated_at.desc())).all()
     return [(c, a) for c, a in rows]

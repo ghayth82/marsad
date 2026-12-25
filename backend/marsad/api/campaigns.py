@@ -35,7 +35,9 @@ def _view(c: Campaign, full: bool = False) -> dict:
          "detected_at": c.detected_at.isoformat(), "kinds": sorted({x.get("kind") or "" for x in (c.items or [])} - {""}),
          # «شبه نسخ»: حسابات أعادت صياغة النص بكلمتين أو بالعامية
          "tier": (c.params or {}).get("tier", "copy"), "tier_ar": core.TIER_AR.get((c.params or {}).get("tier", "copy"), ""),
-         "near_accounts": sorted({x.get("account") for x in (c.items or []) if x.get("near")} - {None})}
+         "near_accounts": sorted({x.get("account") for x in (c.items or []) if x.get("near")} - {None}),
+         # منشورات فيها حروف مخفية أو فارسية مدسوسة (حيلة للتهرّب من الكشف)
+         "hidden": sum(1 for x in (c.items or []) if x.get("hidden")), "hidden_note": core.HIDDEN_NOTE}
     if full:
         d["items"] = c.items or []
         d["params"] = c.params or {}

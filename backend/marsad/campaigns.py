@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import re
 import zlib
 from collections import defaultdict
 from dataclasses import dataclass
@@ -194,6 +195,22 @@ class Post:
     url: str
     when: datetime
     text: str
+    images: tuple[str, ...] = ()  # بصمة إدراكية (phash) أو مفتاح الصورة لكل صورة في المنشور
+
+
+# محارف مخفية أو حروف فارسية وسط نص عربي: حيلة معروفة للتهرّب من كشف النسخ، فهي بذاتها مؤشر تنسيق
+_HIDDEN = re.compile("[\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+_FA = re.compile("[\u06a9\u06cc\u06be\u06c1\u06c0\u06d5\u06f0-\u06f9]")
+_AR = re.compile("[\u0621-\u064a]")
+
+
+def hidden_chars(text: str) -> bool:
+    """نص فيه محارف لا تُرى، أو حروف فارسية/أردية مدسوسة في نص عربي (لا نص فارسي كامل)."""
+    t = text or ""
+    if _HIDDEN.search(t):
+        return True
+    fa = len(_FA.findall(t))
+    return 0 < fa and len(_AR.findall(t)) > fa * 4
 
 
 def _when(published: datetime | None, captured: datetime) -> datetime:
@@ -209,10 +226,10 @@ def load_posts(db: Session, since: datetime, limit: int = 150_000) -> list[Post]
     outlets = dict(db.execute(select(Outlet.id, Outlet.name)).all())
     sources = {sid: (kind, meta or {}) for sid, kind, meta in db.execute(select(Source.id, Source.kind, Source.meta)).all()}
     rows = db.execute(select(Item.id, Item.outlet_id, Item.source_id, Item.author, Item.title, Item.text, Item.url,
-                             Item.published_at, Item.captured_at)
+                             Item.published_at, Item.captured_at, Item.media)
                       .where(Item.captured_at >= since).order_by(Item.captured_at.desc()).limit(limit)).all()
     out = []
-    for iid, oid, sid, author, title, text, url, pub, cap in rows:
+    for iid, oid, sid, author, title, text, url, pub, cap, media in rows:
         kind, meta = sources.get(sid, ("", {}))
         outlet = outlets.get(oid, "")
         handle = (meta.get("handle") or "").strip().lstrip("@")
@@ -220,8 +237,23 @@ def load_posts(db: Session, since: datetime, limit: int = 150_000) -> list[Post]
         body = text or ""
         t = title or ""
         full = body if t and normalize_ar(t)[:40] in normalize_ar(body[:400]) else f"{t}\n{body}"
-        out.append(Post(iid, account[:300], outlet, kind, t, url, _when(pub, cap), full[:TEXT_CHARS]))
+        out.append(Post(iid, account[:300], outlet, kind, t, url, _when(pub, cap), full[:TEXT_CHARS], _image_keys(media)))
     return out
+
+
+def _image_keys(media) -> tuple[str, ...]:
+    """البصمة الإدراكية إن حُسبت للصورة، وإلا اسم ملفها دون الاستعلام (النسخة نفسها على المنصة نفسها)."""
+    out = []
+    for m in media or []:
+        if not isinstance(m, dict) or (m.get("type") or "image") != "image":
+            continue
+        if m.get("phash"):
+            out.append(str(m["phash"])[:16])
+        elif m.get("url"):
+            tail = str(m["url"]).split("?")[0].rstrip("/").rsplit("/", 1)[-1]
+            if len(tail) >= 12:
+                out.append("u:" + tail[:120])
+    return tuple(out[:4])
 
 
 class _DSU:
@@ -261,7 +293,7 @@ def detect(posts: list[Post], window_hours: float = 6, min_accounts: int = 3, si
             keep.append(i)
             sigs.append(minhash(sh))
     if not keep:
-        return []
+        return image_groups(posts, window, min_accounts)
     S = np.vstack(sigs)
     buckets: dict[tuple, list[int]] = defaultdict(list)
     for j in range(len(keep)):
@@ -358,10 +390,29 @@ def detect(posts: list[Post], window_hours: float = 6, min_accounts: int = 3, si
         c["similarity"] = min(x["similarity"] for x in c["items"][1:]) if len(c["items"]) > 1 else 1.0
         c["tier"], c["near_accounts"] = "near", list(c["accounts"])
         out.append(c)
-    return sorted(out, key=lambda c: (-len(c["accounts"]), c["first_at"]))
+    out += image_groups(posts, window, min_accounts)
+    return sorted((_mark_hidden(c) for c in out), key=lambda c: (-len(c["accounts"]), c["first_at"]))
 
 
-TIER_AR = {"copy": "نص منسوخ", "near": "حسابات متقاربة (شبه نسخ)"}
+SLOW_HOURS = 72
+
+
+def detect_slow(posts: list[Post], window_hours: float, min_accounts: int, similarity: float) -> list[dict]:
+    """«النشر المتقطّع»: النص نفسه من حسابات مختلفة موزّعًا على يوم إلى ثلاثة أيام (كل بضع ساعات)، فلا يقع في النافذة القصيرة.
+    يُبقى ما امتدّ أطول من النافذة القصيرة فقط (الباقي تلتقطه الطبقة الأولى)."""
+    out = []
+    for c in detect(posts, SLOW_HOURS, min_accounts, similarity):
+        if c.get("tier") != "copy":
+            continue
+        if (c["last_at"] - c["first_at"]) > timedelta(hours=window_hours):
+            c["tier"] = "slow"
+            out.append(c)
+    return out
+
+
+TIER_AR = {"copy": "نص منسوخ", "near": "حسابات متقاربة (شبه نسخ)", "slow": "نشر متقطّع على أيام (نص منسوخ)",
+           "image": "الصورة نفسها دون نص"}
+HIDDEN_NOTE = "في بعض المنشورات حروف مخفية أو فارسية مدسوسة، وهي حيلة معروفة للتهرّب من كشف النسخ"
 
 
 def _cluster(ps: list[Post], sg: list[np.ndarray]) -> dict:
@@ -374,8 +425,53 @@ def _cluster(ps: list[Post], sg: list[np.ndarray]) -> dict:
     return {"first_item_id": first.id, "text": first.text.strip()[:1200], "first_account": first.account,
             "first_at": first.when, "last_at": ps[-1].when, "accounts": accounts, "similarity": min(sims[1:] or [1.0]),
             "items": [{"id": p.id, "account": p.account, "outlet": p.outlet, "kind": p.kind, "title": p.title[:200], "url": p.url,
-                       "time": p.when.isoformat(), "similarity": s} for p, s in zip(ps, sims)][:200],
+                       "time": p.when.isoformat(), "similarity": s, **({"hidden": True} if hidden_chars(p.text) else {})}
+                      for p, s in zip(ps, sims)][:200],
             "item_ids": [p.id for p in ps], "tier": "copy"}
+
+
+def _mark_hidden(c: dict) -> dict:
+    n = sum(1 for x in c["items"] if x.get("hidden"))
+    if n:
+        c["hidden"] = n
+    return c
+
+
+def _ham(a: str, b: str) -> int:
+    try:
+        return bin(int(a, 16) ^ int(b, 16)).count("1")
+    except ValueError:
+        return 99 if a != b else 0
+
+
+def image_groups(posts: list[Post], window: timedelta, min_accounts: int, max_dist: int = 6) -> list[dict]:
+    """منشورات بلا نص يُذكر (صورة فقط) تحمل الصورة نفسها (بصمة إدراكية متقاربة، أو المفتاح نفسه) من حسابات مختلفة."""
+    idx = [i for i, p in enumerate(posts) if p.images and len(words(p.text)) < MIN_WORDS][:5000]
+    if len(idx) < min_accounts:
+        return []
+    dsu = _DSU(len(posts))
+    for x, a in enumerate(idx):
+        for b in idx[x + 1:]:
+            if posts[b].when - posts[a].when > window:
+                break
+            if posts[a].account == posts[b].account:
+                continue
+            if any((ha == hb) or (len(ha) == 16 and len(hb) == 16 and _ham(ha, hb) <= max_dist)
+                   for ha in posts[a].images for hb in posts[b].images):
+                dsu.union(a, b)
+    groups: dict[int, list[int]] = defaultdict(list)
+    for i in idx:
+        groups[dsu.find(i)].append(i)
+    out = []
+    for g in groups.values():
+        ps = [posts[i] for i in g]
+        if len({p.account for p in ps}) >= min_accounts:
+            c = _cluster(ps, [np.zeros(PERMS, dtype=np.int64) for _ in ps])
+            c["tier"], c["similarity"] = "image", 1.0
+            if not c["text"]:
+                c["text"] = "(صورة دون نص) " + (ps[0].url or "")
+            out.append(c)
+    return out
 
 
 def span_text(minutes: float, after_prep: bool = False) -> str:
@@ -390,8 +486,12 @@ def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
     now = now or utcnow()
     s = settings(db)
     since = now - timedelta(hours=s["lookback_hours"])
-    posts = load_posts(db, since)
-    found = detect(posts, s["window_hours"], s["min_accounts"], s["similarity"], db=db)
+    posts = load_posts(db, min(since, now - timedelta(hours=SLOW_HOURS)))
+    recent = [p for p in posts if p.when >= since] if s["lookback_hours"] < SLOW_HOURS else posts
+    found = detect(recent, s["window_hours"], s["min_accounts"], s["similarity"], db=db)
+    taken = {i for f in found for i in f["item_ids"]}
+    found += [f for f in detect_slow(posts, s["window_hours"], s["min_accounts"], s["similarity"])
+              if not taken & set(f["item_ids"])]
     existing = list(db.scalars(select(Campaign).where(Campaign.detected_at >= since - timedelta(days=7))))
     by_item: dict[int, Campaign] = {}
     for c in existing:
@@ -418,7 +518,8 @@ def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
             continue
         c = Campaign(first_item_id=f["first_item_id"], text=f["text"], item_ids=f["item_ids"], items=f["items"], accounts=f["accounts"],
                      first_account=f["first_account"], first_at=f["first_at"], last_at=f["last_at"], size=len(f["item_ids"]),
-                     similarity=f["similarity"], params={**s, "tier": f.get("tier", "copy")}, detected_at=now, updated_at=now)
+                     similarity=f["similarity"], params={**s, "tier": f.get("tier", "copy"), **({"hidden": f["hidden"]} if f.get("hidden") else {})},
+                     detected_at=now, updated_at=now)
         db.add(c)
         db.flush()
         for i in f["item_ids"]:
@@ -426,11 +527,14 @@ def scan(db: Session, now: datetime | None = None, notify: bool = True) -> dict:
         made += 1
         if notify:
             mins = (f["last_at"] - f["first_at"]).total_seconds() / 60
-            what = "نصًا متقاربًا في مفرداته (شبه نسخ)" if f.get("tier") == "near" else "نصًا متقاربًا"
+            what = {"near": "نصًا متقاربًا في مفرداته (شبه نسخ)", "image": "الصورة نفسها دون نص",
+                    "slow": "النص نفسه متقطّعًا على أيام"}.get(f.get("tier"), "نصًا متقاربًا")
+            if f.get("hidden"):
+                what += " (وفي بعضها حروف مخفية)"
             db.add(Notification(kind="campaign", text=f"حملة منسّقة محتملة: {count_ar(len(f['accounts']), ACCOUNT)} نشرت {what} "
                                                       f"خلال {span_text(mins, True)}: «{' '.join(f['text'].split())[:100]}». مؤشر لا حكم. /campaigns/{c.id}"))
     db.flush()
-    return {"posts": len(posts), "clusters": len(found), "new": made, "updated": updated, "settings": s}
+    return {"posts": len(recent), "clusters": len(found), "new": made, "updated": updated, "settings": s}
 
 
 # ---------- عودة شائعة ----------

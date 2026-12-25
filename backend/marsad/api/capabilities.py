@@ -441,14 +441,18 @@ def worthy_items(q: str = "", status: str | None = None, date_from: datetime | N
 # ---------- 6. أرشيف المراصد الشريكة ----------
 
 @public.get("/federation/feed")
-def federation_feed(request: Request, token: str = "", db: Session = Depends(get_db)):
-    """موجز الأحكام المعتمدة المنشورة للشركاء (ClaimReview). مطفأ افتراضيًا، ولا يُفتح إلا برمز المدير."""
+def federation_feed(request: Request, db: Session = Depends(get_db)):
+    """موجز الأحكام المعتمدة المنشورة للشركاء (ClaimReview). مطفأ افتراضيًا، ولا يُفتح إلا برمز الشريك نفسه
+    في الترويسة Authorization: Bearer (الرمز في الرابط يُرفض: يبقى في سجلات الوسطاء)."""
     from marsad import federation
 
     bearer = (request.headers.get("authorization") or "")
-    tok = bearer[7:].strip() if bearer.lower().startswith("bearer ") else token
-    if not federation.token_ok(db, tok):
+    tok = bearer[7:].strip() if bearer.lower().startswith("bearer ") else ""
+    if request.query_params.get("token") and not tok:
+        raise HTTPException(400, "أرسل الرمز في الترويسة Authorization: Bearer <الرمز>، لا في الرابط")
+    if federation.token_owner(db, tok, touch=True) is None:
         raise HTTPException(404, "غير موجود")
+    db.commit()
     return federation.feed(db)
 
 
@@ -457,13 +461,64 @@ def federation_overview(_: User = Depends(ADMIN), db: Session = Depends(get_db))
     from marsad import federation
     from marsad.models.capabilities import PartnerFeed
 
-    return {"outgoing": federation.outgoing_view(db),
-            "feeds": [federation.feed_view(f) for f in db.scalars(select(PartnerFeed).order_by(PartnerFeed.id))]}
+    pend = federation.pending_changes(db)
+    count: dict[int, int] = {}
+    for x in pend:
+        count[x["feed_id"]] = count.get(x["feed_id"], 0) + 1
+    return {"outgoing": federation.outgoing_view(db), "pending": pend,
+            "feeds": [federation.feed_view(f, count.get(f.id, 0)) for f in db.scalars(select(PartnerFeed).order_by(PartnerFeed.id))]}
+
+
+class PartnerTokenIn(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
+
+
+@router.post("/federation/outgoing/tokens")
+def federation_token_add(body: PartnerTokenIn, actor: User = Depends(ADMIN), db: Session = Depends(get_db)):
+    """رمز لشريك واحد باسمه. يظهر مرة واحدة."""
+    from marsad import federation
+
+    try:
+        view, token = federation.add_partner_token(db, actor, body.name)
+    except federation.FederationError as e:
+        raise HTTPException(422, str(e)) from None
+    db.commit()
+    return {**view, "token": token}
+
+
+@router.delete("/federation/outgoing/tokens/{tid}")
+def federation_token_revoke(tid: str, actor: User = Depends(ADMIN), db: Session = Depends(get_db)):
+    from marsad import federation
+
+    try:
+        view = federation.revoke_partner_token(db, actor, tid)
+    except federation.FederationError as e:
+        raise HTTPException(404, str(e)) from None
+    db.commit()
+    return view
+
+
+class ChangeIn(BaseModel):
+    accept: bool
+
+
+@router.post("/federation/changes/{pid}")
+def federation_change(pid: int, body: ChangeIn, actor: User = Depends(ADMIN), db: Session = Depends(get_db)):
+    """«تغيّرت أحكام الشريك»: المدير يقبل الحكم الجديد أو يرفضه (يبقى الحكم السابق ظاهرًا)."""
+    from marsad import federation
+
+    try:
+        r = federation.decide_change(db, actor, pid, body.accept)
+    except federation.FederationError as e:
+        raise HTTPException(404, str(e)) from None
+    db.commit()
+    return r
 
 
 class OutgoingIn(BaseModel):
     enabled: bool
     new_token: bool = False
+    partner: str = Field("", max_length=120)
 
 
 @router.put("/federation/outgoing")
@@ -471,7 +526,7 @@ def federation_outgoing(body: OutgoingIn, actor: User = Depends(ADMIN), db: Sess
     """تشغيل الموجز الصادر بضغطة المدير. الرمز يظهر مرة واحدة فقط ليعطيه للشريك بنفسه."""
     from marsad import federation
 
-    view, token = federation.set_outgoing(db, actor, body.enabled, body.new_token)
+    view, token = federation.set_outgoing(db, actor, body.enabled, body.new_token, body.partner)
     db.commit()
     return {**view, "token": token}
 
@@ -518,7 +573,7 @@ def federation_import(fid: int, file: UploadFile | None = File(None), actor: Use
         raise HTTPException(422, str(e)) from None
     record(db, actor, "federation.import", "partner_feed", str(f.id), None, r)
     db.commit()
-    return {**federation.feed_view(f), "result": r}
+    return {**federation.feed_view(f, len(federation.pending_changes(db, f))), "result": r}
 
 
 class FeedPatchIn(BaseModel):
