@@ -55,5 +55,5 @@ def test_health_reports_worker(make_client):
     c = make_client()
     body = c.get("/api/health").json()
     # عامل خلفي من اختبار سابق قد يكون كتب نبضة؛ المهم أن الحقل موجود وصيغته صحيحة.
-    assert body["ok"] is True and set(body) == {"ok", "worker_heartbeat"}
+    assert body["ok"] is True and set(body) == {"ok", "worker_heartbeat", "version"}
     assert body["worker_heartbeat"] is None or "T" in body["worker_heartbeat"]

@@ -11,7 +11,6 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
-from fastapi.staticfiles import StaticFiles
 
 from marsad.api import admin, analysis, auth, cases, claims, engines, labs, presence, ratings, reports, social, sources, org, stats, tools
 from marsad.api import visual  # أدوات التحقق البصري (المكان والوقت، لقطات الفيديو)
@@ -180,6 +179,9 @@ def _bootstrap() -> None:
         search.rebuild_if_needed()
     finally:
         db.close()
+    from marsad.ops import startup
+
+    startup.ready()  # غلاف ويندوز: انتهى البدء (ops/startup)
 
 
 def _recover_interrupted(db) -> None:
@@ -338,10 +340,12 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
         from marsad.models import SystemSetting
         from marsad.tasks import HEARTBEAT_KEY
 
+        from marsad.version import version
+
         db = next(get_db())
         try:
             row = db.get(SystemSetting, HEARTBEAT_KEY)
-            return {"ok": True, "worker_heartbeat": row.value if row else None}
+            return {"ok": True, "worker_heartbeat": row.value if row else None, "version": version()}
         finally:
             db.close()
 
@@ -382,6 +386,8 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import deskx as deskx_api; app.include_router(deskx_api.router); app.include_router(deskx_api.public)  # noqa: E702 — أدوات المكتب (J5)
     from marsad.api import privacy as privacy_api; app.include_router(privacy_api.router)  # noqa: E702 — الخصوصية (J1)
     from marsad.api import editorial as editorial_api; app.include_router(editorial_api.router)  # noqa: E702 — الملاحظات الداخلية والاعتراضات (J2)
+    from marsad.api import ops as ops_api; app.include_router(ops_api.router)  # noqa: E702 — الميدان والأجهزة المتواضعة والتحديث (K4)
+    from marsad.api import reach as reach_api; app.include_router(reach_api.router); app.include_router(reach_api.public); reach_api.install(app)  # noqa: E702 — الوصول والتفاعل (K6)
     from marsad.api import security as security_api; app.include_router(security_api.router)  # noqa: E702 — الأمان والموافقة الثانية والقفل السريع (K2)
 
     if static_dir is None:
@@ -393,7 +399,10 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
                       app_home() / "frontend" / "dist"]
         static_dir = next((Path(c) for c in candidates if c and Path(c).is_dir()), Path(candidates[1]))
     if static_dir.is_dir():
-        app.mount("/assets", StaticFiles(directory=static_dir / "assets"), name="assets")
+        from marsad.core.static import Assets
+
+        # ملفات البناء بأسماء فيها بصمتها: «لا تتغيّر أبدًا» (تُحفظ سنة)، ومضغوطة مسبقًا (‎.gz) لمن يقبلها (K4)
+        app.mount("/assets", Assets(directory=static_dir / "assets"), name="assets")
 
         @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)  # HEAD لفاحصي التوفر وعامل الخدمة
         def spa(path: str):
@@ -402,7 +411,8 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
             root = static_dir.resolve()
             f = (root / path).resolve()
             ok = path and f.is_file() and f.is_relative_to(root)
-            return FileResponse(f if ok else root / "index.html")
+            # الصفحة نفسها تُسأل عنها كل مرة (تحمل أسماء ملفات البناء الحالي)؛ الملفات الثابتة في /assets تُحفظ سنة
+            return FileResponse(f if ok else root / "index.html", headers=None if ok else {"cache-control": "no-cache"})
 
     return app
 

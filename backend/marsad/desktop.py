@@ -26,6 +26,20 @@ def _utf8_streams() -> None:
             pass
 
 
+def _print_profile() -> None:
+    """«جهاز متواضع» لغلاف ويندوز: ذاكرة أقل من 12 غيغابايت أو قرص HDD ← محرك بحث وقاعدة أخف (K4)."""
+    try:
+        from marsad.core.paths import ensure_storage
+        from marsad.ops import device
+
+        p = device.profile(ensure_storage().root)
+        print(f"MARSAD_LOW_SPEC={1 if p['low'] else 0}")
+        print(f"MARSAD_RAM_TOTAL={p['ram_total'] or 0}")
+        print(f"MARSAD_DISK_KIND={p['disk']}")
+    except Exception:  # noqa: BLE001 — المعلومة اختيارية: دونها يعمل الإعداد العادي
+        pass
+
+
 def main(argv: list[str] | None = None) -> int:
     _utf8_streams()
     parser = argparse.ArgumentParser(prog="marsad-server")
@@ -33,7 +47,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("prepare")
     sub.add_parser("migrate")
     tr = sub.add_parser("transfer")
-    tr.add_argument("action", choices=["export", "import"])
+    tr.add_argument("action", choices=["export", "import", "restore"])  # restore: نسخة الأمان قبل التحديث (الرجوع)
     tr.add_argument("file")
     serve = sub.add_parser("serve")
     serve.add_argument("--host", default="127.0.0.1")
@@ -43,7 +57,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "prepare":
         from marsad.core.storage_config import prepare
 
-        return prepare()
+        rc = prepare()
+        if rc == 0:
+            _print_profile()
+        return rc
 
     if args.cmd == "transfer":
         from marsad.transfer import main as transfer_main
@@ -61,6 +78,9 @@ def main(argv: list[str] | None = None) -> int:
 
     os.environ.setdefault("MARSAD_EMBEDDED_WORKER", "1")
     os.environ.setdefault("MARSAD_MODE", "desktop")
+    from marsad.ops import startup
+
+    startup.phase("starting", "تحميل البرنامج…", beat=True)  # الاستيراد الأول بطيء على قرص HDD
     import uvicorn
 
     from marsad.main import app

@@ -76,15 +76,26 @@ def heartbeat(timestamp: int) -> str:
         else:
             row.value = now
         db.commit()
+        from marsad.ops import netstate
+
+        try:  # عدّاد استهلاك البيانات وفرق ساعة الجهاز
+            netstate.flush_usage(db)
+            netstate.save_clock(db)
+            db.commit()
+        except Exception:  # noqa: BLE001 — العدّاد لا يوقف النبضة
+            db.rollback()
     finally:
         db.close()
     return now
 
 
-@bp.periodic(cron="17 3 * * *", periodic_id="cleanup-tmp")
 @bp.task(name="storage.cleanup_tmp", queue="system")
 def cleanup_tmp(timestamp: int, max_age_hours: int = 24) -> int:
-    """يمسح ملفات البرنامج المؤقتة القديمة في مجلد tmp فقط."""
+    """يمسح ملفات البرنامج المؤقتة القديمة في مجلد tmp فقط (تشغّله الصيانة الليلية: marsad.ops.maintenance)."""
+    return cleanup_files(None, max_age_hours)
+
+
+def cleanup_files(db_=None, max_age_hours: int = 24) -> int:
     from marsad.core.paths import ensure_storage
 
     tmp = ensure_storage().tmp
@@ -116,9 +127,18 @@ def monitor_tick(timestamp: int) -> int:
     from marsad.db import get_db
     from marsad.monitor.service import due_sources
 
+    from marsad.ops import netstate
+
     db = next(get_db())
     try:
+        if netstate.tick(db) == "offline":
+            db.commit()
+            return 0  # الجهاز دون إنترنت: لا فحوص حتى يعود (بمهلة تطول: 1، 2، 5، 15 دقيقة)
+        db.commit()
         ids = [s.id for s in due_sources(db)]
+        limit = netstate.catchup_limit(db)
+        if limit is not None:
+            ids = ids[:limit]  # بعد عودة الاتصال: على دفعات خلال خمس دقائق، لا كلها في دقيقة
     finally:
         db.close()
     for sid in ids:
@@ -156,9 +176,13 @@ def monitor_recheck(timestamp: int) -> dict:
     from marsad.db import get_db
     from marsad.monitor.service import items_to_recheck, recheck_item
 
+    from marsad.ops import netstate
+
     db = next(get_db())
     out: Counter = Counter()
     try:
+        if netstate.is_offline(db):
+            return {"offline": 1}
         for item in items_to_recheck(db):
             out[recheck_item(db, item)] += 1
             db.commit()
@@ -167,7 +191,7 @@ def monitor_recheck(timestamp: int) -> dict:
     return dict(out)
 
 
-@bp.periodic(cron="41 2 * * *", periodic_id="ratings-snapshot")
+# كانت بساعة الحائط (41 2 * * *)؛ صارت في الصيانة التي لا تضيع إن كان الجهاز مطفأً (marsad.ops.maintenance)
 @bp.task(name="ratings.snapshot", queue="system")
 def ratings_snapshot(timestamp: int) -> int:
     """كل ليلة: لقطة مؤشرات لكل جهة، تحفظ التطوّر عبر الزمن بإصدار المنهجية."""
@@ -219,7 +243,7 @@ def alerts_tick(timestamp: int) -> dict:
         db.close()
 
 
-@bp.periodic(cron="37 6 * * *", periodic_id="foi-reminders")
+# كانت بساعة الحائط (37 6 * * *)؛ صارت في الصيانة التي لا تضيع إن كان الجهاز مطفأً (marsad.ops.maintenance)
 @bp.task(name="foi.reminders", queue="system")
 def foi_reminders(timestamp: int) -> dict:
     """كل صباح: تذكير بطلبات المعلومات التي تقترب مهلتها، وتنبيه بما تأخر الرد عليه."""
@@ -235,10 +259,24 @@ def foi_reminders(timestamp: int) -> dict:
         db.close()
 
 
-@bp.periodic(cron="*/5 * * * *", periodic_id="backup-packages")
+@bp.periodic(cron="*/5 * * * *", periodic_id="maintenance-tick")
+@bp.task(name="system.maintenance", queue=QUEUE_HEAVY)
+def maintenance_tick(timestamp: int) -> dict:
+    """كل خمس دقائق: مهام الليل التي فات موعدها (الجهاز كان مطفأً) تعمل الآن، والثقيلة بعد عشر دقائق من البدء."""
+    from marsad.db import get_db
+    from marsad.ops import maintenance
+
+    db = next(get_db())
+    try:
+        return maintenance.run_due(db)
+    finally:
+        db.close()
+
+
+@bp.periodic(cron="* * * * *", periodic_id="backup-packages")
 @bp.task(name="storage.backup_packages", queue="system")
 def backup_packages(timestamp: int) -> int:
-    """كل خمس دقائق: باقات النسخ الاحتياطي التي حان موعدها."""
+    """كل دقيقة: باقات النسخ الاحتياطي التي حان موعدها، وما فشل لأن القرص الخارجي لم يكن موصولًا (يُعاد حين يعود)."""
     from marsad.backups import run_due
     from marsad.db import get_db
     from marsad.transfer import prune_exports
@@ -249,7 +287,14 @@ def backup_packages(timestamp: int) -> int:
         pass
     db = next(get_db())
     try:
-        return len(run_due(db))
+        n = len(run_due(db))
+        from marsad.ops import offsite
+
+        try:
+            offsite.run_due(db)  # الحاسوب يسحب نسخة الخادم مرة في اليوم حين يكون متصلًا
+        except Exception:  # noqa: BLE001 — السحب لا يوقف النسخ المحلية
+            db.rollback()
+        return n
     finally:
         db.close()
 
@@ -372,7 +417,7 @@ def security_tick(timestamp: int) -> dict:
 
 # ---------- الموثوقية (J3) ----------
 
-@bp.periodic(cron="13 4 * * *", periodic_id="restore-drill")
+# كانت بساعة الحائط (13 4 * * *)؛ صارت في الصيانة التي لا تضيع إن كان الجهاز مطفأً (marsad.ops.maintenance)
 @bp.task(name="storage.restore_drill", queue=QUEUE_HEAVY)
 def restore_drill(timestamp: int) -> list:
     """كل ليلة: الباقات المجدولة التي لم يُجرَّب استردادها منذ 28 يومًا تُسترد في نسخة مؤقتة (مرة في الشهر لكل باقة)."""
@@ -386,7 +431,7 @@ def restore_drill(timestamp: int) -> list:
         db.close()
 
 
-@bp.periodic(cron="47 3 * * *", periodic_id="search-reconcile")
+# كانت بساعة الحائط (47 3 * * *)؛ صارت في الصيانة التي لا تضيع إن كان الجهاز مطفأً (marsad.ops.maintenance)
 @bp.task(name="search.reconcile", queue=QUEUE_HEAVY)
 def search_reconcile(timestamp: int) -> dict:
     """كل ليلة: فهرس بحث ينقصه ما في القاعدة (تعطّل Meilisearch أثناء الرصد) يُعاد بناؤه."""

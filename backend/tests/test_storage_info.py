@@ -8,7 +8,7 @@ def test_where_lists_content_folders_from_subdirs(admin):
     j = admin.get("/api/storage/where").json()
     keys = [f["key"] for f in j["folders"]]
     assert "training" in keys and "foi" in keys and "archive" not in keys and "tmp" not in keys
-    assert set(keys) == set(SUBDIRS) - {"archive", "logs", "uploads", "tmp", "models"}
+    assert set(keys) == set(SUBDIRS) - {"archive", "logs", "uploads", "tmp", "models", "updates"}
     assert all(f["purpose"] for f in j["folders"])
     assert j["root"].startswith("/")
 

@@ -13,7 +13,7 @@ from marsad.models import User
 
 router = APIRouter(prefix="/api/storage", tags=["storage"])
 
-INTERNAL = {"archive", "logs", "uploads", "tmp", "models"}
+INTERNAL = {"archive", "logs", "uploads", "tmp", "models", "updates"}
 
 # وظيفة كل مجلد بلغة الصحفي. مفتاح بلا وصف هنا يُعرض باسمه وحده (لا يسقط من القائمة).
 PURPOSE: dict[str, str] = {

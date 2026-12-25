@@ -154,4 +154,12 @@ def signals(db: Session, base: dict) -> dict:
         out["search"] = {"available": False}
     out["slowest"] = [r for r in base.get("slowest") or [] if CATCH_ALL not in r["route"]]
     out["warnings"] = warnings({**base, **out})
+    try:  # K4: الإصدار، الاتصال، الصيانة الليلية، ذاكرة البرنامج كله، الأقراص، النسخة خارج الخادم
+        from marsad.ops import signals
+
+        ops = signals.collect(db)
+        out["warnings"] += ops.pop("ops_warnings")
+        out["ops"] = ops
+    except Exception:  # noqa: BLE001 — صفحة تشخيص: لا تفشل كلها
+        db.rollback()
     return out

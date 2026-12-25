@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from datetime import datetime, timezone
 from typing import Iterator
 
@@ -55,6 +56,10 @@ def init_engine(url: str | None = None) -> Engine:
 
     url = url or get_settings().database_url or default_database_url()
     kwargs = {"future": True, "pool_pre_ping": True}
+    pool = os.environ.get("MARSAD_DB_POOL", "")
+    if pool.isdigit() and not url.startswith("sqlite"):
+        # «جهاز متواضع» (ذاكرة أقل من 12 غيغابايت أو قرص HDD): اتصالات أقل بالقاعدة
+        kwargs.update(pool_size=max(1, int(pool)), max_overflow=max(1, int(pool)))
     if url.startswith("sqlite"):
         kwargs["connect_args"] = {"check_same_thread": False}
     _engine = create_engine(url, **kwargs)
@@ -115,17 +120,27 @@ def migrate() -> None:
     from marsad.migrate import upgrade
     from marsad.transfer import backup_before_migrate
 
+    from marsad.ops import startup
+
     eng = get_engine()
     if eng.dialect.name != "postgresql":
         backup_before_migrate(eng)  # ترحيل معلّق على قاعدة فيها بيانات: نسخة أمان أولًا
-        upgrade(eng)
+        startup.phase("migrate", "ترقية قاعدة البيانات…", beat=True)
+        try:
+            upgrade(eng)
+        finally:
+            startup.end("migrate")
         return
     with eng.connect() as lock:
         lock.exec_driver_sql(f"SELECT pg_advisory_lock({MIGRATE_LOCK})")
         lock.commit()
         try:
             backup_before_migrate(eng)
-            upgrade(eng)
+            startup.phase("migrate", "ترقية قاعدة البيانات… لا تطفئ الجهاز.", beat=True)
+            try:
+                upgrade(eng)
+            finally:
+                startup.end("migrate")
         finally:
             lock.exec_driver_sql(f"SELECT pg_advisory_unlock({MIGRATE_LOCK})")
             lock.commit()

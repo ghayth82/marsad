@@ -776,7 +776,7 @@ def daily_default() -> dict:
     من صفحة النسخ ويحفظها، أو يضع عبارة يختارها."""
     import secrets
 
-    return {"id": DAILY_ID, "builtin": True, "name": "النسخة اليومية", "items": sorted(f"db:{g}" for g in DB_GROUPS),
+    return {"id": DAILY_ID, "builtin": True, "name": "النسخة اليومية", "items": _daily_items(),
             "dest": "", "schedule": {"kind": "daily", "time": "03:23", "weekday": 4, "day": 1}, "keep": 14, "encrypt": True,
             "passphrase_enc": crypto.encrypt(secrets.token_urlsafe(24)), "auto_passphrase": True}
 
@@ -795,13 +795,58 @@ def warnings(db: Session) -> list[dict]:
                         "text": f"«{p['name']}» مشفّرة بعبارة مرور وضعها البرنامج. لتفتحها على جهاز آخر (بعد عطل الجهاز مثلًا) "
                                 "اعرض العبارة واحفظها في مكان آمن خارج هذا الجهاز، أو ضع عبارة تختارها.",
                         "action": "اعرض عبارة المرور"})
+    out += _drive_warnings(db)
     return out
 
 
+EXTERNAL_DAYS = 7
+
+
+def _drive_warnings(db: Session) -> list[dict]:
+    """لا نسخة خارج هذا القرص منذ أسبوع، وقرص FAT32 لا يقبل نسخة أكبر من 4 غيغابايت."""
+    from marsad.ops import drives
+
+    out = []
+    root = ensure_storage().root
+    now = datetime.now(timezone.utc)
+    ext = [p for p in packages(db) if p.get("dest") and (p.get("target_mount") or "") and not drives.same_disk(Path(p["target_mount"]), root)]
+    if (ensure_storage().root.exists()) and packages(db):
+        latest = max((datetime.fromisoformat(p["last_run_at"]) for p in ext if p.get("last_run_at")), default=None)
+        if latest is None or now - latest > timedelta(days=EXTERNAL_DAYS):
+            out.append({"id": "", "kind": "no_external",
+                        "text": "لا نسخة احتياطية على قرص خارجي منذ أكثر من أسبوع" if latest else "لا نسخة احتياطية على قرص خارجي بعد",
+                        "detail": "إن تعطّل هذا القرص أو سُرق الحاسوب ضاعت النسخ معه. أنشئ باقة إلى قرص USB وصِله مرة في الأسبوع.",
+                        "action": "باقة إلى قرص خارجي"})
+    for p in packages(db):
+        if p.get("dest") and drives.fat_risk(expand_path(p["dest"]), p.get("last_size")):
+            out.append({"id": p["id"], "kind": "fat32",
+                        "text": f"قرص «{p['name']}» بنظام FAT32 لا يقبل ملفًا أكبر من 4 غيغابايت، والنسخة تقترب من هذا الحجم.",
+                        "action": "استعمل قرصًا بنظام NTFS أو exFAT"})
+    return out
+
+
+def _daily_items() -> list[str]:
+    """القاعدة كلها؛ وعلى الخادم الملفات أيضًا (الصفحات المؤرشفة وصور المختبر ووثائق التحقيقات): نسخة pg_dump وحدها
+    كانت تترك ./data دون نسخة. المخزن تراكمي، فلا يُنسخ كل ليلة إلا الجديد."""
+    from marsad.config import get_settings
+
+    items = [f"db:{g}" for g in DB_GROUPS]
+    if get_settings().mode == "server":
+        items += [f"files:{g}" for g in FILE_GROUPS]
+    return sorted(items)
+
+
 def ensure_daily(db: Session) -> bool:
-    """يضيف النسخة اليومية إن لم تكن موجودة (أول تشغيل، أو ترقية من إصدار سابق). يُرجع True إن أضافها."""
+    """يضيف النسخة اليومية إن لم تكن موجودة (أول تشغيل، أو ترقية من إصدار سابق). يُرجع True إن أضافها.
+    على الخادم: النسخة اليومية القديمة (القاعدة وحدها) تُضاف إليها الملفات مرة واحدة."""
     rows = packages(db)
     if any(r["id"] == DAILY_ID for r in rows):
+        from marsad.config import get_settings
+
+        d = next(r for r in rows if r["id"] == DAILY_ID)
+        if get_settings().mode == "server" and not d.get("server_files_added"):
+            items = sorted(set(d.get("items") or []) | {f"files:{g}" for g in FILE_GROUPS})
+            _save(db, [dict(r, items=items, server_files_added=True) if r["id"] == DAILY_ID else r for r in rows])
         return False
     _save(db, [daily_default()] + rows)
     return True
@@ -1052,15 +1097,29 @@ def run_package(db: Session, pid: str) -> dict:
         pp = crypto.decrypt(pkg["passphrase_enc"]) if pkg.get("encrypt") and pkg.get("passphrase_enc") else None
         r = create_backup(get_engine(), pkg["items"], pkg_dir(pkg), pkg["name"], pp, keep=pkg.get("keep", 7),
                           beat=_beater(pid))
+        extra = {}
+        if pkg.get("dest"):
+            from marsad.ops import drives
+
+            folder = expand_path(pkg["dest"]) / ROOT_NAME
+            drives.write_marker(folder, pkg)  # القرص يُعرف بعلامته إن عاد بحرف آخر
+            extra = drives.target_info(folder)
         _set_status(db, pid, last_status="ok", last_run_at=started, last_file=r["file"], last_size=r["size"],
-                    last_message=f"{count_ar(r['tables'], RECORD)} و{count_ar(r['files'], 'file', zero='لا ملفات')}")
+                    last_message=f"{count_ar(r['tables'], RECORD)} و{count_ar(r['files'], 'file', zero='لا ملفات')}",
+                    waiting_drive=False, **extra)
+        if extra.get("target_removable") or pkg.get("waiting_drive"):
+            db.add(Notification(kind="backup.drive_done", text=f"انتهت النسخة «{pkg['name']}» إلى القرص الخارجي؛ يمكنك نزعه بأمان."))
+            db.commit()
         return {"ok": True, **r}
     except Exception as e:  # noqa: BLE001
         db.rollback()
         msg = str(e) if isinstance(e, BackupError) else f"تعذّر النسخ: {e}"
         log.warning("فشلت باقة النسخ %s: %s", pkg["name"], msg)
-        _set_status(db, pid, last_status="error", last_run_at=started, last_message=msg)
-        db.add(Notification(kind="backup.failed", text=f"فشلت النسخة الاحتياطية «{pkg['name']}»: {msg}"))
+        # موعد النسخة لا يُحسب «تم»: تُعاد المحاولة كل خمس دقائق حتى تنجح (القرص يُوصل، المساحة تتوفر)،
+        # والتنبيه مرة واحدة لا في كل محاولة.
+        _set_status(db, pid, last_status="error", last_attempt_at=started, last_message=msg)
+        if pkg.get("last_status") != "error":
+            db.add(Notification(kind="backup.failed", text=f"فشلت النسخة الاحتياطية «{pkg['name']}»: {msg} ستُعاد المحاولة وحدها."))
         db.commit()
         return {"ok": False, "error": msg}
 
@@ -1205,7 +1264,8 @@ def health(db: Session) -> dict:
     for p in packages(db):
         rows.append({k: p.get(k) for k in ("id", "name", "last_status", "last_run_at", "last_message", "last_test_at",
                                            "last_test_ok", "last_test_message", "encrypt", "builtin", "last_drill_at",
-                                           "last_drill_ok", "last_drill_message", "last_drill_ok_at", "last_size")}
+                                           "last_drill_ok", "last_drill_message", "last_drill_ok_at", "last_size",
+                                           "last_attempt_at", "waiting_drive", "target_removable")}
                     | {"stale": is_stale(p)}
                     | {"scheduled": (p.get("schedule") or {}).get("kind", "manual") != "manual"})
     return {"packages": rows, "warnings": warnings(db)}
@@ -1246,9 +1306,43 @@ def due(db: Session, now: datetime | None = None) -> list[str]:
         if p.get("last_status") == "running" and not is_stale(p, now or datetime.now(timezone.utc)):
             continue  # تعمل الآن (وما انقطعت نبضته يُعدّ منقطعًا ويُعاد)
         last = p.get("last_run_at")
-        if not last or datetime.fromisoformat(last).astimezone(tz) < slot:
-            out.append(p["id"])
+        if last and datetime.fromisoformat(last).astimezone(tz) >= slot:
+            continue
+        att = p.get("last_attempt_at")
+        if p.get("last_status") == "error" and att and \
+                (now or datetime.now(timezone.utc)) - datetime.fromisoformat(att) < timedelta(minutes=RETRY_MINUTES):
+            continue  # فشلت قبل قليل: المحاولة التالية بعد خمس دقائق
+        if p.get("dest") and not _target_ready(db, p):
+            continue  # القرص الخارجي غير موصول: تنتظره دون محاولات فاشلة
+        out.append(p["id"])
     return out
+
+
+RETRY_MINUTES = 5
+
+
+def _target_ready(db: Session, p: dict) -> bool:
+    """مكان الباقة موصول؟ وإلا: نبحث عن قرصها بعلامته (عاد بحرف آخر)، وإلا تنتظر، بتنبيه واحد."""
+    from marsad.audit import record
+    from marsad.models.engines import Notification
+    from marsad.ops import drives
+
+    if disk_available(expand_path(p["dest"])):
+        return True
+    found = drives.locate(p, ROOT_NAME)
+    if found and disk_available(Path(found)):
+        rows = [dict(r, dest=found) if r["id"] == p["id"] else r for r in packages(db)]
+        record(db, None, "backup.relocated", "backup", p["id"], {"dest": p["dest"]}, {"dest": found})
+        _save(db, rows)
+        db.commit()
+        p["dest"] = found
+        return True
+    if not p.get("waiting_drive"):
+        _set_status(db, p["id"], waiting_drive=True)
+        db.add(Notification(kind="backup.failed",
+                            text=f"لم تُنسخ «{p['name']}»: القرص {p['dest']} غير موصول. صِله بالجهاز وستبدأ النسخة وحدها."))
+        db.commit()
+    return False
 
 
 def run_due(db: Session, now: datetime | None = None) -> list[dict]:

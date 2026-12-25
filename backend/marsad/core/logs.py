@@ -16,15 +16,26 @@ BACKUPS = 5
 FILE = "marsad.log"
 
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-# رقم هاتف: 8 أرقام فأكثر (مع + أو مسافات أو شرطات بينها)، لا أرقام قصيرة (منافذ، أرقام سجلات، أوقات)
-_PHONE = re.compile(r"(?<![\w/:.])\+?\d[\d \-]{6,}\d(?![\w/])")
+# رقم هاتف: ما يشبه الهاتف فقط — يبدأ بـ + أو 00 أو 0 (رقم محلي)، أو 7 بتسعة أرقام (جوال أردني دون الصفر)،
+# من 9 إلى 15 رقمًا (مع مسافات أو شرطات بينها). لا تُمسح الأوقات (1735123456) ولا أرقام المهام ولا «مفتاح=رقم».
+_PHONE = re.compile(r"(?<![A-Za-z0-9_/:.=])\+?\d[\d \-]{6,}\d(?![A-Za-z0-9_/])")  # «و0791…» العربية لا تحميه
+
+
+def _phone_like(s: str) -> bool:
+    digits = "".join(c for c in s if c.isdigit())
+    if not 9 <= len(digits) <= 15:
+        return False
+    st = s.lstrip()
+    if st.startswith("+") or digits.startswith("00") or (digits.startswith("0") and len(digits) >= 9):
+        return True
+    return len(digits) == 9 and digits[0] == "7" and digits[1] in "789"
 
 
 def scrub(text: str) -> str:
     if not text:
         return text
     t = _EMAIL.sub("[بريد]", text)
-    return _PHONE.sub(lambda m: "[رقم]" if sum(c.isdigit() for c in m.group(0)) >= 8 else m.group(0), t)
+    return _PHONE.sub(lambda m: "[رقم]" if _phone_like(m.group(0)) else m.group(0), t)
 
 
 class ScrubFilter(logging.Filter):
@@ -91,12 +102,9 @@ def diagnostics(health: dict) -> bytes:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         info = {"created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "python": platform.python_version(),
                 "system": f"{platform.system()} {platform.release()}", "health": health}
-        try:
-            from marsad import __version__ as ver
+        from marsad.version import info as _ver
 
-            info["version"] = ver
-        except Exception:  # noqa: BLE001 — الإصدار اختياري في الملف
-            pass
+        info["version"] = _ver()  # الرقم والالتزام وتاريخ البناء (marsad/VERSION)
         z.writestr("health.json", json.dumps(info, ensure_ascii=False, indent=1, default=str))
         if logs.is_dir():
             for p in sorted(logs.glob("*.log")):

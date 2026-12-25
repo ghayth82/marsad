@@ -27,6 +27,15 @@ BASE = {
     b"permissions-policy": b"camera=(), microphone=(self), geolocation=(), payment=(), usb=(), interest-cohort=()",
     b"cross-origin-opener-policy": b"same-origin",
 }
+# صفحة «التقط من الميدان» وحدها تطلب الموقع (بإذن الصحفي لكل لقطة)؛ بقية الصفحات يبقى الموقع فيها مغلقًا.
+# سياسة الصلاحيات تتبع الصفحة التي فُتحت أولًا، فالواجهة تفتح /field فتحًا كاملًا حين لا يسمح المستند الحالي بالموقع.
+FIELD_PATHS = ("/field",)
+FIELD_POLICY = b"camera=(), microphone=(self), geolocation=(self), payment=(), usb=(), interest-cohort=()"
+
+
+def permissions_policy(path: str) -> bytes:
+    return FIELD_POLICY if any(path == p or path.startswith(p + "/") or path.startswith(p + "?") for p in FIELD_PATHS) \
+        else BASE[b"permissions-policy"]
 
 
 def allowed_hosts() -> set[str] | None:
@@ -79,7 +88,11 @@ class SecurityHeaders:
                 have = {k.lower() for k, _ in headers}
                 for k, v in BASE.items():
                     if k not in have:
-                        headers.append((k, v))
+                        headers.append((k, permissions_policy(scope.get("path", "")) if k == b"permissions-policy" else v))
+                if scope.get("path", "").startswith("/api/") and b"x-marsad-version" not in have:
+                    from marsad.version import version
+
+                    headers.append((b"x-marsad-version", version().encode()))  # الشركاء والدعم يعرفون الإصدار
                 if b"content-security-policy" not in have:
                     ctype = next((v for k, v in headers if k.lower() == b"content-type"), b"")
                     if ctype.startswith(b"text/html") or not scope.get("path", "").startswith("/api/"):

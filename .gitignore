@@ -11,3 +11,4 @@ dist/
 *.db
 e2e/screenshots/
 desktop/build/
+backend/marsad/_build.json

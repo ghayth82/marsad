@@ -172,10 +172,18 @@ def row_chunks(conn, table, size: int = ROWS_PER_CHUNK, max_bytes: int = BYTES_P
         buf.append(line)
         nbytes += len(line)
         if len(buf) >= size or nbytes >= max_bytes:
+            _startup_tick()
             yield "\n".join(buf).encode(), len(buf)
             buf, nbytes = [], 0
     if buf:
         yield "\n".join(buf).encode(), len(buf)
+
+
+def _startup_tick() -> None:
+    """نسخة الأمان قبل الترقية تتقدّم: غلاف ويندوز يرى ذلك فلا يوقف الخادم في منتصفها (ops/startup)."""
+    from marsad.ops import startup
+
+    startup.tick()
 
 
 def _ser(v):
@@ -613,6 +621,9 @@ def backup_before_migrate(engine: Engine) -> Path | None:
     except Exception:  # noqa: BLE001 — قاعدة جديدة أو بلا جدول الحسابات
         return None
     preflight(engine)  # المساحة والذاكرة قبل نسخة الأمان: رسالة واضحة بدل توقف في منتصفها
+    from marsad.ops import startup
+
+    startup.phase("backup", "نسخة أمان من بياناتك قبل ترقية قاعدة البيانات… لا تطفئ الجهاز. قد يستغرق ذلك دقائق على قرص بطيء.")
     out = backup_now(engine)
     logging.getLogger(__name__).info("نسخة أمان قبل ترقية قاعدة البيانات من %s: %s", cur, out)
     return out

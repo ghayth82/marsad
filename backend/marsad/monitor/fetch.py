@@ -313,11 +313,23 @@ def get(url: str, *, etag: str = "", last_modified: str = "", check_robots: bool
         raise classify(e) from None
     if r.status_code >= 400:
         raise FetchError.of(_code_for_status(r.status_code), f"HTTP {r.status_code} {r.reason_phrase}", r.status_code)
+    _account(r)
     return r
 
 
 def post(url: str, *, content: bytes | None = None, files: dict | None = None, data: dict | None = None,
          headers: dict | None = None, max_bytes: int = 2 * 1024 * 1024) -> httpx.Response:
+def _account(r: httpx.Response) -> None:
+    """استهلاك البيانات (عدّاد «صحة النظام») وترويسة Date (هل ساعة الجهاز مضبوطة؟)."""
+    try:
+        from marsad.ops import netstate
+
+        netstate.count_bytes(len(r.content or b"") + 400)  # 400 بايت تقريبًا للترويسات
+        netstate.note_date_header(r.headers.get("date"))
+    except Exception:  # noqa: BLE001 — العدّاد لا يوقف الجلب
+        pass
+
+
     """POST بقواعد الحماية نفسها (لا عناوين داخلية، الاتصال بالعنوان المفحوص، دون تتبع إعادة التوجيه)، بحد لحجم الرد.
     لموصلات يضيفها المدير (ختم زمني RFC 3161، كاشف توليد الصور)."""
     check_address(url)

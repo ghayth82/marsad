@@ -70,7 +70,11 @@ def _local_or_400(fn, *a):
 @router.post("/local/{mid}/download")
 def local_download(mid: str, actor: User = Depends(manage), db: Session = Depends(get_db)):
     from marsad.engines import local
+    from marsad.ops import netstate
 
+    if netstate.metered(db):  # «اتصال محدود»: لا تنزيل نماذج (غيغابايتات) على باقة الهاتف
+        raise HTTPException(409, "الاتصال محدود الآن (إنترنت من الهاتف أو باقة)، والنموذج حجمه غيغابايتات. نزّله حين تتصل بشبكة "
+                                 "غير محدودة، أو أوقف «اتصال محدود» من «الإدارة ← صحة النظام».")
     st = _local_or_400(local.start_download, mid)
     record(db, actor, "engine.local_download", "model", mid, None, None)
     db.commit()

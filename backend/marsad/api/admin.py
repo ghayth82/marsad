@@ -417,6 +417,11 @@ class StorageIn(BaseModel):
 
 @router.post("/storage")
 def storage_request(body: StorageIn, actor: User = Depends(manage_system), db: Session = Depends(get_db)):
+    from marsad.ops import datadir  # لا قرص USB ولا مجلد مزامنة سحابية ولا مجلد شبكة لمجلد البيانات (K4)
+
+    why = datadir.check(body.data_dir or "", "data") or datadir.check(body.backup_dir or "", "backup")
+    if why:
+        _fail(ValueError(why), 422)
     try:
         cfg = storage_config.request_change(data_dir=body.data_dir, backup_dir=body.backup_dir,
                                             move_data=body.move_data, requested_by=actor.email)
