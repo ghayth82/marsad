@@ -128,7 +128,7 @@ def compare(orig_raw: bytes, sus_raw: bytes) -> dict:
     side.paste(rb, (0, 0))  # الاتجاه من اليمين: الأصل يمينًا، والمشتبه بها يسارًا
     side.paste(ra, (W + 12, 0))
     out = {}
-    for k, im in (("side", side), ("diff", heat)):
+    for k, im in (("side", side), ("diff", heat), ("orig", ra), ("sus", rb)):
         buf = io.BytesIO()
         im.save(buf, "PNG")
         out[k] = buf.getvalue()

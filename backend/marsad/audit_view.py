@@ -423,3 +423,4 @@ ACTIONS.update({
 })
 GROUPS.update({"reach": "الوصول والتفاعل", "card": "الوصول والتفاعل", "prebunk": "التنبيه المسبق", "audio_source": "البث الصوتي"})
 TARGET.update({"prebunk": "تنبيه مسبق", "audio_source": "بث صوتي"})
+    "labs.location_view": "إظهار موقع التقاط صورة من بلاغ عام",

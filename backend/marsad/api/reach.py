@@ -21,6 +21,13 @@ from marsad.models import User
 from marsad.reach import core
 
 router = APIRouter(prefix="/api", tags=["reach"])
+try:  # أسماء الفحوص الجديدة في المختبر
+    from marsad.api import labs as _labs
+
+    _labs.LABELS.update({"compare": "مقارنة بصورة أصلية", "quant": "جداول الضغط (أين حُفظت آخر مرة؟)", "ghost": "خرائط «الشبح» (ضغط مزدوج، مؤشر فقط)",
+                         "noise": "بقايا الضجيج (مؤشر فقط)", "ai_local": "الكاشف المحلي للصور المولّدة (مؤشر)"})
+except (ImportError, AttributeError):
+    pass
 public = APIRouter(tags=["public"])
 RATINGS = any_of("ratings.view", "sources.manage", "cases.create")
 CSP = {"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; form-action 'self'; base-uri 'none'",
@@ -93,7 +100,23 @@ def claim_reach(cid: int, _: User = Depends(WORK), db: Session = Depends(get_db)
     out["og_card"] = cards.og_card_file(db, c) is not None
     p = pages.page_for(db, c)
     out["page"] = {"path": f"/public/v/{p.token}"} if p else None
+    out["has_logo"] = cards.logo_bytes(db) is not None
+    out["media"], out["stamp_blocked"] = _stamp_media(db, c)
     return out
+
+
+def _stamp_media(db: Session, c) -> tuple[dict | None, str]:
+    """صورة الشائعة من المختبر للبطاقة المختومة (نسخة دون EXIF)، إلا لشائعات «حدث جارٍ» (ضحايا وقاصرون)."""
+    from marsad.deskx import crisis
+    from marsad.models.labs import MediaFile
+
+    mid = next(((e.data or {}).get("media_id") for e in c.evidence if (e.data or {}).get("media_id")), None)
+    m = db.get(MediaFile, int(mid)) if mid else None
+    if m is None or m.kind != "image":
+        return None, ""
+    if crisis.active_for_claim(db, c.id):
+        return {"id": m.id, "url": ""}, "الشائعة من «حدث جارٍ»: لا تُضاف صورتها إلى البطاقة (قد تكشف ضحايا أو قاصرين)."
+    return {"id": m.id, "url": f"/api/field/media/{m.id}/public-copy", "note": ""}, ""
 
 
 class CodeIn(BaseModel):
@@ -452,6 +475,17 @@ def _media(db: Session, mid: int, user: User):
     if m.kind != "image":
         raise HTTPException(422, "هذه الأداة للصور فقط.")
     return m
+
+
+@router.post("/labs/media/{mid}/location-view")
+def location_view(mid: int, user: User = Depends(LABS), db: Session = Depends(get_db)):
+    """صورة من بلاغ عام: موقع التقاطها قد يكون بيت المبلّغ، فيُخفى خلف ضغطة تُسجَّل في سجل العمليات (r5 N11)."""
+    from marsad.api.labs import _get
+
+    m = _get(db, mid, user)
+    record(db, user, "labs.location_view", "media", str(m.id), None, {"origin": m.origin})
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/labs/compare")

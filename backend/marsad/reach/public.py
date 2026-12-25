@@ -110,8 +110,8 @@ def feedback_block(scope: str, key: str, thanks: bool) -> str:
     where = "".join(f'<option value="{k}">{escape(v)}</option>' for k, v in core.WHERE.items())
     return f"""<form class="box" method="post" action="/public/feedback/{scope}/{escape(key)}" data-feedback>
 <h2 style="margin-top:0">هل ساعدك هذا؟</h2>
-<label for="wh">أين وصلتك الشائعة؟ (اختياري)</label><select id="wh" name="where"><option value="">—</option>{where}</select>
-<button type="submit" name="helpful" value="yes">نعم</button> <button type="submit" name="helpful" value="no" style="background:#475569">لا</button>
+<label for="wh">أين وصلتك الشائعة؟ (اختياري)</label><select id="wh" name="where" style="width:100%;font:inherit;padding:8px;border:1px solid #cbd5e1;border-radius:8px;background:#fff"><option value="">—</option>{where}</select>
+<button type="submit" name="helpful" value="yes" style="min-width:96px">نعم</button> <button type="submit" name="helpful" value="no" style="min-width:96px;background:#475569">لا</button>
 <p class="mu">لا نحفظ من أنت: نزيد رقمًا في عدّاد فقط.</p></form>"""
 
 
@@ -167,6 +167,12 @@ def _inject_before_foot(html: str, block: str) -> str:
 def _inject_foot(html: str, block: str) -> str:
     if not block or FOOT_MARK in html:
         return html
+    if block.startswith("<nav"):  # لا رابط مكرر: ما في الصفحة أصلًا لا يُعاد في التذييل
+        links = [(u, t) for u, t in re.findall(r'<a href="([^"]+)">([^<]+)</a>', block) if f'href="{u}"' not in html]
+        if not links:
+            return html
+        block = f'<nav class="mu" {FOOT_MARK} aria-label="روابط الجهة" style="margin-top:24px">' + " · ".join(
+            f'<a href="{u}">{t}</a>' for u, t in links) + "</nav>"
     if "</footer>" in html and block.startswith("<nav"):  # الغلاف العام الواحد: الروابط الإضافية داخل تذييله
         links = re.findall(r'<a href="([^"]+)">([^<]+)</a>', block)
         extra = [f'<a href="{u}">{t}</a>' for u, t in links if f'href="{u}"' not in html]

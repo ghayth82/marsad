@@ -319,7 +319,9 @@ def tip_form_html(db: Session, error: str = "", values: dict | None = None) -> s
 <label for="t">ما الذي وصلك؟</label><textarea id="t" name="text" maxlength="{TIP_TEXT_MAX}" required>{escape(v.get('text', ''))}</textarea>
 <label for="l">الرابط (اختياري)</label><input id="l" name="link" dir="ltr" maxlength="1000" value="{escape(v.get('link', ''))}">
 <label for="i">صورة واحدة (اختيارية، حتى 8 ميغابايت)</label><input id="i" type="file" name="image" accept="image/jpeg,image/png,image/webp">
+<p class="mu">صور الهاتف قد تحمل مكان التقاطها. إن كانت الصورة من بيتك ولا تريد ذلك، أرسل لقطة شاشة لها بدلًا منها.</p>
 <label for="c">كيف نتواصل معك؟ (اختياري: بريد أو هاتف)</label><input id="c" name="contact" maxlength="200" value="{escape(v.get('contact', ''))}">
+<p class="mu">نستعمله فقط لإخبارك بالنتيجة أو سؤالك عن المصدر.</p>
 <div class="hp" aria-hidden="true"><label for="w">لا تملأ هذا الحقل</label><input id="w" name="website" tabindex="-1" autocomplete="off"></div>
 <button type="submit">أرسل البلاغ</button></form>
 <div class="box mu"><strong>الخصوصية:</strong> لا نستعمل ملفات تعريف (cookies) ولا أدوات تتبّع، ولا نحفظ عنوان جهازك.
@@ -390,8 +392,19 @@ def submit_tip(db: Session, ip: str, text: str, link: str, contact: str, honeypo
 def tip_done_html(db: Session, code: str) -> str:
     body = f"""<h1>وصل بلاغك، شكرًا لك</h1><p>رقم المتابعة:</p><p><code dir="ltr">{escape(code)}</code></p>
 <p>احتفظ به. افتح الرابط التالي لتعرف النتيجة حين ينتهي التحقق:</p>
-<p><a href="/public/tip/status/{escape(code)}" dir="ltr">/public/tip/status/{escape(code)}</a></p>"""
+<p><a href="/public/tip/status/{escape(code)}" dir="ltr">{escape(_status_url(db, code))}</a></p>
+<p class="mu">احفظ لقطة شاشة لهذه الصفحة حتى لا يضيع رقم المتابعة.</p>"""
     return _shell("وصل بلاغك", body, _org(db))
+
+
+def _status_url(db: Session, code: str) -> str:
+    """الرابط الكامل لصفحة المتابعة (من «عنوان الصفحات العامة» إن كُتب) ليُنسخ أو يُصوَّر (r5 N11)."""
+    try:
+        from marsad.core.public_page import abs_url
+
+        return abs_url(db, f"/public/tip/status/{code}")
+    except ImportError:
+        return f"/public/tip/status/{code}"
 
 
 def tip_status_html(db: Session, code: str, ip: str) -> str:
