@@ -218,7 +218,8 @@ def test_ifcn_statement_bundle_and_desk(admin, make_client):
                    data={"link": "https://fact.example.org/1"})
     assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
     names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
-    assert len(names) == 4 and any(n.endswith(".docx") for n in names) and sum(n.endswith(".png") for n in names) == 2
+    # البطاقتان ونص المشاركة والنص البديل و«كيف تحققنا للنشر» (لا التقرير الداخلي، r2 B11)
+    assert len(names) == 5 and any(n.startswith("كيف تحققنا للنشر") and n.endswith(".docx") for n in names) and sum(n.endswith(".png") for n in names) == 2
     assert "ClaimReview" in __import__("urllib.parse").parse.unquote(r.headers["x-marsad-note"])
 
 
