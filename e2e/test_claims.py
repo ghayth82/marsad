@@ -173,14 +173,15 @@ def main() -> int:
         body = req.get(f"{BASE}/api/claims/{cid}").json()["claimreview"]
         assert body["url"].startswith("https://fact.example.org") and "localhost" not in str(body) and "127.0.0.1" not in str(body), body
         assert body["reviewRating"]["alternateName"] == "مجتزأ / خارج السياق"
-        # حزمة جاهزة للنشر: ملف واحد فيه البطاقتان ونص المشاركة وتقرير Word وClaimReview
+        # حزمة جاهزة للنشر: ملف واحد فيه البطاقتان ونص المشاركة والنص البديل وتقرير Word وClaimReview
         with page.expect_download() as dl:
             page.get_by_role("button", name="حزمة جاهزة للنشر").click()
         import zipfile
 
         z = zipfile.ZipFile(dl.value.path())
         names = z.namelist()
-        assert dl.value.suggested_filename.startswith("حزمة جاهزة للنشر - ") and len(names) == 5, names
+        assert dl.value.suggested_filename.startswith("حزمة جاهزة للنشر - ") and len(names) == 6, names
+        assert any(n.startswith("نص بديل - ") for n in names), names
         assert sum(n.endswith(".png") for n in names) == 2 and any(n.endswith(".docx") for n in names) and any(n.endswith(".json") for n in names)
         # بيان توضيحي من الحكم المعتمد: مسودة يعدّلها الصحفي ويعتمدها، ولا يُنشر شيء
         sp = page.get_by_label("بيان توضيحي")

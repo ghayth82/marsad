@@ -519,7 +519,8 @@ def register(router: APIRouter) -> None:
         files.append((naming.file_name("نص المشاركة", c.text, hashlib.sha256(text).hexdigest(), v.approved_at, ".txt"), text))
         from marsad.reach.cards import alt_text  # النص البديل للبطاقة لمنصات تقبله (r5 N7)
 
-        files.append(("نص بديل.txt", alt_text(db, c).encode("utf-8")))
+        alt = alt_text(db, c).encode("utf-8")
+        files.append((naming.file_name("نص بديل", c.text, hashlib.sha256(alt).hexdigest(), v.approved_at, ".txt"), alt))
         # تقرير عام من النص المفحوص وحده؛ التقرير الداخلي (أسماء الفريق والملاحظات والتجاوزات) لا يدخل الحزمة أبدًا (r2 B11)
         from marsad.deskx.public import public_report_doc
 
