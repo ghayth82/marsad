@@ -343,7 +343,6 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
     report("تشغيل قاعدة البيانات…");
     let pgbin = pg_path(&l.resources.join("pgsql")).join("bin");
     let pg_ctl = pgbin.join(format!("pg_ctl{EXE}"));
-    let _ = fs::create_dir_all(data_root.join("db"));
     let pg_root = pg_path(&data_root);
     let pg_data = pg_root.join("db");
     let pg_logs = pg_root.join("logs");
