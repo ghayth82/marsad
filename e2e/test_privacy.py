@@ -24,6 +24,15 @@ H = {"X-Marsad": "1"}
 ADMIN = {"email": "ghayth@example.com", "password": "correct-horse-1", "full_name": "غيث"}
 
 
+def open_work(page) -> None:
+    """«الخصوصية فيما يُنشر» في «المزيد ← العمل» على بطاقة الشائعة."""
+    flag = page.locator("[data-testid=claim-confidential]")
+    page.wait_for_load_state("networkidle")
+    if not flag.is_visible():
+        page.get_by_role("tab", name="العمل").first.click()
+    expect(flag).to_be_visible(timeout=20000)
+
+
 def main() -> int:
     SHOTS.mkdir(parents=True, exist_ok=True)
     stamp = str(int(time.time()))[-6:]
@@ -62,16 +71,10 @@ def main() -> int:
                        data={"text": f"تسريب: البلدية تبيع أراضي الحدائق العامة لمستثمر خاص ({stamp})"}).json()["id"]
         page.goto(f"{BASE}/claims/{cid}")
         flag = page.locator("[data-testid=claim-confidential]")
-        if not flag.is_visible():
-            for name in ("المزيد", "النشر", "العمل"):
-                t = page.get_by_role("tab", name=name)
-                if t.count():
-                    t.first.click()
-                    if flag.is_visible():
-                        break
+        open_work(page)
         expect(flag).to_be_visible(timeout=15000)
-        flag.check()
-        expect(flag).to_be_checked()
+        flag.click()  # يحفظ في الخادم ثم يتعلّم (الحالة من رد الخادم)
+        expect(flag).to_be_checked(timeout=15000)
         assert req.get(f"{BASE}/api/claims/{cid}/privacy", headers=H).json()["confidential"] is True
         flag.scroll_into_view_if_needed()
         page.screenshot(path=SHOTS / "301-claim-confidential-1440.png")
@@ -90,16 +93,10 @@ def main() -> int:
         # المحرّر (المدير هنا) يرفع العلامة من البطاقة
         page.reload()
         flag = page.locator("[data-testid=claim-confidential]")
-        if not flag.is_visible():
-            for name in ("المزيد", "النشر", "العمل"):
-                t = page.get_by_role("tab", name=name)
-                if t.count():
-                    t.first.click()
-                    if flag.is_visible():
-                        break
+        open_work(page)
         expect(flag).to_be_checked(timeout=15000)
-        flag.uncheck()
-        expect(flag).not_to_be_checked()
+        flag.click()
+        expect(flag).not_to_be_checked(timeout=15000)
 
         # ---------- 3. «دائمًا لهذا» لا يقبل نمطًا (r3 #2) ----------
         bad = req.post(f"{BASE}/api/assistant/permissions/answer", headers=H,

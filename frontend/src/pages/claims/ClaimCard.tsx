@@ -28,7 +28,7 @@ import { ClaimReport, FactCheckPanel, FiguresPanel, ResultCard, WorkflowPanel, c
 import { BundleButton, ClaimReviewPanel, CorrectionNotice, IfcnPanel, ProgressStrip, StatementPanel, labelFull, loadGlossary, steps, sublabelsFor,
   type Glossary } from "./Standards";
 import { ApprovalDesk } from "./ApprovalDesk";
-import { ClaimPlace, HowWeVerified } from "./ObservatoryPanels";
+import { ClaimPlace, HowWeVerified, PrivacyFlag } from "./ObservatoryPanels";
 import { PREPUBLISH_STATE, openPrepublish, PrepublishPanel, PrepublishRecord, prepublishGate, prepublishRefused } from "../../components/Prepublish";
 import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
@@ -376,6 +376,8 @@ function Card({ id: idProp }: { id?: string } = {}) {
             {worker && <NotesPanel cid={c.id} />}
             {worker && approved && <AppealsPanel cid={c.id} onUpheld={() => setCorrecting(true)} />}
             <FiguresPanel cid={c.id} />
+            {/* «سرية» و«يذكر أشخاصًا عاديين» و«مرتبطة بتحقيق»: ظاهرة دائمًا، لا مطويّة (r3 #1) */}
+            <PrivacyFlag cid={c.id} />
             {/* ما لا يحتاجه الصحفي في كل خطوة مطويّ تحت «تفاصيل التحرير» */}
             <details className="card edit-details" data-secondary-fold>
               <summary><b>تفاصيل التحرير</b> <span className="mu">لماذا اخترناها، والتواصل مع صاحبها، والمكان والموضوع</span></summary>

@@ -45,7 +45,21 @@ def view(m: MediaFile, user: User | None = None) -> dict:
             "checks": [{"id": c.id, "check": c.check, "label": LABELS.get(c.check, c.check), "grade": c.grade, "summary": _summary(c), "result": c.result}
                        for c in m.checks],
             "reverse_links": lab.reverse_search_links(m.url), "reused": bool(getattr(m, "reused", False)),
-            "seen_before": _seen(m), "found_earlier": (m.data or {}).get("found_earlier", [])}
+            "seen_before": _travel_seen(m, user), "found_earlier": (m.data or {}).get("found_earlier", [])}
+
+
+def _travel_seen(m: MediaFile, user: User | None) -> list[dict]:
+    """«شوهدت من قبل» دون ما يخفيه «القفل السريع» عن صاحبه (r3 #3)."""
+    rows = _seen(m)
+    if not rows or user is None:
+        return rows
+    from sqlalchemy.orm import object_session
+
+    from marsad.claims import sensitivity
+
+    db = object_session(m)
+    hide = sensitivity.travel_filter_ids(db, user, [r.get("claim_id") for r in rows]) if db is not None else set()
+    return [r for r in rows if r.get("claim_id") not in hide]
 
 
 def _conf_seen(m: MediaFile, user: User | None) -> str:
