@@ -69,7 +69,8 @@ DB_GROUPS: dict[str, dict] = {
                           "text_vectors", "partner_feeds", "partner_verdicts",  # متجهات المعنى وأحكام المراصد الشريكة
                           # أدوات المكتب: المتحدثون، المخاطر القانونية، الحدث الجاري، صفحات «كيف تحققنا»
                           "speaker_profiles", "speaker_links", "legal_risks", "crisis_events", "crisis_links", "crisis_entries",
-                          "verdict_pages"]},
+                          "verdict_pages",
+                          "factcheck_reviews"]},  # أرشيف أحكام منصات التحقق (K3)
     "labs": {"label": "فحوص الصور والفيديو والصوت", "hint": "سجل ما فُحص ونتائج كل فحص",
              "tables": ["media_files", "media_checks", "trusted_stamps"]},
     "tools": {"label": "أدوات التحقق", "hint": "الصفحات المحفوظة، البلاغات، الأرقام الرسمية",
@@ -87,7 +88,8 @@ DB_GROUPS: dict[str, dict] = {
                 "tables": ["reports", "notifications", "alert_deliveries", "exercises", "submissions", "webhook_deliveries",
                            "bulletins", "season_rules",
                            "training_classes", "class_members", "assignments", "assignment_answers", "lesson_progress",
-                           "weekly_challenges", "challenge_entries", "certificates", "class_invites", "peer_reviews", "hint_uses"]},
+                           "weekly_challenges", "challenge_entries", "certificates", "class_invites", "peer_reviews", "hint_uses",
+                           "eval_examples", "eval_runs"]},  # أمثلة فحص جودة التحليل العربي وسجله (K3)
 }
 # جداول لا تُنسخ: جلسات الدخول (تنتهي وحدها)
 SKIP_TABLES = {"sessions", "session_tokens", "alembic_version"}

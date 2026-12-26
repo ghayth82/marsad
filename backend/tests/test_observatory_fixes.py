@@ -85,10 +85,12 @@ def test_official_denial_is_not_a_rumor_return(admin, make_client):
     ids += _outlet_items([f"بيان: {RUMOR}"], kind="official", name="جهة رسمية")
     _match(ids)
     c = admin.get(f"/api/claims/{cid}").json()
-    # النفي والبيان الرسمي لا ينشران الشائعة: لا عودة ولا ظهور، بل اقتراح «البيان الرسمي» على البطاقة (24 ديسمبر، J2)
-    assert c["returns"] == 0 and c["appearances"] == 0
+    # النفي لا ينشر الشائعة: لا عودة ولا ظهور، بل اقتراح «البيان الرسمي» على البطاقة (24 ديسمبر، J2).
+    # مادة الجهة الرسمية التي تكرر الادّعاء نفسه دون نفي ليست نفيًا (25 ديسمبر، K3): ظهور وتنبيه «كرّر قائلها»، لا «عودة شائعة»
+    assert c["returns"] == 0 and c["appearances"] == 1
     assert {s["item_id"] for s in c["official_suggestions"]} == set(ids)
-    assert admin.get("/api/rumors/alerts").json() == []
+    alerts = admin.get("/api/rumors/alerts").json()
+    assert len(alerts) == 1 and "كرّر قائلها" in alerts[0]["text"]
 
 
 def test_fresh_verdict_is_not_a_return_and_one_alert_per_claim(admin, make_client):
