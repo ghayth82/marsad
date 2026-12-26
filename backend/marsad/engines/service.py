@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +22,7 @@ from sqlalchemy.orm import Session
 from marsad import crypto
 from marsad.audit import record
 from marsad.db import get_db, utcnow
-from marsad.engines import prompts
+from marsad.engines import catalog, prompts, retry
 from marsad.engines.providers import PROVIDERS, ProviderError, complete
 from marsad.models import User
 from marsad.models.engines import Engine, EngineBatch, EngineDecision, EngineRun, MergeRun, Notification
@@ -86,12 +87,47 @@ def limit_for(db: Session, e: Engine) -> float | None:
     return e.monthly_limit_usd if e.monthly_limit_usd is not None else get_engine_settings(db)["default_limit_usd"]
 
 
-def cost(e: Engine, tin: int, tout: int) -> float | None:
+def prices(db: Session | None, e: Engine) -> dict:
+    """السعر المعتمد للمحرك: ما أدخله المدير يغلب، وإلا من قائمة الأسعار العامة."""
+    if e.local:
+        return {"in": 0.0, "out": 0.0, "source": "local", "date": ""}
+    if e.price_in is not None and e.price_out is not None:
+        return {"in": e.price_in, "out": e.price_out, "source": e.price_source or "manual", "date": e.price_date or ""}
+    row = catalog.lookup(db, e.provider, e.model, e.base_url)
+    if row and row.get("in") is not None and row.get("out") is not None:
+        return {"in": row["in"], "out": row["out"], "source": "catalog", "date": row.get("date", "")}
+    return {"in": None, "out": None, "source": "", "date": ""}
+
+
+def limits(db: Session | None, e: Engine) -> dict:
+    """حد السياق (كل ما يُرسل ويُستقبل) وحد المخرج، بالرموز: ما أدخله المدير، وإلا من القائمة."""
+    row = None if e.local else catalog.lookup(db, e.provider, e.model, e.base_url)
+    ctx = e.context_limit or (row or {}).get("context")
+    out = e.output_limit or (row or {}).get("output")
+    return {"context": int(ctx) if ctx else None, "output": int(out) if out else None,
+            "source": "manual" if e.context_limit else ("catalog" if row and row.get("context") else "")}
+
+
+def cost(e: Engine, tin: int, tout: int, db: Session | None = None) -> float | None:
     if e.local:
         return 0.0
-    if e.price_in is None or e.price_out is None:
+    p = prices(db, e)
+    if p["in"] is None or p["out"] is None:
         return None
-    return round(tin / 1e6 * e.price_in + tout / 1e6 * e.price_out, 6)
+    return round(tin / 1e6 * p["in"] + tout / 1e6 * p["out"], 6)
+
+
+TOO_LONG = "النص أطول مما يقبله هذا النموذج"
+
+
+def fit(db: Session | None, e: Engine, tin: int, max_tokens: int) -> tuple[int, str]:
+    """(حد المخرج بعد مراعاة النموذج، رسالة المنع إن كان المدخل أطول من سياقه)."""
+    lim = limits(db, e)
+    out = min(max_tokens, lim["output"]) if lim["output"] else max_tokens
+    if lim["context"] and tin + out > lim["context"]:
+        return out, (f"{TOO_LONG} (نحو {tin:,} رمزًا، وحده {lim['context']:,}). "
+                     "اختصر النص أو اختر نموذجًا يقبل نصًا أطول.")
+    return out, ""
 
 
 def estimate_tokens(text: str) -> int:
@@ -104,13 +140,17 @@ def estimate(db: Session, task: str, data: dict, engine_ids: list[int]) -> dict:
     tout = prompts.PROMPTS[task]["max_tokens"]
     rows = []
     for e in db.scalars(select(Engine).where(Engine.id.in_(engine_ids))):
-        c = cost(e, tin, tout)
+        out_cap, too_long = fit(db, e, tin, tout)
+        c = cost(e, tin, out_cap, db)
         lim = limit_for(db, e)
         spent = month_spend(db, e.id)
+        p = prices(db, e)
         rows.append({"engine_id": e.id, "name": e.name, "max_cost_usd": c, "spent_usd": spent, "limit_usd": lim,
-                     "would_exceed": bool(lim is not None and c is not None and spent + c > lim)})
+                     "would_exceed": bool(lim is not None and c is not None and spent + c > lim),
+                     "price_source": p["source"], "context_limit": limits(db, e)["context"], "too_long": too_long})
     total = sum(r["max_cost_usd"] or 0 for r in rows)
-    return {"input_tokens_est": tin, "max_output_tokens": tout, "engines": rows, "max_total_usd": round(total, 6)}
+    return {"input_tokens_est": tin, "max_output_tokens": tout, "engines": rows, "max_total_usd": round(total, 6),
+            "too_long": next((r["too_long"] for r in rows if r["too_long"]), "")}
 
 
 def notify(db: Session, kind: str, text: str, user_id: int | None = None) -> None:
@@ -184,7 +224,7 @@ def _privacy_route(db: Session, user: User, task: str, ids: list[int], merge: in
 def create_batch(db: Session, user: User, task: str, data: dict, mode: str | None = None,
                  engine_ids: list[int] | None = None, merge_engine_id: int | None = None, *,
                  case_id: int | None = None, private: bool = False, personal: bool = False,
-                 cloud_reason: str | None = None,
+                 cloud_reason: str | None = None, background: bool = False,
                  sensitivity: list[str] | None = None, agent: dict | None = None) -> EngineBatch:
     """case_id: الطلب من مادة قضية (يراه أعضاؤها وحدهم). private: يراه صاحبه وحده.
     personal: نص من تحقيق أو دفتر المصادر أو البلاغات (يمر بقاعدة حماية البيانات: _privacy_route)."""
@@ -208,24 +248,113 @@ def create_batch(db: Session, user: User, task: str, data: dict, mode: str | Non
     disabled = [found[i].name for i in ids if not found[i].enabled]
     if disabled:
         raise EngineError(f"هذا المحرك متوقف: {'، '.join(disabled)}. اختر غيره أو شغّله من «خيارات متقدمة».")
+    if task in ("translate", "arabizi") and "glossary" not in data:
+        data = {**data, "glossary": glossary_for(db, task, data)}
     b = EngineBatch(task=task, input=data, mode=mode, engine_ids=ids, merge_engine_id=merge, created_by=user.id,
-                    case_id=case_id, private=bool(private or case_id))
+                    case_id=case_id, private=bool(private or case_id), background=background)
     db.add(b)
     db.flush()
     record(db, user, "engines.run", "batch", str(b.id), None, {"task": task, "mode": mode, "engines": ids})
     return b
 
 
-def _call(e: Engine, api_key: str | None, system: str, user: str, max_tokens: int) -> dict:
-    t0 = time.monotonic()
+# انتظار المزوّد أثناء التشغيل (في الذاكرة، لا كتابة في القاعدة): الطلب ← المحرك ← {attempt, total, kind, until}
+WAITING: dict[int, dict[str, dict]] = {}
+_WAIT_LOCK = threading.Lock()
+SLEEP = time.sleep  # الاختبارات تستبدله فلا تنام
+
+
+def waiting(batch_id: int) -> list[dict]:
+    with _WAIT_LOCK:
+        rows = dict(WAITING.get(batch_id) or {})
+    return [{"engine": k, **v, "text": retry.waiting_text(v["attempt"], v["total"], v["kind"])} for k, v in rows.items()]
+
+
+def _set_wait(batch_id: int | None, engine: str, value: dict | None) -> None:
+    if batch_id is None:
+        return
+    with _WAIT_LOCK:
+        cur = WAITING.setdefault(batch_id, {})
+        if value is None:
+            cur.pop(engine, None)
+            if not cur:
+                WAITING.pop(batch_id, None)
+        else:
+            cur[engine] = value
+
+
+def _device_online() -> bool:
+    from marsad.ops import netstate
+
     try:
-        c = complete(e.provider, model=e.model, system=system, user=user, api_key=api_key,
-                     base_url=e.base_url, max_tokens=max_tokens, options=e.options or {})
-        return {"ok": True, "c": c, "ms": int((time.monotonic() - t0) * 1000)}
+        return bool(netstate.PROBE())
+    except OSError:
+        return False
+
+
+def _call(e: Engine, api_key: str | None, system: str, user: str, max_tokens: int, *, batch_id: int | None = None,
+          background: bool = False, may_retry=None) -> dict:
+    t0 = time.monotonic()
+
+    def once(attempt: int):
+        return complete(e.provider, model=e.model, system=system, user=user, api_key=api_key,
+                        base_url=e.base_url, max_tokens=max_tokens, options=e.options or {}, attempt=attempt)
+
+    def on_wait(attempt: int, total: int, delay: float, kind: str) -> None:
+        _set_wait(batch_id, e.name, {"attempt": attempt, "total": total, "kind": kind, "wait_s": round(delay, 1)})
+
+    try:
+        out = retry.run(once, background=background, sleep=SLEEP, may_retry=may_retry, on_wait=on_wait,
+                        device_online=_device_online, max_attempts=3 if e.local else retry.MAX_ATTEMPTS)
+        return {"ok": True, "c": out.value, "attempts": out.attempts, "ms": int((time.monotonic() - t0) * 1000)}
     except ProviderError as err:
-        return {"ok": False, "error": str(err), "ms": int((time.monotonic() - t0) * 1000)}
+        return {"ok": False, "error": str(err), "attempts": getattr(err, "attempts", 1),
+                "ms": int((time.monotonic() - t0) * 1000)}
     except Exception as err:  # noqa: BLE001 — أي عطل غير متوقع لا يوقف المحركات الأخرى
-        return {"ok": False, "error": f"عطل غير متوقع: {err.__class__.__name__}", "ms": int((time.monotonic() - t0) * 1000)}
+        return {"ok": False, "error": f"عطل غير متوقع: {err.__class__.__name__}", "attempts": 1,
+                "ms": int((time.monotonic() - t0) * 1000)}
+    finally:
+        _set_wait(batch_id, e.name, None)
+
+
+def _still_within_limit(engine_id: int, est: float | None, lim: float | None):
+    """قبل كل إعادة: هل ما زالت ضمن حد الإنفاق؟ (قراءة فقط، بجلسة خاصة بالخيط)."""
+    if lim is None:
+        return None
+
+    def check() -> bool:
+        db = next(get_db())
+        try:
+            return month_spend(db, engine_id) + (est or 0) <= lim
+        finally:
+            db.close()
+    return check
+
+
+def glossary_for(db: Session, task: str, data: dict) -> list[dict]:
+    """مدخلات قاموس المصطلحات التي تخص النص (تُحفظ مع الطلب، فيُعاد إنتاجه كما أُرسل)."""
+    from marsad.desk import glossary
+    from marsad.desk.translate import TARGETS, detect
+
+    text = str(data.get("text") or "")
+    if task == "arabizi":
+        src, tgt = "arabizi", "ar"
+    else:
+        tgt = next((k for k, v in TARGETS.items() if v == data.get("target")), "ar")
+        src = detect(text) or "*"
+    try:
+        return glossary.relevant(db, text, src, tgt)
+    except Exception:  # noqa: BLE001 — القاموس لا يمنع الترجمة
+        return []
+
+
+def _glossary_check(task: str, data: dict, output: dict | None) -> list[dict]:
+    if task not in ("translate", "arabizi") or not output or not data.get("glossary"):
+        return []
+    from marsad.desk.glossary import check
+
+    text = output.get("translation") if task == "translate" else output.get("arabic")
+    return check(list(data["glossary"]), str(data.get("text") or ""), str(text or ""))
 
 
 def _key(e: Engine) -> str | None:
@@ -235,11 +364,18 @@ def _key(e: Engine) -> str | None:
 def _run_engines(db: Session, batch: EngineBatch, engines: list[Engine], system: str, user: str,
                  max_tokens: int, prompt_id: str, prompt_version: str, task: str,
                  validate_fn) -> list[EngineRun]:
-    """يشغّل المحركات معًا، ويسجّل كل تشغيل. المحرك الذي بلغ حده لا يُستدعى."""
+    """يشغّل المحركات معًا، ويسجّل كل تشغيل. المحرك الذي بلغ حده لا يُستدعى، ولا النص الأطول من سياق النموذج."""
     allowed, runs = [], []
+    tin = estimate_tokens(system + user)
     for e in engines:
         lim, spent = limit_for(db, e), month_spend(db, e.id)
-        est = cost(e, estimate_tokens(system + user), max_tokens)
+        out_cap, too_long = fit(db, e, tin, max_tokens)
+        est = cost(e, tin, out_cap, db)
+        if too_long:
+            runs.append(EngineRun(batch_id=batch.id, engine_id=e.id, engine_name=e.name, task=task, prompt_id=prompt_id,
+                                  prompt_version=prompt_version, model=e.model, request={"system": system, "user": user},
+                                  status="error", error=too_long, meta={"attempts": 0, "too_long": True}))
+            continue
         if not e.local and est is None:
             runs.append(EngineRun(batch_id=batch.id, engine_id=e.id, engine_name=e.name, task=task, prompt_id=prompt_id,
                                   prompt_version=prompt_version, model=e.model, request={"system": system, "user": user},
@@ -258,16 +394,18 @@ def _run_engines(db: Session, batch: EngineBatch, engines: list[Engine], system:
                                   prompt_version=prompt_version, model=e.model, request={"system": system, "user": user},
                                   status="error", error=str(err)))
             continue
-        allowed.append((e, key))
+        allowed.append((e, key, out_cap, _still_within_limit(e.id, est, lim)))
 
     with ThreadPoolExecutor(max_workers=max(1, len(allowed))) as pool:
-        futures = [(e, pool.submit(_call, e, key, system, user, max_tokens)) for e, key in allowed]
+        futures = [(e, pool.submit(_call, e, key, system, user, cap, batch_id=batch.id,
+                                   background=bool(batch.background), may_retry=check))
+                   for e, key, cap, check in allowed]
         results = [(e, f.result()) for e, f in futures]
 
     for e, r in results:
         run = EngineRun(batch_id=batch.id, engine_id=e.id, engine_name=e.name, task=task, prompt_id=prompt_id,
                         prompt_version=prompt_version, model=e.model, request={"system": system, "user": user},
-                        duration_ms=r["ms"])
+                        duration_ms=r["ms"], meta={"attempts": r.get("attempts", 1)})
         if not r["ok"]:
             run.status, run.error = "error", r["error"]
             notify(db, "engine.error", f"تعطّل المحرك «{e.name}» أثناء مهمة؛ أكملت المحركات الأخرى. السبب: {r['error']}")
@@ -275,11 +413,14 @@ def _run_engines(db: Session, batch: EngineBatch, engines: list[Engine], system:
             c = r["c"]
             run.output_text, run.model_version = c.text, c.model_version
             run.input_tokens, run.output_tokens = c.input_tokens, c.output_tokens
-            run.cost_usd = cost(e, c.input_tokens, c.output_tokens)
+            run.cost_usd = cost(e, c.input_tokens, c.output_tokens, db)  # المحاولة الناجحة وحدها تُحسب
             try:
                 run.output, run.status = validate_fn(prompts.parse_json(c.text)), "ok"
             except (ValueError, TypeError) as err:
                 run.status, run.error = "invalid", f"مخرج غير صالح: {err}"
+            if run.status == "ok" and task in ("translate", "arabizi"):
+                v = _glossary_check(task, batch.input or {}, run.output)
+                run.meta = {**(run.meta or {}), "glossary": v}
         runs.append(run)
     for run in runs:
         db.add(run)
@@ -446,6 +587,9 @@ def engine_public(db: Session, e: Engine, acc: list[dict] | None = None) -> dict
     return {"id": e.id, "name": e.name, "provider": e.provider, "provider_label": PROVIDERS.get(e.provider, {}).get("label", e.provider),
             "model": e.model, "base_url": e.base_url, "local": e.local, "has_key": bool(e.api_key_enc),
             "key_hint": e.api_key_hint, "price_in": e.price_in, "price_out": e.price_out,
+            "price_source": e.price_source or ("manual" if e.price_in is not None else ""), "price_date": e.price_date,
+            "effective_price": prices(db, e), "limits": limits(db, e), "context_limit": e.context_limit,
+            "output_limit": e.output_limit,
             "monthly_limit_usd": e.monthly_limit_usd, "effective_limit_usd": limit_for(db, e),
             "spent_usd": month_spend(db, e.id), "enabled": e.enabled,
             "agreement": round(agree / total, 3) if total else None, "decisions": total,
