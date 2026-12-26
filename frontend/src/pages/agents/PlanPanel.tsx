@@ -10,7 +10,7 @@ import { DateField } from "../../ui/DateField";
 
 export type Step = {
   n: number; tool: string; tool_name: string; kind: "auto" | "manual" | "agent"; title: string; why: string; params: Record<string, string>;
-  status: string; status_ar: string; edited?: boolean; evidence_id?: number; batch_id?: number | null;
+  status: string; status_ar: string; edited?: boolean; ai_url?: boolean; evidence_id?: number; batch_id?: number | null;
   result?: { summary: string; open?: string; details?: { links?: { name: string; url: string }[]; engines?: { name: string; url: string; howto: string }[] } };
   suggestion?: { kind: string; title: string; note: string; url: string } | null;
   helper?: { status: string; ok: boolean; error: string; engine: string; findings: string; to_check: string[]; suggested: string } | null;
@@ -146,6 +146,25 @@ function PlanView({ cid, p, tools, busy, act, canWork, ctx }: { cid: number; p: 
     </div>);
 }
 
+// كل معاملات الخطوة ظاهرة على سطرها قبل «نفّذ» (r3 #5): الرابط كاملًا وطريقة فتحه، لا العنوان الذي كتبه المساعد وحده.
+const MODE_AR: Record<string, string> = { direct: "افتحه من البرنامج", archive: "عبر الأرشيف", offline: "دون فتح" };
+function StepParams({ s, tools }: { s: Step; tools: Tool[] }) {
+  const labels = tools.find((t) => t.key === s.tool)?.params ?? {};
+  const rows = Object.entries(s.params ?? {}).filter(([, v]) => v !== "" && v != null);
+  if (!rows.length) return null;
+  return (
+    <span className="mu" style={{ fontSize: 12, display: "flex", flexDirection: "column", gap: 2 }} data-step-params>
+      {rows.map(([k, v]) => (
+        <span key={k}>{labels[k] ?? k}:{" "}
+          {k === "url" || k === "image_url"
+            ? <code dir="ltr" style={{ overflowWrap: "anywhere" }} data-step-url>{String(v)}</code>
+            : k === "mode" ? <b data-step-mode>{MODE_AR[String(v)] ?? String(v)}</b> : String(v)}
+        </span>))}
+      {s.ai_url && s.params?.mode === "offline" && <span data-step-ai-url>الرابط كتبه المساعد: يُفحص «دون فتح» حتى تختار أنت طريقة أخرى في «عدّلها».</span>}
+    </span>
+  );
+}
+
 function StepRow({ base, s, tools, busy, act, canWork, next, ctx }: { base: string; s: Step; tools: Tool[]; busy: boolean; act: Act; canWork: boolean; next: boolean; ctx: Ctx }) {
   const [edit, setEdit] = useState(false);
   const [f, setF] = useState({ tool: s.tool, title: s.title, why: s.why, params: { ...s.params } });
@@ -156,6 +175,7 @@ function StepRow({ base, s, tools, busy, act, canWork, next, ctx }: { base: stri
     <li className="row" style={{ flexDirection: "column", alignItems: "stretch", gap: 4, borderInlineStart: "3px solid var(--line, #ccc)", paddingInlineStart: 10 }} data-plan-step={s.n}>
       <span><b>{s.n}. {s.title}</b> <span className={`pill ${PILL[s.status] ?? "p-n"}`} data-step-status={s.status}>{s.status_ar}</span>{s.edited && <span className="mu" style={{ fontSize: 12 }}> (عدّلتها)</span>}</span>
       <span className="mu" style={{ fontSize: 13 }}>{[s.tool_name !== s.title ? s.tool_name : "", s.why].filter(Boolean).join(" — ")}</span>
+      <StepParams s={s} tools={tools} />
       {s.result?.summary && <span style={{ fontSize: 14 }} data-step-result>{s.result.summary}</span>}
       {s.result?.open && <Link to={s.result.open} target="_blank" className="btn sm" style={{ alignSelf: "flex-start" }}>افتح الأداة</Link>}
       {(s.result?.details?.links ?? []).length > 0 && <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

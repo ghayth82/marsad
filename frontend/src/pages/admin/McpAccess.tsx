@@ -7,16 +7,18 @@ import { countAr, fmtDateAr } from "../../lib/i18n";
 
 type McpToken = { id: number; name: string; prefix: string; revoked: boolean; expired: boolean; expires_at: string | null;
   last_used_at: string | null; uses: number; owner_id: number | null; owner: string };
-type Configs = { claude_desktop: string; claude_code: string; claude_code_cmd: string; opencode: string };
+type Configs = { claude_desktop: string; claude_code: string; claude_code_cmd: string; opencode: string;
+  env_windows?: string; env_unix?: string; env_var?: string; git_note?: string };
+type ClientKey = "claude_desktop" | "claude_code" | "opencode";
 type Tool = { name: string; title: string; description: string };
 export type McpData = { enabled: boolean; url: string; tokens: McpToken[]; configs: Configs; tools: Tool[]; per_minute: number;
   people: { id: number; name: string }[] };
 type TryOut = { protocol: string; tools: Tool[]; sample: string; warnings: string[] };
 
-const CLIENTS: { key: keyof Configs; label: string; where: string }[] = [
+const CLIENTS: { key: ClientKey; label: string; where: string }[] = [
   { key: "claude_desktop", label: "Claude Desktop", where: "الصقه في ملف claude_desktop_config.json (الإعدادات ← المطوّر ← تعديل الإعداد). يحتاج Node.js على الجهاز." },
-  { key: "claude_code", label: "Claude Code", where: "الصقه في ملف ‎.mcp.json في مجلد عملك، أو استعمل الأمر تحته." },
-  { key: "opencode", label: "opencode", where: "الصقه في ملف opencode.json في مجلد عملك أو في إعداد opencode العام." },
+  { key: "claude_code", label: "Claude Code", where: "ضع الرمز في متغير البيئة MARSAD_MCP_TOKEN (الأمر تحت)، ثم الصق الإعداد في ملف ‎.mcp.json أو استعمل الأمر. الملف لا يحمل الرمز نفسه." },
+  { key: "opencode", label: "opencode", where: "ضع الرمز في متغير البيئة MARSAD_MCP_TOKEN (الأمر تحت)، ثم الصق الإعداد في opencode.json. الملف لا يحمل الرمز نفسه." },
 ];
 
 export const TOOL_WORDS = { one: "أداة", two: "أداتان", few: "أدوات", many: "أداة", fem: true };
@@ -26,7 +28,7 @@ export function McpAccess() {
   const [err, setErr] = useState("");
   const [f, setF] = useState({ name: "", owner_id: "", expires_days: 180 });
   const [fresh, setFresh] = useState<{ name: string; token: string; configs: Configs } | null>(null);
-  const [tab, setTab] = useState<keyof Configs>("claude_desktop");
+  const [tab, setTab] = useState<ClientKey>("claude_desktop");
   const [tried, setTried] = useState<TryOut | null>(null);
   const [busy, guard] = useSubmit();
   const load = () => api<McpData>("/api/admin/mcp").then(setD).catch((x) => setErr((x as Error).message));
@@ -113,6 +115,13 @@ export function McpAccess() {
         {tab === "claude_code" && <button className="btn sm" type="button" onClick={() => copy(configs.claude_code_cmd)}>نسخ الأمر</button>}
       </div>
       {tab === "claude_code" && <pre dir="ltr" style={{ whiteSpace: "pre-wrap", fontSize: 12, textAlign: "left" }}>{configs.claude_code_cmd}</pre>}
+      {tab !== "claude_desktop" && configs.env_windows && (
+        <div data-mcp-env>
+          <span className="mu" style={{ fontSize: 12 }}>متغير البيئة (ويندوز ثم ماك ولينكس)، مرة واحدة على جهازك:</span>
+          <pre dir="ltr" style={{ whiteSpace: "pre-wrap", fontSize: 12, textAlign: "left" }}>{configs.env_windows}{"\n"}{configs.env_unix}</pre>
+          {configs.git_note && <span className="msg warn" style={{ fontSize: 12 }}>{configs.git_note}</span>}
+        </div>
+      )}
 
       <h3>جرّب الآن</h3>
       <span className="mu" style={{ fontSize: 12 }}>يجري المصافحة نفسها التي تجريها الأداة ويعرض الأدوات ونموذجًا من أحدث الأحكام كما تراه، دون رمز ودون أثر في السجل.</span>

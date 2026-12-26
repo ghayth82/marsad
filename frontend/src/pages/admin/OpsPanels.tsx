@@ -9,14 +9,14 @@ import { useSubmit } from "../../ui/LoadState";
 import { askConfirm } from "../../ui/confirm";
 
 type Inspect = { file: string; sha256: string; fingerprint: string; version: string; current: string; notes: string; signed: boolean;
-  fingerprint_ok: boolean; ok: boolean; problems: string[] };
+  fingerprint_ok: boolean; ok: boolean; problems: string[]; channel_fingerprint?: string; channel_match?: boolean };
 type Ops = {
   net: { offline: boolean; offline_since: string | null; last_outage: { from: string; to: string } | null; metered: boolean; metered_mode: string;
     metered_modes: Record<string, string>; usage: { day_ar: string; month_ar: string }; clock: { bad: boolean; text: string; skew_s: number | null } };
   maintenance: { last: string | null; tasks: { id: string; name: string; at: string | null; ok: boolean | null; message: string }[]; failed: string[] };
   updates: { version: { version: string; commit: string; built_at: string; label: string }; mode: string;
     active: { state?: string; version?: string; previous_version?: string; reason?: string; staged_at?: string };
-    public_keys: number; channel: { url: string; checked_at: string | null; error: string; latest: { version: string; notes?: string; page?: string } | null; available: boolean } };
+    public_keys: number; builtin_keys?: number; channel: { url: string; checked_at: string | null; error: string; latest: { version: string; notes?: string; page?: string } | null; available: boolean } };
   device: { app_memory: { bytes: number | null; total: number | null }; uptime_s: number; unclean_shutdown: string | null;
     disks: { label: string; path: string; free: number | null; kind: string }[]; crashes: { count?: number; last?: string };
     snapshots?: { name: string; bytes: number; rollback_point: boolean }[]; startup_s?: number | null };
@@ -107,7 +107,9 @@ function UpdatePanel({ o, reload }: { o: Ops; reload: () => void }) {
   const [msg, setMsg] = useState("");
   const [url, setUrl] = useState(u.channel.url);
   const [keys, setKeys] = useState("");
+  const [tpw, setTpw] = useState(""); // كلمة المرور لتغيير القناة أو مفتاح التوقيع (r3 #9)
   const [busy, guard] = useSubmit();
+  type Pending = { pending_approval?: boolean; message?: string };
   const inspect = () => guard(async () => {
     if (!file) return;
     setMsg("يُفحص الملف…"); setInfo(null);
@@ -117,7 +119,7 @@ function UpdatePanel({ o, reload }: { o: Ops; reload: () => void }) {
   const apply = () => guard(async () => {
     if (!info) return;
     try {
-      await withJob(await api("/api/admin/updates/apply", { method: "POST", body: { file: info.file, fingerprint: fp || info.sha256, password: pw } }),
+      await withJob(await api("/api/admin/updates/apply", { method: "POST", body: { file: info.file, fingerprint: fp, password: pw } }),
         () => setMsg("نسخة أمان من بياناتك ثم فكّ التحديث… لا تطفئ الجهاز."), 1500);
       setMsg("جاهز. أعد تشغيل البرنامج (من الأيقونة بجانب الساعة ← «إعادة التشغيل») ليعمل الإصدار الجديد. إن لم يبدأ يرجع البرنامج وحده إلى السابق.");
       setPw(""); setInfo(null); reload();
@@ -129,7 +131,8 @@ function UpdatePanel({ o, reload }: { o: Ops; reload: () => void }) {
     } catch (e) { setMsg((e as Error).message); }
   });
   const saveChannel = () => guard(async () => {
-    try { await api("/api/admin/updates/channel", { method: "PUT", body: { url } }); setMsg(url ? "حُفظ. يُتحقق مرة في اليوم." : "أُوقف التحقق."); reload(); }
+    try { const r = await api<Pending>("/api/admin/updates/channel", { method: "PUT", body: { url, password: tpw } }); setTpw("");
+      setMsg(r?.pending_approval ? r.message ?? "" : url ? "حُفظ. يُتحقق مرة في اليوم." : "أُوقف التحقق."); reload(); }
     catch (e) { setMsg((e as Error).message); }
   });
   const check = () => guard(async () => {
@@ -138,7 +141,8 @@ function UpdatePanel({ o, reload }: { o: Ops; reload: () => void }) {
     } catch (e) { setMsg((e as Error).message); }
   });
   const saveKeys = () => guard(async () => {
-    try { await api("/api/admin/updates/keys", { method: "PUT", body: { keys: keys.split(/\s+/).filter(Boolean) } }); setKeys(""); setMsg("حُفظ المفتاح العام: لا يُقبل بعد الآن إلا ملف تحديث موقّع به."); reload(); }
+    try { const r = await api<Pending>("/api/admin/updates/keys", { method: "PUT", body: { keys: keys.split(/\s+/).filter(Boolean), password: tpw } }); setKeys(""); setTpw("");
+      setMsg(r?.pending_approval ? r.message ?? "" : "حُفظ المفتاح العام: لا يُقبل بعد الآن إلا ملف تحديث موقّع به."); reload(); }
     catch (e) { setMsg((e as Error).message); }
   });
   const st = u.active.state;
@@ -167,6 +171,7 @@ function UpdatePanel({ o, reload }: { o: Ops; reload: () => void }) {
             <div className={`msg ${info.ok ? "ok" : "err"}`} role="status" data-update-inspect>
               الإصدار {info.version} (الحالي {info.current}). بصمة الملف: <bdi dir="ltr" style={{ userSelect: "all" }}>{info.fingerprint}</bdi>
               {info.signed && <> · <b>موقّع بالمفتاح المضبوط</b></>}{info.fingerprint_ok && <> · <b>البصمة مطابقة</b></>}
+              {info.channel_fingerprint && <><br /><span data-update-channel-fp>البصمة في قناة الإصدارات: <bdi dir="ltr">{info.channel_fingerprint}</bdi>{info.channel_match ? " (تطابق الملف)" : " (لا تطابق الملف)"}. القناة وحدها لا تكفي: قارنها بالبصمة المنشورة في مكان آخر قبل لصقها.</span></>}
               {info.notes && <><br />{info.notes}</>}
               {info.problems.map((p) => <div key={p}>{p}</div>)}
             </div>
@@ -189,14 +194,17 @@ function UpdatePanel({ o, reload }: { o: Ops; reload: () => void }) {
       <span className="mu" style={{ fontSize: 12 }}>متوقف ما دام الرابط فارغًا. القناة عامة فيها ملفات التثبيت فقط؛ الطلب لا يحمل اسم غرفة الأخبار ولا رقم الجهاز ولا أي بيانات.</span>
       <div className="row" style={{ gap: 8, alignItems: "flex-end", flexWrap: "wrap" }}>
         <label className="fld f" style={{ minWidth: 280 }}>رابط قناة الإصدارات (latest.json)<input className="inp" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://…/latest.json" /></label>
-        <button className="btn sm" disabled={busy || url === u.channel.url} onClick={saveChannel}>احفظ</button>
+        {url !== u.channel.url && <label className="fld" style={{ minWidth: 180 }}>كلمة مرورك<PasswordInput className="inp" autoComplete="current-password" value={tpw} onChange={(e) => setTpw(e.target.value)} data-trust-password /></label>}
+        <button className="btn sm" disabled={busy || url === u.channel.url || !tpw} onClick={saveChannel}>احفظ</button>
         <button className="btn sm" disabled={busy || !u.channel.url} onClick={check}>تحقّق الآن</button>
       </div>
       {u.channel.checked_at && <span className="mu">آخر تحقق: {fmtDateTimeAr(u.channel.checked_at)}{u.channel.available ? ` · متاح ${u.channel.latest?.version}` : u.channel.error ? ` · ${u.channel.error}` : " · لديك أحدث إصدار"}</span>}
       <details><summary>التوقيع (للمسؤول التقني)</summary>
         <span className="mu" style={{ fontSize: 12 }}>{u.public_keys ? `مفاتيح عامة مضبوطة: ${u.public_keys}. لا يُقبل إلا ملف موقّع بأحدها.` : "لا مفتاح عامًا: يُقبل الملف بمطابقة بصمته المنشورة."} المفتاح الخاص لا يدخل البرنامج أبدًا.</span>
         <div className="row" style={{ gap: 8 }}><input className="inp f" dir="ltr" value={keys} onChange={(e) => setKeys(e.target.value)} placeholder="المفتاح العام Ed25519 (base64)" aria-label="المفتاح العام" />
-          <button className="btn sm" disabled={busy || !keys.trim()} onClick={saveKeys}>احفظ المفتاح</button></div>
+          {keys.trim() && <label className="fld" style={{ minWidth: 160 }}>كلمة مرورك<PasswordInput className="inp" autoComplete="current-password" value={tpw} onChange={(e) => setTpw(e.target.value)} /></label>}
+          <button className="btn sm" disabled={busy || !keys.trim() || !tpw} onClick={saveKeys}>احفظ المفتاح</button></div>
+        <span className="mu" style={{ fontSize: 12 }}>تغيير المفتاح أو القناة يحتاج كلمة مرورك، ويصل تنبيه إلى المديرين والمحرّرين (وموافقة ثانية إن فعّلها المدير).{u.builtin_keys ? ` مفتاح مضمّن مع البرنامج: ${u.builtin_keys} (لا يُزال من هنا).` : ""}</span>
       </details>
       {msg && <div className="msg" role="status">{msg}</div>}
     </section>

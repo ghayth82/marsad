@@ -50,6 +50,15 @@ function PermissionCard({ p, onDone }: { p: Pending; onDone: () => void }) {
       <div ref={ref} className="cf-box" role="alertdialog" aria-modal="true" aria-labelledby="pa-t" aria-describedby="pa-m" dir="rtl" data-permission-ask>
         <h2 id="pa-t">{r.agent ? `الوكيل «${r.agent}» يطلب إذنك` : "المساعد الذكي يطلب إذنك"}</h2>
         <p id="pa-m" style={{ margin: "4px 0" }}><b>{r.action_name}</b>: «{r.resource_label}»</p>
+        {typeof r.context?.url === "string" && r.context.url && (
+          // الرابط كاملًا وطريقة فتحه (r3 #5): لا اسم الموقع وحده، فيرى الصحفي ما سيُرسل فعلًا
+          <div data-pa-url style={{ margin: "4px 0" }}>
+            <span className="mu" style={{ fontSize: 13 }}>الرابط كاملًا{r.context.via ? ` (تحويل من «${r.context.via}»)` : ""}:</span>
+            <code dir="ltr" style={{ display: "block", overflowWrap: "anywhere", fontSize: 12, padding: "4px 6px", background: "var(--bg2, #f4f4f4)", borderRadius: 4 }}>{r.context.url}</code>
+            {r.context.mode_ar && <span className="mu" style={{ fontSize: 13 }}>الطريقة: {r.context.mode_ar}</span>}
+          </div>
+        )}
+        {typeof r.context?.warning === "string" && r.context.warning && <p className="msg warn" role="note" data-pa-warning style={{ margin: "4px 0" }}>{r.context.warning}</p>}
         {r.hint && <p className="mu" style={{ fontSize: 13, margin: 0 }}>{r.hint}</p>}
         <p className="mu" style={{ fontSize: 13 }}>
           {r.can_always ? "«دائمًا لهذا» يحفظ قاعدة لك وحدك تراها وتحذفها من «تفضيلاتي ← ما سمحت به للمساعد». " : "هذه القاعدة يقفلها المدير أو تخص إضافة دليل: الموافقة مرة واحدة فقط. "}

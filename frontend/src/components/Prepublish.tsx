@@ -71,8 +71,10 @@ export function remainingText(done: number, total: number): string {
 
 /** بعد الاعتماد: سجل مختصر للقراءة فقط (من أكمل القائمة أو تجاوزها ومتى، ومن علّم كل بند). */
 export function PrepublishRecord({ kind, id }: { kind: Kind; id: number }) {
+  const can = useCan();
+  const allowed = canChecklist(can, kind);
   const [c, setC] = useState<Check | null>(null);
-  useEffect(() => { api<Check>(`/api/prepublish/${kind}/${id}`).then(setC).catch(() => setC(null)); }, [kind, id]);
+  useEffect(() => { if (allowed) api<Check>(`/api/prepublish/${kind}/${id}`).then(setC).catch(() => setC(null)); }, [kind, id, allowed]);
   if (!c) return null;
   const done = c.items.filter((i) => i.done).length;
   return (
@@ -94,7 +96,18 @@ export function PrepublishRecord({ kind, id }: { kind: Kind; id: number }) {
   );
 }
 
-export function PrepublishPanel({ kind, id, title = "قبل النشر", collapsed = false }: { kind: Kind; id: number; title?: string; collapsed?: boolean }) {
+/** القائمة لمن يعمل على الشائعات أو المسودات وحده؛ الباحث (قراءة فقط) لا يرى قطعة «لا تملك» داخل البطاقة (r1 #11). */
+function canChecklist(can: (p: string) => boolean, kind: Kind): boolean {
+  return kind !== "claim" || can("claims.create") || can("verdicts.propose") || can("verdicts.approve");
+}
+
+/** startClosed: مطويّة دائمًا حتى تُفتح (في صندوق العمل: «راجعتُها كلها» فوقها، وعدد التنبيهات ظاهر في رأسها). */
+export function PrepublishPanel(props: { kind: Kind; id: number; title?: string; collapsed?: boolean; startClosed?: boolean }) {
+  const can = useCan();
+  return canChecklist(can, props.kind) ? <PrepublishPanelBody {...props} /> : null;
+}
+
+function PrepublishPanelBody({ kind, id, title = "قبل النشر", collapsed = false, startClosed = false }: { kind: Kind; id: number; title?: string; collapsed?: boolean; startClosed?: boolean }) {
   const can = useCan();
   const [c, setC] = useState<Check | null>(null);
   const [err, setErr] = useState("");
@@ -164,7 +177,7 @@ export function PrepublishPanel({ kind, id, title = "قبل النشر", collaps
     : c.outcome === "override" ? <span className="pill p-warn">تُجووزت بسبب</span>
       : <span className="pill p-n">{doneN} من {applicable.length}</span>;
   // مطوية على البطاقة ما لم تكن فيها تنبيهات آلية؛ وتنفتح وحدها حين يُطلب إكمالها قبل الاعتماد
-  const isOpen = open ?? (collapsed ? c.hint_count > 0 && !c.ready : !c.ready);
+  const isOpen = open ?? (startClosed ? false : collapsed ? c.hint_count > 0 && !c.ready : !c.ready);
   // البنود ذات التنبيهات أولًا وتُعلَّم واحدًا واحدًا (لا «علّم الكل»)؛ على الهاتف تُطوى البنود بلا تنبيهات.
   // بنود لا تنطبق على هذا المحتوى (لا قاصر، لا صور…) تُجمع في «لا ينطبق» ولا تُطلب، وتبقى ظاهرة يمكن تعليمها
   const ordered = orderItems(applicable);

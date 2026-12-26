@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api } from "../../api";
 import { askConfirm } from "../../ui/confirm";
 
-type Term = { id: number; kind: string; kind_ar: string; source_lang: string; target_lang: string; source_term: string; target_term: string;
+type Term = { warning?: string; id: number; kind: string; kind_ar: string; source_lang: string; target_lang: string; source_term: string; target_term: string;
   note: string; status: string; status_ar: string; builtin: false };
 type Builtin = { id: string; kind: string; kind_ar: string; source_term: string; target_term: string; enabled: boolean };
 type Data = { terms: Term[]; builtin: Builtin[]; langs: Record<string, string>; pending: number; can_approve: boolean };
@@ -56,7 +56,9 @@ export function Glossary() {
             {pending.map((t) => (
               <div className="row" key={t.id}>
                 <span className="f"><span className="pill p-warn">{t.kind_ar}</span> <b dir="auto">{t.source_term}</b>{t.target_term && <> ← <b dir="auto">{t.target_term}</b></>}
-                  <span className="mu"> · {lang(t.source_lang)} ← {lang(t.target_lang)}</span></span>
+                  <span className="mu"> · {lang(t.source_lang)} ← {lang(t.target_lang)}</span>
+                  {t.kind === "style" && <span className="msg warn" style={{ display: "block", fontSize: 12, marginTop: 4 }} data-glossary-style-warning>
+                    <b>تعليمات للمساعد:</b> {t.warning || "هذا التوجيه يدخل تعليمات المساعد الذكي في كل ترجمة. اقرأه كاملًا قبل اعتماده."}</span>}</span>
                 {d.can_approve && <>
                   <button className="btn sm pri" onClick={() => act(() => api(`/api/glossary/${t.id}/approve`, { method: "POST" }), "اعتُمد المصطلح.")}>اعتمد</button>
                   <button className="btn sm" onClick={() => act(() => api(`/api/glossary/${t.id}/reject`, { method: "POST" }), "رُفض الاقتراح.")}>ارفض</button>

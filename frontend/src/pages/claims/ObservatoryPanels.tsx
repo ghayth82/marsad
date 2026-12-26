@@ -24,17 +24,34 @@ export function ObservatoryPanels({ c }: { c: { id: number; history: { status: s
 export function PrivacyFlag({ cid }: { cid: number }) {
   const can = useCan();
   const edit = can("claims.create") || can("verdicts.propose") || can("verdicts.approve");
-  const [p, setP] = useState<{ private_people: boolean; suspects: { text: string }[] } | null>(null);
+  const [p, setP] = useState<{ private_people: boolean; suspects: { text: string }[]; confidential?: boolean; case_linked?: boolean;
+    sample?: boolean } | null>(null);
+  const [err, setErr] = useState("");
   const [busy, submit] = useSubmit();
   useEffect(() => { api<typeof p>(`/api/claims/${cid}/privacy`).then(setP).catch(() => setP(null)); }, [cid]);
   if (!p) return null;
+  const put = (body: object) => submit(async () => {
+    setErr("");
+    try { setP(await api(`/api/claims/${cid}/privacy`, { method: "PUT", body })); }
+    catch (e) { setErr((e as Error).message); }
+  });
+  // رفع «سرية» للمحرّر وحده (الخادم يفرضه)
+  const unlock = can("verdicts.approve");
   return (
     <section className="card" aria-labelledby={`pv-${cid}`}>
       <h2 id={`pv-${cid}`}>الخصوصية فيما يُنشر</h2>
       <label className="chk"><input type="checkbox" checked={p.private_people} disabled={!edit || busy}
-        onChange={(e) => submit(async () => setP(await api(`/api/claims/${cid}/privacy`, { method: "PUT", body: { private_people: e.target.checked } })))} />
+        onChange={(e) => put({ private_people: e.target.checked })} />
         <span>يذكر أشخاصًا عاديين: تُستبدل أسماؤهم بـ«مواطن» أو «مواطنة» في النشرة والصفحات العامة</span></label>
+      <label className="chk"><input type="checkbox" checked={!!p.confidential} data-testid="claim-confidential"
+        disabled={!edit || busy || (!!p.confidential && !unlock)}
+        onChange={(e) => put({ confidential: e.target.checked })} />
+        <span>سرية: لا تخرج إلى الشركاء ولا صفحة عامة ولا النشرة، والمساعد السحابي يسألك قبل إرسالها</span></label>
+      {p.confidential && !unlock && <span className="mu">يرفع علامة «سرية» المحرّر وحده.</span>}
+      {p.case_linked && <span className="mu" data-testid="claim-case-linked">مرتبطة بتحقيق (صفحة أو دليل من تحقيق): تُعامل كالسرية، والمساعد يستعمل النموذج المحلي إن قرر المدير ذلك.</span>}
+      {p.sample && <span className="mu">من المساحة التجريبية: لا تخرج من البرنامج أبدًا.</span>}
       {!!p.suspects.length && <span className="mu">أسماء قد تكون لأشخاص عاديين: {p.suspects.map((x) => x.text).join("، ")}. الهواتف والبريد والأرقام الخاصة تُحذف دائمًا.</span>}
+      {err && <span className="err" role="alert">{err}</span>}
     </section>
   );
 }
