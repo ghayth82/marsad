@@ -122,9 +122,9 @@ export function McpAccess() {
       {tried && (
         <div data-mcp-try role="status">
           {tried.warnings.map((w) => <div key={w} className="msg warn">{w}</div>)}
-          <span className="mu">يعمل · البروتوكول {tried.protocol} · {countAr(tried.tools.length, TOOL_WORDS)}:</span>
+          <span className="mu">يعمل · البروتوكول <bdi dir="ltr">{tried.protocol}</bdi> · {countAr(tried.tools.length, TOOL_WORDS)}:</span>
           <ul>{tried.tools.map((t) => <li key={t.name}><code dir="ltr">{t.name}</code> — {t.title}</li>)}</ul>
-          <pre dir="auto" style={{ whiteSpace: "pre-wrap", fontSize: 12 }}>{tried.sample}</pre>
+          <div className="mu" style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{tried.sample}</div>
         </div>
       )}
     </section>
