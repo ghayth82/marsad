@@ -210,8 +210,11 @@ def claimreview(db: Session, c: Claim, auth: dict | None = None) -> dict | None:
     if first is not None and first.url and public_url_ok(first.url):
         item["firstAppearance"] = {"@type": "CreativeWork", "url": first.url}
     item = {k: x for k, x in item.items() if x is not None}
+    from marsad.newsroom.coalition import joint_author
+
     return {"@context": "https://schema.org", "@type": "ClaimReview", "url": v.published_url.strip(),
-            "datePublished": _iso(v.approved_at), "claimReviewed": _public_claim(db, c), "author": org, "reviewRating": rating,
+            "datePublished": _iso(v.approved_at), "claimReviewed": _public_claim(db, c), "reviewRating": rating,
+            "author": joint_author(c, org),  # «حكم مشترك» مع مراصد شريكة وافقت كلها (K5 N6)
             "itemReviewed": item, "inLanguage": lang}
 
 
