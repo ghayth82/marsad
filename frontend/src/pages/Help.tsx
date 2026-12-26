@@ -9,6 +9,7 @@ import { lazy, Suspense } from "react";
 // دليل التدريب الكامل يُحمَّل حين يُفتح (ملف مستقل)، لا مع الواجهة الأولى
 const Manual = lazy(() => import("./help/ManualPage").then((m) => ({ default: m.Manual })));
 import { GLOSSARY } from "../hints/data";
+import { manualHref, unitForPath } from "../manual/topics";
 import { SendToMarsadHelp } from "../components/SendToMarsadHelp";
 import { loadGlossary, type Glossary } from "./claims/Standards";
 import "../styles/assistant.css";
@@ -357,6 +358,7 @@ export function sectionsFor(allowed: (path: string) => boolean, can: (p: string)
 export function Help() {
   const loc = useLocation();
   if (loc.pathname.startsWith("/help/manual")) return <Suspense fallback={<span className="mu" role="status">يُحمَّل الدليل…</span>}><Manual /></Suspense>;
+  if (loc.pathname.startsWith("/help/start")) return <Suspense fallback={<span className="mu" role="status">يُحمَّل الدليل…</span>}><Manual startOnly /></Suspense>;
   return <HelpIndex />;
 }
 
@@ -387,9 +389,12 @@ function HelpIndex() {
         <h2>دليل الاستخدام</h2>
         <input className="inp" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث في الدليل" aria-label="ابحث في الدليل" />
         <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-          <Link className="btn pri" to="/help/manual" data-manual-link>دليل التدريب الكامل (للطباعة)</Link>
-          <span className="mu" style={{ fontSize: 14 }}>كل وظيفة خطوة بخطوة لدورك، تطبعه أو تحفظه PDF.</span>
+          <Link className="btn pri" to="/help/start" data-start-link>ابدأ هنا: أول يوم</Link>
+          <Link className="btn" to="/help/manual" data-manual-link>دليل التدريب الكامل (للطباعة)</Link>
+          <a className="btn" href="/downloads/marsad-training-kit.zip" download data-kit>نزّل حزمة التدريب</a>
+          <span className="mu" style={{ fontSize: 14 }}>«ابدأ هنا» صفحة واحدة لدورك. الدليل الكامل كل وظيفة خطوة بخطوة، تبحث فيه وتطبعه. الحزمة ملفات التمارين دون إنترنت.</span>
         </div>
+        {query && <Link className="mu" style={{ fontSize: 14 }} to={`/help/manual?q=${encodeURIComponent(query)}`} data-manual-search-link>ابحث عن «{query}» في دليل التدريب الكامل ←</Link>}
         {tasks.length > 0 && <nav className="hp-groups" aria-label="مهام خطوة بخطوة">
           {GROUPS.filter(([g]) => tasks.some((t) => t.group === g)).map(([g, name]) => (
             <div key={g}><b>{name}</b>
@@ -428,7 +433,8 @@ function HelpIndex() {
 }
 
 /** «؟»: شرح الشاشة الحالية في لوحة جانبية فوقها، دون مغادرتها، ورابط للدليل كاملًا. */
-export function HelpDrawer({ topic, onClose }: { topic: string; onClose: () => void }) {
+export function HelpDrawer({ topic, path, onClose }: { topic: string; path?: string; onClose: () => void }) {
+  const unit = path ? unitForPath(path) : null;
   const s = mergedSections().find((x) => x.id === (MERGED[topic] ?? topic)) ?? SECTIONS[0];
   const box = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -446,7 +452,8 @@ export function HelpDrawer({ topic, onClose }: { topic: string; onClose: () => v
         </div>
         <ul className="hp-steps">{s.body.map((b) => <li key={b}>{b}</li>)}</ul>
         <div className="help-drawer-foot">
-          <Link className="btn sm pri" to={`/help?topic=${s.id}`} onClick={onClose}>افتح الدليل كاملًا</Link>
+          {unit && <Link className="btn sm pri" to={manualHref(unit)} onClick={onClose} data-manual-unit>الخطوات بالتفصيل ←</Link>}
+          <Link className={`btn sm${unit ? "" : " pri"}`} to={`/help?topic=${s.id}`} onClick={onClose}>افتح الدليل كاملًا</Link>
           <Link className="btn sm" to="/?tour=1" onClick={onClose}>الجولة التعريفية</Link>
         </div>
       </aside>

@@ -186,7 +186,7 @@ export function Shell() {
           </div>
         </div>
       )}
-      {help && <HelpDrawer topic={intro?.[2] ?? "start"} onClose={() => setHelp(false)} />}
+      {help && <HelpDrawer topic={intro?.[2] ?? "start"} path={loc.pathname} onClose={() => setHelp(false)} />}
       <div className="main">
         <header className="top">
           <HistoryNav en={en} />

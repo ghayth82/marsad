@@ -48,6 +48,10 @@ p a:not(.btn),li a:not(.btn),dd a:not(.btn),.mu a:not(.btn),.msg a:not(.btn),.pa
 .manual blockquote{margin:8px 0;padding:6px 12px;border-inline-start:3px solid var(--ac);background:var(--sf2)}
 .manual-toc{columns:2;column-gap:24px}
 @media (max-width:720px){.manual-toc{columns:1}}
+.manual-adv{margin-inline-start:8px;font-size:12px;vertical-align:middle;font-weight:400}
+.manual mark{background:var(--warn-bg,#fff3c4);color:inherit;border-radius:3px;padding:0 1px}
+.manual-top{position:fixed;inset-block-end:76px;inset-inline-start:12px;z-index:20;display:none}
+@media (max-width:720px){.manual-top{display:inline-flex}}
 @media print{
   .nav,.top,.subtabs-wrap,.page-intro,.no-print,.bnav,.hint-tip{display:none!important}
   .app,.main,.body{display:block!important;background:#fff!important;color:#000!important;padding:0!important;margin:0!important;overflow:visible!important}
@@ -57,6 +61,8 @@ p a:not(.btn),li a:not(.btn),dd a:not(.btn),.mu a:not(.btn),.msg a:not(.btn),.pa
   .manual h2:first-of-type{page-break-before:avoid;break-before:avoid}
   .manual h3{page-break-after:avoid;break-after:avoid}
   .manual a{color:#000;text-decoration:none}
+  .manual mark{background:none}
+  .manual-adv{border:1px solid #000}
   .stepcard{break-inside:avoid}
 }
 

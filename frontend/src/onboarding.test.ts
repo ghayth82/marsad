@@ -76,7 +76,7 @@ describe("دليل التدريب حسب الدور", () => {
     expect(keys).not.toContain("s9");
     const s1 = t.find((p) => p.key === "s1")!.md;
     expect(s1).not.toContain("(للمدير فقط)");
-    expect(manualFor(null).length).toBe(12);
+    expect(manualFor(null).length).toBe(13);
     expect(headingNeeds("إنشاء صف (للمدرّس)")).toContain("training.manage");
     expect(headingNeeds("التمارين")).toEqual([]);
   });
