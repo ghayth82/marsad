@@ -444,3 +444,19 @@ ACTIONS.update({
 })
 GROUPS.update({"reach": "الوصول والتفاعل", "card": "الوصول والتفاعل", "prebunk": "التنبيه المسبق", "audio_source": "البث الصوتي"})
 TARGET.update({"prebunk": "تنبيه مسبق", "audio_source": "بث صوتي"})
+
+# ما يُسمح للمساعد الذكي، ووكلاء التحقق، وخطط التحقق (O2، 26 ديسمبر)
+ACTIONS.update({
+    "assistant.rules": "تغيير ما يُسمح للمساعد الذكي", "assistant.permission_once": "سمح للمساعد «مرة واحدة»",
+    "assistant.permission_always": "سمح للمساعد «دائمًا لهذا» (قاعدة شخصية)", "assistant.permission_reject": "رفض طلبًا من المساعد",
+    "assistant.personal_remove": "حذف قاعدة شخصية للمساعد",
+    "agent.create": "إنشاء وكيل تحقق", "agent.update": "تعديل وكيل تحقق أو تشغيله", "agent.delete": "حذف وكيل تحقق",
+    "agent.import": "استيراد ملف وكيل تحقق",
+    "plan.propose": "طلب «خطة تحقق»", "plan.choose": "اختيار «خطة تحقق»", "plan.step_run": "تنفيذ خطوة من خطة التحقق",
+    "plan.step_skip": "تخطّي خطوة من خطة التحقق", "plan.step_edit": "تعديل خطوة من خطة التحقق",
+    "plan.step_accept": "قبول دليل مقترح من خطة التحقق", "plan.close": "إغلاق «خطة تحقق»",
+})
+GROUPS.update({"assistant": "المساعد الذكي", "agent": "وكلاء التحقق", "plan": "خطط التحقق"})
+TARGET.update({"agent": "وكيل تحقق"})
+SETTINGS.update({"assistant.rules": "ما يُسمح للمساعد الذكي", "agents.plans": "إعدادات خطط التحقق",
+                 "agents.builtin_seeded": "أمثلة وكلاء التحقق"})

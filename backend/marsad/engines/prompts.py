@@ -121,6 +121,8 @@ def wrap_content(text: str) -> str:
 def render(task: str, data: dict) -> tuple[str, str]:
     p = PROMPTS[task]
     parts = [p["instruction"]]
+    if p.get("guide") and data.get("guide"):  # تعليمات وكيل التحقق وأدوات البرنامج (يكتبها المدير، ليست مادة مرصودة) — O2
+        parts.append(str(data["guide"]))
     if data.get("claim"):
         parts.append("الادّعاء:\n" + wrap_content(str(data["claim"])))
     if data.get("text"):
