@@ -83,7 +83,7 @@ function EntityPage() {
         </section>
         <section className="card">
           <h2>الأخبار التي ذُكر فيها <span className="mu">({e.mentions})</span></h2>
-          <span className="mu">اضغط الخبر لتقرأه في لوحة جانبية، ومنها تفتحه في لسان جديد.</span>
+          <span className="mu">اضغط الخبر لتقرأه في لوحة جانبية، ومنها تفتحه في تبويب جديد.</span>
           {!e.recent_items.length && <span className="mu">لا أخبار بعد.</span>}
           {e.recent_items.map((i) => (
             <div key={i.id} className={`row clickable${reader.id === i.id ? " on" : ""}`} role="button" tabIndex={0}

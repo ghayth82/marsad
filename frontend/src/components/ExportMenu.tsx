@@ -237,7 +237,7 @@ export function ExportMenu({ dataset, href, title, formats, params, from: from0 
               <button type="button" className="btn pri" onClick={copy}>انسخ النص</button>
             ) : fmt === "print" ? (
               <a className={`btn pri${badRange ? " off" : ""}`} href={url} target="_blank" rel="noopener" aria-disabled={badRange}
-                 onClick={(e) => { if (badRange) e.preventDefault(); else setMsg({ k: "ok", t: "فُتحت صفحة الطباعة في لسان جديد. اختر «حفظ بتنسيق PDF» لحفظها ملفًا." }); }}>
+                 onClick={(e) => { if (badRange) e.preventDefault(); else setMsg({ k: "ok", t: "فُتحت صفحة الطباعة في تبويب جديد. اختر «حفظ بتنسيق PDF» لحفظها ملفًا." }); }}>
                 افتح للطباعة أو PDF
               </a>
             ) : (

@@ -17,6 +17,7 @@ import { ConfirmHost } from "../ui/confirm";
 import { PermissionHost } from "../ui/PermissionAsk";
 import { AppBanners } from "./AppBanners";
 import { OpsBanner } from "./OpsBanner";
+import { introVisible } from "../lib/introVisits";
 import { SampleBand } from "../pages/newsroom/Widgets";
 
 const COLLAPSE_KEY = "marsad.nav.collapsed";
@@ -230,7 +231,7 @@ export function Shell() {
           <SampleBand />
           <AppBanners />
           <OpsBanner />
-          {ap.hints && intro && <p className="page-intro">{loc.pathname === "/" && isLearner(me.access, p.view_as_role)
+          {ap.hints && intro && introVisible(intro[0]) && <p className="page-intro">{loc.pathname === "/" && isLearner(me.access, p.view_as_role)
             ? "صفحتك الرئيسية: دروسك وتمارينك وصفوفك، وما ينتظرك منها الآن." : intro[1]}</p>}
           <Outlet />
           <ReaderDrawer />

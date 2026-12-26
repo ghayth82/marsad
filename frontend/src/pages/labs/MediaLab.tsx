@@ -102,7 +102,7 @@ function Origin({ m, claimId, tools, onChange }: { m: Media; claimId?: number; t
         <a className="btn sm" href="https://deepmind.google/models/synthid/" target="_blank" rel="noreferrer noopener" data-ext="synthid" title="صفحة خارجية من Google: ترفع الصورة إليها بنفسك إن أردت؛ البرنامج لا يرسلها">افحص في SynthID Detector</a>
         <a className="btn sm" href="https://contentcredentials.org/verify" target="_blank" rel="noreferrer noopener" data-ext="c2pa-verify">تحقق من شهادة المحتوى (Content Credentials Verify)</a>
       </div>
-      <span className="mu" style={{ fontSize: 12 }}>الصفحتان خارجيتان تفتحان في لسان جديد، ولا يُرفع إليهما شيء إلا إن رفعته أنت بيدك.</span>
+      <span className="mu" style={{ fontSize: 12 }}>الصفحتان خارجيتان تفتحان في تبويب جديد، ولا يُرفع إليهما شيء إلا إن رفعته أنت بيدك.</span>
       {image && (tools?.detectors.length ?? 0) > 0 && (
         <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
           <button type="button" className="btn sm" disabled={!!busy} onClick={() => act("ai", async () => onChange(await api<Media>(`/api/labs/media/${m.id}/ai-detect`, { method: "POST" })))}>

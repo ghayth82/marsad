@@ -55,7 +55,7 @@ export function ReverseSearch({ url, sha, name = "صورة", label = "ابحث �
         <div id={id} className="rev-panel" role="region" aria-label="البحث العكسي عن أصل الصورة">
           {links.length > 0 ? (
             <>
-              <span className="mu">اختر محرك البحث. يفتح في لسان جديد ولا يرى إلا رابط الصورة.</span>
+              <span className="mu">اختر محرك البحث. يفتح في تبويب جديد ولا يرى إلا رابط الصورة.</span>
               <div className="rev-engines">
                 {links.map((l) => <a key={l.key} className="btn sm" href={l.url} target="_blank" rel="noreferrer noopener" data-engine={l.key}>{l.name}</a>)}
               </div>

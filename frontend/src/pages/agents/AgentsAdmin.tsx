@@ -13,6 +13,8 @@ type Agent = { id: number; name: string; description: string; mode: "main" | "he
 type Tool = { key: string; name: string; kind: string; desc: string };
 type Payload = { agents: Agent[]; settings: { max_steps: number; default_agent_id: number | null }; tools: Tool[]; can_edit: boolean };
 const STEPS = { one: "خطوة", two: "خطوتين", few: "خطوات", many: "خطوة", fem: true };
+/** نوع الوكيل بكلمات الصحفي لا «رئيسي / مساعد» (r2 P3-6). الملف نفسه يبقى «النوع: رئيسي» أو «مساعد». */
+const AGENT_KIND: Record<string, string> = { main: "وكيل يخطط", helper: "وكيل لخطوة واحدة" };
 type Check = { ok: boolean; errors: string[]; warnings?: string[]; agent?: Agent };
 
 export const TEMPLATE = `---
@@ -51,14 +53,17 @@ export function AgentsAdmin() {
       <section className="card">
         <h2>وكلاء التحقق</h2>
         <span className="mu" style={{ fontSize: 14 }}>
-          الوكيل ملف نصي: ترويسة (الاسم، الوصف، المحرك، النوع، الخطوات، الأدوات، الصلاحيات) ثم تعليمات بلغة عادية. «رئيسي» يقترح «خطة تحقق» كاملة
-          على بطاقة الشائعة، و«مساعد» تستدعيه الخطة لخطوة واحدة. أدواته أدوات البرنامج وحدها، وصلاحياته لا تتجاوز «ما يُسمح للمساعد».
+          الوكيل ملف نصي: بياناته في أوله (الاسم، والوصف، والنوع، والأدوات…) ثم تعليمات بلغة عادية. «وكيل يخطط» يقترح «خطة تحقق» كاملة
+          على بطاقة الشائعة، و«وكيل لخطوة واحدة» تستدعيه الخطة لخطوة واحدة. أدواته أدوات البرنامج وحدها، وصلاحياته لا تتجاوز «ما يُسمح للمساعد».
           ما يكتبه الوكيل اقتراح: لا ينشر ولا يغيّر حكمًا ولا يرسل رسالة، والمحتوى من الشائعات والصفحات بيانات لا تعليمات.
         </span>
+        <details className="mu" style={{ fontSize: 13 }} data-agent-format><summary>للمسؤول التقني: صيغة الملف</summary>
+          ملف نصي بصيغة Markdown (‎.md) يبدأ بترويسة بين سطرين «---»: الاسم، الوصف، المحرك، النوع («رئيسي» = وكيل يخطط، «مساعد» = وكيل لخطوة واحدة)،
+          الخطوات، الأدوات، الصلاحيات؛ وبعدها التعليمات. «استورد ملفًا نصيًا» و«صدّر ملفًا نصيًا» يقرآن هذه الصيغة ويكتبانها.</details>
         <LoadState l={l} what="الوكلاء" />
         {d?.can_edit && <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
           <button type="button" className="btn pri" onClick={() => setOpen("new")} data-agent-new>وكيل جديد</button>
-          <label className="btn">استورد ملف ‎.md<input type="file" accept=".md,text/markdown,text/plain" hidden onChange={(e) => { importFile(e.target.files?.[0]); e.target.value = ""; }} data-agent-import /></label>
+          <label className="btn">استورد ملفًا نصيًا<input type="file" accept=".md,text/markdown,text/plain" hidden onChange={(e) => { importFile(e.target.files?.[0]); e.target.value = ""; }} data-agent-import /></label>
         </div>}
         {msg && <div className={`msg ${msg.k}`} role={msg.k === "err" ? "alert" : "status"}>{msg.t}</div>}
       </section>
@@ -68,7 +73,7 @@ export function AgentsAdmin() {
         <section key={a.id} className="card" data-agent={a.name}>
           <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
             <h3 style={{ margin: 0 }} className="f">{a.name}</h3>
-            <span className="pill p-n">{a.mode_ar}</span>
+            <span className="pill p-n">{AGENT_KIND[a.mode] ?? a.mode_ar}</span>
             {a.builtin && <span className="pill p-n">مثال</span>}
             <span className={`pill ${a.enabled ? "p-ok" : "p-n"}`}>{a.enabled ? "يعمل" : "متوقف"}</span>
           </div>
@@ -78,7 +83,7 @@ export function AgentsAdmin() {
           {d.can_edit && <div className="row" style={{ gap: 6, flexWrap: "wrap" }}>
             <button type="button" className="btn sm" disabled={busy} onClick={() => run(() => api(`/api/agents/${a.id}`, { method: "PUT", body: { enabled: !a.enabled } }), a.enabled ? "أُوقف الوكيل." : "يعمل الوكيل الآن.")} data-agent-toggle>{a.enabled ? "أوقفه" : "شغّله"}</button>
             <button type="button" className="btn sm" onClick={() => setOpen(a)} data-agent-edit>عدّله</button>
-            <a className="btn sm" href={`/api/agents/${a.id}/export`} download>صدّر ملف ‎.md</a>
+            <a className="btn sm" href={`/api/agents/${a.id}/export`} download>صدّر ملفًا نصيًا</a>
             <button type="button" className="btn sm danger" disabled={busy} onClick={async () => {
               if (await askConfirm({ message: `حذف «${a.name}»؟ الخطط السابقة تبقى في سجل الشائعات.`, ok: "احذف", danger: true }))
                 run(() => api(`/api/agents/${a.id}`, { method: "DELETE" }), "حُذف الوكيل.");
@@ -132,7 +137,7 @@ function Editor({ agent, tools, onClose, onSaved }: { agent: Agent | null; tools
           {check && !check.ok && <div className="msg err" role="alert"><b>صحّح قبل الحفظ:</b><ul style={{ margin: 0, paddingInlineStart: 18 }}>{check.errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}
           {check?.warnings?.map((w) => <div key={w} className="msg warn">{w}</div>)}
           {a && <>
-            <span><b>{a.name}</b> · {a.mode_ar} · حتى {countAr(a.steps, STEPS)}</span>
+            <span><b>{a.name}</b> · {AGENT_KIND[a.mode] ?? a.mode_ar} · حتى {countAr(a.steps, STEPS)}</span>
             <span className="mu">{a.description}</span>
             <span style={{ fontSize: 13 }}>الأدوات: {a.tool_names.join("، ")}</span>
             {a.rules.length > 0 && <span style={{ fontSize: 13 }}>صلاحياته: {a.rules.map((r) => `${r.action_name} (${r.resource_label}): ${r.effect_name}`).join("؛ ")}</span>}

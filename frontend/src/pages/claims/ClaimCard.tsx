@@ -35,10 +35,13 @@ import { ConsultedSources } from "../../components/ConsultedSources";
 import { ASSISTANT_PILL, ASSISTANT_SETUP, assistantState, type AssistantState } from "../engines/types";
 import { CuesPanel, ImpactPanel } from "../reach/Reach";
 import { PlanPanel } from "../agents/PlanPanel";
+import { approveHowwe, WillPublish } from "./WillPublish";
+import { ChecklistToggle, MORE_EVT, boxState, BOX_TITLE, type BoxState } from "./ActionBox";
+import "../../styles/card-ui.css";
 
 type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string; self_approved?: boolean };
 type Proposal = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string;
-  blocked?: string; no_new_evidence?: boolean; no_evidence?: boolean };
+  blocked?: string; no_new_evidence?: boolean; no_evidence?: boolean; headline?: string };
 type Intake = { relative?: { word: string; date: string; text: string }[]; forwarded_many?: boolean };
 type Node = { item_id: number; parent_item_id: number | null; title: string; outlet: string; url: string; time: string; kind: string; source_kind: string };
 type Ev = { id: number; kind: string; title: string; url: string; sha256: string; grade: string; note: string; is_conclusive: boolean; added_at: string;
@@ -114,9 +117,10 @@ function Card({ id: idProp }: { id?: string } = {}) {
   const [reopened, setReopened] = useState("");
   const [ev, setEv] = useState({ kind: "note", title: "", url: "", grade: "", note: "", conf: "public", desc: "", level: "", role: "verdict" });
   const [editVerdict, setEditVerdict] = useState(false);
-  const [vf, setVf] = useState({ label: "", sublabel: "", evidence_grade: "", explanation: "", correction_reason: "" });
+  const [vf, setVf] = useState({ label: "", sublabel: "", evidence_grade: "", explanation: "", correction_reason: "", headline: "" });
   const [edit, setEdit] = useState<{ text: string; speaker: string } | null>(null);
   const [correcting, setCorrecting] = useState(false);
+  const [another, setAnother] = useState(false);  // محرّر يقترح حكمًا آخر بينما اقتراح زميل ينتظر
   const notice = (useLocation().state as { notice?: string } | null)?.notice ?? "";
   const [gl, setGl] = useState<Glossary | null>(null);
   useEffect(() => { loadGlossary().then(setGl).catch(() => setGl(null)); }, []);
@@ -149,6 +153,15 @@ function Card({ id: idProp }: { id?: string } = {}) {
   // اقتراحي المنتظر: يُطوى النموذج إلى ملخص («أرسلتَ: … — بانتظار الاعتماد») فلا يُظن أن الحكم ضاع
   const mine = me ? [...(c.proposals ?? [])].reverse().find((p) => p.author_id === me.id) ?? null : null;
   const intake = ((c as { intake?: Intake }).intake) ?? {};
+  // صندوق العمل الواحد (E4): اقترح الحكم ← بانتظار اعتمادك ← شارك الحكم
+  const box: BoxState = boxState({ pending: (c.proposals?.length ?? 0) > 0, approved, correcting, canApprove: can("verdicts.approve"), canPropose: can("verdicts.propose") });
+  const showForm = can("verdicts.propose") && (box === "propose" || editVerdict || another) && !(box === "waiting" && mine && !editVerdict);
+  // «واجهة كبيرة وبسيطة» (r2 P2-12): خارج النص والأدلة وصندوق العمل كل شيء تحت «المزيد»
+  const big = !!me?.preferences?.appearance?.big;
+  const extras = <>
+    {worker && <PlanPanel cid={c.id} onEvidence={load} />}
+    <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
+  </>;
 
   return (
     <div className="cols">
@@ -173,10 +186,12 @@ function Card({ id: idProp }: { id?: string } = {}) {
               <div style={{ display: "flex", gap: 6 }}><button className="btn sm pri" disabled={saving}>{saving ? "يُحفظ…" : "حفظ"}</button><button type="button" className="btn sm" onClick={() => setEdit(null)}>إلغاء</button></div>
             </form>
           ) : (
-            <div style={{ display: "flex", gap: 8, alignItems: "flex-start", flexWrap: "wrap" }}>
-              <h2 style={{ fontSize: 18, flex: 1, minWidth: 0, overflowWrap: "anywhere" }} dir="auto">«{c.text}»</h2>
-              <ClaimReport cid={c.id} />
-              {can("claims.create") && <button className="btn sm" onClick={() => setEdit({ text: c.text, speaker: c.speaker ?? "" })}>تعديل</button>}
+            <div className="claim-head">
+              <h2 dir="auto">«{c.text}»</h2>
+              <span className="claim-head-btns">
+                <ClaimReport cid={c.id} />
+                {can("claims.create") && <button className="btn sm" onClick={() => setEdit({ text: c.text, speaker: c.speaker ?? "" })}>تعديل</button>}
+              </span>
             </div>
           )}
           {notice && <div className="msg" role="status" data-existing>{notice}</div>}
@@ -186,7 +201,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
           <div className="tabs">
             <span className={`pill ${STATUS[c.status]?.[0]}`}>{STATUS[c.status]?.[1]}</span>
             {c.verdict && <span className={`pill ${labelPill(c.verdict.label)}`}>{labelFull(c.verdict as V)} · {c.verdict.evidence_grade}{c.verdict.status === "proposed" ? " (مقترح)" : ""}</span>}
-            <span className="pill p-n">{countAr(c.appearances, { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا", zero: "لا ظهور مرصود" })}</span>{c.returns > 0 && <span className="pill p-bad">عاد {countAr(c.returns, TIMES)}</span>}
+            <span className="pill p-n">{countAr(c.appearances, { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا", zero: "لم تظهر في الأخبار بعد" })}</span>{c.returns > 0 && <span className="pill p-bad">عاد {countAr(c.returns, TIMES)}</span>}
             {c.dialect && c.dialect !== "فصحى" && <span className="pill p-n" data-dialect title="تقدير آلي من الكلمات العامية">{c.dialect}</span>}
           </div>
           {c.arabizi_original && <span className="mu" data-arabizi-original>الأصل بالعربيزي: «{c.arabizi_original.slice(0, 200)}»</span>}
@@ -202,6 +217,65 @@ function Card({ id: idProp }: { id?: string } = {}) {
           {reopened && <div className="msg warn" role="status" data-reopened>{reopened}</div>}
           <RumorReturn claimId={c.id} />
           <SeenBefore matches={(c as { seen_before_media?: SeenMatch[] }).seen_before_media} compact />
+        </section>
+
+        <section className="card action-box" aria-label="قرار الصحفي" data-action-box={box}>
+          <div className="ab-head"><h2>{BOX_TITLE[box]}</h2>{approvedV && box !== "share" && <span className="ab-step">الحكم المعتمد الآن: <span className={`pill ${labelPill(approvedV.label)}`}>{labelFull(approvedV)}</span></span>}</div>
+          {box === "share" && approvedV ? (
+            <div className="verdict-done" data-verdict-done>
+              <span>الحكم المعتمد: <span className={`pill ${labelPill(approvedV.label)}`}>{labelFull(approvedV)} · {approvedV.evidence_grade}</span></span>
+              {approvedV.approved_at && <span className="mu" style={{ fontSize: 13 }}>اعتُمد {fmt(approvedV.approved_at)}{approvedV.self_approved && <> · <span className="pill p-warn" data-self-approved title="اعتمده كاتبه بنفسه، دون مراجع ثانٍ. يُكتب ذلك في سجل العمليات وفي التصدير.">اعتماد ذاتي</span></>}</span>}
+              {approvedV.explanation && <p className="mu verdict-expl" dir="auto">{approvedV.explanation}</p>}
+              <span className="ab-row">
+                {worker && <button type="button" className="btn sm" onClick={() => dispatchEvent(new CustomEvent(MORE_EVT, { detail: "publish" }))} data-open-publish>بطاقة النتيجة وبقية النشر</button>}
+                {can("verdicts.propose") && <button type="button" className="btn sm" onClick={() => setCorrecting(true)}>صحّح الحكم</button>}
+              </span>
+              {worker && <ReplyTemplates cid={c.id} />}
+            </div>
+          ) : box === "view" ? <span className="mu">لم يُعتمد حكم بعد.</span> : <>
+            {showForm && <span className="mu">الاقتراحات للاستئناس. الحكم لك، ويعتمده محرّر.</span>}
+            {showForm && can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, sublabel: "", evidence_grade: o.evidence, explanation: o.reasoning })} />}
+            {can("verdicts.propose") && mine && !editVerdict && (
+              <div className="verdict-done" data-verdict-sent>
+                <span>أرسلتَ: <span className={`pill ${labelPill(mine.label)}`}>{labelFull(mine)} · {mine.evidence_grade}</span> — بانتظار الاعتماد</span>
+                <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => { setVf({ label: mine.label, sublabel: mine.sublabel ?? "", evidence_grade: mine.evidence_grade, explanation: mine.explanation, correction_reason: vf.correction_reason, headline: mine.headline ?? "" }); setEditVerdict(true); }}>عدّل (اقتراح جديد)</button>
+              </div>
+            )}
+            {box === "approve" && can("verdicts.propose") && !mine && !another &&
+              <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setAnother(true)} data-propose-another>اقترح حكمًا آخر</button>}
+            {box === "waiting" && !mine && <span className="mu" data-waiting>اقتراح زميل ينتظر اعتماد محرّر.{can("verdicts.propose") && !another && <> <button type="button" className="btn sm" onClick={() => setAnother(true)} data-propose-another>اقترح حكمًا آخر</button></>}</span>}
+            {showForm && (
+              <form style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="اقتراح الحكم" onSubmit={(x) => { x.preventDefault(); submit(async () => { if (await run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), c.has_approved ? "اقتُرح التصحيح، وينتظر اعتماد محرّر." : "اقتُرح الحكم، وينتظر اعتماد محرّر.", "verdict")) { setCorrecting(false); setEditVerdict(false); setAnother(false); } }); }}>
+                <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" aria-label="الحكم" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value, sublabel: sublabelsFor(gl, x.target.value).includes(vf.sublabel) ? vf.sublabel : "" })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
+                {sublabelsFor(gl, vf.label).length > 0 && (
+                  <label className="fld" htmlFor="vf-sub">وصف إضافي (اختياري)
+                    <select id="vf-sub" aria-label="وصف إضافي للحكم" className="inp" value={vf.sublabel} onChange={(x) => setVf({ ...vf, sublabel: x.target.value })}>
+                      <option value="">بلا وصف إضافي</option>{sublabelsFor(gl, vf.label).map((k) => <option key={k}>{k}</option>)}
+                    </select>
+                    {vf.sublabel && <span className="mu" style={{ fontSize: 12 }}>{gl?.glossary.find((g) => g.term === vf.sublabel)?.definition} الحكم يبقى «{vf.label}» في الإحصاءات.</span>}
+                  </label>)}
+                <label className="fld" htmlFor="vf-grade">درجة الدليل<select id="vf-grade" aria-label="درجة الدليل" className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g} value={g} disabled={g === "قاطع" && !hasConclusive(c.evidence)}>{g === "قاطع" && !hasConclusive(c.evidence) ? "قاطع (يحتاج دليلًا قاطعًا له مصدر)" : g}</option>)}</select>
+                  {!hasConclusive(c.evidence) && <span className="mu" style={{ fontSize: 12 }} data-grade-rule>«قاطع» يُتاح حين يُرفق دليل قاطع له مصدر: رابط أو ملف أو مادة مؤرشفة أو نتيجة فحص من المختبر.</span>}
+                  {!c.evidence.length && <span className="mu" style={{ fontSize: 12 }}>لا أدلة مرفقة بعد؛ يرى المحرّر ذلك عند الاعتماد.</span>}</label>
+                <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" aria-label="الشرح" className="inp" rows={4} dir="auto" style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
+                <label className="fld" htmlFor="vf-headline">العنوان المقترح (اختياري)
+                  <input id="vf-headline" className="inp" dir="auto" maxLength={200} value={vf.headline} onChange={(x) => setVf({ ...vf, headline: x.target.value })}
+                    placeholder="الحقيقة أولًا: لا قرار بإغلاق المدارس" />
+                  <span className="mu" style={{ fontSize: 12 }}>يراه المحرّر في «ما سيُنشر» قبل أن يعتمد.</span></label>
+                {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر للجمهور في سجل التصحيحات: لا أسماء ولا ملاحظات عمل)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                  <button className="btn pri" disabled={saving || !vf.label || !vf.evidence_grade || (c.has_approved && vf.correction_reason.trim().length < 5)}>{c.has_approved ? "أرسل التصحيح للاعتماد" : "أرسل الحكم للاعتماد"}</button>
+                  {(correcting || another || editVerdict) && <button type="button" className="btn" onClick={() => { setCorrecting(false); setAnother(false); setEditVerdict(false); }}>إلغاء</button>}
+                </div>
+              </form>
+            )}
+          </>}
+          <ActionMsg msg={msg} at="verdict" />
+          {can("verdicts.approve") && (c.proposals?.length ?? 0) > 0 && (
+            <Approvals c={c} onDone={load} ppReady={ppReady} setMsg={(m) => setMsg(m && { ...m, at: "approve" })} />
+          )}
+          {(c.proposals?.length ?? 0) > 0 && !can("verdicts.approve") && <PrepublishPanel kind="claim" id={c.id} collapsed />}
+          <ActionMsg msg={msg} at="approve" />
         </section>
 
         <section className="card" aria-label="الأدلة">
@@ -252,12 +326,13 @@ function Card({ id: idProp }: { id?: string } = {}) {
             </form>
           } />}
         </section>
-        <ConsultedSources claimId={c.id} />
+        {!big && extras}
+        {!big && <ConsultedSources claimId={c.id} />}
 
-        <section className="card">
+        <section className="card" data-big-hide="1">
           <h2>شجرة الانتشار</h2>
           {c.spread.coordination.map((x, k) => <div key={k} className="msg warn">مؤشر تنسيق: {x.note} ({x.outlets.join("، ")}). مؤشر لا حكم.</div>)}
-          {!c.spread.nodes.length && <span className="mu">لا ظهورات مرصودة بعد.</span>}
+          {!c.spread.nodes.length && <span className="mu">لم تظهر في الأخبار بعد.</span>}
           {c.spread.nodes.map((n) => {
             const depth = depthOf(c.spread.nodes, n);
             return (
@@ -272,54 +347,6 @@ function Card({ id: idProp }: { id?: string } = {}) {
       </div>
 
       <div className="side">
-        <section className="card" aria-label="قرار الصحفي">
-          <h2>قرار الصحفي</h2>
-          {approvedV && !correcting ? (
-            <div className="verdict-done" data-verdict-done>
-              <span>الحكم المعتمد: <span className={`pill ${labelPill(approvedV.label)}`}>{labelFull(approvedV)} · {approvedV.evidence_grade}</span></span>
-              {approvedV.approved_at && <span className="mu" style={{ fontSize: 13 }}>اعتُمد {fmt(approvedV.approved_at)}{approvedV.self_approved && <> · <span className="pill p-warn" data-self-approved title="اعتمده كاتبه بنفسه، دون مراجع ثانٍ. يُكتب ذلك في سجل العمليات وفي التصدير.">اعتماد ذاتي</span></>}</span>}
-              {approvedV.explanation && <p className="mu verdict-expl" dir="auto">{approvedV.explanation}</p>}
-              {can("verdicts.propose") && !(c.proposals?.length) && <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => setCorrecting(true)}>صحّح الحكم</button>}
-            </div>
-          ) : <>
-            <span className="mu">الاقتراحات للاستئناس. الحكم لك، ويعتمده محرّر.</span>
-            {can("engines.use") && can("claims.create") && <EngineSuggest cid={c.id} onUse={(o) => setVf({ ...vf, label: o.label, sublabel: "", evidence_grade: o.evidence, explanation: o.reasoning })} />}
-            {can("verdicts.propose") && mine && !editVerdict && (
-              <div className="verdict-done" data-verdict-sent>
-                <span>أرسلتَ: <span className={`pill ${labelPill(mine.label)}`}>{labelFull(mine)} · {mine.evidence_grade}</span> — بانتظار الاعتماد</span>
-                <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => { setVf({ label: mine.label, sublabel: mine.sublabel ?? "", evidence_grade: mine.evidence_grade, explanation: mine.explanation, correction_reason: vf.correction_reason }); setEditVerdict(true); }}>عدّل (اقتراح جديد)</button>
-              </div>
-            )}
-            {can("verdicts.propose") && (!mine || editVerdict) && (
-              <form style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="اقتراح الحكم" onSubmit={(x) => { x.preventDefault(); submit(async () => { if (await run(() => api(`/api/claims/${c.id}/verdict`, { method: "POST", body: vf }), c.has_approved ? "اقتُرح التصحيح، وينتظر اعتماد محرّر." : "اقتُرح الحكم، وينتظر اعتماد محرّر.", "verdict")) { setCorrecting(false); setEditVerdict(false); } }); }}>
-                <label className="fld" htmlFor="vf-label">الحكم<select id="vf-label" aria-label="الحكم" className="inp" value={vf.label} onChange={(x) => setVf({ ...vf, label: x.target.value, sublabel: sublabelsFor(gl, x.target.value).includes(vf.sublabel) ? vf.sublabel : "" })}><option value="">اختر…</option>{LABELS.map((l) => <option key={l}>{l}</option>)}</select></label>
-                {sublabelsFor(gl, vf.label).length > 0 && (
-                  <label className="fld" htmlFor="vf-sub">وصف إضافي (اختياري)
-                    <select id="vf-sub" aria-label="وصف إضافي للحكم" className="inp" value={vf.sublabel} onChange={(x) => setVf({ ...vf, sublabel: x.target.value })}>
-                      <option value="">بلا وصف إضافي</option>{sublabelsFor(gl, vf.label).map((k) => <option key={k}>{k}</option>)}
-                    </select>
-                    {vf.sublabel && <span className="mu" style={{ fontSize: 12 }}>{gl?.glossary.find((g) => g.term === vf.sublabel)?.definition} الحكم يبقى «{vf.label}» في الإحصاءات.</span>}
-                  </label>)}
-                <label className="fld" htmlFor="vf-grade">درجة الدليل<select id="vf-grade" aria-label="درجة الدليل" className="inp" value={vf.evidence_grade} onChange={(x) => setVf({ ...vf, evidence_grade: x.target.value })}><option value="">اختر…</option>{GRADES.map((g) => <option key={g} value={g} disabled={g === "قاطع" && !hasConclusive(c.evidence)}>{g === "قاطع" && !hasConclusive(c.evidence) ? "قاطع (يحتاج دليلًا قاطعًا له مصدر)" : g}</option>)}</select>
-                  {!hasConclusive(c.evidence) && <span className="mu" style={{ fontSize: 12 }} data-grade-rule>«قاطع» يُتاح حين يُرفق دليل قاطع له مصدر: رابط أو ملف أو مادة مؤرشفة أو نتيجة فحص من المختبر.</span>}
-                  {!c.evidence.length && <span className="mu" style={{ fontSize: 12 }}>لا أدلة مرفقة بعد؛ يرى المحرّر ذلك عند الاعتماد.</span>}</label>
-                <label className="fld" htmlFor="vf-expl">الشرح<textarea id="vf-expl" aria-label="الشرح" className="inp" rows={4} dir="auto" style={{ height: "auto", padding: 10 }} value={vf.explanation} onChange={(x) => setVf({ ...vf, explanation: x.target.value })} /></label>
-                {c.has_approved && <label className="fld" htmlFor="vf-reason">سبب التصحيح (يظهر للجمهور في سجل التصحيحات: لا أسماء ولا ملاحظات عمل)<textarea id="vf-reason" className="inp" rows={2} value={vf.correction_reason} onChange={(x) => setVf({ ...vf, correction_reason: x.target.value })} /></label>}
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <button className="btn pri" disabled={saving || !vf.label || !vf.evidence_grade || (c.has_approved && vf.correction_reason.trim().length < 5)}>{c.has_approved ? "أرسل التصحيح للاعتماد" : "أرسل الحكم للاعتماد"}</button>
-                  {correcting && <button type="button" className="btn" onClick={() => setCorrecting(false)}>إلغاء</button>}
-                </div>
-              </form>
-            )}
-          </>}
-          <ActionMsg msg={msg} at="verdict" />
-          {(c.proposals?.length ?? 0) > 0 && <PrepublishPanel kind="claim" id={c.id} collapsed />}
-          {!(c.proposals?.length) && approved && <PrepublishRecord kind="claim" id={c.id} />}
-          {can("verdicts.approve") && (c.proposals?.length ?? 0) > 0 && (
-            <Approvals c={c} onDone={load} setMsg={(m) => setMsg(m && { ...m, at: "approve" })} />
-          )}
-          <ActionMsg msg={msg} at="approve" />
-        </section>
         {can("verdicts.approve") && (c.proposals?.length ?? 0) > 0 && (
           // على الهاتف: الاعتماد في متناول الإبهام مهما نزل المحرّر في البطاقة
           <div className="claim-mobile-bar" role="toolbar" aria-label="قرار المحرّر">
@@ -328,13 +355,13 @@ function Card({ id: idProp }: { id?: string } = {}) {
             <button type="button" className="btn" onClick={() => openPrepublish("claim", c.id)}>قبل النشر</button>
           </div>
         )}
-        {worker && !approved && <WorkflowPanel c={c} onDone={load} />}
+        {worker && !approved && !big && <WorkflowPanel c={c} onDone={load} />}
         <MoreTabs tabs={[
           { key: "work", label: "العمل", body: <>
-            {/* أول ما يُفحص قبل جمع الأدلة */}
-            {worker && <PlanPanel cid={c.id} onEvidence={load} />}
+            {big && extras}
+            {big && <ConsultedSources claimId={c.id} />}
+            {big && worker && !approved && <WorkflowPanel c={c} onDone={load} />}
             <CuesPanel cid={c.id} text={c.text} />
-            <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
             <section className="card">
               <h2>البيان الرسمي</h2>
               {c.official_item ? <a href={c.official_item.url} target="_blank" rel="noreferrer noopener">{c.official_item.title}</a> : <span className="mu">لم يُربط بيان.</span>}
@@ -364,19 +391,25 @@ function Card({ id: idProp }: { id?: string } = {}) {
             {c.has_approved && worker && <ImpactPanel cid={c.id} />}
             {approved && worker ? <ResultCard cid={c.id} extra={(d, link, el) => <BundleButton cid={c.id} render={async () => ({ ...(await cardImages(d, link, el)), link })} />} />
               : <section className="card"><h2>بطاقة النتيجة للنشر</h2><span className="mu">تظهر هنا بعد اعتماد الحكم.</span></section>}
-            {approved && worker && <ReplyTemplates cid={c.id} />}
-            {approved && worker && <EnglishOutputs cid={c.id} />}
-            {approved && <ClaimReviewPanel cid={c.id} status={c.claimreview_status} cr={c.claimreview} can={worker} onDone={load} />}
+            {/* الردود الجاهزة في صندوق العمل أعلى البطاقة («شارك الحكم»)، فلا تتكرر هنا ولا تتكرر تنبيهاتها */}
+            {approved && can("verdicts.approve") && (
+              // مصطلحات النشر على الويب للمحرّر وحده، لا للصحفي (r2 P3-3)
+              <details className="card" data-web-publish>
+                <summary><b>للمحرّر: النشر على الويب</b> <span className="mu">مواقع التحقق ومحركات البحث، والمخارج بالإنجليزية</span></summary>
+                <ClaimReviewPanel cid={c.id} status={c.claimreview_status} cr={c.claimreview} can={worker} onDone={load} />
+                <EnglishOutputs cid={c.id} />
+              </details>)}
             {approved && worker && <DeskPublishPanels cid={c.id} />}
             {approved && worker && <StatementPanel cid={c.id} st={c.statement ?? {}} aiReady={can("engines.use")} onDone={load} />}
           </> },
-          { key: "log", label: "السجل", body: (
+          { key: "log", label: "السجل", body: (<>
+            {!(c.proposals?.length) && approved && <PrepublishRecord kind="claim" id={c.id} />}
             <section className="card">
               <h2>سجل الحكم</h2>
               {c.history.map((v) => <div key={v.id} className="row"><span className="f">{v.label} · {v.evidence_grade}<br /><span className="mu">{fmt(v.created_at)}</span></span><span className="pill p-n">{v.status === "approved" ? (v.self_approved ? "معتمد · اعتماد ذاتي" : "معتمد") : v.status === "rejected" ? "مرفوض" : v.status === "superseded" ? "مستبدَل" : "مقترح"}</span></div>)}
               {!c.history.length && <span className="mu">لا أحكام بعد.</span>}
             </section>
-          ) },
+          </>) },
         ]} />
         <Link className="btn" to="/rumors">كل الشائعات</Link>
       </div>
@@ -386,23 +419,30 @@ function Card({ id: idProp }: { id?: string } = {}) {
 
 type MoreTab = { key: string; label: string; body: React.ReactNode };
 
-/** «المزيد»: ما لا يحتاجه الصحفي في كل خطوة، في تبويبات صغيرة (العمل / النشر / السجل) بدل عشر لوحات متتالية. */
+/** «المزيد»: ما لا يحتاجه الصحفي في كل خطوة، مطويًّا تحت صندوق العمل (E4): تبويبات صغيرة (العمل / النشر / السجل)
+ * ولا يُفتح أيها حتى تختاره، والضغط على التبويب المفتوح يطويه. «بطاقة النتيجة وبقية النشر» يفتح «النشر» ويمرّر إليه. */
 function MoreTabs({ tabs }: { tabs: MoreTab[] }) {
-  const [on, setOn] = useState(() => localStorage.getItem("marsad.claimMore") || tabs[0].key);
-  const cur = tabs.find((t) => t.key === on) ?? tabs[0];
-  const pick = (k: string) => { setOn(k); try { localStorage.setItem("marsad.claimMore", k); } catch { /* لا تخزين */ } };
+  const [on, setOn] = useState<string | null>(null);
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const open = (e: Event) => { setOn((e as CustomEvent).detail as string); setTimeout(() => box.current?.scrollIntoView?.({ block: "start", behavior: "smooth" }), 30); };
+    addEventListener(MORE_EVT, open);
+    return () => removeEventListener(MORE_EVT, open);
+  }, []);
+  const cur = tabs.find((t) => t.key === on) ?? null;
   return (
     <>
-      <section className="card more-tabs" aria-label="المزيد">
+      <section ref={box} className="card more-tabs" aria-label="المزيد" data-more-open={cur ? cur.key : ""}>
         <h2>المزيد</h2>
+        {!cur && <span className="mu" style={{ fontSize: 13 }}>أدوات العمل الأخرى، وبطاقة النتيجة والنشر، وسجل الحكم. اختر ما تحتاجه.</span>}
         <div className="seg" role="tablist" aria-label="المزيد">
           {tabs.map((t) => (
-            <button key={t.key} type="button" role="tab" id={`more-${t.key}`} aria-selected={cur.key === t.key} aria-controls={`more-p-${t.key}`}
-              className={cur.key === t.key ? "on" : ""} onClick={() => pick(t.key)}>{t.label}</button>
+            <button key={t.key} type="button" role="tab" id={`more-${t.key}`} aria-selected={cur?.key === t.key} aria-controls={`more-p-${t.key}`}
+              className={cur?.key === t.key ? "on" : ""} onClick={() => setOn(cur?.key === t.key ? null : t.key)}>{t.label}</button>
           ))}
         </div>
       </section>
-      <div role="tabpanel" id={`more-p-${cur.key}`} aria-labelledby={`more-${cur.key}`} className="more-panel">{cur.body}</div>
+      {cur && <div role="tabpanel" id={`more-p-${cur.key}`} aria-labelledby={`more-${cur.key}`} className="more-panel">{cur.body}</div>}
     </>
   );
 }
@@ -410,12 +450,14 @@ function MoreTabs({ tabs }: { tabs: MoreTab[] }) {
 const APPROVALS_EVT = "marsad:approvals";
 
 /** الاقتراحات المنتظرة كلها أمام المعتمِد. إن اختلفت يُقال ذلك صراحة، ويختار هو واحدًا (تُستبدل البقية وتبقى في السجل). */
-function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unknown>; setMsg: (m: { kind: "ok" | "err"; text: string } | null) => void }) {
+function Approvals({ c, onDone, setMsg, ppReady }: { c: Full; onDone: () => Promise<unknown>; ppReady: boolean | null; setMsg: (m: { kind: "ok" | "err"; text: string } | null) => void }) {
   const [list, setList] = useState<Proposal[] | null>(null);  // قائمة أحدث من الخادم حين يرد 409
   const [differ, setDiffer] = useState(false);
   const [rejecting, setRejecting] = useState<Proposal | null>(null);
   const [warning, setWarning] = useState("");
   const [why, setWhy] = useState<Record<number, string>>({});  // سبب اعتماد تصحيح دون دليل جديد
+  const [withHow, setWithHow] = useState<Record<number, boolean>>({});  // «اعتمد «كيف تحققنا» معه»
+  const [ppKey, setPpKey] = useState(0);  // تُحمَّل البنود من جديد بعد «راجعتُها كلها»
   const [busy, submit] = useSubmit();
   const { me } = useSession();
   const props = list ?? c.proposals;
@@ -439,8 +481,10 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
     try {
       const r = await api<{ warning?: string }>(`/api/claims/${c.id}/approve`, { method: "POST", body: { approve: true, verdict_id: p.id, resolve_others: true, note: (why[p.id] ?? "").trim() } });
       setList(null); setDiffer(false);
+      const how = withHow[p.id] ? await approveHowwe(c.id, true) : null;
       await onDone();
-      setMsg({ kind: "ok", text: many ? `اعتُمد «${p.label}» وسُجّل اسمك ووقته؛ الاقتراحات الأخرى صارت «مستبدَلة» وبقيت في السجل.` : "اعتُمد الحكم وسُجّل اسمك ووقته." });
+      const done = many ? `اعتُمد «${p.label}» وسُجّل اسمك ووقته؛ الاقتراحات الأخرى صارت «مستبدَلة» وبقيت في السجل.` : "اعتُمد الحكم وسُجّل اسمك ووقته.";
+      setMsg({ kind: how && !how.ok ? "err" : "ok", text: how ? `${done} ${how.text}` : done });
       if (r?.warning) setWarning(r.warning);
     } catch (x) {
       // 409: اقتراحات مختلفة لم تكن ظاهرة (أضافها زميل في الأثناء): تُعرض كلها والقرار لك
@@ -454,7 +498,10 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
       {disagree ? <>
         <b role="status">المقترحات مختلفة — القرار لك</b>
         <span>{countAr(props.length, { one: "اقتراح", two: "اقتراحان", few: "اقتراحات", many: "اقتراحًا" })} بانتظار الاعتماد بأحكام مختلفة. اختر الحكم الذي تعتمده؛ تصير البقية «مستبدَلة» ويبقى أثرها في السجل، ويُبلَّغ أصحابها.</span>
-      </> : <b>بانتظار الاعتماد</b>}
+      </> : null}
+      {/* «قبل النشر» في خطوة الاعتماد نفسها: «راجعتُها كلها» ضغطة واحدة، والبنود تبقى ظاهرة لمن يريدها */}
+      <ChecklistToggle cid={c.id} ready={ppReady} onDone={() => setPpKey((k) => k + 1)} />
+      <PrepublishPanel key={ppKey} kind="claim" id={c.id} collapsed title="بنود «قبل النشر»" />
       {props.map((p) => (
         <div key={p.id} className="row" data-proposal={p.id} style={{ alignItems: "flex-start", flexWrap: "wrap" }}>
           <span className="f" style={{ minWidth: 160 }}>
@@ -464,6 +511,7 @@ function Approvals({ c, onDone, setMsg }: { c: Full; onDone: () => Promise<unkno
               : me && p.author_id === me.id && <><br /><span className="self-approve" role="note">اقتراحك أنت: اعتماده اعتماد ذاتي (انظر «المراجعة الثنائية» أدناه).</span></>}
             {p.no_new_evidence && <><br /><span className="self-approve" role="note">لم يُضف دليل منذ الحكم السابق. لاعتماد التصحيح دونه اكتب السبب:</span>
               <input className="inp" value={why[p.id] ?? ""} onChange={(e) => setWhy({ ...why, [p.id]: e.target.value })} aria-label="سبب اعتماد التصحيح دون دليل جديد" placeholder="يُحفظ مع اسمك" /></>}
+            <WillPublish cid={c.id} vid={p.id} open={!many} withHow={!!withHow[p.id]} setWithHow={(v) => setWithHow({ ...withHow, [p.id]: v })} />
           </span>
           <span style={{ display: "flex", gap: 6 }}>
             <button type="button" className="btn sm pri" disabled={busy || !!p.blocked || (!!p.no_new_evidence && (why[p.id] ?? "").trim().length < 5)} onClick={() => approve(p)} aria-label={many ? `اعتماد «${p.label}»` : "اعتماد"}>{many ? "اعتماد هذا" : "اعتماد"}</button>
@@ -535,11 +583,12 @@ function EvidenceRole({ e, cid }: { e: Ev; cid: number }) {
 }
 
 function EvidenceRow({ e, cid }: { e: Ev; cid: number }) {
+  const lab = useCan()("labs.use");  // رابط المختبر لمن يفتحه وحده (r1 #11)
   const d = (e.data ?? {}) as NonNullable<Ev["data"]> & FieldData;  // اللقطة الميدانية: تنبيهات الوقت والموقع، والموقع التقريبي (K2)
   return (
     <div className="row" data-evidence={e.id}>
       <span className="f"><b dir="auto">{e.title || KIND_AR[e.kind] || e.kind}</b>{e.url && <> · <a href={e.url} target="_blank" rel="noreferrer noopener">الرابط</a></>}
-        {d.media_id && <> · <Link to={labPath({ kind: d.media_kind ?? "image", id: d.media_id }, cid)}>افتح في المختبر</Link></>}
+        {d.media_id && lab && <> · <Link to={labPath({ kind: d.media_kind ?? "image", id: d.media_id }, cid)}>افتح في المختبر</Link></>}
         {e.has_file && !d.media_id && e.kind === "file" && <> · <a href={`/api/claims/${cid}/evidence/${e.id}/file`} download>نزّل الملف</a></>}
         {d.gps && <> · <a href={mapUrl(d.gps)} target="_blank" rel="noreferrer noopener">موقع الالتقاط على الخريطة</a></>}
         {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>

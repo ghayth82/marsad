@@ -126,7 +126,7 @@ export function ClaimReviewPanel({ cid, status, cr, can, onDone }: { cid: number
   });
   return (
     <section className="card" aria-label="لمواقع التحقق" data-claimreview>
-      <h2>لمواقع التحقق (ClaimReview)</h2>
+      <h2>لمواقع التحقق ومحركات البحث</h2>
       <span className="mu">صيغة مفتوحة يقرؤها Google Fact Check Explorer ومحركات بحث وأدوات ذكاء اصطناعي أخرى وشركاؤكم. يُصدَّر برابط مقالكم المنشور للقراء فقط، لا برابط البرنامج.</span>
       <form style={{ display: "flex", gap: 8, flexWrap: "wrap" }} onSubmit={(e) => { e.preventDefault(); submit(async () => {
         setMsg(null);
@@ -153,7 +153,7 @@ export function ClaimReviewPanel({ cid, status, cr, can, onDone }: { cid: number
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([JSON.stringify(cr, null, 1)], { type: "application/json" }));
         a.download = `ClaimReview - ادعاء ${cid}.json`; a.click(); URL.revokeObjectURL(a.href);
-      }}>نزّل ClaimReview</button>}
+      }}>نزّل ملف مواقع التحقق</button>}
       {msg && <div className={`msg ${msg.k}`} role={msg.k === "err" ? "alert" : "status"}>{msg.t}</div>}
     </section>
   );

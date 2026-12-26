@@ -8,6 +8,7 @@ import { RumorReturn } from "../../components/RumorReturn";
 import { countAr, fmtDateAr } from "../../lib/i18n";
 import { summary, type CampaignRow } from "../campaigns/campaignsLib";
 import "../../styles/intake.css";
+import "../../styles/card-ui.css";
 import { AddExample, ArabiziHelper, CheckableSuggestion, NearButDifferent, type SimRow } from "./IntakeHelpers";
 import { LoadState, useLoad, useSubmit, wait } from "../../ui/LoadState";
 import { BulkBar } from "../newsroom/BulkBar";
@@ -72,6 +73,15 @@ export function Rumors() {
   const [err, setErr] = useState("");
   const [sim, setSim] = useState<{ text: string; r: Sim } | null>(null);
   const [busy, guard] = useSubmit();
+  // «+ سجّل شائعة» في رأس القائمة (r2 P2-2): يُظهر بطاقة «شائعة جديدة» في أعلى الشاشة على الهاتف ويضع المؤشر فيها
+  const [newOpen, setNewOpen] = useState(false);
+  const openNew = () => {
+    setNewOpen(true);
+    setTimeout(() => {
+      const t = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="نص الشائعة"]');
+      t?.scrollIntoView?.({ block: "center", behavior: "smooth" }); t?.focus({ preventScroll: true });
+    }, 40);
+  };
   useEffect(() => {
     api<Radar[]>("/api/rumors/radar").then(setRadar).catch(() => {});
     api<Alert[]>("/api/rumors/alerts").then(setAlerts).catch(() => {});
@@ -107,6 +117,7 @@ export function Rumors() {
         <section className="card">
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <h2 style={{ flex: 1 }}>سجل الشائعات</h2>
+            {can("claims.create") && <button type="button" className="btn sm pri" onClick={openNew} data-new-rumor>+ سجّل شائعة</button>}
             {can("verdicts.approve") && <Link className="btn sm" to="/claims/desk">مكتب الاعتماد</Link>}
             <ExportMenu dataset="claims" params={{ q }} status={status} />
             <input className="inp" style={{ width: 220, height: 36 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="بحث" aria-label="بحث في الشائعات" />
@@ -177,7 +188,7 @@ export function Rumors() {
               <span className="pill p-warn">{r.count} مقابل {r.expected}</span></div>
           ))}
         </section>
-        <a className="btn" href="/api/claims/export/claimreview">تصدير لمواقع التحقق (ClaimReview)</a>
+        {can("verdicts.approve") && <a className="btn" href="/api/claims/export/claimreview" title="ملف بصيغة مفتوحة تقرؤها مواقع التحقق ومحركات البحث">تصدير لمواقع التحقق</a>}
       </>);
   if (open) {
     const pane = (
@@ -190,12 +201,13 @@ export function Rumors() {
         <Suspense fallback={<div className="mu" role="status">جارٍ التحميل…</div>}><ClaimCardPane id={open} /></Suspense>
       </section>
     );
-    return <SplitPane id="rumors" first={<div className="pane-list">{listCol}{sideCol}</div>} second={pane} defaultRatio={0.42} minFirst={380} minSecond={520} label="اسحب لتغيير عرض القائمة والبطاقة" />;
+    return <SplitPane id="rumors" first={<div className="pane-list rumors-cols" data-new-open={newOpen ? "1" : "0"}>{listCol}{sideCol}</div>} second={pane} defaultRatio={0.42} minFirst={380} minSecond={520} label="اسحب لتغيير عرض القائمة والبطاقة" />;
   }
   return (
-    <div className="cols">
+    <div className="cols rumors-cols" data-new-open={newOpen ? "1" : "0"}>
       <div className="grow">{listCol}</div>
       <div className="side">{sideCol}</div>
+      {can("claims.create") && !newOpen && <button type="button" className="btn pri fab-new" onClick={openNew} aria-label="سجّل شائعة جديدة">+ سجّل شائعة</button>}
     </div>
   );
 }

@@ -27,7 +27,7 @@ export function MyDay() {
         <ExportMenu href="/api/me/day" params={{ date, note }} title="سجل التسليم" label="سجل التسليم للمناوبة" formats={["docx", "print", "text"]} />
       </div>
       <LoadState l={l} what="سجل اليوم" />
-      {d && <span className="mu">{fmtDateAr(d.date)} · {countAr(d.total, { one: "عمل واحد", two: "عملان", few: "أعمال", many: "عملًا", zero: "لا أعمال" })} · {countAr(d.claims, { one: "شائعة", two: "شائعتان", few: "شائعات", many: "شائعة", zero: "لا شائعات" })}</span>}
+      {d && <span className="mu">{fmtDateAr(d.date)} · {countAr(d.total, { one: "عمل", two: "عملان", few: "أعمال", many: "عملًا", zero: "لا أعمال" })} · {countAr(d.claims, { one: "شائعة", two: "شائعتان", few: "شائعات", many: "شائعة", zero: "لا شائعات" })}</span>}
       {d && !d.groups.length && <span className="mu">لا شيء مسجّل في هذا اليوم.</span>}
       <HandoffBox open={d?.open ?? []} note={note} setNote={setNote} />
       {d?.groups.map((g) => (

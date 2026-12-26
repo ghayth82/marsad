@@ -1,4 +1,5 @@
-// «وضع المهمة»: ثلاث مهام متكررة على شاشة واحدة بخطوات مرقّمة: تحقق من رسالة واتساب، تحقق من صورة، أرشف صفحة.
+// «وضع المهمة»: ثلاث مهام متكررة على شاشة واحدة بخطوات مرقّمة: تحقق من رسالة أو منشور، تحقق من صورة، أرشف صفحة.
+// رقم الشائعة في رابط الصفحة (?job=whatsapp&claim=42)، وكل خطوة تُبنى من الخادم: تكمل المهمة من أي تبويب أو جهاز (r2 P2-14).
 // كل مهمة تنتهي بـ«انسخ الرد الجاهز للنشر» بعد الاعتماد. المراجعة الثنائية سارية: الحكم مسودة حتى يعتمده محرّر.
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
@@ -10,12 +11,34 @@ import { useCan } from "../../session";
 const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
 const GRADES = ["قاطع", "مؤشر قوي", "لا يكفي"];
 const JOBS = [
-  { k: "whatsapp", ar: "تحقق من رسالة واتساب", short: "رسالة واتساب" },
+  { k: "whatsapp", ar: "تحقق من رسالة أو منشور", short: "رسالة أو منشور" },
   { k: "image", ar: "تحقق من صورة", short: "صورة" },
   { k: "archive", ar: "أرشف صفحة", short: "حفظ صفحة" },
 ] as const;
 type Job = (typeof JOBS)[number]["k"];
-type ClaimState = { id: number; status: string; has_approved: boolean };
+type VerdictRow = { label: string; evidence_grade: string; explanation: string; status: string };
+type ClaimState = { id: number; status: string; has_approved: boolean; text?: string; evidence?: { grade: string; url: string; data?: { media_id?: number } }[];
+  proposals?: VerdictRow[]; history?: VerdictRow[] };
+
+/** رقم الشائعة في رابط الصفحة: يُقرأ عند الفتح، ويُكتب حين تُسجَّل الشائعة. */
+function useClaimParam(): [number | null, (n: number | null) => void] {
+  const [p, setP] = useSearchParams();
+  const cid = Number(p.get("claim")) || null;
+  const set = (n: number | null) => setP((prev) => {
+    const q = new URLSearchParams(prev);
+    if (n) q.set("claim", String(n)); else q.delete("claim");
+    return q;
+  }, { replace: true });
+  return [cid, set];
+}
+
+/** آخر حكم على الشائعة كما في الخادم: المقترح المنتظر، وإلا المعتمد. */
+export function serverVerdict(c: ClaimState | null): VerdictRow | null {
+  if (!c) return null;
+  const pend = c.proposals ?? [];
+  if (pend.length) return pend[pend.length - 1];
+  return [...(c.history ?? [])].reverse().find((v) => v.status === "approved") ?? null;
+}
 
 /** حالة المهمة محفوظة في هذا اللسان (sessionStorage): الرجوع من البطاقة أو المختبر يكمل من الخطوة نفسها لا من الأولى. */
 export function useMissionState<T>(job: string, key: string, initial: T): [T, (v: T) => void] {
@@ -34,6 +57,7 @@ export function Mission() {
   const [p, setP] = useSearchParams();
   const job = (JOBS.find((j) => j.k === p.get("job"))?.k ?? "whatsapp") as Job;
   const [round, setRound] = useState(0);
+  const claimInUrl = !!p.get("claim");
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 860 }} data-mission={job}>
       <section className="card">
@@ -42,8 +66,10 @@ export function Mission() {
         <div className="seg" role="group" aria-label="المهمة">
           {JOBS.map((j) => <button key={j.k} className={job === j.k ? "on" : ""} aria-pressed={job === j.k} onClick={() => setP({ job: j.k })} title={j.ar}>{j.short}</button>)}
         </div>
-        <div><button type="button" className="btn sm" onClick={() => { clearMission(job); setRound(round + 1); }}>ابدأ مهمة جديدة</button>
-          <span className="mu" style={{ fontSize: 12, marginInlineStart: 8 }}>تُحفظ خطواتك في هذا اللسان، فتكمل من حيث توقفت إن فتحت البطاقة أو المختبر ثم رجعت.</span></div>
+        <div><button type="button" className="btn sm" onClick={() => { clearMission(job); setP({ job }); setRound(round + 1); }}>ابدأ مهمة جديدة</button>
+          <span className="mu" style={{ fontSize: 12, marginInlineStart: 8 }}>{claimInUrl
+            ? "رقم الشائعة في رابط هذه الصفحة: افتحه في تبويب آخر أو على جهاز آخر فتكمل من الخطوة نفسها."
+            : "حين تسجّل الشائعة يُكتب رقمها في رابط الصفحة، فتكمل من حيث توقفت في أي تبويب أو جهاز."}</span></div>
       </section>
       {job === "whatsapp" && <WhatsAppFlow key={`wa${round}`} />}
       {job === "image" && <ImageFlow key={`img${round}`} />}
@@ -68,19 +94,23 @@ function useClaim(cid: number | null) {
   return [c, load] as const;
 }
 
-function VerdictStep({ n, cid, onDone, job, conclusive = false }: { n: number; cid: number | null; onDone: () => void; job: string; conclusive?: boolean }) {
-  const [f, setF] = useMissionState(job, "verdict", { label: "مفبرك", evidence_grade: "مؤشر قوي", explanation: "" });
+function VerdictStep({ n, cid, onDone, job, conclusive = false, server = null }: { n: number; cid: number | null; onDone: () => void; job: string; conclusive?: boolean; server?: VerdictRow | null }) {
+  const [f0, setF] = useMissionState(job, "verdict", { label: "مفبرك", evidence_grade: "مؤشر قوي", explanation: "" });
   const [msg, setMsg] = useState<{ k: string; t: string } | null>(null);
-  const [sent, setSent] = useMissionState(job, "sent", false);
+  const [sent0, setSent] = useMissionState(job, "sent", false);
+  // ما في الخادم يتقدّم: حكم مقترح أو معتمد يظهر كما هو، لا القيم الافتراضية
+  const sent = sent0 || !!server;
+  const f = server ? { label: server.label, evidence_grade: server.evidence_grade, explanation: server.explanation } : f0;
   return (
     <Step n={n} title="اقترح الحكم وسببه في سطر" done={sent} active={!!cid}>
+      {server && <span className="mu" data-verdict-from-server>{server.status === "approved" ? "الحكم المعتمد" : "الحكم المقترح"}: «{server.label}» · {server.evidence_grade}</span>}
       <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
-        <select className="inp" aria-label="الحكم" value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })}>{LABELS.map((x) => <option key={x}>{x}</option>)}</select>
-        <select className="inp" aria-label="درجة الدليل" value={f.evidence_grade} onChange={(e) => setF({ ...f, evidence_grade: e.target.value })}>
-          {GRADES.map((x) => <option key={x} value={x} disabled={x === "قاطع" && !conclusive}>{x === "قاطع" && !conclusive ? "قاطع (يحتاج دليلًا قاطعًا له مصدر)" : x}</option>)}</select>
+        <label className="fld">الحكم<select className="inp" aria-label="الحكم" disabled={sent} value={f.label} onChange={(e) => setF({ ...f, label: e.target.value })}>{LABELS.map((x) => <option key={x}>{x}</option>)}</select></label>
+        <label className="fld">درجة الدليل<select className="inp" aria-label="درجة الدليل" disabled={sent} value={f.evidence_grade} onChange={(e) => setF({ ...f, evidence_grade: e.target.value })}>
+          {GRADES.map((x) => <option key={x} value={x} disabled={x === "قاطع" && !conclusive}>{x === "قاطع" && !conclusive ? "قاطع (يحتاج دليلًا قاطعًا له مصدر)" : x}</option>)}</select></label>
       </div>
       {!conclusive && <span className="mu" style={{ fontSize: 12 }}>«قاطع» يُتاح حين يكون الدليل في الخطوة السابقة «قاطع» وله رابط.</span>}
-      <label className="fld">السبب في سطر واحد<input className="inp" value={f.explanation} maxLength={280} placeholder="مثلًا: الصورة منشورة عام 2021 في بلد آخر" onChange={(e) => setF({ ...f, explanation: e.target.value })} /></label>
+      <label className="fld">السبب في سطر واحد<input className="inp" value={f.explanation} disabled={sent} maxLength={280} placeholder="مثلًا: الصورة منشورة عام 2021 في بلد آخر" onChange={(e) => setF({ ...f, explanation: e.target.value })} /></label>
       <button className="btn pri" disabled={sent || f.explanation.trim().length < 10} onClick={async () => {
         try { await api(`/api/claims/${cid}/verdict`, { method: "POST", body: f }); setSent(true); setMsg({ k: "ok", t: "اقتُرح الحكم. يبقى مسودة حتى يعتمده محرّر." }); onDone(); }
         catch (e) { setMsg({ k: "err", t: (e as Error).message }); }
@@ -141,10 +171,17 @@ function ClaimStep({ n, text, setText, cid, setCid, placeholder }: { n: number; 
 
 function WhatsAppFlow() {
   const [text, setText] = useMissionState("whatsapp", "text", "");
-  const [cid, setCid] = useMissionState<number | null>("whatsapp", "cid", null);
+  const [urlCid, setUrlCid] = useClaimParam();
+  const [cid0, setCid0] = useMissionState<number | null>("whatsapp", "cid", null);
+  const cid = urlCid ?? cid0;
+  const setCid = (n: number) => { setCid0(n); setUrlCid(n); };
   const [c, reload] = useClaim(cid);
   const [ev, setEv] = useMissionState("whatsapp", "ev", { title: "", url: "", grade: "مؤشر قوي" });
-  const [evDone, setEvDone] = useMissionState("whatsapp", "evDone", false);
+  const [evDone0, setEvDone] = useMissionState("whatsapp", "evDone", false);
+  // الخطوات من الخادم: النص، وهل أُرفق دليل، وأعلى درجة له
+  useEffect(() => { if (c?.text && !text) setText(c.text); }, [c?.text]); // eslint-disable-line react-hooks/exhaustive-deps
+  const evDone = evDone0 || (c?.evidence?.length ?? 0) > 0;
+  const conclusive = evDone && (ev.grade === "قاطع" || (c?.evidence ?? []).some((e) => e.grade === "قاطع" && !!e.url));
   const [err, setErr] = useState("");
   return (<>
     <ClaimStep n={1} text={text} setText={setText} cid={cid} setCid={setCid} placeholder="الصق رسالة واتساب كما وصلت (تُنظَّف «تمت إعادة توجيهه» والأرقام وحدها)" />
@@ -158,7 +195,7 @@ function WhatsAppFlow() {
       }}>أضف الدليل</button>
       {err && <div className="msg err" role="alert">{err}</div>}
     </Step>
-    <VerdictStep n={3} cid={evDone ? cid : null} onDone={reload} job="whatsapp" conclusive={evDone && ev.grade === "قاطع"} />
+    <VerdictStep n={3} cid={evDone ? cid : null} onDone={reload} job="whatsapp" conclusive={conclusive} server={serverVerdict(c)} />
     <ApprovalStep n={4} c={c} reload={reload} />
   </>);
 }
@@ -167,9 +204,15 @@ type Media = { id: number; seen_before?: SeenMatch[]; reverse?: { name: string; 
 
 function ImageFlow() {
   const [text, setText] = useMissionState("image", "text", "");
-  const [cid, setCid] = useMissionState<number | null>("image", "cid", null);
+  const [urlCid, setUrlCid] = useClaimParam();
+  const [cid0, setCid0] = useMissionState<number | null>("image", "cid", null);
+  const cid = urlCid ?? cid0;
+  const setCid = (n: number) => { setCid0(n); setUrlCid(n); };
   const [c, reload] = useClaim(cid);
-  const [m, setM] = useMissionState<Media | null>("image", "media", null);
+  const [m0, setM] = useMissionState<Media | null>("image", "media", null);
+  useEffect(() => { if (c?.text && !text) setText(c.text); }, [c?.text]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mid = (c?.evidence ?? []).find((e) => e.data?.media_id)?.data?.media_id;
+  const m = m0 ?? (mid ? { id: mid } : null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   return (<>
@@ -189,7 +232,7 @@ function ImageFlow() {
       </>}
       {err && <div className="msg err" role="alert">{err}</div>}
     </Step>
-    <VerdictStep n={3} cid={m ? cid : null} onDone={reload} job="image" conclusive={m?.overall?.grade === "قاطع"} />
+    <VerdictStep n={3} cid={m ? cid : null} onDone={reload} job="image" conclusive={m?.overall?.grade === "قاطع"} server={serverVerdict(c)} />
     <ApprovalStep n={4} c={c} reload={reload} />
   </>);
 }

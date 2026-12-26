@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { countAr, fmtDateTimeAr } from "../../lib/i18n";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
+import { DateField } from "../../ui/DateField";
 
 export type Step = {
   n: number; tool: string; tool_name: string; kind: "auto" | "manual" | "agent"; title: string; why: string; params: Record<string, string>;
@@ -19,9 +20,13 @@ export type Plan = {
   created_by: string; chosen_at: string | null; steps: Step[]; batch_id: number | null;
   batch_status?: string; proposals?: Proposal[]; differ?: boolean; differ_text?: string;
 };
-type Tool = { key: string; name: string; kind: string; desc: string; params: Record<string, string> };
+/** نوع كل معامل في «عدّلها»: اختيار بأسماء عربية، أو تقويم، أو مدينة، أو ملف من أدلة الشائعة (r6 #6). */
+export type Field = { type: "text" | "url" | "choice" | "date" | "place" | "media" | "number"; choices?: [string, string, string][]; default?: string; advanced?: boolean };
+type Tool = { key: string; name: string; kind: string; desc: string; params: Record<string, string>; fields?: Record<string, Field> };
+type City = { name: string; lat: number; lon: number };
+type MediaRef = { id: number; title: string; kind: string };
 type Payload = { plans: Plan[]; agents: { id: number; name: string; description: string }[]; settings: { max_steps: number };
-  can_assistant: boolean; can_work: boolean };
+  can_assistant: boolean; can_work: boolean; assistant?: { ready: boolean; reason: string }; media?: MediaRef[]; cities?: City[] };
 
 const PILL: Record<string, string> = { proposed: "p-n", done: "p-ok", running: "p-warn", skipped: "p-n", failed: "p-bad", blocked: "p-bad", accepted: "p-ok" };
 const STEP = { one: "خطوة", two: "خطوتان", few: "خطوات", many: "خطوة", fem: true };
@@ -33,6 +38,7 @@ export function PlanPanel({ cid, onEvidence }: { cid: number; onEvidence?: () =>
   const [msg, setMsg] = useState<{ k: "ok" | "err"; t: string } | null>(null);
   const [busy, submit] = useSubmit();
   const d = l.data;
+  const aiReady = !!d?.can_assistant && d.assistant?.ready !== false;
   const cur = d?.plans.find((p) => p.status !== "closed");
   const waiting = !!cur && ((cur.status === "proposing" && cur.batch_status !== "done") || cur.steps.some((s) => s.status === "running" && s.helper?.status !== "done"));
   useEffect(() => {
@@ -63,11 +69,19 @@ export function PlanPanel({ cid, onEvidence }: { cid: number; onEvidence?: () =>
                 {d.agents.map((a) => <option key={a.id} value={a.id} title={a.description}>{a.name}</option>)}
               </select>
             </label>)}
-          {d.can_assistant && <button type="button" className="btn pri" disabled={busy} onClick={() => propose(false)} data-plan-propose>اقترح خطة تحقق</button>}
-          <button type="button" className="btn" disabled={busy} onClick={() => propose(true)} data-plan-basic>خطة أساسية دون مساعد</button>
+          {/* المساعد غير جاهز: «الخطة الأساسية» هي الزر الرئيسي، وزر المساعد معطّل بسببه (r2 P2-13، r1 #8) */}
+          {aiReady ? <>
+            <button type="button" className="btn pri" disabled={busy} onClick={() => propose(false)} data-plan-propose>اقترح خطة تحقق</button>
+            <button type="button" className="btn" disabled={busy} onClick={() => propose(true)} data-plan-basic>خطة أساسية دون مساعد</button>
+          </> : <>
+            <button type="button" className="btn pri" disabled={busy} onClick={() => propose(true)} data-plan-basic>خطة أساسية دون مساعد</button>
+            {d.can_assistant && <button type="button" className="btn" disabled title={d.assistant?.reason} data-plan-propose>اقترح بالمساعد</button>}
+          </>}
         </div>)}
+      {d && d.can_work && !cur && !aiReady && d.can_assistant && d.assistant?.reason &&
+        <span className="mu" style={{ fontSize: 13 }} data-plan-ai-reason>{d.assistant.reason}</span>}
       {msg && <div className={`msg ${msg.k}`} role={msg.k === "err" ? "alert" : "status"}>{msg.t}</div>}
-      {cur && <PlanView cid={cid} p={cur} tools={tools.data ?? []} busy={busy} act={act} canWork={!!d?.can_work} />}
+      {cur && <PlanView cid={cid} p={cur} tools={tools.data ?? []} busy={busy} act={act} canWork={!!d?.can_work} ctx={{ media: d?.media ?? [], cities: d?.cities ?? [] }} />}
       {d && d.plans.filter((p) => p !== cur).length > 0 && (
         <details>
           <summary className="mu">خطط سابقة ({d.plans.filter((p) => p !== cur).length})</summary>
@@ -83,7 +97,9 @@ export function PlanPanel({ cid, onEvidence }: { cid: number; onEvidence?: () =>
 
 type Act = (fn: () => Promise<unknown>, ok: string, evidence?: boolean) => Promise<unknown>;
 
-function PlanView({ cid, p, tools, busy, act, canWork }: { cid: number; p: Plan; tools: Tool[]; busy: boolean; act: Act; canWork: boolean }) {
+type Ctx = { media: MediaRef[]; cities: City[] };
+
+function PlanView({ cid, p, tools, busy, act, canWork, ctx }: { cid: number; p: Plan; tools: Tool[]; busy: boolean; act: Act; canWork: boolean; ctx: Ctx }) {
   const base = `/api/claims/${cid}/plans/${p.id}`;
   if (p.status === "proposing") {
     const ready = p.batch_status === "done";
@@ -109,20 +125,21 @@ function PlanView({ cid, p, tools, busy, act, canWork }: { cid: number; p: Plan;
       </div>);
   }
   const left = p.steps.filter((s) => s.status === "proposed").length;
+  const nextN = p.steps.find((s) => s.status === "proposed")?.n;  // الخطوة التالية وحدها زرها رئيسي
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 8 }} data-plan-active>
       <span className="mu" style={{ fontSize: 13 }}>
-        {p.source}{p.agent && ` · ${p.agent}`} · {countAr(p.steps.length, STEP)} (الحد {p.max_steps}) · {left ? `${countAr(left, STEP)} لم تُنفَّذ` : "نُظرت كل الخطوات"}
+        {p.source}{p.agent && ` · ${p.agent}`} · {countAr(p.steps.length, STEP)} · {left ? `${countAr(left, STEP)} لم تُنفَّذ` : "نُظرت كل الخطوات"}
       </span>
       <ol style={{ margin: 0, paddingInlineStart: 0, listStyle: "none", display: "flex", flexDirection: "column", gap: 8 }}>
-        {p.steps.map((s) => <StepRow key={s.n} base={base} s={s} tools={tools} busy={busy} act={act} canWork={canWork} />)}
+        {p.steps.map((s) => <StepRow key={s.n} base={base} s={s} tools={tools} busy={busy} act={act} canWork={canWork} next={s.n === nextN} ctx={ctx} />)}
       </ol>
       {canWork && <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} disabled={busy}
                           onClick={() => act(() => api(`${base}/close`, { method: "POST" }), "أُغلقت الخطة، وتبقى في سجل الشائعة.")}>أغلق الخطة</button>}
     </div>);
 }
 
-function StepRow({ base, s, tools, busy, act, canWork }: { base: string; s: Step; tools: Tool[]; busy: boolean; act: Act; canWork: boolean }) {
+function StepRow({ base, s, tools, busy, act, canWork, next, ctx }: { base: string; s: Step; tools: Tool[]; busy: boolean; act: Act; canWork: boolean; next: boolean; ctx: Ctx }) {
   const [edit, setEdit] = useState(false);
   const [f, setF] = useState({ tool: s.tool, title: s.title, why: s.why, params: { ...s.params } });
   const tool = tools.find((t) => t.key === f.tool);
@@ -139,11 +156,15 @@ function StepRow({ base, s, tools, busy, act, canWork }: { base: string; s: Step
       {s.helper && !s.helper.ok && s.helper.status === "done" && <span className="msg err">{s.helper.error || "لم يرد الوكيل المساعد."}</span>}
       {s.helper?.ok && <span style={{ fontSize: 14 }}>رأي الوكيل ({s.helper.engine}): {s.helper.findings}{s.helper.to_check.length > 0 && <><br /><span className="mu">يحتاج تأكدًا: {s.helper.to_check.join("؛ ")}</span></>}</span>}
       {sug && s.status !== "accepted" && <span className="mu" style={{ fontSize: 13 }} data-step-suggestion>دليل مقترح: {sug.title}</span>}
+      {/* نُفّذت ولم تجد شيئًا يُرفق: يُقال ذلك صراحة، ولا يظهر «اقبله دليلًا» (r6 #7) */}
+      {s.status === "done" && !sug && s.kind === "auto" && <span className="mu" style={{ fontSize: 13 }} data-step-no-evidence>لا دليل يُرفق من هذه الخطوة. النتيجة نفسها تبقى في سجل الخطة.</span>}
       {s.status === "accepted" && <span className="mu" style={{ fontSize: 13 }}>أُضيف دليلًا (دون درجة: الدرجة لك).</span>}
       {canWork && !done && !edit && (
         <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-          {s.status !== "running" && <button type="button" className="btn sm pri" disabled={busy} onClick={() => act(() => api(`${base}/steps/${s.n}/run`, { method: "POST" }), "نُفّذت الخطوة.")} data-step-run>نفّذ هذه الخطوة</button>}
-          {sug && <button type="button" className="btn sm" disabled={busy} onClick={() => act(() => api(`${base}/steps/${s.n}/accept`, { method: "POST", body: {} }), "أُضيف الدليل إلى الشائعة.", true)} data-step-accept>اقبله دليلًا</button>}
+          {/* بعد التنفيذ: «اقبله دليلًا» هو الفعل التالي، و«أعد التنفيذ» ثانوي (r1 #10) */}
+          {sug && <button type="button" className="btn sm pri" disabled={busy} onClick={() => act(() => api(`${base}/steps/${s.n}/accept`, { method: "POST", body: {} }), "أُضيف الدليل إلى الشائعة.", true)} data-step-accept>اقبله دليلًا</button>}
+          {s.status === "proposed" && <button type="button" className={`btn sm${next ? " pri" : ""}`} disabled={busy} onClick={() => act(() => api(`${base}/steps/${s.n}/run`, { method: "POST" }), "نُفّذت الخطوة.")} data-step-run>نفّذ هذه الخطوة</button>}
+          {(s.status === "done" || s.status === "failed" || s.status === "blocked") && <button type="button" className="btn sm" disabled={busy} onClick={() => act(() => api(`${base}/steps/${s.n}/run`, { method: "POST" }), "أُعيد تنفيذ الخطوة.")} data-step-rerun>أعد التنفيذ</button>}
           <button type="button" className="btn sm" disabled={busy} onClick={() => act(() => api(`${base}/steps/${s.n}/skip`, { method: "POST" }), "تُخطّيت الخطوة.")} data-step-skip>تخطَّها</button>
           <button type="button" className="btn sm" disabled={busy} onClick={() => setEdit(true)} data-step-edit>عدّلها</button>
         </span>)}
@@ -157,13 +178,63 @@ function StepRow({ base, s, tools, busy, act, canWork }: { base: string; s: Step
           {tool && <span className="mu" style={{ fontSize: 12 }}>{tool.desc}</span>}
           <label className="fld">الخطوة<input className="inp" value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
           <label className="fld">لماذا<input className="inp" value={f.why} onChange={(e) => setF({ ...f, why: e.target.value })} /></label>
-          {tool && Object.entries(tool.params).map(([k, label]) => (
-            <label key={k} className="fld">{label}
-              <input className="inp" dir="auto" value={f.params[k] ?? ""} onChange={(e) => setF({ ...f, params: { ...f.params, [k]: e.target.value } })} data-param={k} /></label>))}
+          {tool && <ParamFields tool={tool} params={f.params} ctx={ctx} onChange={(params) => setF({ ...f, params })} />}
           <span style={{ display: "flex", gap: 6 }}>
             <button className="btn sm pri" disabled={busy}>احفظ الخطوة</button>
             <button type="button" className="btn sm" onClick={() => setEdit(false)}>إلغاء</button>
           </span>
         </form>)}
     </li>);
+}
+
+/** معاملات الخطوة بأنواعها (r6 #6): لا يكتب الصحفي «offline» ولا «yyyy-mm-dd» ولا رقم الملف. */
+export function ParamFields({ tool, params, ctx, onChange }: { tool: Tool; params: Record<string, string>; ctx: Ctx; onChange: (p: Record<string, string>) => void }) {
+  const set = (k: string, v: string) => onChange({ ...params, [k]: v });
+  const entries = Object.entries(tool.params);
+  const field = (k: string): Field => tool.fields?.[k] ?? { type: "text" };
+  const row = ([k, label]: [string, string]) => {
+    const fd = field(k);
+    if (fd.type === "choice") {
+      const val = params[k] || fd.default || "";
+      return (
+        <fieldset key={k} className="row" style={{ gap: 10, flexWrap: "wrap", border: 0, padding: 0, margin: 0 }} data-param={k}>
+          <legend className="mu" style={{ fontSize: 13 }}>{label}</legend>
+          {(fd.choices ?? []).map(([v, ar, hint]) => (
+            <label key={v} className="row" style={{ gap: 4 }} title={hint}><input type="radio" name={`p-${tool.key}-${k}`} value={v} checked={val === v} onChange={() => set(k, v)} />{ar}</label>))}
+          {(fd.choices ?? []).find((c) => c[0] === val)?.[2] && <span className="mu" style={{ fontSize: 12, flexBasis: "100%" }}>{(fd.choices ?? []).find((c) => c[0] === val)![2]}</span>}
+        </fieldset>);
+    }
+    if (fd.type === "date") return <DateField key={k} label={label} value={params[k] ?? ""} onChange={(v) => set(k, v)} />;
+    if (fd.type === "place") {
+      return (
+        <label key={k} className="fld" data-param={k}>{label}
+          <select className="inp" value={params[k] ?? ""} onChange={(e) => {
+            const c = ctx.cities.find((x) => x.name === e.target.value);
+            onChange({ ...params, [k]: e.target.value, ...(c ? { lat: String(c.lat), lon: String(c.lon) } : {}) });
+          }}>
+            <option value="">اختر المدينة…</option>
+            {ctx.cities.map((c) => <option key={c.name} value={c.name}>{c.name}</option>)}
+          </select>
+          <span className="mu" style={{ fontSize: 12 }}>تُملأ الإحداثيات من المدينة. لمكان أدق افتح «إحداثيات دقيقة».</span></label>);
+    }
+    if (fd.type === "media") {
+      return (
+        <label key={k} className="fld" data-param={k}>{label}
+          <select className="inp" value={params[k] ?? ""} onChange={(e) => set(k, e.target.value)}>
+            <option value="">نص الشائعة (دون ملف)</option>
+            {ctx.media.map((m) => <option key={m.id} value={String(m.id)}>{m.title}</option>)}
+          </select>
+          {!ctx.media.length && <span className="mu" style={{ fontSize: 12 }}>لا صورة ولا فيديو مرفقًا بالشائعة بعد: يُبحث بالنص.</span>}</label>);
+    }
+    return (
+      <label key={k} className="fld">{label}
+        <input className="inp" dir={fd.type === "url" || fd.type === "number" ? "ltr" : "auto"} inputMode={fd.type === "number" ? "decimal" : undefined}
+          value={params[k] ?? ""} onChange={(e) => set(k, e.target.value)} data-param={k} /></label>);
+  };
+  const basic = entries.filter(([k]) => !field(k).advanced);
+  const adv = entries.filter(([k]) => field(k).advanced);
+  return <>
+    {basic.map(row)}
+    {adv.length > 0 && <details><summary className="mu">إحداثيات دقيقة (اختياري)</summary>{adv.map(row)}</details>}
+  </>;
 }

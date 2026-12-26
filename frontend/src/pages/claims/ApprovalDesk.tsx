@@ -1,5 +1,6 @@
 // «مكتب الاعتماد»: كل حكم ينتظر المحرّر في صف واحد، ومعه ملخص الأدلة وتنبيهات «قبل النشر» والشرح.
-// لوحة المفاتيح: ↓/↑ (أو j/k) للتنقل، a للاعتماد، r للرفض، Enter لفتح البطاقة. يعمل على الهاتف بالأزرار نفسها.
+// لوحة المفاتيح: ↓/↑ (أو J/K) للتنقل، A للاعتماد، R للرفض، Enter لفتح البطاقة. تُقرأ المفاتيح بموضعها (event.code)
+// فتعمل والتخطيط العربي مفعّل (ش/ق/ت/ن). يعمل على الهاتف بالأزرار نفسها، ولا يظهر سطر المفاتيح على اللمس.
 import { useEffect, useRef, useState } from "react";
 import { PREPUBLISH_STATE, PrepublishPanel } from "../../components/Prepublish";
 import { Link, useNavigate } from "react-router-dom";
@@ -10,7 +11,9 @@ import { Forbidden } from "../../ui/Forbidden";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
 import { labelPill } from "./Rumors";
 import { labelFull } from "./Standards";
+import { approveHowwe, WillPublish } from "./WillPublish";
 import "../../styles/claims-standards.css";
+import "../../styles/card-ui.css";
 
 type Prop = { id: number; label: string; sublabel: string; evidence_grade: string; explanation: string; author: string; self: boolean; created_at: string | null;
   no_new_evidence?: boolean; no_evidence?: boolean; blocked?: string };
@@ -24,12 +27,23 @@ type Row = {
 };
 const PRI: Record<string, string> = { urgent: "عاجل", high: "مهم", normal: "عادي" };
 
-/** نقل التحديد بلوحة المفاتيح، دون الخروج عن حدود القائمة. */
+/** نقل التحديد بلوحة المفاتيح، دون الخروج عن حدود القائمة. `key` اسم المفتاح أو موضعه (KeyJ…). */
 export function moveSel(cur: number, key: string, n: number): number {
   if (!n) return 0;
-  if (key === "ArrowDown" || key === "j") return Math.min(n - 1, cur + 1);
-  if (key === "ArrowUp" || key === "k") return Math.max(0, cur - 1);
+  if (key === "ArrowDown" || key === "j" || key === "KeyJ") return Math.min(n - 1, cur + 1);
+  if (key === "ArrowUp" || key === "k" || key === "KeyK") return Math.max(0, cur - 1);
   return cur;
+}
+
+/** أمر المكتب من ضغطة مفتاح بموضعها لا بحرفها: A يعتمد ولو كان التخطيط العربي مفعّلًا (الحرف «ش»). */
+export function deskKey(e: { code?: string; key: string }): "approve" | "reject" | "open" | "down" | "up" | null {
+  const c = e.code || "";
+  if (c === "KeyA" || e.key === "a" || e.key === "A") return "approve";
+  if (c === "KeyR" || e.key === "r" || e.key === "R") return "reject";
+  if (e.key === "Enter") return "open";
+  if (e.key === "ArrowDown" || c === "KeyJ" || e.key === "j") return "down";
+  if (e.key === "ArrowUp" || c === "KeyK" || e.key === "k") return "up";
+  return null;
 }
 
 /** سطر المهلة والانتشار: «منذ 3 ساعات · 4 ظهورات في 3 مواقع · بلاغان من الجمهور · المهلة بعد 40 دقيقة». */
@@ -37,8 +51,9 @@ export function deskFacts(r: Pick<Row, "age_from" | "reach" | "due_at">, now = D
   const out: string[] = [];
   if (r.age_from) out.push(agoAr(r.age_from, now));
   const rc = r.reach;
-  if (rc && rc.appearances) out.push(`${countAr(rc.appearances, { one: "ظهور واحد", two: "ظهوران", few: "ظهورات", many: "ظهورًا" })}${rc.outlets ? ` في ${countAr(rc.outlets, { one: "موقع واحد", two: "موقعين", few: "مواقع", many: "موقعًا" })}` : ""}`);
-  if (rc && rc.tips) out.push(countAr(rc.tips, { one: "بلاغ واحد من الجمهور", two: "بلاغان من الجمهور", few: "بلاغات من الجمهور", many: "بلاغًا من الجمهور" }));
+  // الصيغ مجرّدة: countAr يضيف «واحد» بنفسه (r2 P1-3)
+  if (rc && rc.appearances) out.push(`${countAr(rc.appearances, { one: "ظهور", two: "ظهوران", few: "ظهورات", many: "ظهورًا" })}${rc.outlets ? ` في ${countAr(rc.outlets, { one: "موقع", two: "موقعين", few: "مواقع", many: "موقعًا" })}` : ""}`);
+  if (rc && rc.tips) out.push(`${countAr(rc.tips, { one: "بلاغ", two: "بلاغان", few: "بلاغات", many: "بلاغًا" })} من الجمهور`);
   if (r.due_at) {
     const h = (new Date(r.due_at).getTime() - now) / 3600000;
     out.push(h >= 0 ? `المهلة بعد ${durationAr(h)}` : `تجاوز المهلة منذ ${durationAr(-h)}`);
@@ -51,6 +66,7 @@ export function ApprovalDesk() {
   const [sort, setSort] = useState("sla");
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [openPP, setOpenPP] = useState<number | null>(null);
+  const [withHow, setWithHow] = useState<Record<number, boolean>>({});
   const l = useLoad(() => api<{ rows: Row[]; count: number }>(`/api/claims/approval-desk?sort=${sort}`), [sort]);
   const [sel, setSel] = useState(0);
   const [rejecting, setRejecting] = useState<string | null>(null);
@@ -73,12 +89,19 @@ export function ApprovalDesk() {
     setMsg(null);
     try {
       await api(`/api/claims/${r.id}/approve`, { method: "POST", body: { approve: true, verdict_id: p.id, resolve_others: true, note: (notes[p.id] ?? "").trim() } });
-      setMsg({ k: "ok", t: `اعتُمد «${labelFull(p)}» على «${r.text.slice(0, 60)}».` }); await l.reload();
+      const how = withHow[p.id] ? await approveHowwe(r.id, true) : null;
+      setMsg({ k: how && !how.ok ? "warn" : "ok", t: `اعتُمد «${labelFull(p)}» على «${r.text.slice(0, 60)}».${how ? ` ${how.text}` : ""}` }); await l.reload();
     } catch (x) {
       const pp = x instanceof ApiError && (x.data as { prepublish_required?: boolean } | null)?.prepublish_required;
       if (pp) setOpenPP(r.id);
       setMsg({ k: "err", t: pp ? "قائمة «قبل النشر» لم تكتمل لهذه الشائعة. أكملها هنا أو تجاوزها بسبب." : (x as Error).message, id: r.id });
     }
+  });
+  // «راجعتُها كلها»: ضغطة واحدة تعلّم ما ينطبق من «قبل النشر» وتُكملها باسمك، فيُتاح «اعتماد» وA
+  const reviewAll = (r: Row) => submit(async () => {
+    setMsg(null);
+    try { await api(`/api/prepublish/claim/${r.id}/review-all`, { method: "POST" }); await l.reload(); }
+    catch (x) { setMsg({ k: "err", t: (x as Error).message, id: r.id }); }
   });
   const reject = (r: Row, p: Prop) => submit(async () => {
     setMsg(null);
@@ -93,13 +116,14 @@ export function ApprovalDesk() {
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
       if (e.ctrlKey || e.metaKey || e.altKey || !rows.length) return;
       const r = rows[Math.min(sel, rows.length - 1)];
-      if (["ArrowDown", "ArrowUp", "j", "k"].includes(e.key)) {
+      const k = deskKey(e);
+      if (k === "down" || k === "up") {
         e.preventDefault();
-        const n = moveSel(sel, e.key, rows.length);
+        const n = moveSel(sel, k === "down" ? "ArrowDown" : "ArrowUp", rows.length);
         setSel(n); refs.current[n]?.scrollIntoView?.({ block: "nearest" }); refs.current[n]?.focus({ preventScroll: true });
-      } else if (e.key === "a" && r.proposals.length === 1 && r.prepublish?.ready !== false && !r.proposals[0].blocked && !r.proposals[0].no_new_evidence) { e.preventDefault(); approve(r, r.proposals[0]); }
-      else if (e.key === "r" && r.proposals.length === 1) { e.preventDefault(); setRejecting(`p${r.proposals[0].id}`); }
-      else if (e.key === "Enter") nav(`/claims/${r.id}`);
+      } else if (k === "approve" && r.proposals.length === 1 && r.prepublish?.ready !== false && !r.proposals[0].blocked && !r.proposals[0].no_new_evidence) { e.preventDefault(); approve(r, r.proposals[0]); }
+      else if (k === "reject" && r.proposals.length === 1) { e.preventDefault(); setRejecting(`p${r.proposals[0].id}`); }
+      else if (k === "open") nav(`/claims/${r.id}`);
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
@@ -120,7 +144,7 @@ export function ApprovalDesk() {
             <option value="reach">الأوسع انتشارًا أولًا</option>
             <option value="oldest">الأقدم ظهورًا أولًا</option>
           </select></label>
-        <span className="mu">لوحة المفاتيح: ↓ ↑ للتنقل، A للاعتماد، R للرفض، Enter لفتح البطاقة.</span>
+        <span className="mu kbd-hint" data-kbd-hint>لوحة المفاتيح (تعمل بالتخطيط العربي أيضًا): ↓ ↑ للتنقل، A للاعتماد، R للرفض، Enter لفتح البطاقة.</span>
         {msg && !msg.id && <div className={`msg ${msg.k}`} role={msg.k === "err" ? "alert" : "status"}>{msg.t}</div>}
       </section>
       {!rows.length && <section className="card empty"><span>لا أحكام تنتظر اعتمادك الآن.</span></section>}
@@ -155,9 +179,11 @@ export function ApprovalDesk() {
                   <span><span className={`pill ${labelPill(p.label)}`}>{labelFull(p)}</span> · {p.evidence_grade}</span>
                   <span style={{ fontSize: 14 }} dir="auto">{p.explanation}</span>
                   <span className="mu" style={{ fontSize: 12 }}>صاحب الاقتراح: {p.author || "—"}{p.self ? " (أنت)" : ""}{p.created_at ? ` · ${fmtDateTimeAr(p.created_at)}` : ""}</span>
-                  {p.self && !p.blocked && <span className="pill p-warn" style={{ alignSelf: "flex-start" }} data-self-approved>اعتمادك له «اعتماد ذاتي»: يُكتب على الحكم وفي السجل والتصدير</span>}
+                  {p.self && !p.blocked && <span style={{ fontSize: 13 }}><span className="pill p-warn" data-self-approved title="اعتمادك له «اعتماد ذاتي»: يُكتب على الحكم وفي السجل والتصدير">اعتماد ذاتي</span>
+                    <span className="mu"> يُكتب على الحكم وفي السجل والتصدير</span></span>}
                   {p.no_new_evidence && <input className="inp" value={notes[p.id] ?? ""} onChange={(e) => setNotes({ ...notes, [p.id]: e.target.value })}
                     placeholder="لماذا تعتمد التصحيح دون دليل جديد؟ (يُحفظ مع اسمك)" aria-label="سبب اعتماد التصحيح دون دليل جديد" />}
+                  <WillPublish cid={r.id} vid={p.id} withHow={!!withHow[p.id]} setWithHow={(v) => setWithHow({ ...withHow, [p.id]: v })} />
                   <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                     {p.blocked && <span className="mu" style={{ fontSize: 13 }} role="note">{p.blocked}</span>}
                     <button className="btn sm pri" disabled={busy || !!p.blocked || r.prepublish?.ready === false || (!!p.no_new_evidence && (notes[p.id] ?? "").trim().length < 5)} onClick={() => approve(r, p)}>{r.proposals.length > 1 ? "اعتمد هذا" : "اعتماد"}</button>
@@ -179,7 +205,11 @@ export function ApprovalDesk() {
                 <span>{r.prepublish.outcome === "completed" ? <span className="pill p-ok">أُكملت</span> : r.prepublish.outcome === "override" ? <span className="pill p-warn">تُجووزت بسبب</span>
                   : <span className="pill p-n">{r.prepublish.done} من {r.prepublish.total}</span>}</span>
                 {r.prepublish.hints.map((h, k) => <span key={k} className="prepub-hint" role="note">⚠ {h}</span>)}
-                {!r.prepublish.ready && openPP !== r.id && <button type="button" className="btn sm" onClick={() => setOpenPP(r.id)}>أكمل القائمة هنا</button>}
+                {!r.prepublish.ready && (
+                  <label className="chk review-all" data-review-all={r.id}>
+                    <input type="checkbox" checked={false} disabled={busy} onChange={(e) => { if (e.target.checked) reviewAll(r); }} />
+                    <span><b>راجعتُها كلها</b> <span className="mu" style={{ fontSize: 13 }}>تُعلَّم البنود باسمك وتكتمل القائمة</span></span></label>)}
+                {!r.prepublish.ready && openPP !== r.id && <button type="button" className="btn sm" onClick={() => setOpenPP(r.id)}>افتح البنود واحدًا واحدًا</button>}
               </>}
               {openPP === r.id && <PrepublishPanel kind="claim" id={r.id} />}
             </div>

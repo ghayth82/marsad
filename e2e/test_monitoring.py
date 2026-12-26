@@ -99,8 +99,8 @@ def main() -> int:
         expect(reader).to_have_count(0)
         expect(page.get_by_text("3 أخبار")).to_be_visible()
         page.get_by_text("خبر رقم 2 عن أسعار الأدوية").click()
-        with page.context.expect_page() as newp:  # «افتح في لسان جديد» (نافذة في برنامج الجهاز)
-            page.get_by_role("complementary", name="قارئ الخبر").get_by_role("button", name="افتح في لسان جديد").click()
+        with page.context.expect_page() as newp:  # «افتح في تبويب جديد» (نافذة في برنامج الجهاز)
+            page.get_by_role("complementary", name="قارئ الخبر").get_by_role("button", name="افتح في تبويب جديد").click()
         tabp = newp.value
         expect(tabp).to_have_url(re.compile(r"/item/\d+$"))
         expect(tabp.get_by_role("heading", name="تعديلات الخبر")).to_be_visible()

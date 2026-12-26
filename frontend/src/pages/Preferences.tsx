@@ -10,6 +10,8 @@ import { countAr, fmtDateAr, fmtDateTimeAr } from "../lib/i18n";
 import { ShareTokens } from "../components/ShareTokens";
 import { bigModeChanges } from "../components/AppBanners";
 import { MyAssistantRules } from "./agents/MyAssistantRules";
+import { isLearner } from "../nav";
+import { PrefFold } from "../components/PrefFold";
 
 /** الأنماط الثلاثة للواجهة (لوحة التصميم). «أ» داكن دائمًا. */
 export const PATTERNS: [Prefs["pattern"], string, string][] = [
@@ -60,7 +62,9 @@ function NameCard() {
   return (
     <form className="card" id="name" aria-labelledby="nm-h" onSubmit={save}>
       <h2 id="nm-h">اسمي</h2>
-      <span className="mu" style={{ fontSize: 14 }}>اسمك الكامل كما تريد أن يظهر في الشهادة وقوائم الصف وسجل العمل.</span>
+      <span className="mu" style={{ fontSize: 14 }}>{isLearner(me.access, me.preferences.view_as_role)
+        ? "اسمك الكامل كما تريد أن يظهر في الشهادة وقوائم الصف وسجل العمل."
+        : "اسمك الكامل كما يراه زملاؤك، وفي سجل العمل."}</span>
       {!me.full_name && <div className="msg" role="note">لم تكتب اسمك بعد، فيظهر بدلًا منه جزء من بريدك.</div>}
       <label className="fld">الاسم الكامل<input className="inp" value={name} maxLength={200} autoComplete="name" onChange={(e) => setName(e.target.value)} /></label>
       <button className="btn pri" style={{ alignSelf: "flex-start" }} disabled={busy || name.trim().length < 2 || name.trim() === me.full_name}>{busy ? "يُحفظ…" : "احفظ الاسم"}</button>
@@ -114,6 +118,8 @@ export function Preferences() {
         {params.get("welcome") && <div className="msg ok">أهلًا بك. اختر مظهر واجهتك؛ يمكنك تغييره متى شئت من هنا.</div>}
         {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
         <NameCard />
+        {/* أقسام تُطوى (r2 P3-7): الصفحة كانت 7000 بكسل على الهاتف */}
+        <PrefFold k="look" title="المظهر" hint="الخط والألوان والنمط و«واجهة كبيرة وبسيطة»" defaultOpen={!!params.get("welcome")}>
         <section className="card" aria-labelledby="ap-h">
           <h2 id="ap-h">مظهر الواجهة</h2>
           <span className="mu">يخصك وحدك، ويتبعك إلى أي جهاز تدخل منه. يتغير المثال أدناه فورًا.</span>
@@ -230,6 +236,8 @@ export function Preferences() {
           }}>إرجاع المظهر الافتراضي</button></div>
         </section>
 
+        </PrefFold>
+        <PrefFold k="home" title="الرئيسية" hint="البطاقات التي تظهر لك وترتيبها">
         <section className="card">
           <h2>لوحتي الرئيسية</h2>
           <span className="mu">اختر البطاقات التي تظهر لك ورتّبها.</span>
@@ -248,6 +256,8 @@ export function Preferences() {
           </div>
         </section>
 
+        </PrefFold>
+        <PrefFold k="alerts" title="التنبيهات" hint="داخل البرنامج وتيليغرام، وساعات الهدوء، وما تتابعه">
         <section className="card">
           <h2>التنبيهات</h2>
           <div className="tabs">
@@ -273,6 +283,7 @@ export function Preferences() {
                    onBlur={(e) => save({ follows: { ...p.follows, topics: e.target.value.split(/[،,]/).map((x) => x.trim()).filter(Boolean), entities: [] } })} />
           </label>
         </section>
+        </PrefFold>
         <div><button className="btn" onClick={reset}>إرجاع واجهتي إلى قالب دوري</button></div>
       </div>
 
@@ -292,11 +303,13 @@ export function Preferences() {
             </ul>
           </details>
         </section>
-        <WhereFiles />
-        <MyAssistantRules />
-        <Security onChange={refresh} />
-        <Sessions />
-        <ShareTokens />
+        <PrefFold k="files" title="ملفاتي" hint="أين تُحفظ الملفات والتصديرات" hashes={["#files"]}><WhereFiles /></PrefFold>
+        <PrefFold k="security" title="الأمان" hint="كلمة المرور، والتحقق بخطوتين، والجلسات، وما سمحت به للمساعد" hashes={["#security", "#sessions", "#tokens"]}>
+          <MyAssistantRules />
+          <Security onChange={refresh} />
+          <Sessions />
+          <ShareTokens />
+        </PrefFold>
         <button className="btn" onClick={logout}>تسجيل الخروج</button>
       </div>
     </div>

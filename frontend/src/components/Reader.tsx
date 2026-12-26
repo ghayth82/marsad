@@ -200,8 +200,8 @@ function ReaderInner({ id, full, setFull, close }: { id: number; full: boolean; 
   return (
     <div className="reader-scroll" ref={scroller}>
       <div className="reader-bar">
-        <button className="btn sm" onClick={() => setFull(!full)} aria-pressed={full}>{full ? "تصغير" : "ملء الشاشة"}</button>
-        <button className="btn sm" onClick={() => openItemWindow(id)} title="للقراءة الطويلة أو للمقارنة بجانب خبر آخر">افتح في لسان جديد</button>
+        <button className="btn sm reader-full" onClick={() => setFull(!full)} aria-pressed={full}>{full ? "تصغير" : "ملء الشاشة"}</button>
+        <button className="btn sm" onClick={() => openItemWindow(id)} title="للقراءة الطويلة أو للمقارنة بجانب خبر آخر">افتح في تبويب جديد</button>
         <span style={{ flex: 1 }} />
         <button className="btn sm" onClick={close} aria-label="إغلاق (Esc)" title="إغلاق (Esc)">✕ إغلاق</button>
       </div>
@@ -284,7 +284,7 @@ export function ItemPage() {
   return (
     <section className="card reader-page">
       <div className="reader-bar">
-        <button className="btn sm" onClick={() => openItemWindow(Number(id))}>افتح في لسان جديد</button>
+        <button className="btn sm" onClick={() => openItemWindow(Number(id))}>افتح في تبويب جديد</button>
       </div>
       <ItemView id={Number(id)} />
     </section>

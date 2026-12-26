@@ -324,7 +324,8 @@ def invite_info(body: InviteInfoIn, db: Session = Depends(get_db)):
     perms = effective_permissions(user)
     newsroom = {"monitor.view", "sources.view", "claims.create", "verdicts.propose", "verdicts.approve", "labs.use", "cases.create",
                 "users.manage", "stats.view", "ratings.view"}
-    return {"learner": bool(perms & {"training.participate", "classes.teach"}) and not (perms & newsroom)}
+    # الاسم الذي كتبه المدير في الدعوة يُملأ في الخانة (r2 P3-2)؛ يراه حامل رابط الدعوة وحده، وهو صاحب الحساب
+    return {"learner": bool(perms & {"training.participate", "classes.teach"}) and not (perms & newsroom), "full_name": user.full_name or ""}
 
 
 @router.post("/invite/accept")

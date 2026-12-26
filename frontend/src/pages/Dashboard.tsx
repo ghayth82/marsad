@@ -14,6 +14,7 @@ import { LoadError } from "../ui/LoadState";
 import { isLearner, visiblePermissions } from "../nav";
 import { TrainingHome } from "./training/TrainingHome";
 import { FirstCheckBanner } from "../components/FirstCheckBanner";
+import { WhatsNew } from "../components/WhatsNew";
 
 type Task = { id: number; text: string; priority: string; priority_ar: string; overdue: boolean; due_at: string | null };
 
@@ -117,6 +118,7 @@ export function Dashboard() {
       <Goals onTour={() => nav("/?tour=1")} />
       {err && <LoadError text={`تعذّر تحديث بطاقات الرئيسية. ${err}`} onRetry={load} />}
       <PendingHandoffs />
+      <WhatsNew />
       <NeedsDecision />
       {canSeasons && <ExpectedCard />}
       {perms.has("claims.create") && <SendCard />}

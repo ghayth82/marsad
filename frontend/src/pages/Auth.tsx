@@ -136,7 +136,10 @@ export function AcceptInvite() {
   const [learner, setLearner] = useState(false);
   useEffect(() => {
     const t = params.get("token");
-    if (t) api<{ learner: boolean }>("/api/invite/info", { method: "POST", body: { token: t } }).then((r) => setLearner(!!r.learner)).catch(() => {});
+    if (t) api<{ learner: boolean; full_name?: string }>("/api/invite/info", { method: "POST", body: { token: t } }).then((r) => {
+      setLearner(!!r.learner);
+      if (r.full_name) setF((cur) => (cur.full_name ? cur : { ...cur, full_name: r.full_name! }));  // الاسم الذي كتبه المدير
+    }).catch(() => {});
   }, [params]);
   const { err, errs, busy, onSubmit } = useSubmit(async () => {
     try {
@@ -148,7 +151,7 @@ export function AcceptInvite() {
     nav("/?welcome=1");
   }, () => checks(f, { newPassword: true, confirm: true }));
   return (
-    <AuthCard title="قبول الدعوة" sub="اكتب اسمك واختر كلمة مرورك، ثم واجهتك">
+    <AuthCard title="قبول الدعوة" sub="اختر كلمة مرورك لتبدأ">
       <form noValidate onSubmit={onSubmit} style={{ display: "flex", flexDirection: "column", gap: 12 }}>
         <label className="fld">{learner ? "اسمك الكامل (يظهر في الشهادة وقوائم الصف)" : "اسمك الكامل (يراه زملاؤك)"}<input className="inp" name="full_name" value={f.full_name} maxLength={200} autoComplete="name" onChange={(e) => setF({ ...f, full_name: e.target.value })} /></label>
         <label className="fld">كلمة المرور (10 أحرف على الأقل)<PasswordInput className="inp" name="password" required minLength={10} value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} autoComplete="new-password" {...inv("password", errs)} /><FieldErr id="password" errs={errs} /></label>

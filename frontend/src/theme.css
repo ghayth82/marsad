@@ -338,6 +338,26 @@ html[data-offline] .body{padding-bottom:80px}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .top h1:focus{outline:none}
 .top h1:focus-visible{outline:2px solid var(--ac);outline-offset:2px;border-radius:4px}
+/* العنوان يأخذ المؤشر بعد التنقل لقارئ الشاشة وحده: لا إطار كبير حوله (r1 #19) */
+.app .top h1[tabindex="-1"]:focus,.app .top h1[tabindex="-1"]:focus-visible,.app [data-focus-target]:focus-visible{outline:none;box-shadow:none}
+/* «ملء الشاشة» في القارئ لا يفيد على الهاتف: القارئ صفحة كاملة أصلًا (r2 P3-1) */
+@media (max-width:720px){.reader-full{display:none}}
+/* الأشرطة على الهاتف (r2 P2-6): سطر واحد قصير لكل شريط، فلا تتجاوز معًا نحو 15٪ من الشاشة الأولى */
+.app-chip .chip-x{order:9;min-width:32px;padding:0 8px}
+@media (max-width:720px){
+  .body>.app-banner,.body>[data-sample-band]{font-size:13px;padding:6px 10px;gap:6px;margin-bottom:8px;flex-wrap:nowrap;line-height:1.5}
+  .body>.app-chip>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+  .body>.app-banner:not(.app-chip)>span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;min-width:0}
+  .body>.app-banner .btn{min-height:32px;height:32px;padding:0 10px;font-size:13px;white-space:nowrap}
+  .body>.page-intro{font-size:13px;padding:6px 10px;line-height:1.6}
+}
+/* «تفضيلاتي»: أقسام تُطوى (r2 P3-7) */
+.pref-fold{display:flex;flex-direction:column;gap:14px}
+.pref-fold>summary.pref-fold-head{cursor:pointer;list-style:none;display:flex;flex-direction:column;gap:2px}
+.pref-fold>summary.pref-fold-head::-webkit-details-marker{display:none}
+.pref-fold>summary.pref-fold-head b::before{content:"▸ ";color:var(--mu)}
+.pref-fold[open]>summary.pref-fold-head b::before{content:"▾ "}
+.pref-fold-body{display:flex;flex-direction:column;gap:14px}
 /* مربعات الاختيار وأزرار الاختيار: هدف نقر 24 نقطة على الأقل (تفضيلاتي، الإدارة، المرصد وغيرها) */
 input[type="checkbox"],input[type="radio"]{width:20px;height:20px;margin:2px;flex:none;accent-color:var(--ac);cursor:pointer}
 .info-tip{display:inline-flex;align-items:center;justify-content:center;min-width:24px;min-height:24px;color:var(--ac);cursor:help;font-size:15px;border-radius:50%}

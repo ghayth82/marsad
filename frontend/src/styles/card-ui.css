@@ -1,0 +1,56 @@
+/* بطاقة الشائعة ومكتب الاعتماد (Q3، الجولة الرابعة) */
+
+/* «ما سيُنشر» داخل خطوة الاعتماد */
+.will-publish{border:1px solid var(--bd);border-radius:10px;padding:6px 10px;background:var(--sf2)}
+.will-publish>summary{cursor:pointer;padding:4px 0}
+.wp-body{display:flex;flex-direction:column;gap:10px;padding:6px 0}
+.wp-part{display:flex;flex-direction:column;gap:3px;min-width:0}
+.wp-card{border-inline-start:4px solid var(--ac);padding-inline-start:10px}
+.wp-text{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:14px;margin:0;background:var(--sf);border:1px solid var(--bd);border-radius:8px;padding:8px 10px;max-height:220px;overflow:auto}
+
+/* مكتب الاعتماد: الشارات تلتف على الهاتف فلا تزيح الصفحة جانبًا (r2 P1-4) */
+.desk-col .pill{white-space:normal;max-width:100%;height:auto;min-height:26px;line-height:1.4;padding-block:3px}
+.desk-page{max-width:100%;overflow-x:clip}
+.review-all{align-items:flex-start;padding:6px 8px;border:1px dashed var(--bd);border-radius:8px}
+/* سطر مفاتيح لوحة المفاتيح لا معنى له على اللمس */
+@media (hover:none) and (pointer:coarse){.kbd-hint{display:none}}
+@media (max-width:640px){.kbd-hint{display:none}}
+
+/* صندوق العمل في بطاقة الشائعة (E4): واحد في الأعلى يتغيّر بحالة الشائعة */
+.action-box{border:2px solid var(--ac);display:flex;flex-direction:column;gap:10px}
+.action-box>.ab-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.action-box>.ab-head h2{flex:1;margin:0}
+.action-box .ab-step{font-size:13px;color:var(--mu)}
+.action-box .ab-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.action-box .verdict-form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+.ab-check{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border-radius:8px;background:var(--sf2)}
+.ab-check .chk{font-weight:600}
+
+/* «المزيد» مطويّ في العمود الجانبي */
+.more-fold>summary{cursor:pointer;list-style:none;display:flex;gap:8px;align-items:center}
+.more-fold>summary::-webkit-details-marker{display:none}
+.more-fold>summary::before{content:"▸";font-size:12px;color:var(--mu)}
+.more-fold[open]>summary::before{content:"▾"}
+
+/* عنوان الشائعة على الهاتف: الأزرار تحت العنوان لا بجانبه (r2 P3-4) */
+.claim-head{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap}
+.claim-head h2{flex:1;min-width:0;overflow-wrap:anywhere;font-size:18px}
+.claim-head .claim-head-btns{display:flex;gap:6px;flex-wrap:wrap}
+@media (max-width:600px){.claim-head h2{flex-basis:100%}}
+
+/* زر «سجّل شائعة» العائم على الهاتف (r2 P2-2) */
+.fab-new{display:none}
+@media (max-width:720px){
+  .fab-new{display:inline-flex;position:fixed;inset-inline-start:14px;bottom:calc(72px + env(safe-area-inset-bottom));z-index:43;border-radius:999px;min-height:50px;padding:0 18px;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+}
+
+/* «واجهة كبيرة وبسيطة» تطوي فعلًا (r2 P2-12): خارج النص والأدلة وصندوق العمل كل شيء مطويّ */
+.app[data-big="1"] [data-big-hide="1"]{display:none}
+
+/* «الشائعات»: بطاقة «شائعة جديدة» أولًا في العمود الجانبي، والحملات والمواضيع بعدها؛ وعلى الهاتف تصعد فوق القائمة حين تُطلب */
+.rumors-cols .side>[aria-label="الحملات المنسّقة"]{order:2}
+.rumors-cols .side>a.btn{order:3}
+@media (max-width:720px){
+  .rumors-cols[data-new-open="1"]>.side{order:-1}
+  .rumors-cols{padding-bottom:64px}
+}

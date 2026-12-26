@@ -29,7 +29,7 @@ export const SECTIONS: { id: string; title: string; to?: string; body: string[] 
     "«متوقف»: تعذّرت قراءته والسبب مكتوب تحته. «موقوف يدويًا»: أوقفه المحرّر وأخباره المحفوظة باقية.",
     "مع آلاف الجهات تظهر 50 أولًا و«عرض المزيد» للبقية، وتفاصيل الجهة تُفتح بالنقر عليها. اكتب في «تصفية» للوصول أسرع."] },
   { id: "live", title: "الرصد: قراءة الأخبار", to: "/live", body: [
-    "اضغط أي خبر لتقرأه بجانب القائمة (أو فوقها على الشاشة الضيقة). «افتح في لسان جديد» للقراءة الطويلة.",
+    "اضغط أي خبر لتقرأه بجانب القائمة (أو فوقها على الشاشة الضيقة). «افتح في تبويب جديد» للقراءة الطويلة.",
     "تحت العنوان: المصدر ووقت النشر بتوقيت بلد الموقع، ووقت رصدنا. ⓘ يشرح من أين قُرئ وقت النشر.",
     "إن عدّل الموقع الخبر أو حذفه يظهر ما تغيّر، والنسخة المحفوظة باقية.",
     "«تحقق من هذا الخبر» يسجّل عنوانه شائعة ويفتح بطاقتها. «الأجدر بالتحقق» يرتّب الأخبار بما فيها مما يُفحص، ولا يحكم على صحتها.",
@@ -422,8 +422,8 @@ function HelpIndex() {
       {!shown.length && !shownTasks.length && <span className="mu">لا نتيجة. جرّب كلمة أخرى، أو اختر قسمًا من الأعلى.</span>}
       <VerdictGlossary query={query} />
       <section id="glossary" className="card">
-        <h2>قاموس المصطلحات</h2>
-        <span className="mu">كلمات قد تقابلها، بلغة بسيطة.</span>
+        <h2>معاني الكلمات</h2>
+        <span className="mu">كلمات قد تقابلها في البرنامج، بلغة بسيطة. (مصطلحات الترجمة المعتمدة شيء آخر: «قاموس المصطلحات» في «الإدارة».)</span>
         <dl className="hp-gloss">
           {gloss.map(([k, v]) => (<div key={k} className="hp-pair"><dt>{k}</dt><dd>{v}</dd></div>))}
         </dl>
@@ -450,7 +450,10 @@ export function HelpDrawer({ topic, path, onClose }: { topic: string; path?: str
           <h2 id="hd-title">{s.title}</h2>
           <button type="button" className="btn sm" onClick={onClose} aria-label="إغلاق الشرح">إغلاق</button>
         </div>
-        <ul className="hp-steps">{s.body.map((b) => <li key={b}>{b}</li>)}</ul>
+        {/* ثلاث نقاط قصيرة أولًا، والبقية تحت «المزيد» (r2 P3-5) */}
+        <ul className="hp-steps">{s.body.slice(0, 3).map((b) => <li key={b}>{b}</li>)}</ul>
+        {s.body.length > 3 && <details data-help-more><summary className="mu">المزيد ({s.body.length - 3})</summary>
+          <ul className="hp-steps">{s.body.slice(3).map((b) => <li key={b}>{b}</li>)}</ul></details>}
         <div className="help-drawer-foot">
           {unit && <Link className="btn sm pri" to={manualHref(unit)} onClick={onClose} data-manual-unit>الخطوات بالتفصيل ←</Link>}
           <Link className={`btn sm${unit ? "" : " pri"}`} to={`/help?topic=${s.id}`} onClick={onClose}>افتح الدليل كاملًا</Link>

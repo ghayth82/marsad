@@ -52,6 +52,11 @@ export function tourStops(can: Can, opts: { firstRun?: boolean; phone?: boolean;
     if (can("monitor.view")) news.push("«الحملات المنسّقة» و«المرصد العام» (النشرة الأسبوعية وخريطة الشائعات والمواسم)");
     if (can("contacts.use") || can("foi.use")) news.push("«جهات الاتصال» و«طلبات المعلومات» في «التحقيقات»");
     if (can("training.participate") || can("training.manage")) news.push("«تعلّم»: دروس قصيرة وتمارين وصفوف");
+    // الجولة الرابعة (27 ديسمبر): ما تغيّر في بطاقة الشائعة ومكتب الاعتماد وخطة التحقق
+    if (can("claims.create") || can("verdicts.propose")) news.push("صندوق واحد في أعلى بطاقة الشائعة يتغيّر بحالتها: «اقترح الحكم» ثم «بانتظار الاعتماد» ثم «شارك الحكم»، وبقية الأدوات تحت «المزيد»");
+    if (can("verdicts.approve")) news.push("الاعتماد بضغطتين: «راجعتُها كلها» ثم «اعتماد»، وترى «ما سيُنشر» قبل أن تعتمد");
+    if (can("claims.create")) news.push("«خطة تحقق» على بطاقة الشائعة، و«خطة أساسية دون مساعد» حين لا يكون المساعد جاهزًا");
+    if (can("engines.manage")) news.push("«وكلاء التحقق» و«مصطلحات الترجمة» وقراءة الأحكام من أدوات الذكاء الاصطناعي (MCP)");
   }
   const fresh: Stop[] = news.length ? [{ title: "جديد في البرنامج", text: news.join("؛ ") + ". تجد شرح كل واحدة في «الدليل».", to: "/help", go: "افتح الدليل" }] : [];
   const help: Stop = opts.phone
