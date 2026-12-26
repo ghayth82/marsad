@@ -45,9 +45,13 @@ def _kw(f: OfficialFigure) -> list[str]:
 
 def _date(s: str) -> str:
     """التاريخ بدقته كما نُشر: سنة، أو سنة وشهر، أو يوم كامل (الترتيب النصي يبقى زمنيًا)."""
-    s = (s or "").strip()
+    s = (s or "").strip().translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    # يوم/شهر/سنة أو شهر/سنة كما يكتبها الصحفي في Excel («30/9/2026»، «9/2026») تُقبل أيضًا
+    m = re.fullmatch(r"(?:(\d{1,2})[/.-])?(\d{1,2})[/.-](\d{4})", s)
+    if m and 1 <= int(m.group(2)) <= 12 and (not m.group(1) or 1 <= int(m.group(1)) <= 31):
+        s = f"{m.group(3)}-{int(m.group(2)):02d}" + (f"-{int(m.group(1)):02d}" if m.group(1) else "")
     if not re.fullmatch(r"\d{4}(-\d{2}(-\d{2})?)?", s):
-        raise FigureError("التاريخ بصيغة 2026 أو 2026-09 أو 2026-09-30")
+        raise FigureError("التاريخ بصيغة 30/9/2026 أو 9/2026 أو 2026 (أو 2026-09-30)")
     return s
 
 
