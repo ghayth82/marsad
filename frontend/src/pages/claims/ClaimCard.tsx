@@ -517,6 +517,9 @@ function depthOf(nodes: Node[], n: Node): number {
 
 const KIND_AR: Record<string, string> = { note: "ملاحظة", link: "رابط", check: "نتيجة فحص", official: "بيان رسمي", item: "خبر مرصود", file: "ملف" };
 
+type FieldLoc = { lat: number; lon: number; coarse?: boolean; accuracy_note?: string };
+type FieldData = { field?: { flags?: string[]; sealed_ar?: string; location?: FieldLoc | null }; place?: FieldLoc | null };
+
 /** «مصدر الحكم» أو «أصل الشائعة»، يغيّره الصحفي بضغطة (r2 B1). */
 function EvidenceRole({ e, cid }: { e: Ev; cid: number }) {
   const [role, setRole] = useState(e.role || "verdict");
@@ -529,9 +532,6 @@ function EvidenceRole({ e, cid }: { e: Ev; cid: number }) {
   );
 }
 
-type FieldLoc = { lat: number; lon: number; coarse?: boolean; accuracy_note?: string };
-type FieldData = { field?: { flags?: string[]; sealed_ar?: string; location?: FieldLoc | null }; place?: FieldLoc | null };
-
 function EvidenceRow({ e, cid }: { e: Ev; cid: number }) {
   const d = (e.data ?? {}) as NonNullable<Ev["data"]> & FieldData;  // اللقطة الميدانية: تنبيهات الوقت والموقع، والموقع التقريبي (K2)
   return (
@@ -543,10 +543,10 @@ function EvidenceRow({ e, cid }: { e: Ev; cid: number }) {
         {d.date_check?.older ? <div className="msg warn" style={{ marginTop: 4, padding: "6px 10px" }}>{d.date_check.text}</div>
           : e.note && <><br /><span className="mu" dir="auto">{e.note}</span></>}
         <EvidenceExtras e={e} />
+        {e.url && <EvidenceRole e={e} cid={cid} />}
         {d.field?.flags?.length ? <div className="msg warn" data-field-flags style={{ marginTop: 4, padding: "6px 10px" }}>{d.field.flags.join("؛ ")}</div> : null}
         {d.field?.sealed_ar && <span className="mu"> · {d.field.sealed_ar}</span>}
         {(d.place?.coarse || d.field?.location?.coarse) && <span className="mu"> · {(d.place ?? d.field?.location)?.accuracy_note}</span>}
-        {e.url && <EvidenceRole e={e} cid={cid} />}
         {e.sha256 && <Tech><span className="mu" style={{ fontSize: 12 }}>بصمة الملف (تثبت أنه لم يتغيّر): <bdi dir="ltr">{e.sha256.slice(0, 16)}…</bdi></span></Tech>}
         <TranslatePanel kind="evidence" id={e.id} compact /></span>
       {e.grade && <span className={`pill ${e.grade === "قاطع" ? "p-ok" : e.grade === "مؤشر قوي" ? "p-warn" : e.grade === "مؤشر" ? "p-ac" : "p-n"}`}>{e.grade === "مؤشر" ? gradeText(e.grade) : e.grade}</span>}

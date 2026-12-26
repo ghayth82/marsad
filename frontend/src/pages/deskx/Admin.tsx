@@ -2,10 +2,10 @@
 import QRCode from "qrcode";
 import { useEffect, useState } from "react";
 import { api } from "../../api";
-import { INTERNAL_WARNING, internalHost, loadPublicBase, publicUrl } from "../../lib/publicUrl";
 import { useLoad, useSubmit } from "../../ui/LoadState";
 import { LoadState } from "../../ui/LoadState";
 import { ReachAdmin } from "../reach/Reach";
+import { INTERNAL_WARNING, internalHost, loadPublicBase, publicUrl } from "../../lib/publicUrl";
 
 type Pages = { verdict_pages: boolean; tip_form: boolean; public_base?: string; public_base_warning?: string; allowed_numbers?: string[]; builtin_numbers?: string[] };
 type Src = { name: string; terms: string; url: string; needs_key: boolean };

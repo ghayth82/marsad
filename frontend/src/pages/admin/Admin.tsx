@@ -29,8 +29,8 @@ export function Admin() {
     { to: "privacy", label: "حماية البيانات الشخصية", ok: can("users.manage") || can("system.manage") },
     { to: "partners", label: "المراصد الشريكة والمطابقة", ok: can("users.manage") || can("system.manage") },
     { to: "public", label: "الصفحات العامة والطقس", ok: can("users.manage") || can("system.manage") },
-    { to: "security", label: "الأمان", ok: can("users.manage") || can("system.manage") || can("verdicts.approve") },
     { to: "newsroom", label: "غرفة الأخبار", ok: can("users.manage") || can("system.manage") || can("verdicts.approve") || can("stats.team") },
+    { to: "security", label: "الأمان", ok: can("users.manage") || can("system.manage") || can("verdicts.approve") },
     { to: "quality", label: "جودة التحليل العربي", ok: can("system.manage") },
   ].filter((t) => t.ok);
   if (!tabs.length) return <Forbidden />;
@@ -53,8 +53,8 @@ export function Admin() {
         <Route path="public" element={can("users.manage") || can("system.manage") ? <DeskAdmin /> : <Forbidden />} />
         <Route path="newsroom/*" element={can("users.manage") || can("system.manage") || can("verdicts.approve") || can("stats.team") ? <Newsroom /> : <Forbidden />} />
         <Route path="partners" element={can("users.manage") || can("system.manage") ? <Partners /> : <Forbidden />} />
-        <Route path="security" element={can("users.manage") || can("system.manage") || can("verdicts.approve") ? <Security /> : <Forbidden />} />
         <Route path="quality" element={can("system.manage") ? <Quality /> : <Forbidden />} />
+        <Route path="security" element={can("users.manage") || can("system.manage") || can("verdicts.approve") ? <Security /> : <Forbidden />} />
         <Route path="*" element={<Navigate to={`/admin/${tabs[0].to}`} replace />} />
       </Routes>
     </>
