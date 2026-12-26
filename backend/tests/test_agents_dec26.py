@@ -72,7 +72,8 @@ def test_last_match_wins_groups_and_agent_cannot_exceed(app_env, admin):
         with pytest.raises(perm.RuleError):
             perm.validate_rule({"action": "add_evidence", "resource": "*", "effect": "allow"})
         with pytest.raises(perm.RuleError):
-            perm.validate_rule({"action": "send_cloud", "resource": "سري", "effect": "allow"})
+            perm.validate_rule({"action": "send_cloud", "resource": "بريد", "effect": "allow"})
+        assert perm.validate_rule({"action": "send_cloud", "resource": "سري", "effect": "deny"})["resource"] == "secret"  # الاسم العربي مقبول
     finally:
         db.close()
 
