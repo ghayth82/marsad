@@ -8,9 +8,9 @@ import { Library, ProviderCard, type Catalog, type ProviderInfo } from "./Librar
 import { OptionalModels } from "../../components/OptionalModels";
 import { EngineAccuracy } from "../../components/EngineAccuracy";
 import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api } from "../../api";
+import { api, ApiError } from "../../api";
 import { useCan } from "../../session";
-import { fmtDateTimeAr } from "../../lib/i18n";
+import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { BatchView, PlainAnswer } from "./BatchView";
 import type { Batch, EngineT, EnginesPayload } from "./types";
 import { setupReason } from "./types";
@@ -354,14 +354,69 @@ function AskCard({ data }: { data: EnginesPayload }) {
 // ------------------------------------------------------------ خيارات متقدمة
 
 const PRESETS: Record<string, { provider: string; name: string; model: string; base_url?: string; price_in?: number; price_out?: number; note?: string }> = {
-  claude: { provider: "anthropic", name: "Claude", model: "", price_in: 3, price_out: 15, note: "الأسعار المقترحة تقديرية؛ تحقق منها في صفحة أسعار Anthropic، فالمزوّدون لا يرسلون الأسعار مع قائمة النماذج." },
+  claude: { provider: "anthropic", name: "Claude", model: "" },
   gemini: { provider: "gemini", name: "Gemini Flash", model: "", note: "انتبه: الطبقة المجانية من Gemini قد تستخدم الطلبات لتحسين منتجات Google. لا ترسل عبرها وثائق حساسة." },
   openai: { provider: "openai", name: "OpenAI", model: "" },
   ollama: { provider: "ollama", name: "Qwen محلي", model: "", base_url: "http://127.0.0.1:11434/v1", note: "يعمل على جهازك عبر برنامج Ollama؛ النص لا يغادر الجهاز. شغّل Ollama ثم اجلب النماذج المحمّلة فيه." },
   compatible: { provider: "openai_compatible", name: "", model: "", base_url: "" },
 };
-type Draft = { id?: number; name: string; provider: string; model: string; base_url: string; api_key: string; price_in: string; price_out: string; monthly_limit_usd: string; enabled: boolean; note?: string };
+type Draft = { id?: number; name: string; provider: string; model: string; base_url: string; api_key: string; price_in: string; price_out: string; monthly_limit_usd: string; enabled: boolean; note?: string;
+  /** catalog: ملأتها «قائمة الأسعار العامة»؛ manual: أدخلها المدير (تغلب دائمًا) */
+  price_source?: string; price_date?: string; context?: number | null; output?: number | null };
 const emptyDraft: Draft = { name: "", provider: "anthropic", model: "", base_url: "", api_key: "", price_in: "", price_out: "", monthly_limit_usd: "", enabled: true };
+type CatalogRow = { name: string; in: number | null; out: number | null; context: number | null; output: number | null; date: string; knowledge?: string };
+const tokensAr = (n?: number | null) => (n ? (n >= 1_000_000 ? `${(n / 1_000_000).toLocaleString("ar")} مليون رمز` : `${Math.round(n / 1000).toLocaleString("ar")} ألف رمز`) : "");
+
+/** سطر مصدر السعر: «من قائمة الأسعار العامة، بتاريخ …» أو «أدخلها المدير». */
+export function PriceSource({ source, date }: { source?: string; date?: string }) {
+  if (source === "catalog") return <span className="mu" style={{ fontSize: 12 }} data-price-source="catalog">من قائمة الأسعار العامة، بتاريخ {fmtDateAr(date)}</span>;
+  if (source === "manual") return <span className="mu" style={{ fontSize: 12 }} data-price-source="manual">أدخلها المدير</span>;
+  return null;
+}
+
+type PriceInfo = { date: string; fetched: boolean; models: number; url: string; default_url: string; source: { commit?: string; license?: string; url?: string } };
+
+/** «قائمة الأسعار العامة»: أسعار النماذج وحدودها من models.dev. نسخة مضمّنة، وتحديثها بضغطة المدير فقط. */
+function PriceList() {
+  const can = useCan();
+  const [p, setP] = useState<PriceInfo | null>(null);
+  const [url, setUrl] = useState("");
+  const [msg, setMsg] = useState<{ kind: "ok" | "err" | "warn"; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api<PriceInfo>("/api/engines/prices").then((x) => { setP(x); setUrl(x.url); }).catch(() => {}); }, []);
+  if (!p) return null;
+  const sys = can("system.manage");
+  const refresh = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      const x = await api<PriceInfo>("/api/engines/prices/refresh", { method: "POST", body: { url } });
+      setP(x); setMsg({ kind: "ok", text: `حُدّثت قائمة الأسعار: ${x.models.toLocaleString("ar")} نموذجًا، بتاريخ ${fmtDateAr(x.date)}.` });
+    } catch (e) {
+      const d = (e as ApiError).data as { catalog?: PriceInfo } | undefined;
+      if (d?.catalog) setP(d.catalog);
+      setMsg({ kind: "warn", text: (e as Error).message });
+    } finally { setBusy(false); }
+  };
+  return (
+    <section className="card" data-price-list>
+      <h2>قائمة الأسعار العامة</h2>
+      <span className="mu">حين تختار نموذجًا يُملأ سعره وحدّ النص الذي يقبله من هذه القائمة، وما تكتبه أنت يغلب. يحمل البرنامج نسخة منها فيعمل دون إنترنت.</span>
+      <span>{p.fetched ? "نسخة حدّثها المدير" : "النسخة المضمّنة مع البرنامج"}: {p.models.toLocaleString("ar")} نموذجًا، بتاريخ {fmtDateAr(p.date)}.
+        <span className="mu" style={{ fontSize: 12 }}> المصدر: models.dev (رخصة MIT).</span></span>
+      {sys ? (
+        <form onSubmit={(e) => { e.preventDefault(); refresh(); }} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <label className="fld">عنوان القائمة<input className="inp" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder={p.default_url} /></label>
+          <div className="tabs">
+            <button className="btn sm pri" disabled={busy} data-price-refresh>{busy ? "نجلب القائمة…" : "حدّث قائمة الأسعار"}</button>
+            {p.fetched && <button type="button" className="btn sm" disabled={busy} onClick={async () => { const x = await api<PriceInfo>("/api/engines/prices/reset", { method: "POST" }); setP(x); setMsg({ kind: "ok", text: "عدنا إلى القائمة المضمّنة مع البرنامج." }); }}>العودة إلى القائمة المضمّنة</button>}
+          </div>
+          <span className="mu" style={{ fontSize: 12 }}>لا يتصل البرنامج بهذا العنوان إلا حين تضغط الزر، ولا يرسل أي بيانات عنك أو عن مؤسستك.</span>
+        </form>
+      ) : <span className="mu" style={{ fontSize: 12 }}>يحدّثها مدير النظام.</span>}
+      {msg && <div className={`msg ${msg.kind}`} role="status">{msg.text}</div>}
+    </section>
+  );
+}
 
 function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Promise<void> }) {
   const money_ok = useCan()("engines.manage");  // الكلفة والإنفاق لمن يدير المحركات فقط
@@ -376,6 +431,24 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
   const [modelsErr, setModelsErr] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
   const openDraft = (d: Draft | null) => { setDraft(d); setModels([]); setModelsErr(""); };
+  // اختيار نموذج: سعره وحدوده من «قائمة الأسعار العامة» (ما أدخله المدير يبقى)
+  const lookupKey = draft ? `${draft.provider}|${draft.model}|${draft.base_url}` : "";
+  useEffect(() => {
+    if (!draft || !draft.model || draft.provider === "ollama" || draft.provider === "local" || draft.provider === "fake") return;
+    const t = window.setTimeout(() => {
+      api<{ found: boolean; model: CatalogRow | null }>(`/api/engines/prices/lookup?provider=${encodeURIComponent(draft.provider)}&model=${encodeURIComponent(draft.model)}&base_url=${encodeURIComponent(draft.base_url)}`)
+        .then((r) => setDraft((d) => {
+          if (!d || `${d.provider}|${d.model}|${d.base_url}` !== lookupKey) return d;
+          if (!r.found || !r.model) return { ...d, context: null, output: null, ...(d.price_source === "catalog" ? { price_in: "", price_out: "", price_source: "" } : {}) };
+          const m = r.model;
+          const fill = d.price_source !== "manual" || (!d.price_in && !d.price_out);
+          return { ...d, context: m.context, output: m.output,
+            ...(fill && m.in !== null && m.out !== null ? { price_in: String(m.in), price_out: String(m.out), price_source: "catalog", price_date: m.date } : {}) };
+        })).catch(() => {});
+    }, 400);
+    return () => window.clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookupKey]);
   // «أضف هذا المحرك» من المكتبة يفتح النموذج مملوءًا بالمزوّد المختار
   const preset = params.get("preset");
   useEffect(() => {
@@ -408,6 +481,7 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
   const submit = () => draft && run(async () => {
     const body = { name: draft.name, provider: draft.provider, model: draft.model, base_url: draft.base_url, enabled: draft.enabled,
       price_in: numOrNull(draft.price_in), price_out: numOrNull(draft.price_out), monthly_limit_usd: numOrNull(draft.monthly_limit_usd),
+      price_source: draft.price_source === "catalog" ? "catalog" : "manual",
       ...(draft.api_key ? { api_key: draft.api_key } : {}) };
     await api(draft.id ? `/api/engines/${draft.id}` : "/api/engines", { method: draft.id ? "PUT" : "POST", body });
     openDraft(null);
@@ -436,7 +510,8 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
             <thead><tr><th>المحرك</th><th>النوع</th><th>الحالة</th>{money_ok && <th>الإنفاق هذا الشهر</th>}<th>اتفاقه مع قراراتكم</th><th>دوره</th><th></th></tr></thead>
             <tbody>{data.engines.map((e) => (
               <tr key={e.id}>
-                <td><b>{e.name}</b><br /><span className="mu" dir="ltr">{e.model}</span></td>
+                <td><b>{e.name}</b><br /><span className="mu" dir="ltr">{e.model}</span>
+                  {money_ok && !e.local && <><br /><PriceSource source={e.price_source} date={e.price_date} /></>}</td>
                 <td>{e.local ? "على الجهاز · مجاني" : "سحابي"}</td>
                 <td>{!e.enabled ? <span className="pill p-n">متوقف</span> : !e.local && !e.has_key ? <span className="pill p-warn">ينقصه المفتاح</span> : <span className="pill p-ok">جاهز</span>}
                   {tests[e.id] && <><br /><span className="mu">{tests[e.id]}</span></>}</td>
@@ -444,7 +519,7 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
                 <td>{pct(e.agreement)}{e.decisions ? <span className="mu"> ({e.decisions})</span> : null}</td>
                 <td>{role(e)}</td>
                 <td style={{ whiteSpace: "nowrap" }}>
-                  <button className="btn sm" onClick={() => openDraft({ id: e.id, name: e.name, provider: e.provider, model: e.model, base_url: e.base_url, api_key: "", price_in: e.price_in?.toString() ?? "", price_out: e.price_out?.toString() ?? "", monthly_limit_usd: e.monthly_limit_usd?.toString() ?? "", enabled: e.enabled })}>تعديل</button>{" "}
+                  <button className="btn sm" onClick={() => openDraft({ id: e.id, name: e.name, provider: e.provider, model: e.model, base_url: e.base_url, api_key: "", price_in: e.price_in?.toString() ?? "", price_out: e.price_out?.toString() ?? "", monthly_limit_usd: e.monthly_limit_usd?.toString() ?? "", enabled: e.enabled, price_source: e.price_source || (e.price_in != null ? "manual" : ""), price_date: e.price_date, context: e.limits?.context, output: e.limits?.output })}>تعديل</button>{" "}
                   <button className="btn sm" onClick={async () => { const r = await api<{ ok: boolean; error?: string; model_version?: string }>(`/api/engines/${e.id}/test`, { method: "POST" }); setTests({ ...tests, [e.id]: r.ok ? `يعمل · ${r.model_version}` : r.error ?? "لم يعمل" }); }}>اختبار</button>
                 </td>
               </tr>))}
@@ -536,10 +611,12 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
               </div>
               {draft.provider !== "ollama" && (
                 <div className="g4" style={{ gridTemplateColumns: "1fr 1fr" }}>
-                  <label className="fld">سعر المُدخل (دولار لكل مليون رمز)<input className="inp" type="number" min={0} step="any" value={draft.price_in} onChange={(e) => setDraft({ ...draft, price_in: e.target.value })} /></label>
-                  <label className="fld">سعر الناتج<input className="inp" type="number" min={0} step="any" value={draft.price_out} onChange={(e) => setDraft({ ...draft, price_out: e.target.value })} /></label>
+                  <label className="fld">سعر المُدخل (دولار لكل مليون رمز)<input className="inp" type="number" min={0} step="any" value={draft.price_in} onChange={(e) => setDraft({ ...draft, price_in: e.target.value, price_source: "manual" })} /></label>
+                  <label className="fld">سعر الناتج<input className="inp" type="number" min={0} step="any" value={draft.price_out} onChange={(e) => setDraft({ ...draft, price_out: e.target.value, price_source: "manual" })} /></label>
                 </div>
               )}
+              {draft.provider !== "ollama" && <PriceSource source={draft.price_source} date={draft.price_date} />}
+              {draft.provider !== "ollama" && !!draft.context && <span className="mu" style={{ fontSize: 12 }} data-context-limit>يقبل هذا النموذج نصًا حتى {tokensAr(draft.context)}{draft.output ? `، ويكتب حتى ${tokensAr(draft.output)}` : ""}. النص الأطول لا يُرسل إليه.</span>}
               {draft.provider !== "ollama" && <label className="fld">حد الإنفاق الشهري (دولار) <span className="mu">فارغ = الافتراضي</span><input className="inp" type="number" min={0} step="any" value={draft.monthly_limit_usd} onChange={(e) => setDraft({ ...draft, monthly_limit_usd: e.target.value })} /></label>}
               <label className="chk"><input type="checkbox" checked={draft.enabled} onChange={(e) => setDraft({ ...draft, enabled: e.target.checked })} />يعمل</label>
               <div className="tabs">
@@ -551,6 +628,7 @@ function SettingsPage({ data, reload }: { data: EnginesPayload; reload: () => Pr
           )}
           <span className="mu">المفاتيح تُحفظ مشفّرة، ولا تُكتب في أي محادثة.</span>
         </section>
+        <PriceList />
       </div>
     </div>
   );

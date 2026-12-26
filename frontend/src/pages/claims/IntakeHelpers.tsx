@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ASSISTANT_SETUP } from "../engines/types";
+import { GlossaryNote, type GlossaryViolation } from "../../components/Glossary";
 
 export type SimRow = { id: number; text: string; score: number; verdict: string | null; link: string; differs?: string[]; differs_ar?: string };
 
@@ -33,8 +34,9 @@ export function CheckableSuggestion({ text, onUse }: { text: string; onUse: (t: 
   );
 }
 
-type Run = { id: number; engine: string; status: string; output: { arabic?: string; notes?: string } | null; error: string };
-type Batch = { id: number; status: string; runs: Run[] };
+type Run = { id: number; engine: string; status: string; output: { arabic?: string; notes?: string } | null; error: string;
+  glossary?: GlossaryViolation[]; glossary_text?: string; retries_text?: string };
+type Batch = { id: number; status: string; runs: Run[]; waiting?: { engine: string; text: string }[] };
 
 /** «النص مكتوب بحروف لاتينية (عربيزي)» و«حوّله إلى العربية» بالمساعد الذكي (المحلي أولًا). الأصل يبقى محفوظًا مع الشائعة. */
 export function ArabiziHelper({ text, onUse }: { text: string; onUse: (arabic: string, original: string) => void }) {
@@ -59,7 +61,7 @@ export function ArabiziHelper({ text, onUse }: { text: string; onUse: (arabic: s
       <span>النص مكتوب بحروف لاتينية (عربيزي). المطابقة بالكلمات لا تفهمه جيدًا.</span>
       <div className="smart-actions"><button type="button" className="btn sm" disabled={busy} onClick={go}>{busy ? "يرسل…" : "حوّله إلى العربية"}</button></div>
       {err && <span className="mu">{err}</span>}
-      {batch && batch.status !== "done" && batch.status !== "error" && <span className="mu">المساعد الذكي يعمل…</span>}
+      {batch && batch.status !== "done" && batch.status !== "error" && <span className="mu">{batch.waiting?.[0]?.text ?? "المساعد الذكي يعمل…"}</span>}
       {batch && (batch.status === "done" || batch.status === "error") && !ok.length && (
         <span className="mu" data-arabizi-none>
           {batch.runs.length
@@ -72,6 +74,7 @@ export function ArabiziHelper({ text, onUse }: { text: string; onUse: (arabic: s
         <div key={r.id} className="eng-run">
           <div className="hd"><b>{r.engine}</b>{r.output?.notes && <span className="mu" style={{ fontSize: 13 }}>{r.output.notes}</span>}</div>
           <span dir="auto">{r.output!.arabic}</span>
+          <GlossaryNote items={r.glossary} text={r.glossary_text} />
           <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => onUse(r.output!.arabic!, text)}>استعمل هذا النص (والأصل يبقى محفوظًا)</button>
         </div>
       ))}

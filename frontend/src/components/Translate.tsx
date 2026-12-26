@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api";
 import { useSubmit } from "../ui/LoadState";
+import { GlossaryNote, GlossaryPropose, type GlossaryViolation } from "./Glossary";
 import "../styles/desk.css";
 
-type Cand = { run_id: number; engine: string; text: string; source_lang: string; notes: string; merge?: boolean };
-type T = { id: number; status: "pending" | "ready" | "choose" | "failed"; source_lang: string; source_lang_ar: string; target_lang_ar: string;
+type Cand = { run_id: number; engine: string; text: string; source_lang: string; notes: string; merge?: boolean; glossary?: GlossaryViolation[] };
+type T = { id: number; status: "pending" | "ready" | "choose" | "failed"; source_lang: string; source_lang_ar: string; target_lang: string; target_lang_ar: string;
   original: string; translated: string; engine: string; error: string; truncated: boolean; chosen: boolean; candidates: Cand[];
-  failed_engines?: { engine: string; error: string }[] };
+  failed_engines?: { engine: string; error: string }[]; glossary?: GlossaryViolation[]; glossary_text?: string; glossary_used?: number };
 type State = { source_lang: string; source_lang_ar: string; needs: boolean; translation: T | null;
   assistant: { ready: boolean; can_run: boolean; message: string } };
 
@@ -97,6 +98,7 @@ export function TranslatePanel({ kind, id, compact = false }: { kind: "item" | "
               <b>{c.engine}</b>
               <div className="tr-text" dir="auto">{c.text}</div>
               {c.notes && <span className="mu" style={{ fontSize: 13 }}>ملاحظة المساعد: {c.notes}</span>}
+              {!!c.glossary?.length && <span className="msg warn" style={{ fontSize: 13 }} data-glossary-violations={c.glossary.length}>لم يحترم {c.glossary.length === 1 ? "مصطلحًا واحدًا" : c.glossary.length === 2 ? "مصطلحين" : `${c.glossary.length} مصطلحات`} من القاموس: {c.glossary.slice(0, 3).map((v) => `«${v.term}»`).join("، ")}</span>}
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                 <button type="button" className="btn sm pri" disabled={busy} onClick={() => choose({ run_id: c.run_id })}>اعتمد هذه</button>
                 <button type="button" className="btn sm" onClick={() => setEdit(c.text)}>عدّلها</button>
@@ -122,7 +124,10 @@ export function TranslatePanel({ kind, id, compact = false }: { kind: "item" | "
           </div>
         </div>
       )}
-      {t?.status === "ready" && <span className="mu" style={{ fontSize: 13 }}>ترجمة آلية للفهم والبحث؛ راجعها قبل الاقتباس منها.</span>}
+      {t?.status === "ready" && edit === null && <GlossaryNote items={t.glossary} text={t.glossary_text} />}
+      {t?.status === "ready" && <span className="mu" style={{ fontSize: 13 }}>ترجمة آلية للفهم والبحث؛ راجعها قبل الاقتباس منها.
+        {!!t.glossary_used && ` روعي فيها ${t.glossary_used === 1 ? "مصطلح واحد" : t.glossary_used === 2 ? "مصطلحان" : `${t.glossary_used} مصطلحات`} من «قاموس المصطلحات».`}</span>}
+      {t && t.status !== "pending" && <GlossaryPropose sourceLang={t.source_lang} targetLang={t.target_lang} />}
     </section>
   );
 }

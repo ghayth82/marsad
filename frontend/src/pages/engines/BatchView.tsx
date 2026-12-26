@@ -96,7 +96,8 @@ export function BatchView({ id, engines }: { id: number; engines: EngineT[] }) {
             {manage && b.total_cost_usd != null && <> · الكلفة: {moneyAr(b.total_cost_usd)}</>}</span></h2>
           {b.input.claim && <div><span className="mu">الشائعة</span><br /><b>«{b.input.claim}»</b></div>}
           {b.input.text && <details><summary className="mu">النص الذي قرأه المساعد</summary><p style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{b.input.text}</p></details>}
-          {running && <div className="msg warn" role="status">المساعد يقرأ ويفكر… قد يأخذ دقيقة على الجهاز.</div>}
+          {running && <div className="msg warn" role="status">المساعد يقرأ ويفكر… قد يأخذ دقيقة على الجهاز.
+            {(b.waiting ?? []).map((w) => <div key={w.engine} data-waiting={w.engine}><b>{w.engine}:</b> {w.text}</div>)}</div>}
           {!running && <PlainAnswer batch={b} />}
           {!running && cmp.votes && b.runs.length > 1 && (
             <div className="tabs" aria-label="الاتفاق">
@@ -117,7 +118,8 @@ export function BatchView({ id, engines }: { id: number; engines: EngineT[] }) {
               <h3>{r.engine}</h3>
               {r.status === "ok" && r.output ? <OutputView task={b.task} out={r.output} />
                 : <div className="msg err">{STATUS[r.status]}{r.error && <details><summary>تفاصيل</summary>{r.error}</details>}</div>}
-              <span className="mu" style={{ fontSize: 12 }}>أجاب في {(r.duration_ms / 1000).toFixed(1)} ثانية{manage && r.cost_usd != null ? ` · ${moneyAr(r.cost_usd)}` : ""}</span>
+              {!!r.glossary_text && <div className="msg warn" style={{ fontSize: 12.5 }} data-glossary-violations={r.glossary?.length}>{r.glossary_text}: {r.glossary?.slice(0, 4).map((v) => `«${v.term}»`).join("، ")}</div>}
+              <span className="mu" style={{ fontSize: 12 }}>أجاب في {(r.duration_ms / 1000).toFixed(1)} ثانية{r.retries_text ? <span data-retries={r.attempts}> · {r.retries_text}</span> : null}{manage && r.cost_usd != null ? ` · ${moneyAr(r.cost_usd)}` : ""}</span>
               {manage && <details className="mu tech" style={{ fontSize: 11 }}><summary>تفاصيل تقنية</summary><span dir="ltr">{r.model_version || r.model} · {r.prompt} · {r.input_tokens}+{r.output_tokens}</span></details>}
             </section>
           ))}
