@@ -370,6 +370,11 @@ def submit_tip(db: Session, ip: str, text: str, link: str, contact: str, honeypo
         ext = _sniff_image(image)
         if not ext:
             return None, "نقبل الصور فقط (JPG أو PNG أو WebP)."
+        from marsad.deskx import abuse
+
+        too_big = abuse.image_ok(image)  # الأبعاد من رأس الملف قبل فكّه: لا قنابل ضغط (K2)
+        if too_big:
+            return None, too_big
     urls = list(dict.fromkeys(([ln] if ln else []) + URL_RE.findall(t)))[:10]
     tip = Tip(code=_code(db), channel="web", text=t, urls=urls,
               chat_ref=crypto.encrypt("contact:" + contact.strip()[:200]) if contact.strip() else None)
