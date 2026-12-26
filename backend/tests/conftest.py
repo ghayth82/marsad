@@ -26,6 +26,9 @@ def _no_internet(monkeypatch):
         raise socket.gaierror(socket.EAI_NONAME, f"no internet in tests: {h}")
 
     monkeypatch.setattr(socket, "getaddrinfo", guarded)
+    # وسيط محلي (127.0.0.1) في متغيرات البيئة يمرّر الطلب إلى الإنترنت من حول هذا المنع: يُزال في الاختبارات
+    for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
+        monkeypatch.delenv(k, raising=False)
 
 
 @pytest.fixture(autouse=True)

@@ -718,6 +718,12 @@ def test_case_evidence_translation_stays_local(admin):
     r = admin.post(f"/api/translate/evidence/{eid}", json={})
     assert r.status_code == 409 and r.json()["needs_reason"] is True
     r = admin.post(f"/api/translate/evidence/{eid}", json={"cloud_reason": "النموذج المحلي لا يعرف هذه اللغة"})
+    # ثم قاعدة «اسمح / اسأل / امنع» (26 ديسمبر): مادة التحقيق إلى خدمة سحابية = «اسأل»، والصحفي يوافق مرة واحدة
+    assert r.status_code == 409 and r.json()["permission_request"]["action"] == "send_cloud", r.text
+    req = r.json()["permission_request"]
+    assert admin.post("/api/assistant/permissions/answer", json={"action": "send_cloud", "resource": req["resource"], "reply": "once",
+                                                                  "context": req.get("context") or {}}).status_code == 200
+    r = admin.post(f"/api/translate/evidence/{eid}", json={"cloud_reason": "النموذج المحلي لا يعرف هذه اللغة"})
     assert r.status_code == 200, r.text
     log = admin.get("/api/admin/audit?action=engines.cloud_personal").json()
     rows = log if isinstance(log, list) else log.get("rows", log.get("items", []))
