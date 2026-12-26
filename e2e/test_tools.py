@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -66,7 +67,7 @@ def main() -> int:
         assert rv.request.post(f"{BASE}/api/claims/{cid}/approve", data={"approve": True}, headers=H).ok
         page.reload()
         page.get_by_role("tab", name="النشر").click()
-        expect(page.get_by_role("img", name="بطاقة: مضلل")).to_be_visible()
+        expect(page.get_by_role("img", name=re.compile(r"^بطاقة(: | تحقق من .+: الحكم «)مضلل"))).to_be_visible()
         page.get_by_role("button", name="عمودية").click()
         size = page.evaluate("() => { const c = document.querySelector('canvas'); return [c.width, c.height]; }")
         assert size == [1080, 1920], size

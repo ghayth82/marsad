@@ -191,10 +191,11 @@ def main() -> int:
         expect(sp.get_by_role("status")).to_contain_text("لم يُنشر شيء")
         page.screenshot(path=SHOTS / "30-claim-card.png", full_page=True)
         # بطاقة النتيجة بلون الحكم: «مضلل» أحمر لا أخضر
-        canvas = page.get_by_role("img", name="بطاقة: مضلل")
+        # اسم البطاقة لقارئ الشاشة هو نصها البديل: «بطاقة تحقق من {الجهة}: الحكم «مضلل». …»
+        canvas = page.get_by_role("img", name=re.compile(r"^بطاقة(: | تحقق من .+: الحكم «)مضلل"))
         expect(canvas).to_be_visible()
         page.wait_for_timeout(500)
-        r, g, b = page.evaluate("""() => { const c = document.querySelector('canvas[aria-label^="بطاقة: مضلل"]');
+        r, g, b = page.evaluate("""() => { const c = document.querySelector('canvas[role="img"][aria-label*="مضلل"]');
             return Array.from(c.getContext('2d').getImageData(540, 6, 1, 1).data).slice(0, 3); }""")
         assert r > 150 and g < 120 and b < 80, (r, g, b)
         ctx.grant_permissions(["clipboard-read", "clipboard-write"])

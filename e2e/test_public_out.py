@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -79,7 +80,7 @@ def main() -> int:
         # زر تنزيل واحد، والنمط يغيّر الصورة
         assert page.get_by_role("button", name="نزّل البطاقة", exact=False).count() == 1
         expect(page.get_by_role("button", name="تنزيل الصورة")).to_have_count(0)
-        canvas = card.get_by_role("img", name="بطاقة: مفبرك", exact=False)
+        canvas = card.get_by_role("img", name=re.compile(r"^بطاقة(: | تحقق من .+: الحكم «)مفبرك"))
         page.wait_for_timeout(600)
         a = canvas.evaluate("c => c.toDataURL('image/png').length")
         card.get_by_role("button", name="الليلي").click()
