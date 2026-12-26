@@ -227,7 +227,7 @@ def redirect_for(db: Session, token: str) -> str | None:
     return _redirect_target(db, p) if p is not None else None
 
 
-TONE = {"مفبرك": "red", "مضلل": "red", "صحيح": "green"}
+TONE = {"مفبرك": "red", "خطأ": "red", "مضلل": "red", "صحيح": "green"}
 
 
 def verdict_html(db: Session, token: str, count: bool = True) -> str | None:

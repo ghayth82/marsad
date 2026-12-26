@@ -27,7 +27,7 @@ from marsad.core.arabic import count_ar
 # معايَرة على tests/gold/rumors.json: كل إعادة صياغة ≥ 0.385، وأقرب خبر غير متعلق 0.337
 RETURN_ALERT = 0.36
 RETURN_SUGGEST = 0.28
-DEBUNKED = {"مضلل", "مفبرك", "صحيح جزئيًا"}
+DEBUNKED = {"مضلل", "خطأ", "مفبرك", "صحيح جزئيًا"}
 # الكلمات تُكتب كما هي وتُوحَّد قبل التجميع («شائعة» ← «شايعه» بعد التوحيد، فلا يضيع النمط)
 RUMOR_MARKERS = re.compile("(" + "|".join(sorted({normalize_ar(w) for w in (
     "متداول", "يتداول", "تداول", "انتشر", "ينتشر", "شاهد", "عاجل", "صورة متداولة", "فيديو متداول", "حقيقة", "شائعة", "إشاعة",
@@ -78,7 +78,10 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
     if info and (text != raw or info["links"] or info["phones"] or info["dates"] or info["whatsapp"] or info.get("relative")):
         meta["intake"] = {k: info.get(k) for k in ("original", "links", "phones", "dates", "amounts", "whatsapp", "removed",
                                                    "relative", "forwarded_many")}
-    c = Claim(text=text, norm=normalize_ar(text), speaker=speaker, origin=origin, tags=tags or [],
+    tags = list(tags or [])
+    if info and info.get("has_media") and MEDIA_TAG not in tags:  # «فيديو مرفق» حُذف من النص وبقي وسمًا (r5 #18)
+        tags.append(MEDIA_TAG)
+    c = Claim(text=text, norm=normalize_ar(text), speaker=speaker, origin=origin, tags=tags,
               created_by=user.id if user else None, first_item_id=item.id if item else None,
               first_seen_at=seen, story_id=item.story_id if item else None, meta=meta)
     db.add(c)
@@ -97,6 +100,7 @@ def create_claim(db: Session, user: User | None, text: str, item: Item | None = 
 
 
 BACKFILL_WINDOW = timedelta(hours=72)
+MEDIA_TAG = "فيه وسائط"
 
 
 def backfill_appearances(db: Session, c: Claim, exclude: int | None = None, scan: int = 600) -> int:
@@ -183,7 +187,7 @@ def similar_claims(db: Session, text: str, limit: int = 3, threshold: float = 0.
     if len(t) < 10:
         return []
     out = []
-    for c in db.scalars(select(Claim).where(Claim.status != "archived").order_by(Claim.id.desc()).limit(scan)):
+    for c in db.scalars(select(Claim).where(Claim.status.notin_(("archived", "merged"))).order_by(Claim.id.desc()).limit(scan)):
         score = _lex(t, dialect_norm(c.norm or c.text))
         if score >= threshold:
             v = current_verdict(c)
@@ -229,7 +233,7 @@ def _add_semantic(db: Session, text: str, out: list[dict], limit: int) -> None:
             have[cid]["semantic"] = sim
             continue
         c = db.get(Claim, cid)
-        if c is None or c.status == "archived":
+        if c is None or c.status in ("archived", "merged"):
             continue
         v = current_verdict(c)
         out.append({"id": c.id, "text": c.text, "score": round(sim, 2), "status": c.status, "semantic": sim, "by": "meaning",
@@ -839,7 +843,7 @@ def _radar(db: Session, hours: int, baseline_days: int, top: int, now: datetime)
 
 # ---------- ClaimReview ----------
 
-RATING = {"صحيح": 5, "صحيح جزئيًا": 3, "مضلل": 2, "مفبرك": 1}
+RATING = {"صحيح": 5, "صحيح جزئيًا": 3, "مضلل": 2, "خطأ": 1, "مفبرك": 1}
 
 
 def claimreview(db: Session, c: Claim, *_old) -> dict | None:

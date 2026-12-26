@@ -46,7 +46,7 @@ JTI_ITEMS = {"ownership": "الملكية", "editorial_team": "هيئة التح
              "contact": "معلومات التواصل", "funding": "مصادر التمويل"}
 DEFAULT_WEIGHTS = {"accuracy": 25, "corrections": 10, "attribution": 15, "originality": 10, "headline": 10, "sensational": 10,
                    "balance": 5, "opinion": 5, "transparency": 10}
-WRONG = {"مضلل", "مفبرك"}
+WRONG = {"مضلل", "خطأ", "مفبرك"}
 
 def _alt(words: str) -> re.Pattern:
     """عبارات مفصولة بـ | تُوحَّد كتابتها كما يُوحَّد النص الذي تُطبَّق عليه."""

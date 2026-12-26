@@ -193,7 +193,9 @@ def verification(db: Session, start: datetime, end: datetime, topic: str | None 
         "claims": m(ids, "claims"),
         "decided": m(decided, "claims"),
         "pending": m([i for i in ids if i not in decided_set], "claims"),
-        "labels": [{"label": lb, **m(labels.get(lb, []), "claims")} for lb in VERDICT_LABELS],
+        # أحكام قديمة خارج السلم (إن وُجدت) تُعدّ في سطرها لا تسقط، فيبقى المجموع مساويًا لـ«حُسمت»
+        "labels": [{"label": lb, **m(labels.get(lb, []), "claims")} for lb in VERDICT_LABELS]
+        + [{"label": lb, **m(ids_, "claims")} for lb, ids_ in labels.items() if lb not in VERDICT_LABELS and ids_],
         "time_to_verdict_hours": _stat(ttv),
         "by_topic": sorted(({"key": k, **m(v, "claims")} for k, v in by_topic.items()), key=lambda x: -x["n"]),
         "by_platform": sorted(({"key": k, **m(v, "claims")} for k, v in by_platform.items()), key=lambda x: -x["n"]),

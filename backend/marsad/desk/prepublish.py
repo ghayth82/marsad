@@ -386,7 +386,7 @@ def hints(db: Session, kind: str, m: dict) -> list[dict]:
     return out
 
 
-FALSE_LABELS = {"مفبرك", "مضلل"}
+FALSE_LABELS = {"مفبرك", "خطأ", "مضلل"}
 
 
 def _claim_public_hints(m: dict) -> list[dict]:

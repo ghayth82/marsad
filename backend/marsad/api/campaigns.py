@@ -49,7 +49,7 @@ def timeline(c: Campaign) -> list[dict]:
     """عدد المنشورات في كل فترة للرسم الزمني (5 دقائق، أو ربع ساعة، أو ساعة بحسب المدة)، بفترة فارغة قبلها وبعدها."""
     from datetime import datetime, timezone
 
-    pts = sorted((datetime.fromisoformat(x["time"]), x["id"], x.get("account", "")) for x in (c.items or []))
+    pts = sorted((datetime.fromisoformat(x["time"]), x.get("id") or 0, x.get("account", "")) for x in (c.items or []) if x.get("time"))
     if not pts:
         return []
     span = (pts[-1][0] - pts[0][0]).total_seconds()

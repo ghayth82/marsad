@@ -29,7 +29,7 @@ SCHEDULE_KEY = "bulletin.schedule"
 PUBLIC_KEY = "bulletins.public"
 TIP_KEY = "bulletin.tip_channel"  # قناة البلاغات المعلنة («أرسله إلينا»): واتساب أو بريد أو رابط يحدده المدير
 # ترتيب مجموعات الأحكام في النشرة: الأخطر أولًا
-VERDICT_ORDER = ["مفبرك", "مضلل", "صحيح جزئيًا", "غير مؤكد", "صحيح"]
+VERDICT_ORDER = ["مفبرك", "خطأ", "مضلل", "صحيح جزئيًا", "غير مؤكد", "صحيح"]
 DEFAULT_SCHEDULE = {"enabled": True, "weekday": 6, "time": "09:00"}  # الأحد التاسعة صباحًا بالتوقيت المحلي
 DAYS_AR = ["الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت", "الأحد"]
 SECTION_KEYS = ["intro", "verdicts", "spread", "returns", "topics", "closing"]

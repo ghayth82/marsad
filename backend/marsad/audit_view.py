@@ -464,3 +464,13 @@ GROUPS.update({"assistant": "المساعد الذكي", "agent": "وكلاء ا
 TARGET.update({"agent": "وكيل تحقق"})
 SETTINGS.update({"assistant.rules": "ما يُسمح للمساعد الذكي", "agents.plans": "إعدادات خطط التحقق",
                  "agents.builtin_seeded": "أمثلة وكلاء التحقق"})
+
+# الشائعات المكررة والدمج، والنفي الرسمي، وسجل النشر، وقواعد «حدث جارٍ» (Q2، الجولة الرابعة)
+ACTIONS.update({
+    "claim.similar_mark": "تعليم شائعة «تشبه» أخرى", "claim.similar_clear": "إزالة علامة «تشبه»",
+    "claim.version_add": "«ضمّها الآن»: رواية أخرى لشائعة موجودة", "claim.merge": "دمج شائعتين", "claim.unmerge": "فكّ دمج شائعتين",
+    "publication.add": "تسجيل نشر الحكم", "publication.remove": "حذف سطر من سجل النشر",
+    "crisis.rules": "تغيير قواعد الجمع في «حدث جارٍ»", "crisis.kind": "تغيير نوع «حدث جارٍ»",
+})
+GROUPS.update({"publication": "النشر"})
+STATUS.update({"merged": "مدموجة", "dismissed": "أُغلقت (لا تستحق)"})

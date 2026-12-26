@@ -25,7 +25,8 @@ log = logging.getLogger(__name__)
 SCAN = 5000
 # تقييمات المنصات (عربية وإنجليزية) ← أحكامنا، اقتراحًا فقط
 _RATING = [
-    ("مفبرك", ("مفبرك", "ملفق", "مزيف", "زائف", "كاذب", "fake", "fabricated", "false", "pants on fire", "غير صحيح", "خطأ")),
+    ("مفبرك", ("مفبرك", "ملفق", "مزيف", "fake", "fabricated", "pants on fire", "doctored", "manipulated")),
+    ("خطأ", ("خطأ", "خاطئ", "زائف", "كاذب", "غير صحيح", "false", "incorrect", "wrong")),
     ("مضلل", ("مضلل", "مضللة", "misleading", "خارج سياق", "سياق مضلل", "missing context", "out of context", "منقوص", "قديم")),
     ("صحيح جزئيًا", ("صحيح جزئيا", "صحيح جزئيًا", "نصف صحيح", "partly", "mixture", "half true", "partially")),
     ("صحيح", ("صحيح", "true", "correct", "accurate", "حقيقي")),

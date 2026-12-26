@@ -72,7 +72,8 @@ DB_GROUPS: dict[str, dict] = {
                           "speaker_profiles", "speaker_links", "legal_risks", "crisis_events", "crisis_links", "crisis_entries",
                           "verdict_pages",
                           "factcheck_reviews", "prebunks", "card_codes", "reach_counts",  # أرشيف أحكام منصات التحقق (K3)
-                          "verification_plans"]},  # خطط التحقق المقترحة (O2)
+                          "verification_plans",  # خطط التحقق المقترحة (O2)
+                          "claim_merges", "publications"]},  # دمج الشائعات وسجل النشر (0043)
     "labs": {"label": "فحوص الصور والفيديو والصوت", "hint": "سجل ما فُحص ونتائج كل فحص",
              "tables": ["media_files", "media_checks", "trusted_stamps"]},
     "tools": {"label": "أدوات التحقق", "hint": "الصفحات المحفوظة، البلاغات، الأرقام الرسمية",

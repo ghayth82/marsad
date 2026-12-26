@@ -406,6 +406,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import mcp as mcp_api; app.include_router(mcp_api.router)  # noqa: E702 — خادم MCP للقراءة فقط (O3)
     from marsad.api import admin_home; app.include_router(admin_home.router)  # noqa: E702 — «يحتاج انتباهك» و«المزايا» (E5)
     from marsad.api import glossary as glossary_api; app.include_router(glossary_api.router)  # noqa: E702 — قاموس المصطلحات (O1)
+    from marsad.api import claims_editorial; app.include_router(claims_editorial.router)  # noqa: E702 — المكررة والدمج والنفي وسجل النشر (Q2)
 
     if static_dir is None:
         from marsad.core.paths import app_home

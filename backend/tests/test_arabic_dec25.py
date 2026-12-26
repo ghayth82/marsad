@@ -323,8 +323,8 @@ def test_parse_claimreview_and_label_suggestion():
 
     rv = fa.parse_claimreview(CR_HTML)
     assert rv[0]["claim"].startswith("تعطيل الدوام") and rv[0]["rating"] == "زائف" and rv[0]["author"] == "مسبار"
-    assert fa.suggest_label("زائف") == "مفبرك" and fa.suggest_label("Misleading") == "مضلل"
-    assert fa.suggest_label("غير صحيح") == "مفبرك" and fa.suggest_label("صحيح") == "صحيح"
+    assert fa.suggest_label("زائف") == "خطأ" and fa.suggest_label("ملفق") == "مفبرك" and fa.suggest_label("Misleading") == "مضلل"
+    assert fa.suggest_label("غير صحيح") == "خطأ" and fa.suggest_label("صحيح") == "صحيح"
 
 
 def test_factcheck_archive_harvest_search_and_image(admin):
@@ -340,7 +340,7 @@ def test_factcheck_archive_harvest_search_and_image(admin):
         db.commit()
         assert len(fa.harvest(db, it, CR_HTML, fetch_images=False)) == 0  # مرة واحدة لكل رابط
         hits = fa.search(db, "بكرا تعطيل الدوام بالمدارس كلها عشان المنخفض")
-        assert hits and hits[0]["suggested"] == "مفبرك" and hits[0]["outlet"].startswith("مسبار")
+        assert hits and hits[0]["suggested"] == "خطأ" and hits[0]["outlet"].startswith("مسبار")
         assert fa.image_matches(db, ["f" * 16])[0]["outlet"].startswith("مسبار")
     finally:
         db.close()

@@ -86,11 +86,11 @@ def overview(user: User = Depends(viewer), db: Session = Depends(get_db)):
 
 
 @router.get("/band")
-def band(_: User = Depends(current_user), db: Session = Depends(get_db)):
-    """الشريط الدائم للمساحة التجريبية (يظهر لكل مستخدم)."""
+def band(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """الشريط الدائم للمساحة التجريبية (يظهر لكل مستخدم). رابط الإزالة لمن يملكها وحده (r1 #7)."""
     from marsad.newsroom import sample
 
-    return {"band": sample.state(db)["band"]}
+    return {"band": sample.state(db)["band"], "can_remove": bool(MANAGE & effective_permissions(user))}
 
 
 # ---------- السياسة التحريرية ----------
@@ -761,12 +761,20 @@ def sample_load(actor: User = Depends(manager), db: Session = Depends(get_db)):
     return r
 
 
+@router.get("/sample/removal")
+def sample_removal_preview(_: User = Depends(manager), db: Session = Depends(get_db)):
+    """قبل الإزالة: عمل حقيقي أضافه الفريق على شائعات تجريبية، وتمارين نُسخت منها (r1 #6)."""
+    from marsad.newsroom import sample
+
+    return sample.removal_preview(db)
+
+
 @router.delete("/sample")
-def sample_remove(actor: User = Depends(manager), db: Session = Depends(get_db)):
+def sample_remove(confirm: bool = False, actor: User = Depends(manager), db: Session = Depends(get_db)):
     from marsad.newsroom import sample
 
     try:
-        r = sample.remove(db, actor)
+        r = sample.remove(db, actor, confirm)
     except NewsroomError as e:
         _fail(e, 409)
     db.commit()

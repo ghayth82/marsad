@@ -233,7 +233,7 @@ def build(db: Session, c, v=None, link: str = "", auto: bool = True) -> dict:
     corr = correction_line(db, c, tz)
     when = date_ar(v.approved_at.astimezone(tz)) if v.approved_at else ""
     how = clean(db, c, _how(db, c, v), auto=auto)
-    tone = {"مفبرك": "🔴", "مضلل": "🔴", "صحيح": "🟢"}.get(v.label, "🟠")
+    tone = {"مفبرك": "🔴", "خطأ": "🔴", "مضلل": "🔴", "صحيح": "🟢"}.get(v.label, "🟠")
     head = f"*{full}*" + (f": {fact}" if fact else "")
     share = [f"{tone} {head}", f"يُتداول: «{claim80}»"]
     if corr:

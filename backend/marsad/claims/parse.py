@@ -13,6 +13,7 @@ DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "012345678901
 LOCAL_TZ = ZoneInfo("Asia/Amman")  # وقت واتساب يُكتب بتوقيت هاتف المرسل؛ نفترض توقيت الأردن
 _MARKS = re.compile(r"[‎‏‪-‮⁦-⁩؜﻿]")
 
+MEDIA_NOTE = "إشارة مرفق (فيه وسائط)"
 # أسطر وعبارات يضيفها التطبيق لا المرسل
 NOISE = [
     (re.compile(r"\*?\s*(forwarded many times|forwarded)\s*\*?", re.I), "علامة إعادة التوجيه"),
@@ -22,6 +23,9 @@ NOISE = [
     (re.compile(r"<\s*(الصورة|الفيديو|الصوت|الوسائط|الملصق|المستند|ملف الصوت|الرسالة الصوتية)\s+(مستبعدة|مستبعد|غير مضمنة|غير مضمّنة|محذوفة|محذوف)\s*>"), "إشارة وسائط محذوفة"),
     (re.compile(r"\b(image|video|audio|sticker|GIF|document) omitted\b", re.I), "إشارة وسائط محذوفة"),
     (re.compile(r"<\s*attached:[^>]*>", re.I), "إشارة مرفق"),
+    # «فيديو مرفق» و«الصورة المرفقة» وصف للرسالة لا جزء من الادّعاء؛ تبقى علامة «فيه وسائط» (r5 #18)
+    (re.compile(r"[(\[]?\s*(?:(?:شاهد|شاهدوا)\s+)?(?:ال)?(?:فيديو|صور[ةه]|صور|مقطع|تسجيل|ملف)\s+(?:ال)?(?:مرفق[ةه]?|بالمرفق|في\s+المرفق)\s*[)\]]?"
+                r"|[(\[]?\s*(?:مرفق|مرفقة)\s+(?:فيديو|صور[ةه]|صور|مقطع)\s*[)\]]?"), MEDIA_NOTE),
     (re.compile(r"(this message was deleted|تم حذف هذه الرسالة|حُذفت هذه الرسالة)", re.I), "رسالة محذوفة"),
     (re.compile(r"<\s*(this message was edited|تم تعديل هذه الرسالة)\s*>", re.I), "إشارة تعديل"),
 ]
@@ -224,8 +228,23 @@ def clean_text(text: str) -> tuple[str, list[str]]:
     t = _CTRL.sub("", t)
     t = re.sub(r"([!؟?.…])\1{2,}", r"\1", t)  # «!!!!!» ← «!»
     t = re.sub(r"[*_~]{1,3}([^*_~\n]+)[*_~]{1,3}", r"\1", t)  # تنسيق واتساب *عريض* _مائل_
+    # الروابط تُحمى قبل قص دعوات النشر: «انشروها للجميع https://bit.ly/abc» لا تُقطع عند نقطة الرابط فيبقى «ly/abc» (r2 P1-1)
+    urls: list[str] = []
+
+    def _hold(m: re.Match) -> str:
+        urls.append(m.group(0))
+        return f"\ue000{len(urls) - 1}\ue001"
+
+    t = _URL.sub(_hold, t)
     t, more = strip_chain(t.strip())
     removed += more
+    if urls:
+        kept = {int(i) for i in re.findall("\ue000(\\d+)\ue001", t)}
+        t = re.sub("\ue000(\\d+)\ue001", lambda m: urls[int(m.group(1))], t)
+        t = re.sub("[\ue000\ue001]", "", t)
+        lost = [u for i, u in enumerate(urls) if i not in kept]  # رابط كان داخل دعوة النشر: يبقى رابطًا للمصدر
+        if lost:
+            t = t.rstrip() + "\n" + " ".join(lost)
     lines = [" ".join(ln.split()) for ln in t.split("\n")]
     # سطر زخرفة فقط (———، ***) يُحذف؛ سطر رموز تعبيرية يبقى
     t = "\n".join(ln for ln in lines if ln and not re.fullmatch(r"[^\w\U0001F000-\U0001FAFF\u2600-\u27BF]+|_+", ln))
@@ -328,6 +347,24 @@ def relative_dates(text: str, base: datetime | None) -> list[dict]:
     for rx, days in _REL:
         for m in re.finditer(rf"(?<![\w])[وب]?(?:{rx})(?!\w)", s, re.I):
             add(m, b + timedelta(days=days), check_ctx=True)
+    # «قبل ساعة» و«قبل 20 دقيقة» و«من ساعتين»: الوقت التقريبي من وقت الرسالة، فيبقى مفهومًا بعد يوم (r5 #18)
+    for m in re.finditer(r"(?<!\w)(?:قبل|من)\s+(?:(\d{1,3}|نص|نصف|ربع)\s+)?(ساعه|ساعة|ساعتين|ساعتان|ساعات|دقيقه|دقيقة|دقيقتين|دقائق|دقايق)(?!\w)", s):
+        n_raw, unit = m.group(1), m.group(2)
+        if n_raw in ("نص", "نصف"):
+            mins = 30 if unit.startswith("ساع") else 0
+        elif n_raw == "ربع":
+            mins = 15 if unit.startswith("ساع") else 0
+        else:
+            k = int(n_raw) if n_raw else (2 if unit in ("ساعتين", "ساعتان", "دقيقتين") else 1)
+            mins = k * 60 if unit.startswith("ساع") else k
+        if not mins or mins > 48 * 60:
+            continue
+        at = bdt - timedelta(minutes=mins)
+        if any(m.start() < e and m.end() > s0 for s0, e in taken):
+            continue
+        taken.append((m.start(), m.end()))
+        out.append({"word": text[pos[m.start()]: pos[m.end() - 1] + 1], "date": at.date().isoformat(), "time": at.strftime("%H:%M"),
+                    "text": f"نحو {at.hour}:{at.minute:02d} يوم {at.day}/{at.month}/{at.year} بتوقيت عمّان"})
     # يوم أسبوع وحده («يوم الأحد ما في دوام»): الأقرب القادم (أو اليوم نفسه)، ويُعرض «يُرجَّح»
     for m in re.finditer(rf"(?<!\w)(?:[وب]?يوم\s+|[وب]?(?:في|حتى|لغاية|من)\s+(?:يوم\s+)?|[بو])({days_rx})(?!\w)", s):
         wd = _DAYS[m.group(1)]
@@ -360,7 +397,8 @@ def parse(text: str) -> dict:
     return {"forwarded_many": fwd, "original": original, "clean": clean, "links": links, "phones": extract_phones(clean),
             "dates": extract_dates(clean), "amounts": extract_amounts(clean), "whatsapp": wa, "removed": removed,
             "relative": relative_dates(clean, first_seen), "first_seen": first_seen,
-            "arabizi": is_arabizi(clean), "dialect": dialect_tag(clean)}
+            "arabizi": is_arabizi(clean), "dialect": dialect_tag(clean),
+            "has_media": MEDIA_NOTE in removed or "إشارة وسائط محذوفة" in removed}
 
 
 _GREETING = re.compile(r"^\s*(?:السلام عليكم(?:\s+ورحمة الله(?:\s+وبركاته)?)?|مرحبا|مساء الخير|صباح الخير|يا جماعة|يا جماعه|"

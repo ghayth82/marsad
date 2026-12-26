@@ -64,10 +64,13 @@ def claim_row(c: Claim) -> dict:
             "first_seen_at": c.first_seen_at.isoformat() if c.first_seen_at else None, "appearances": len(c.appearances),
             "returns": sum(a.kind == "return" for a in c.appearances), "verdict": _v(v), "tags": c.tags,
             "assignee_id": c.assignee_id, "priority": c.priority, "due_at": c.due_at.isoformat() if c.due_at else None,
-            "has_approved": core.current_verdict(c, approved_only=True) is not None}
+            "has_approved": core.current_verdict(c, approved_only=True) is not None,
+            # «تشبه #N» وعدد الروايات (E2)، و«فيه وسائط» من الوسوم
+            "similar_to": ((c.meta or {}).get("similar_to") or {}).get("id"), "versions": len((c.meta or {}).get("versions") or []),
+            "merged_into": (c.meta or {}).get("merged_into"), "created_at": c.created_at.isoformat() if c.created_at else None}
 
 
-CLAIM_STATUSES = {"new", "assigned", "investigating", "proposed", "verdict", "dismissed", "archived", "triage"}  # triage: من شريك، بانتظار الفرز
+CLAIM_STATUSES = {"new", "assigned", "investigating", "proposed", "verdict", "dismissed", "archived", "triage", "merged"}  # triage: من شريك، بانتظار الفرز
 
 
 @router.get("/claims")
@@ -103,8 +106,8 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool =
             tz = ZoneInfo("Asia/Amman")
             start = _dt.now(tz).replace(hour=0, minute=0, second=0, microsecond=0)
             stmt = stmt.where(Claim.id.in_(select(Verdict.claim_id).where(Verdict.status == "approved", Verdict.approved_at >= start)))
-        if not status:
-            stmt = stmt.where(Claim.status != "triage")  # ما أرسله شريك لا يختلط بقائمة الصحفيين قبل فرزه
+        if not status:  # ما أرسله شريك لا يختلط بقائمة الصحفيين قبل فرزه، والمدموجة تُفتح من الباقية
+            stmt = stmt.where(Claim.status.notin_(("triage", "merged")))
         if since is not None:
             stmt = stmt.where(Claim.created_at >= since)
         if q:
@@ -114,7 +117,7 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool =
 
     if hit is not None:  # Meilisearch: سريع مع أي عدد من الشائعات
         found = {c.id: c for c in db.scalars(select(Claim).where(Claim.id.in_(hit[0])))}
-        rows = [found[i] for i in hit[0] if i in found and (status or found[i].status != "triage")]
+        rows = [found[i] for i in hit[0] if i in found and (status or found[i].status not in ("triage", "merged"))]
         # ما سُجّل للتو قد لا يكون فُهرس بعد (طابور الفهرسة مشغول): يُضاف من القاعدة في أول القائمة
         seen = {c.id for c in rows}
         fresh = [c for c in db_query(utcnow() - timedelta(minutes=10)) if c.id not in seen]
@@ -156,6 +159,14 @@ def _with_names(db: Session, rows: list[dict]) -> list[dict]:
 
 class ClaimIn(BaseModel):
     text: str = Field(min_length=10, max_length=20000)
+    # تنبيه الشبيهة (E2): "" يحفظ ويعلّم «تشبه #N» تلقائيًا إن وُجدت شبيهة قوية، "independent" «سجّلها مستقلة»،
+    # "join" «ضمّها الآن» (لا شائعة جديدة: رواية للموجودة similar_id)
+    on_similar: str = Field("", pattern="^(|independent|join)$")
+    similar_id: int | None = None
+    version_url: str = Field("", max_length=1000)
+    # نفي رسمي لُصق (E3): يُحفظ دليلًا «بيان رسمي» مع الشائعة الجديدة
+    denial_text: str = Field("", max_length=20000)
+    denial_body: str = Field("", max_length=200)
     item_id: int | None = None
     original: str = Field("", max_length=20000)  # نص العربيزي الأصلي إن حوّله الصحفي إلى العربية قبل التسجيل
     speaker: str = Field("", max_length=300)
@@ -184,10 +195,32 @@ def create_claim(body: ClaimIn, user: User = Depends(create), db: Session = Depe
         # «تحقق من هذا الخبر» على خبر مرتبط بادّعاء: يُفتح الادّعاء الموجود بدل تسجيل ثانٍ
         return {**claim_row(old), "existing": True,
                 "message": "هذا الخبر مرتبط بشائعة مسجّلة من قبل؛ فتحنا بطاقتها بدل تسجيل شائعة ثانية."}
+    from marsad.claims import duplicates as dup
+
+    target = db.get(Claim, body.similar_id) if body.similar_id else None
+    if body.on_similar == "join":  # «ضمّها الآن»: رواية للشائعة الموجودة برابطها ومصدرها
+        if target is None:
+            raise HTTPException(422, "اختر الشائعة الموجودة التي تُضمّ إليها.")
+        try:
+            dup.add_version(db, user, target, body.text, body.version_url, "", body.item_id)
+        except core.ClaimError as e:
+            raise HTTPException(422, str(e)) from None
+        db.commit()
+        return {**claim_row(target), "joined": True, "message": f"أُضيفت رواية إلى الشائعة #{target.id}؛ لم تُسجَّل شائعة جديدة."}
     try:
         c = core.create_claim(db, user, body.text, item, body.speaker, "manual", body.tags)
     except core.ClaimError as e:
         raise HTTPException(422, str(e)) from None
+    if body.on_similar == "independent" and target is not None:
+        dup.mark_similar(db, user, c, target)
+    elif not (c.meta or {}).get("similar_to"):  # أي مدخل آخر (API، بلاغ…): شبيهة قوية تُعلَّم «تشبه #N» فلا تمر بصمت
+        best = next((x for x in dup.candidates(db, c.text, exclude=c.id) if x["score"] >= 0.75 and not x.get("differs_ar")), None)
+        if best is not None:
+            dup.mark_similar(db, user, c, db.get(Claim, best["id"]), best["score"], how="auto")
+    if body.denial_text.strip():
+        from marsad.claims import denial as dn
+
+        dn.add_as_evidence(db, user, c, body.denial_text, body.denial_body)
     if body.original.strip() and not c.meta.get("arabizi_original"):  # الأصل محفوظ معها، ويُطابق ويُبحث بالشكلين
         orig = clean_input(body.original, multiline=True)[:20000]
         c.meta = {**(c.meta or {}), "arabizi_original": orig,
@@ -269,7 +302,13 @@ def claim(cid: int, request: Request, user: User = Depends(viewer), db: Session 
             "intake": {k: ((c.meta or {}).get("intake") or {}).get(k) for k in ("relative", "forwarded_many")},
             "dialect": (c.meta or {}).get("dialect") or _dialect_tag(c.text),
             "arabizi_original": (c.meta or {}).get("arabizi_original") or "",
-            **_standards_view(db, c)}
+            **_standards_view(db, c), **_editorial_view(db, c, user)}
+
+
+def _editorial_view(db: Session, c: Claim, user: User) -> dict:
+    from marsad.api.claims_editorial import editorial_view
+
+    return editorial_view(db, c, user)
 
 
 def _standards_view(db: Session, c: Claim) -> dict:

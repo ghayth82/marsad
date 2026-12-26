@@ -2,7 +2,7 @@
 وإشعار التصحيح، وحقول IFCN (لماذا اخترنا الادّعاء، والتواصل مع صاحبه)، وأزمنة الاستجابة، والبيان التوضيحي،
 ونص المشاركة كما يُكتب في الحزمة الجاهزة للنشر.
 
-قاعدة ثابتة: التصنيف الفرعي وصف إضافي لا يغيّر الحكم الأساسي ولا حساباته (الإحصاءات والتقييمات تبقى على الأحكام الخمسة).
+قاعدة ثابتة: التصنيف الفرعي وصف إضافي لا يغيّر الحكم الأساسي ولا حساباته (الإحصاءات والتقييمات تبقى على الأحكام الستة).
 """
 
 from __future__ import annotations
@@ -33,7 +33,9 @@ GLOSSARY: list[dict] = [
      "example": "«ارتفع سعر الخبز 20٪» — الارتفاع صحيح لكنه 10٪ وفي نوع واحد."},
     {"term": "مضلل", "kind": "core", "definition": "فيه معلومة صحيحة تُقدَّم بطريقة توحي بمعنى غير صحيح.",
      "example": "صورة حقيقية لازدحام قديم تُنشر على أنها من اليوم."},
-    {"term": "مفبرك", "kind": "core", "definition": "مختلق من أساسه: لا حدث ولا تصريح ولا وثيقة بهذا المضمون.",
+    {"term": "خطأ", "kind": "core", "definition": "غير صحيح، ولا دليل على أن أحدًا صنعه عمدًا: قرار فُهم خطأً، أو تاريخ أو رقم غير دقيق.",
+     "example": "«الامتحانات تبدأ الأحد» والجدول الرسمي يقول الثلاثاء."},
+    {"term": "مفبرك", "kind": "core", "definition": "مختلق عمدًا من أساسه: لا حدث ولا تصريح ولا وثيقة بهذا المضمون، وصُنع ليخدع.",
      "example": "«بيان وزارة» لم تصدره الوزارة وبشعار منسوخ."},
     {"term": "غير مؤكد", "kind": "core", "definition": "لا تكفي الأدلة المتاحة للحكم بصحته أو بخطئه حتى الآن.",
      "example": "خبر عن قرار لم يُعلن رسميًا ولم تنفه الجهة المعنية."},
@@ -145,7 +147,8 @@ def _iso(d: datetime | None) -> str | None:
     return d.date().isoformat() if d else None
 
 
-RATING_EN = {"صحيح": "True", "صحيح جزئيًا": "Partly true", "مضلل": "Misleading", "مفبرك": "False", "غير مؤكد": "Unproven"}
+RATING_EN = {"صحيح": "True", "صحيح جزئيًا": "Partly true", "مضلل": "Misleading", "خطأ": "False", "مفبرك": "Fabricated",
+             "غير مؤكد": "Unproven"}
 SPEAKER_TYPES = {"person": "شخص", "org": "جهة", "anon": "حساب مجهول"}
 _ORG_WORDS = re.compile(r"وزار|هيئ|حكوم|دائر|بلدي|مديري|مؤسس|شرك|جامع|مجلس|نقاب|حزب|أمان|امان|قنا[ةه]|صحيف|جريد|موقع|وكال|منظم|جمعي|مركز|"
                         r"ministry|agency|company|council|party|news|channel|tv\b", re.I)
@@ -336,14 +339,14 @@ def statement_template(db: Session, c: Claim, v: Verdict, org: str) -> str:
 
     when = date_ar(_aware(c.first_seen_at or c.created_at)) if (c.first_seen_at or c.created_at) else ""
     fact = (v.explanation or "").strip()
-    false = v.label in ("مفبرك", "مضلل", "صحيح جزئيًا")
+    false = v.label in ("مفبرك", "خطأ", "مضلل", "صحيح جزئيًا")
     head = "بيان توضيحي"
     lines = [head, ""]
     if false:
         # «توضيح من الجهة: …» لا «توضّح/يوضّح الجهة أن…»: لا تذكير ولا تأنيث يتبع اسم الجهة، ولا «أن لم»
         lines.append(f"توضيح من {org}: {fact}" if fact else f"توضيح من {org} بشأن ما يُتداول.")
         lines += ["", f"يُتداول منذ {when} على بعض المنصات أن «{c.text}». "
-                       f"وبعد التحقق تبيّن أن هذا {('غير صحيح' if v.label == 'مفبرك' else 'غير دقيق')} ({label_text(v)})."]
+                       f"وبعد التحقق تبيّن أن هذا {('غير صحيح' if v.label in ('مفبرك', 'خطأ') else 'غير دقيق')} ({label_text(v)})."]
         lines += ["", "ندعو إلى استقاء المعلومات من مصادرها الرسمية، وعدم تداول ما لم يُتحقق منه."]
     elif v.label == "صحيح":
         lines.append(f"تأكيد من {org}: ما يُتداول صحيح: «{c.text}».")
@@ -366,7 +369,7 @@ def share_text(d: dict, link: str = "") -> str:
     """نص المشاركة. البيانات من card_data تحمل النص الجاهز من القالب الواحد (public_out)؛ يُستعمل كما هو."""
     if d.get("share"):
         return d["share"] + (f"\n{link}" if link and link not in d["share"] else "")
-    tone = "🔴" if d["label"] in ("مفبرك", "مضلل") else "🟢" if d["label"] == "صحيح" else "🟠"
+    tone = "🔴" if d["label"] in ("مفبرك", "خطأ", "مضلل") else "🟢" if d["label"] == "صحيح" else "🟠"
     claim = d["claim"] if len(d["claim"]) <= 240 else d["claim"][:237] + "…"
     lines = [f"{tone} *نتيجة التحقق: {d.get('label_full') or d['label']}*", f"«{claim}»"]
     if d.get("correction"):

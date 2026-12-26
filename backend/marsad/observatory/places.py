@@ -364,7 +364,7 @@ def view(p: ClaimPlace) -> dict:
             "updated_at": p.updated_at.isoformat() if p.updated_at else None}
 
 
-FALSE_VERDICTS = ("مفبرك", "مضلل")
+FALSE_VERDICTS = ("مفبرك", "خطأ", "مضلل")
 VERDICT_FILTERS = {"false": "الكاذبة والمضللة", "judged": "كل ما صدر حكمه", "all": "كل الشائعات"}
 
 
@@ -444,7 +444,7 @@ def _count(db: Session, rows, topic: str, verdicts: str):
 
 def aggregate(db: Session, start=None, end=None, topic: str = "", verdicts: str = "false") -> dict:
     """عدد الشائعات في كل محافظة (بتاريخ أول ظهور، أو تاريخ التسجيل) وفي كل موضوع، مع أرقامها للنقر.
-    verdicts: false (الافتراضي: ما حُكم بأنه مفبرك أو مضلل) | judged (كل ما صدر حكمه) | all (كل الشائعات).
+    verdicts: false (الافتراضي: ما حُكم بأنه خطأ أو مفبرك أو مضلل) | judged (كل ما صدر حكمه) | all (كل الشائعات).
     الشائعة التي يذكر أكثر من محافظة يُحسب في كل واحدة منها. ومع فترة محددة: عدد الفترة السابقة بالطول نفسه للمقارنة."""
     if verdicts not in VERDICT_FILTERS:
         verdicts = "false"
