@@ -49,7 +49,7 @@ def main() -> int:
 
         # ---- الإدارة: الصفحات العامة والطقس
         page.goto(f"{BASE}/admin/public")
-        expect(page.get_by_role("heading", name="الصفحات العامة")).to_be_visible()
+        expect(page.get_by_role("heading", name="الصفحات العامة", exact=True)).to_be_visible()
         expect(page.get_by_text("(الافتراضي، دون مفتاح)")).to_be_visible()
         page.get_by_text("Copernicus ERA5", exact=False).first.click()
         expect(page.get_by_text("مفتاح Copernicus (من صفحة حسابك المجاني")).to_be_visible()

@@ -118,6 +118,7 @@ def main() -> int:
         page.screenshot(path=SHOTS / "j1-04-senders-admin.png", full_page=True)
         adm.get_by_label("يُحفظ مشفّرًا").check()
         page.goto(f"{BASE}/claims/{c2}")
+        page.get_by_label("سبب إظهار الرقم").fill("التواصل مع المرسل لطلب الصورة الأصلية")
         page.get_by_role("button", name="أظهر الرقم (يُسجَّل)").click()
         expect(page.locator("[data-senders]")).to_contain_text("+962 79 123 4567")
 

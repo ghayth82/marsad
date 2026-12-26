@@ -62,7 +62,9 @@ def main() -> int:
         assert mark in json.dumps(seen_a, ensure_ascii=False)
 
         # ---- موجز الشركاء: الرمز في الرابط مرفوض، والاسم المسجّل يغلب، وقلب الأحكام ينتظر
-        r = rq.put(f"{BASE}/api/federation/outgoing", data={"enabled": True, "partner": "مرصد الفحص"}, headers=H).json()
+        rq.put(f"{BASE}/api/federation/outgoing", data={"enabled": True, "partner": "مرصد الفحص"}, headers=H)
+        # رمز لكل شريك باسمه (يظهر مرة واحدة)؛ الموجز قد يكون مفعّلًا من فحص سابق فلا يعيد PUT رمزًا
+        r = rq.post(f"{BASE}/api/federation/outgoing/tokens", data={"name": "مرصد الفحص"}, headers=H).json()
         assert rq.get(f"{BASE}/api/federation/feed?token={r['token']}").status == 400
         assert rq.get(f"{BASE}/api/federation/feed", headers={"Authorization": f"Bearer {r['token']}"}).ok
         f = rq.post(f"{BASE}/api/federation/feeds", data={"name": "شريك الفحص"}, headers=H).json()
@@ -82,8 +84,13 @@ def main() -> int:
         r = pub.post(f"{BASE}/public/tip", form={"text": "بلاغ من موقع آخر"}, headers={"Origin": "https://evil.example", "Sec-Fetch-Site": "cross-site"},
                      max_redirects=0)
         assert r.status == 403, r.status
-        r = pub.post(f"{BASE}/public/tip", multipart={"text": "صورة ضخمة", "image": {"name": "a.png", "mimeType": "image/png", "buffer": b"x" * (10 * 1024 * 1024)}})
-        assert r.status == 413, r.status
+        # الخادم يرفض الجسم الكبير قبل قراءته: إما 413، أو يُقطع الاتصال والعميل ما زال يرسل (كلاهما رفض)
+        try:
+            r = pub.post(f"{BASE}/public/tip", multipart={"text": "صورة ضخمة", "image": {"name": "a.png", "mimeType": "image/png",
+                                                                                          "buffer": b"x" * (10 * 1024 * 1024)}})
+            assert r.status == 413, r.status
+        except Exception as e:  # noqa: BLE001
+            assert "ECONNRESET" in str(e) or "EPIPE" in str(e), e
         html = pub.get(f"{BASE}/public/tip").text()
         import re
 
