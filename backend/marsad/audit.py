@@ -37,6 +37,7 @@ def quiet_setting(db: Session, key: str, value) -> None:
     row = db.get(SystemSetting, key)
     if row is None:
         db.add(SystemSetting(key=key, value=value))
+        db.flush()  # دون autoflush لا يراه db.get التالي
     else:
         row.value = value
 

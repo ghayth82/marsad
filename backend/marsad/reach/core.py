@@ -118,9 +118,10 @@ def totals(db: Session, scope: str, ref: int | None = None, since: str | None = 
 def month_totals(db: Session, months: int = 6) -> list[dict]:
     """للصفحة العامة «من نحن»: مجموع كل شهر لكل صفحات الأحكام (مشاهدات، ساعدني، لم يساعدني، مشاركات)."""
     since = (utcnow() - timedelta(days=31 * months)).strftime("%Y-%m-01")
-    rows = db.execute(select(func.substr(ReachCount.day, 1, 7), ReachCount.metric, func.sum(ReachCount.n))
+    month = func.substr(ReachCount.day, 1, 7).label("month")  # بالاسم: PostgreSQL يرفض تعبيرين بمعاملين مختلفين
+    rows = db.execute(select(month, ReachCount.metric, func.sum(ReachCount.n))
                       .where(ReachCount.scope.in_(("verdict", "live", "prebunk")), ReachCount.day >= since)
-                      .group_by(func.substr(ReachCount.day, 1, 7), ReachCount.metric)).all()
+                      .group_by(month, ReachCount.metric)).all()
     by: dict[str, dict] = {}
     for m, metric, n in rows:
         x = by.setdefault(m, {"month": m, "views": 0, "yes": 0, "no": 0, "shares": 0})

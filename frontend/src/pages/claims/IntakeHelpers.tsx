@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
+import { ASSISTANT_SETUP } from "../engines/types";
 
 export type SimRow = { id: number; text: string; score: number; verdict: string | null; link: string; differs?: string[]; differs_ar?: string };
 
@@ -59,6 +60,13 @@ export function ArabiziHelper({ text, onUse }: { text: string; onUse: (arabic: s
       <div className="smart-actions"><button type="button" className="btn sm" disabled={busy} onClick={go}>{busy ? "يرسل…" : "حوّله إلى العربية"}</button></div>
       {err && <span className="mu">{err}</span>}
       {batch && batch.status !== "done" && batch.status !== "error" && <span className="mu">المساعد الذكي يعمل…</span>}
+      {batch && (batch.status === "done" || batch.status === "error") && !ok.length && (
+        <span className="mu" data-arabizi-none>
+          {batch.runs.length
+            ? `لم يُعد المساعد الذكي نصًا عربيًا${batch.runs.find((r) => r.error)?.error ? `: ${batch.runs.find((r) => r.error)!.error}` : "."}`
+            : `المساعد الذكي ${ASSISTANT_SETUP}، فلا تحويل. اكتب النص بالعربية بنفسك، أو اطلب من المدير تفعيله.`}
+        </span>
+      )}
       {ok.length > 1 && (differ ? <b>المحركات كتبته بأشكال مختلفة؛ اختر أنت.</b> : <span className="mu">المحركات متفقة. اقتراح لا قرار.</span>)}
       {ok.map((r) => (
         <div key={r.id} className="eng-run">

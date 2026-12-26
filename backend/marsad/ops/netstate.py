@@ -72,6 +72,7 @@ def _put(db: Session, key: str, value) -> None:
     row = db.get(SystemSetting, key)
     if row is None:
         db.add(SystemSetting(key=key, value=value))
+        db.flush()  # الجلسة دون autoflush: دون هذا لا يراه db.get التالي فيُضاف مرتين (مفتاح مكرر في PostgreSQL)
     else:
         row.value = value
         flag_modified(row, "value")
