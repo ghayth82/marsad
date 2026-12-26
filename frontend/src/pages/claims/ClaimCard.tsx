@@ -34,6 +34,7 @@ import { TranslatePanel } from "../../components/Translate";
 import { ConsultedSources } from "../../components/ConsultedSources";
 import { ASSISTANT_PILL, ASSISTANT_SETUP, assistantState, type AssistantState } from "../engines/types";
 import { CuesPanel, ImpactPanel } from "../reach/Reach";
+import { PlanPanel } from "../agents/PlanPanel";
 
 type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string; self_approved?: boolean };
 type Proposal = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string;
@@ -331,6 +332,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
         <MoreTabs tabs={[
           { key: "work", label: "العمل", body: <>
             {/* أول ما يُفحص قبل جمع الأدلة */}
+            {worker && <PlanPanel cid={c.id} onEvidence={load} />}
             <CuesPanel cid={c.id} text={c.text} />
             <FactCheckPanel cid={c.id} fc={c.factcheck} can={can("claims.create") || can("verdicts.propose")} onDone={load} />
             <section className="card">

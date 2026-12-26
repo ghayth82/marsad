@@ -14,6 +14,7 @@ import { Bell } from "../ui/Bell";
 import { HelpDrawer } from "../pages/Help";
 import { UserMenu } from "./UserMenu";
 import { ConfirmHost } from "../ui/confirm";
+import { PermissionHost } from "../ui/PermissionAsk";
 import { AppBanners } from "./AppBanners";
 import { OpsBanner } from "./OpsBanner";
 import { SampleBand } from "../pages/newsroom/Widgets";
@@ -237,6 +238,7 @@ export function Shell() {
       </div>
       <HintLayer on={ap.hints} />
       <ConfirmHost />
+      <PermissionHost />
       {tour && <Tour onClose={() => setTour(false)} firstRun={!tourDone && !new URLSearchParams(loc.search).has("tour")} phone={phone} />}
     </Frame>
   );

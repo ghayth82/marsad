@@ -77,6 +77,8 @@ def test_rule(body: TestIn, _: User = Depends(current_user), db: Session = Depen
     if body.action not in perm.ACTIONS:
         raise HTTPException(422, "فعل غير معروف")
     res = body.resource.strip().lower() if body.action == "fetch_url" else body.resource.strip()
+    if body.action == "send_cloud":
+        res = {v: k for k, v in perm.SENSITIVITY.items()}.get(res, res)
     ev = perm.evaluate(db, body.action, res or "*")
     return {"effect": ev["effect"], "effect_name": perm.EFFECTS[ev["effect"]], "locked": ev["locked"],
             "rule": perm.rule_view({k: ev["rule"][k] for k in ("action", "resource", "effect")}), "by": ev["by"]}

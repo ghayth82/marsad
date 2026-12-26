@@ -1,4 +1,5 @@
 // عميل الخادم: كل الطلبات بنفس الأصل، مع ترويسة الحماية من الطلبات المزوّرة.
+import { askPermission, setPermissionSender } from "./ui/PermissionAsk";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public data: Record<string, unknown> | null = null) {
@@ -45,7 +46,7 @@ function idemDone(method: string, path: string, body: string | undefined) {
   if (cur) cur.until = Date.now() + IDEM_WINDOW;
 }
 
-export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function api<T = unknown>(path: string, opts: { method?: string; body?: unknown } = {}, asked = false): Promise<T> {
   let res: Response;
   const method = opts.method ?? "GET";
   const body = opts.body === undefined ? undefined : JSON.stringify(opts.body);
@@ -66,6 +67,11 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
   netStatus(!unreachable(res.status));
   const data = res.status === 204 ? null : await res.json().catch(() => null);
   if (res.status === 401) sessionExpired(path, typeof data?.detail === "string" ? data.detail : "");
+  if (res.status === 409 && data?.permission_request && !asked) {  // «اسأل» في قواعد المساعد: بطاقة الطلب ثم الطلب نفسه مرة واحدة
+    const reply = await askPermission(data.permission_request);
+    if (reply === "once" || reply === "always") { idem.delete(`${method} ${path} ${body ?? ""}`); return api<T>(path, opts, true); }
+    if (reply === "reject") throw new ApiError(409, "رفضتَ طلب المساعد، فلم يُنفَّذ شيء.", data);
+  }
   if (!res.ok) {
     const d = data?.detail;
     const msg = typeof d === "string" ? d : Array.isArray(d) ? "قيمة غير صحيحة في الحقول"
@@ -75,6 +81,10 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
   }
   return data as T;
 }
+
+setPermissionSender(async (req, reply) => {
+  await api("/api/assistant/permissions/answer", { method: "POST", body: { action: req.action, resource: req.resource, reply, context: req.context, agent: req.agent } });
+});
 
 export type Appearance = {
   font: "noto" | "naskh" | "plex" | "readex";

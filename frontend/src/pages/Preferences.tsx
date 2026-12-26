@@ -9,6 +9,7 @@ import { useSession } from "../session";
 import { countAr, fmtDateAr, fmtDateTimeAr } from "../lib/i18n";
 import { ShareTokens } from "../components/ShareTokens";
 import { bigModeChanges } from "../components/AppBanners";
+import { MyAssistantRules } from "./agents/MyAssistantRules";
 
 /** الأنماط الثلاثة للواجهة (لوحة التصميم). «أ» داكن دائمًا. */
 export const PATTERNS: [Prefs["pattern"], string, string][] = [
@@ -292,6 +293,7 @@ export function Preferences() {
           </details>
         </section>
         <WhereFiles />
+        <MyAssistantRules />
         <Security onChange={refresh} />
         <Sessions />
         <ShareTokens />

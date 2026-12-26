@@ -105,6 +105,8 @@ def validate_rule(r: dict) -> dict:
         raise RuleError("الأثر واحد من: اسمح، اسأل، امنع")
     if len(resource) > 200:
         raise RuleError("المورد طويل جدًا")
+    if action == "send_cloud":
+        resource = {v: k for k, v in SENSITIVITY.items()}.get(resource, resource)
     if effect == "allow" and action in ("add_evidence", "*"):
         raise RuleError("لا يُسمح للمساعد بإضافة دليل دون موافقة الصحفي: اختر «اسأل» أو «امنع».")
     if action == "send_cloud" and resource not in SENSITIVITY and resource != "*":

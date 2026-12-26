@@ -14,6 +14,9 @@ import { Security } from "./Security";
 import { DeskAdmin } from "../deskx/Admin";
 import { Newsroom } from "../newsroom/Newsroom";
 import { Quality } from "./Quality";
+import { AssistantRules } from "../agents/AssistantRules";
+import { AgentsAdmin } from "../agents/AgentsAdmin";
+import { Glossary } from "./Glossary";
 
 export function Admin() {
   const can = useCan();
@@ -32,6 +35,9 @@ export function Admin() {
     { to: "newsroom", label: "غرفة الأخبار", ok: can("users.manage") || can("system.manage") || can("verdicts.approve") || can("stats.team") },
     { to: "security", label: "الأمان", ok: can("users.manage") || can("system.manage") || can("verdicts.approve") },
     { to: "quality", label: "جودة التحليل العربي", ok: can("system.manage") },
+    { to: "assistant", label: "المساعد الذكي", ok: can("engines.manage") },
+    { to: "agents", label: "وكلاء التحقق", ok: can("engines.manage") },
+    { to: "glossary", label: "قاموس المصطلحات", ok: can("system.manage") || can("verdicts.approve") },
   ].filter((t) => t.ok);
   if (!tabs.length) return <Forbidden />;
   return (
@@ -54,6 +60,9 @@ export function Admin() {
         <Route path="newsroom/*" element={can("users.manage") || can("system.manage") || can("verdicts.approve") || can("stats.team") ? <Newsroom /> : <Forbidden />} />
         <Route path="partners" element={can("users.manage") || can("system.manage") ? <Partners /> : <Forbidden />} />
         <Route path="quality" element={can("system.manage") ? <Quality /> : <Forbidden />} />
+        <Route path="assistant" element={can("engines.manage") ? <AssistantRules /> : <Forbidden />} />
+        <Route path="agents" element={can("engines.manage") ? <AgentsAdmin /> : <Forbidden />} />
+        <Route path="glossary" element={can("system.manage") || can("verdicts.approve") ? <Glossary /> : <Forbidden />} />
         <Route path="security" element={can("users.manage") || can("system.manage") || can("verdicts.approve") ? <Security /> : <Forbidden />} />
         <Route path="*" element={<Navigate to={`/admin/${tabs[0].to}`} replace />} />
       </Routes>
