@@ -131,7 +131,7 @@ function StepRow({ base, s, tools, busy, act, canWork }: { base: string; s: Step
   return (
     <li className="row" style={{ flexDirection: "column", alignItems: "stretch", gap: 4, borderInlineStart: "3px solid var(--line, #ccc)", paddingInlineStart: 10 }} data-plan-step={s.n}>
       <span><b>{s.n}. {s.title}</b> <span className={`pill ${PILL[s.status] ?? "p-n"}`} data-step-status={s.status}>{s.status_ar}</span>{s.edited && <span className="mu" style={{ fontSize: 12 }}> (عدّلتها)</span>}</span>
-      <span className="mu" style={{ fontSize: 13 }}>{s.tool_name}{s.why && ` — ${s.why}`}</span>
+      <span className="mu" style={{ fontSize: 13 }}>{[s.tool_name !== s.title ? s.tool_name : "", s.why].filter(Boolean).join(" — ")}</span>
       {s.result?.summary && <span style={{ fontSize: 14 }} data-step-result>{s.result.summary}</span>}
       {s.result?.open && <Link to={s.result.open} target="_blank" className="btn sm" style={{ alignSelf: "flex-start" }}>افتح الأداة</Link>}
       {(s.result?.details?.links ?? []).length > 0 && <span style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
