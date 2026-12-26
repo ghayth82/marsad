@@ -42,3 +42,4 @@ from marsad.models.newsroom import (  # noqa: F401 — إدارة غرفة ال�
     CoalitionItem, Desk, DeskMember, Handoff, Project, ProjectLink, ShiftSlot, StaffTraining,
 )
 from marsad.models.reach import AudioSource, CardCode, OsmFeature, Prebunk, ReachCount, SiteSignal  # noqa: F401 — الوصول والتفاعل (K6)
+from marsad.models.agents import AssistantGrant, VerificationAgent, VerificationPlan  # noqa: F401 — المساعد ووكلاء التحقق وخططه (O2)
