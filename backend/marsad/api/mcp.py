@@ -52,16 +52,34 @@ async def mcp_post(request: Request, db: Session = Depends(get_db)):
         body = json.loads(raw or b"null")
     except ValueError:
         return _rpc_error(400, "JSON غير صالح", code=-32700)
-    if isinstance(body, list):  # دفعة رسائل (نسخة 2025-03-26 من البروتوكول)
+    if isinstance(body, list):  # دفعة رسائل (نسخة 2025-03-26 من البروتوكول؛ حُذفت من المواصفة في 2025-06-18)
         if not body:
             return _rpc_error(400, "دفعة فارغة", code=-32600)
-        out = [r for r in (mcp.handle(db, t, m) for m in body[:20]) if r is not None]
+        if pv in BATCHLESS:
+            return _rpc_error(400, f"الدفعات غير مدعومة في نسخة البروتوكول {pv}: أرسل كل رسالة وحدها.", code=-32600)
+        if len(body) > MAX_BATCH:
+            return _rpc_error(400, f"الدفعة أكبر من {MAX_BATCH} رسائل.", code=-32600)
+        out = [r for r in (_counted(db, t, m, i) for i, m in enumerate(body)) if r is not None]
     else:
         out = mcp.handle(db, t, body)
     db.commit()
     if out is None or out == []:
         return Response(status_code=202)  # إشعارات فقط
     return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+MAX_BATCH = 5
+BATCHLESS = ("2025-06-18", "2025-11-25")  # نسخ البروتوكول التي لا دفعات فيها
+
+
+def _counted(db: Session, t, m, i: int):
+    """كل «tools/call» في الدفعة يُعدّ على حد القراءة كطلب مستقل (r3 #6)؛ الأول عُدّ في guard."""
+    from marsad.org import public_api
+
+    if i > 0 and isinstance(m, dict) and m.get("method") == "tools/call" and not public_api.read_rate_ok(t):
+        return {"jsonrpc": "2.0", "id": m.get("id"),
+                "error": {"code": -32001, "message": f"تجاوز الرمز حد القراءة ({public_api.READS_PER_MINUTE} طلبًا في الدقيقة). انتظر دقيقة."}}
+    return mcp.handle(db, t, m)
 
 
 @router.api_route(mcp.PATH, methods=["GET", "DELETE"], include_in_schema=False)

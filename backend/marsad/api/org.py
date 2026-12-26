@@ -512,8 +512,15 @@ def v1_create(body: V1ClaimIn, t: ApiToken = Depends(token("claims.write")), db:
 
 # ---------- سجل التصحيحات ----------
 
+def correction_readers(user: User = Depends(current_user)) -> User:
+    """من يعمل على الشائعات، والباحث (يقرأ البيانات): سجل التصحيحات للقراءة (r1 #11)."""
+    if not ({"claims.create", "verdicts.propose", "verdicts.approve", "monitor.view"} & effective_permissions(user)):
+        raise HTTPException(403, "لا تملك صلاحية لهذه الصفحة. اطلبها من المدير.")
+    return user
+
+
 @router.get("/corrections")
-def list_corrections(_: User = Depends(claim_workers), db: Session = Depends(get_db)):
+def list_corrections(_: User = Depends(correction_readers), db: Session = Depends(get_db)):
     return {"corrections": [corrections.view(db, k) for k in corrections.listing(db)], "public": corrections.is_public(db)}
 
 

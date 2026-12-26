@@ -138,14 +138,10 @@ def _place_for(e, user: User) -> dict:
 
 def _travel(rows: list[Claim], db: Session, user: User) -> list[Claim]:
     """«القفل السريع»: الشائعات الحساسة (السرية، وما يذكر أشخاصًا عاديين، والمرتبطة بتحقيق) لا تظهر لصاحب القفل حتى يرفعه."""
-    from marsad.auth.travel import hiding
+    from marsad.claims import sensitivity
 
-    if not rows or not hiding(db, user):
-        return rows
-    from marsad.org.public_api import withheld
-
-    hide = withheld(db, rows)
-    return [c for c in rows if c.id not in hide]
+    hide = sensitivity.travel_hidden(db, user, rows)
+    return [c for c in rows if c.id not in hide] if hide else rows
 
 
 def _with_names(db: Session, rows: list[dict]) -> list[dict]:
@@ -253,7 +249,7 @@ def arabizi(body: ArabiziIn, bg: BackgroundTasks, user: User = Depends(create), 
 
 
 @router.get("/claims/similar")
-def similar_claims(text: str = "", _: User = Depends(viewer), db: Session = Depends(get_db)):
+def similar_claims(text: str = "", user: User = Depends(viewer), db: Session = Depends(get_db)):
     """قبل التسجيل: النص كما سيُحفظ، وما فُهم منه (روابط، أرقام، تواريخ، ترويسة واتساب)، وشائعات مشابهة موجودة."""
     from marsad.claims.parse import parse
 
@@ -262,8 +258,21 @@ def similar_claims(text: str = "", _: User = Depends(viewer), db: Session = Depe
     info.pop("original")
     from marsad.claims.parse import checkable_sentence
 
+    from marsad.claims import sensitivity
+    from marsad.claims.senders import strip_phones
+
+    # «سيُحفظ هكذا» يعرض ما سيُحفظ فعلًا (r6 #4): دون أرقام الهواتف، والمرسل «المرسل 1» لا اسمه ورقمه
+    stored, _n = strip_phones(info["clean"]) if info.get("clean") else ("", 0)
+    if stored and len(stored) >= 10:
+        info["clean"] = stored
+    wa = info.get("whatsapp")
+    if wa:
+        labels = {x: f"المرسل {i}" for i, x in enumerate(wa.get("senders") or [wa.get("sender")], 1) if x}
+        info["whatsapp"] = {**wa, "sender": labels.get(wa.get("sender") or "", "المرسل 1"), "senders": list(labels.values())}
+    sim = core.similar_claims(db, text[:20000])
+    hide = sensitivity.travel_filter_ids(db, user, [s.get("id") for s in sim])  # «القفل السريع» (r3 #3)
     return {**info, "first_seen": fs.isoformat() if fs else None, "length": len(" ".join(info["clean"].split())),
-            "similar": core.similar_claims(db, text[:20000]), "checkable": checkable_sentence(text[:5000])}
+            "similar": [s for s in sim if s.get("id") not in hide], "checkable": checkable_sentence(info["clean"][:5000])}
 
 
 from marsad.api.claims_standards import register as _register_standards  # noqa: E402
@@ -608,6 +617,10 @@ class ApproveIn(BaseModel):
 
 @router.post("/claims/{cid}/approve")
 def approve(cid: int, body: ApproveIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from marsad.rbac.service import has_permission
+
+    if not has_permission(user, "verdicts.approve"):  # الصلاحية أولًا، قبل حالة القائمة أو وجود الشائعة (r1 #12)
+        raise HTTPException(403, "لا تملك صلاحية الاعتماد")
     c = db.get(Claim, cid) or _404()
     if body.approve:
         from marsad.desk import prepublish
@@ -646,9 +659,10 @@ def ask_engines(cid: int, body: EngineAsk, bg: BackgroundTasks, user: User = Dep
     data = {"claim": c.text, "text": "\n\n".join(x for x in [first.text[:6000] if first else "", notes] if x)}
     try:
         from marsad.agents.permissions import claim_sensitivity  # «اسمح / اسأل / امنع»: حساسية الشائعة (O2)
+        from marsad.claims import sensitivity
 
         b = engines.create_batch(db, user, "classify_verdict", data, body.mode, body.engine_ids, body.merge_engine_id,
-                                 sensitivity=claim_sensitivity(c))
+                                 case_id=sensitivity.case_id(db, c), sensitivity=claim_sensitivity(c, db))
     except engines.EngineError as e:
         raise HTTPException(422, str(e)) from None
     c.meta = {**(c.meta or {}), "engine_batches": [*(c.meta or {}).get("engine_batches", []), b.id]}

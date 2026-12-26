@@ -235,7 +235,16 @@ def put_tip(body: TipIn, user: User = Depends(editor), db: Session = Depends(get
 
 
 class PrivacyFlagIn(BaseModel):
-    private_people: bool
+    private_people: bool | None = None
+    confidential: bool | None = None  # «سرية» (r3 #1): لا تخرج إلى أي مخرج عام، والسحابي «اسأل» بقواعد المساعد
+
+
+def _sens_view(db: Session, c) -> dict:
+    from marsad.claims import sensitivity
+
+    f = sensitivity.of(db, c)
+    return {"confidential": "secret" in f, "case_linked": "case" in f, "sample": "sample" in f,
+            "labels": [sensitivity.REASON_AR[k] for k in ("case", "secret", "private_people", "sample") if k in f]}
 
 
 @router.get("/claims/{cid}/privacy")
@@ -248,20 +257,35 @@ def get_claim_privacy(cid: int, _: User = Depends(viewer), db: Session = Depends
     v = current_verdict(c)  # نص الشائعة وشرح الحكم معًا: الاسم في الشرح يخرج في الردود أيضًا (r1 B2)
     # دون حكم بعد: نص الشائعة وحده (كان التعبير يُقيَّم قبل الشرط فيرفع 500 لكل شائعة جديدة — r3 B1)
     sus = privacy.scan(c.text) + [{**f, "part": "شرح الحكم"} for f in (privacy.scan(v.explanation or "") if v is not None else [])]
-    return {"private_people": privacy.is_private(c), "suspects": sus}
+    return {"private_people": privacy.is_private(c), "suspects": sus, **_sens_view(db, c)}
 
 
 @router.put("/claims/{cid}/privacy")
 def put_claim_privacy(cid: int, body: PrivacyFlagIn, user: User = Depends(writer), db: Session = Depends(get_db)):
-    """«يذكر أشخاصًا عاديين»: تُحذف أسماؤهم تلقائيًا من كل ما يُنشر عن الشائعة (النشرة والصفحة العامة)."""
+    """«يذكر أشخاصًا عاديين»: تُحذف أسماؤهم تلقائيًا من كل ما يُنشر عن الشائعة (النشرة والصفحة العامة).
+    «سرية»: يضعها من يعمل على الشائعة، ويرفعها المحرّر وحده (r3 #1)، وكلاهما في سجل العمليات."""
     from marsad.observatory import privacy
+    from marsad.rbac.service import effective_permissions
 
     c = _claim(db, cid)
-    before = privacy.is_private(c)
-    c.meta = {**(c.meta or {}), privacy.PRIVATE_FLAG: body.private_people}
-    record(db, user, "claim.privacy", "claim", str(c.id), {"private_people": before}, {"private_people": body.private_people})
+    if body.private_people is not None:
+        before = privacy.is_private(c)
+        c.meta = {**(c.meta or {}), privacy.PRIVATE_FLAG: body.private_people}
+        record(db, user, "claim.privacy", "claim", str(c.id), {"private_people": before}, {"private_people": body.private_people})
+    if body.confidential is not None:
+        before = bool((c.meta or {}).get("confidential"))
+        if before and not body.confidential and "verdicts.approve" not in effective_permissions(user):
+            raise HTTPException(403, "يرفع علامة «سرية» المحرّر وحده.")
+        if before != body.confidential:
+            meta = {**(c.meta or {})}
+            if body.confidential:
+                meta["confidential"] = True
+            else:
+                meta.pop("confidential", None)
+            c.meta = meta
+            record(db, user, "claim.confidential", "claim", str(c.id), {"confidential": before}, {"confidential": body.confidential})
     db.commit()
-    return {"private_people": body.private_people, "suspects": privacy.scan(c.text)}
+    return {"private_people": privacy.is_private(c), "suspects": privacy.scan(c.text), **_sens_view(db, c)}
 
 
 @router.delete("/observatory/bulletins/{bid}")

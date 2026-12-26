@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 from marsad.agents import permissions as perm
 from marsad.agents import tools as T
 from marsad.audit import record
+from marsad.claims import sensitivity
 from marsad.db import utcnow
 from marsad.engines import prompts
 from marsad.models import User
@@ -195,9 +196,9 @@ def propose(db: Session, user: User, c, *, agent_id: int | None = None, mode: st
                             created_by=user.id, status="proposing")
     if not basic_only:
         data = {"claim": c.text, "text": _claim_text(db, c), "guide": guide(db, a, tools, max_steps)}
-        case_id = (c.meta or {}).get("case_id")
+        case_id = sensitivity.case_id(db, c)  # من البيانات نفسها: صفحة أو دليل من تحقيق (r3 #1)
         b = engines.create_batch(db, user, PLAN_TASK, data, mode, engine_ids or _engine_ids(db, a), None,
-                                 case_id=int(case_id) if case_id else None, sensitivity=perm.claim_sensitivity(c),
+                                 case_id=case_id, sensitivity=perm.claim_sensitivity(c, db),
                                  agent=agent_dict(a), cloud_reason=cloud_reason)
         b.merge_engine_id = None  # الخطط تُعرض جنبًا إلى جنب والصحفي يختار، لا دمج
         plan.batch_id = b.id
@@ -245,6 +246,11 @@ def _clean_params(tool: str, params) -> dict:
     for k, v in params.items():
         if k in allowed and isinstance(v, (str, int, float)):
             out[k] = str(v)[:500] if isinstance(v, str) else v
+    if "media_id" in out:  # رقم ملف صحيح فقط (r3 #4): «abc» كان يرفع خطأ 500
+        try:
+            out["media_id"] = int(str(out["media_id"]).strip())
+        except ValueError:
+            out.pop("media_id")
     return out
 
 
@@ -259,8 +265,13 @@ def normalize(out: dict | None, tools: list[str], max_steps: int) -> tuple[list[
         if tool not in tools:
             dropped.append(tool or "—")
             continue
-        steps.append({"tool": tool, "title": str(s.get("title") or T.tool_name(tool))[:200],
-                      "why": str(s.get("why") or "")[:400], "params": _clean_params(tool, s.get("params"))})
+        params = _clean_params(tool, s.get("params"))
+        step = {"tool": tool, "title": str(s.get("title") or T.tool_name(tool))[:200],
+                "why": str(s.get("why") or "")[:400], "params": params}
+        if tool == "link_check" and params.get("url") and params.get("mode") != "archive":
+            # رابط كتبه المحرك (قد يُبنى من نص سري): «دون فتح» حتى يختار الصحفي غيرها في «عدّلها» (r3 #5)
+            params["mode"], step["ai_url"] = "offline", True
+        steps.append(step)
     if len(steps) > max_steps:
         dropped += [f"خطوات زائدة ({len(steps) - max_steps})"]
         steps = steps[:max_steps]
@@ -365,8 +376,32 @@ def run_step(db: Session, user: User, plan: VerificationPlan, c, n: int) -> dict
     s["by"], s["at"] = user.id, utcnow().isoformat()
     _save(plan, s)
     record(db, user, "plan.step_run", "claim", str(c.id), None,
-           {"plan_id": plan.id, "step": n, "tool": s["tool"], "status": s["status"]})
+           {"plan_id": plan.id, "step": n, "tool": s["tool"], "status": s["status"], **_opened(s, res)})
     return s
+
+
+def _opened(s: dict, res: dict) -> dict:
+    """ما فتحه البرنامج في هذه الخطوة، لسجل العمليات (r3 #15): المواقع وطريقة الفتح، دون نص الشائعة."""
+    from urllib.parse import urlsplit
+
+    d = (res or {}).get("details") or {}
+    if s["tool"] == "link_check" and d.get("link_check"):
+        r = d["link_check"]
+        hosts = [h.get("host") for h in r.get("hops") or [] if h.get("host")]
+        try:
+            first = (urlsplit(r.get("url") or "").hostname or "").lower()
+        except ValueError:
+            first = ""
+        return {"mode": r.get("mode", ""), "hosts": list(dict.fromkeys([first, *hosts]))[:12] if first or hosts else [],
+                "opened": bool(r.get("opened_warning"))}
+    if s["tool"] == "link_check":
+        return {"mode": (s.get("params") or {}).get("mode", "")}
+    if s["tool"] == "weather" and d.get("weather"):
+        wr = d["weather"]
+        src = str(wr.get("source") or wr.get("source_name") or "")
+        return {"host": "cds.climate.copernicus.eu" if "era5" in src.lower() or "copernicus" in src.lower() else "archive-api.open-meteo.com",
+                "mode": "direct", "source": str(wr.get("source_name") or "")[:80]}
+    return {}
 
 
 def _ask_helper(db: Session, user: User, plan: VerificationPlan, c, s: dict, main: dict | None) -> dict:
@@ -381,9 +416,9 @@ def _ask_helper(db: Session, user: User, plan: VerificationPlan, c, s: dict, mai
     layered = {"name": h.name, "layers": [x for x in [(main or {}).get("rules") or [], hd["rules"]] if x]}
     task_line = f"الخطوة المطلوبة: {s.get('title')}. {s.get('why') or ''}"
     data = {"claim": c.text, "text": _claim_text(db, c), "guide": guide(db, h, [], 1).replace("أقصى عدد للخطوات: 1.", "") + "\n" + task_line}
-    case_id = (c.meta or {}).get("case_id")
-    b = engines.create_batch(db, user, STEP_TASK, data, "single", _engine_ids(db, h), None, case_id=int(case_id) if case_id else None,
-                             sensitivity=perm.claim_sensitivity(c), agent=layered)
+    case_id = sensitivity.case_id(db, c)
+    b = engines.create_batch(db, user, STEP_TASK, data, "single", _engine_ids(db, h), None, case_id=case_id,
+                             sensitivity=perm.claim_sensitivity(c, db), agent=layered)
     return {"summary": f"أُرسلت الخطوة إلى «{h.name}». ستظهر النتيجة هنا حين تكتمل.", "details": {"agent": h.name}, "batch_id": b.id}
 
 
@@ -431,6 +466,7 @@ def edit_step(db: Session, user: User, plan: VerificationPlan, c, n: int, change
             s[k] = str(changes[k] or "")[:400]
     if "params" in changes:
         s["params"] = _clean_params(tool, changes["params"])
+        s.pop("ai_url", None)  # اختار الصحفي الرابط والطريقة بنفسه
     s["status"], s["edited"] = "proposed", True
     s.pop("result", None)
     s.pop("suggestion", None)

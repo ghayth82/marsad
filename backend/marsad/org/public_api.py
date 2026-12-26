@@ -265,47 +265,22 @@ def webhook_view(db: Session, w: Webhook) -> dict:
 
 # ---------- ما لا يخرج إلى الشركاء ----------
 
-CONFIDENTIAL_FLAGS = ("confidential", "private_people")  # في meta الشائعة
+CONFIDENTIAL_FLAGS = ("confidential", "private_people")  # في meta الشائعة (للتوافق؛ الحساب كله في claims/sensitivity)
 
 
 def withheld(db: Session, claims: list) -> set[int]:
-    """شائعات لا تظهر في الواجهة العامة (/api/v1/claims): المرتبطة بتحقيق (دليل أو صفحة محفوظة من تحقيق)،
-    والمعلّمة سرية أو «تذكر أشخاصًا عاديين». تبقى كما هي داخل البرنامج."""
-    from sqlalchemy import select
+    """شائعات لا تخرج إلى الشركاء ولا إلى أي مخرج عام: المرتبطة بتحقيق (دليل أو صفحة محفوظة أو خطر قانوني من تحقيق)،
+    والمعلّمة سرية أو «تذكر أشخاصًا عاديين»، وشائعات المساحة التجريبية. تبقى كما هي داخل البرنامج."""
+    from marsad.claims import sensitivity
 
-    from marsad.models.claims import Evidence
-    from marsad.models.tools import Snapshot
-
-    ids = [c.id for c in claims]
-    if not ids:
-        return set()
-    out = {c.id for c in claims if any((c.meta or {}).get(f) for f in CONFIDENTIAL_FLAGS)}
-    out |= set(db.scalars(select(Evidence.claim_id).where(Evidence.claim_id.in_(ids), Evidence.case_id.is_not(None))))
-    out |= set(db.scalars(select(Snapshot.claim_id).where(Snapshot.claim_id.in_(ids), Snapshot.case_id.is_not(None))))
-    return out
+    return sensitivity.withheld(db, claims)
 
 
 def withheld_reasons(db: Session, claims: list) -> dict[int, str]:
     """لماذا تُحجب كل شائعة عن الشركاء، بكلمات واضحة (لمعاينة «ما يخرج إلى الشركاء»)."""
-    from sqlalchemy import select
+    from marsad.claims import sensitivity
 
-    from marsad.models.claims import Evidence
-    from marsad.models.tools import Snapshot
-
-    ids = [c.id for c in claims]
-    if not ids:
-        return {}
-    out: dict[int, str] = {}
-    for c in claims:
-        m = c.meta or {}
-        if m.get("confidential"):
-            out[c.id] = "معلّمة سرية"
-        elif m.get("private_people"):
-            out[c.id] = "تذكر أشخاصًا عاديين"
-    for cid in set(db.scalars(select(Evidence.claim_id).where(Evidence.claim_id.in_(ids), Evidence.case_id.is_not(None)))) | \
-            set(db.scalars(select(Snapshot.claim_id).where(Snapshot.claim_id.in_(ids), Snapshot.case_id.is_not(None)))):
-        out.setdefault(cid, "مرتبطة بتحقيق")
-    return out
+    return sensitivity.reasons(db, claims)
 
 
 def partner_payload(db: Session, c, v, previous=None, public=None) -> dict:

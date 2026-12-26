@@ -642,11 +642,13 @@ def test_refresh_uses_the_url_typed_by_admin(admin, monkeypatch):
 
     seen = []
 
-    def fake_get(url, **kw):
-        seen.append(url)
-        raise httpx.ConnectError("refused")
+    from marsad.monitor import fetch
 
-    monkeypatch.setattr(httpx, "get", fake_get)
+    def fake_get(url, **kw):  # الجلب عبر الطبقة الآمنة (27 ديسمبر، r3 #7)
+        seen.append(url)
+        raise fetch.FetchError.of("refused", "refused")
+
+    monkeypatch.setattr(fetch, "get", fake_get)
     r = admin.post("/api/engines/prices/refresh", json={"url": "https://mirror.example/api.json"})
     assert r.status_code == 422 and seen == ["https://mirror.example/api.json"]
     assert admin.get("/api/engines/prices").json()["url"] == "https://mirror.example/api.json"

@@ -244,7 +244,7 @@ def test_link_step_asks_for_unknown_domain_and_denies_shortener(admin, make_clie
 
     seen = []
 
-    def fake_inspect(db, url, *, network=True, mode="direct"):
+    def fake_inspect(db, url, *, network=True, mode="direct", hop_check=None):
         seen.append(mode)
         return {"url": url, "final": url, "final_host": "x", "domain": links.registrable(links.host_of(url)), "short": False, "hops": [],
                 "age": {"ok": False}, "lookalikes": [], "signals": [], "grade": "مؤشر", "archive": "", "offline": False, "mode": mode,

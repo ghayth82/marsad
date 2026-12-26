@@ -138,7 +138,11 @@ def agent_out(a: VerificationAgent, full: bool = True) -> dict:
 
 @router.get("/agents")
 def list_agents(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    from marsad.rbac.service import effective_permissions
+
     admin = has_permission(user, "engines.manage")
+    if not admin and not {"claims.create", "verdicts.propose", "verdicts.approve", "monitor.view"} & effective_permissions(user):
+        raise HTTPException(403, "لا تملك صلاحية لهذه الصفحة. اطلبها من المدير.")  # المتدرّب والمعلّم (r3 #16)
     q = select(VerificationAgent).order_by(VerificationAgent.builtin.desc(), VerificationAgent.name)
     if not admin:
         q = q.where(VerificationAgent.enabled.is_(True))

@@ -389,10 +389,13 @@ def register(router: APIRouter) -> None:
 
             try:
                 # المسودة جاهزة دونه، فلا ينتظره أحد: انقطاع الشبكة يُنتظر (مهمة خلفية)
-                b = engines.create_batch(db, user, "refine_statement", {"text": text, "claim": c.text}, background=True)
+                from marsad.agents import permissions as perm
+
+                b = engines.create_batch(db, user, "refine_statement", {"text": text, "claim": c.text}, background=True,
+                                         sensitivity=perm.claim_sensitivity(c, db))  # حساسية الشائعة (r3 #1)
                 stt["batch_id"] = b.id
                 bg.add_task(engines.execute_batch, b.id)  # بعد حفظ الطلب
-            except engines.EngineError as e:
+            except (engines.EngineError, perm.PermissionError_) as e:
                 msg = f"لم يُرسل إلى المساعد الذكي: {e} المسودة جاهزة دونه."
         c.meta = {**(c.meta or {}), "statement": stt}
         record(db, user, "statement.draft", "claim", str(cid), None, {"ai": bool(stt["batch_id"])})

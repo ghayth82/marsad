@@ -145,12 +145,38 @@ def _claim_material(db: Session, cid: int) -> dict | None:
         if conf in ("described", "internal"):
             secret += [x for x in [(e.data or {}).get("source_name", ""), *name_candidates(f"{e.title}\n{e.note}")] if x]
     label = pending[-1].label if pending else (c.verdicts[-1].label if c.verdicts else "")
-    return {"text": text, "hash_text": c.text, "corpus": "\n".join(x for x in corpus if x), "images": images,
+    return {"text": text, "hash_text": _claim_hash_text(db, c, pending), "legacy_hash_text": c.text,
+            "has_pending": bool(pending), "corpus": "\n".join(x for x in corpus if x), "images": images,
             "speaker": c.speaker or "", "linked_contacts": _contact_entities(db, "claim", cid),
             "public_text": "\n".join(public), "claim_text": c.text, "label": label, "named_sources": len(named),
             "secondary_only": bool(named) and all((e.data or {}).get("source_level") == "secondary" for e in named),
             "has_media": bool(images) or any((e.data or {}).get("media_id") or (e.data or {}).get("image_sha") for e in c.evidence),
             "secret_names": secret}
+
+
+def _claim_hash_text(db: Session, c, pending: list) -> str:
+    """ما يُفحص تغيّره بعد إكمال القائمة (r1 #4): نص الشائعة، وحكم ما سيُعتمد وشرحه (المقترح، أو المعتمد إن لم يُقترح جديد)،
+    و«كيف تحققنا». تصحيح بشرح أو حكم جديد يطلب القائمة من جديد، لا تغيير نص الشائعة وحده."""
+    src = pending or [v for v in c.verdicts if v.status == "approved"][-1:]
+    parts = [c.text] + [f"{v.label}|{v.sublabel or ''}|{v.explanation or ''}" for v in src]
+    try:
+        from marsad.models.observatory import VerificationNote
+
+        n = db.scalar(select(VerificationNote).where(VerificationNote.claim_id == c.id).order_by(VerificationNote.id.desc()).limit(1))
+        if n is not None and (n.text or "").strip():
+            parts.append(n.text)
+    except Exception:  # noqa: BLE001 — «كيف تحققنا» اختياري
+        pass
+    return "\n\x00".join(parts)
+
+
+def is_stale(p, m: dict) -> bool:
+    """تغيّر ما فُحص بعد إكمال القائمة؟ القوائم المكتملة قبل 27 ديسمبر حُفظت ببصمة نص الشائعة وحده: تبقى صالحة ما لم يُقترح حكم جديد."""
+    if not (p and p.outcome and p.text_hash):
+        return False
+    if p.text_hash == text_hash(m["hash_text"]):
+        return False
+    return not (m.get("legacy_hash_text") is not None and not m.get("has_pending") and p.text_hash == text_hash(m["legacy_hash_text"]))
 
 
 def _draft_material(db: Session, did: int) -> dict | None:
@@ -476,7 +502,7 @@ def required(db: Session, kind: str, tid: int) -> dict | None:
     if m is None:
         return None
     p = get(db, kind, tid)
-    stale = bool(p and p.outcome and p.text_hash and p.text_hash != text_hash(m["hash_text"]))
+    stale = is_stale(p, m)
     if p is not None and p.outcome and not stale:
         return None
     what = "اعتماد الحكم" if kind == "claim" else "التصدير"
@@ -573,7 +599,7 @@ def view(db: Session, kind: str, tid: int, m: dict) -> dict:
                       "at": s.get("at") if s.get("done") else None, "hints": [h for h in hs if h["item"] == i["key"]],
                       "na": na.get(i["key"], "")})
     other = [h for h in hs if h["item"] not in keys]
-    stale = bool(p and p.outcome and p.text_hash and p.text_hash != text_hash(m["hash_text"]))
+    stale = is_stale(p, m)
     outcome = (p.outcome if p else "") if not stale else ""
     return {"kind": kind, "target_id": tid, "mode": st["mode"], "disclaimer": DISCLAIMER, "items": items, "other_hints": other,
             "hint_count": len(hs), "outcome": outcome, "stale": stale, "reason": p.reason if p and outcome == "override" else "",

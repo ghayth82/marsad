@@ -154,7 +154,11 @@ def _run_search_archive(db, user, p, c, agent, ctx):
     from marsad.search import search
 
     q = (p.get("query") or c.text)[:2000]
-    sims = [s for s in similar_claims(db, q, limit=6) if s["id"] != c.id][:5]
+    from marsad.claims import sensitivity
+
+    sims = [s for s in similar_claims(db, q, limit=6) if s["id"] != c.id]
+    hide = sensitivity.travel_filter_ids(db, user, [s["id"] for s in sims])  # «القفل السريع» (r3 #3)
+    sims = [s for s in sims if s["id"] not in hide][:5]
     rows, total, _ = search(db, q[:200], limit=5)
     items = [{"id": i.id, "title": i.title or "(دون عنوان)", "url": i.url, "source": i.source.title if i.source else ""} for i in rows]
     summary = f"{count_ar(len(sims), 'claim')} مشابهة في الأرشيف، و{count_ar(len(items), NEWS)} مرصودة."
@@ -222,21 +226,73 @@ def _run_link_check(db, user, p, c, agent, ctx):
         raise ToolError("لا رابط في الشائعة: اكتبه في «عدّلها».")
     mode = p.get("mode") if p.get("mode") in links.MODES else "direct"
     note = ""
-    host = _host(links.normalize_url(url))
+    full = links.normalize_url(url)
+    host = _host(full)
+    leak = carries_claim_text(c, full)
+    card = {**ctx, "url": full[:500], "mode": mode, "mode_ar": links.MODES.get(mode, mode)}
+    if leak:
+        card["warning"] = LEAK_WARNING
     if mode == "direct":
         try:
-            perm.check(db, user, "fetch_url", host, agent=agent, context=ctx)
+            perm.check(db, user, "fetch_url", host, agent=agent, context=card)
+            if leak:  # رابط يحمل نص الشائعة: يُسأل الصحفي ولو كان الموقع مسموحًا (r3 #5)
+                _ask_anyway(db, user, host, agent, card)
         except perm.Denied as e:
             mode, note = "offline", f"{e} فحصناه «دون فتح» بدلًا من ذلك."
     elif mode == "archive":
-        perm.check(db, user, "fetch_url", "web.archive.org", agent=agent, context=ctx)
+        perm.check(db, user, "fetch_url", "web.archive.org", agent=agent, context=card)
+
+    def hop(next_url: str) -> str | None:
+        """كل تحويل إلى موقع آخر يُفحص بالقواعد من جديد (r3 #5): «امنع» يوقف السلسلة، و«اسأل» يطلب الإذن."""
+        h = _host(next_url)
+        if not h or h == host:
+            return None
+        hop_card = {**card, "url": next_url[:500], "via": host}
+        try:
+            perm.check(db, user, "fetch_url", h, agent=agent, context=hop_card)
+        except perm.Denied as e:
+            return f"توقف الفحص عند التحويل إلى «{h}»: {e}"
+        return None
+
     try:
-        r = links.inspect(db, url, mode=mode)
+        r = links.inspect(db, url, mode=mode, hop_check=hop)
     except links.LinkError as e:
         raise ToolError(str(e)) from None
+    r["carries_claim_text"] = leak
     s = links.summary(r)
     ev = _ev(s, r["note"], url=r["url"], kind="check", data={"link_check": r})
     return {"summary": s + (f" ({note})" if note else ""), "details": {"link_check": r, "note": note}, "evidence": ev}
+
+
+LEAK_WARNING = "في الرابط كلمات من نص الشائعة أو أدلتها: فتحه يرسلها إلى صاحب الموقع."
+
+
+def carries_claim_text(c, url: str) -> bool:
+    """هل في عنوان الرابط (مساره أو استعلامه) قطعة من نص الشائعة؟ رابط كتبه المحرك قد يحمل نصًا سريًا إلى موقع خارجي."""
+    from urllib.parse import unquote_plus
+
+    from marsad.text import normalize_ar
+
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    tail = normalize_ar(unquote_plus(f"{parts.path} {parts.query} {parts.fragment}")).replace("+", " ")
+    if len(tail) < 8:
+        return False
+    words = [w for w in normalize_ar(c.text or "").split() if len(w) >= 3]
+    for i in range(max(0, len(words) - 1)):  # كلمتان متتاليتان من الشائعة
+        if f"{words[i]} {words[i + 1]}" in tail or f"{words[i]}{words[i + 1]}" in tail.replace(" ", ""):
+            return True
+    return any(len(w) >= 6 and w in tail for w in words if not w.isascii())
+
+
+def _ask_anyway(db, user, host: str, agent, card: dict) -> None:
+    """«اسأل» حتى لموقع مسموح: موافقة «مرة واحدة» لهذا الموقع وحدها تسوّيه (لا «دائمًا لهذا»)."""
+    if user is None:
+        raise perm.Denied("رابط يحمل نص الشائعة يحتاج موافقة صحفي، ولا أحد يجيب الآن.", "fetch_url", host)
+    if perm._settled(db, user, "fetch_url", host, True, allow_always=False) is None:
+        raise perm.NeedsPermission(perm.request("fetch_url", host, agent=agent, context=card, locked=True))
 
 
 def _run_weather(db, user, p, c, agent, ctx):
@@ -285,11 +341,17 @@ def _run_seen_before(db, user, p, c, agent, ctx):
             m = db.get(MediaFile, int(p["media_id"]))
         except (TypeError, ValueError):
             m = None
-        if m is None:
+        from marsad.api.labs import can_see
+
+        if m is None or m.kind == "keyframe" or not can_see(db, m, user):  # مادة تحقيق لا يعمل عليه: كأنها غير موجودة (r3 #4)
             raise ToolError("الملف غير موجود في المختبر")
         rows = seen.for_media(db, m, exclude_claim=c.id)
     else:
         rows = [r for r in seen.text_seen_before(db, c.text, limit=4) if r["claim_id"] != c.id]
+    from marsad.claims import sensitivity
+
+    hide = sensitivity.travel_filter_ids(db, user, [r.get("claim_id") for r in rows])  # «القفل السريع» (r3 #3)
+    rows = [r for r in rows if r.get("claim_id") not in hide]
     summary = ("ظهر من قبل: " + "؛ ".join(r.get("banner", "") for r in rows[:2])) if rows else "لم يمرّ على المكتب من قبل (بالنص أو البصمة)."
     ev = _ev("من خطة التحقق: ظهر من قبل في المكتب", "\n".join(f"- شائعة #{r['claim_id']} ({r.get('verdict') or 'دون حكم'})" for r in rows)) if rows else None
     return {"summary": summary, "details": {"rows": rows}, "evidence": ev}

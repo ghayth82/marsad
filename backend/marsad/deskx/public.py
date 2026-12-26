@@ -41,8 +41,9 @@ def build(db: Session, c) -> dict:
         raise ValueError("لأحكام الشائعات المعتمدة فقط")
     po = _po()
     if po is not None:
-        if po.review(db, c, v)["needs_review"]:
-            raise NotReviewed("راجع الخصوصية أولًا: في النص أسماء قد تكون لأشخاص عاديين لم يُقرَّر فيها. افتح «النشر ← فحص الخصوصية».")
+        rv = po.review(db, c, v)
+        if rv["needs_review"]:
+            raise NotReviewed(f"راجع الخصوصية أولًا. {rv['message']} افتح «النشر ← فحص الخصوصية».")
         b = po.build(db, c, v)
         return {k: b.get(k, "") for k in ("label", "label_full", "truth", "claim", "claim_short", "how", "correction", "org", "date",
                                           "link", "grade_plain", "whatsapp", "x", "share")}

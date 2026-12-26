@@ -294,7 +294,10 @@ def ai_request(db: Session, user: User, c: Claim, n: VerificationNote) -> int:
     facts.append("الشرح بالقالب:\n" + n.template_text)
     if v and v.explanation:
         facts.append("شرح الحكم كما كتبه الصحفي:\n" + v.explanation)
-    b = engines.create_batch(db, user, "explain_verification", {"claim": c.text, "text": "\n\n".join(f for f in facts if f)})
+    from marsad.agents.permissions import claim_sensitivity
+
+    b = engines.create_batch(db, user, "explain_verification", {"claim": c.text, "text": "\n\n".join(f for f in facts if f)},
+                             sensitivity=claim_sensitivity(c, db))  # حساسية الشائعة من البيانات (r3 #1)
     n.batch_id = b.id
     return b.id
 

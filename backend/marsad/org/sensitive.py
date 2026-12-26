@@ -37,10 +37,11 @@ SENSITIVE = {
     "vault.unlock_off_hours": "فتح دفتر المصادر خارج ساعات العمل",
     "federation.token_add": "رمز موجز لشريك",
     "security.second_approver": "تغيير قاعدة الموافقة الثانية",
+    "updates.trust": "تغيير مفتاح توقيع التحديثات أو قناة الإصدارات",
 }
 # ما يمكن أن يحتاج موافقة شخص ثانٍ (مطفأ افتراضيًا)
 SECOND = {"senders.grant": SENSITIVE["senders.grant"], "api.token.create": SENSITIVE["api.token.create"],
-          "privacy.cloud_unblock": SENSITIVE["privacy.cloud_unblock"]}
+          "privacy.cloud_unblock": SENSITIVE["privacy.cloud_unblock"], "updates.trust": SENSITIVE["updates.trust"]}
 EXPORT_ROWS = 1000  # تصدير بأكثر من هذا العدد من الصفوف يُعدّ «تصديرًا كبيرًا»
 WORK_HOURS = (7, 20)  # بتوقيت عمّان
 

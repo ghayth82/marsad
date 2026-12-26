@@ -71,7 +71,14 @@ def listing(db: Session, public_only: bool = False) -> list[Correction]:
     q = select(Correction).order_by(Correction.at.desc()).limit(500)
     if public_only:
         q = q.where(Correction.public.is_(True))
-    return list(db.scalars(q).all())
+    rows = list(db.scalars(q).all())
+    if public_only:  # التجريبية والمرتبطة بتحقيق والسرية لا تظهر في السجل العام (r1 #1)
+        from marsad.claims import sensitivity
+
+        claims = [c for c in (db.get(Claim, k.claim_id) for k in rows if k.claim_id) if c is not None]
+        hide = sensitivity.withheld(db, claims, private=False)
+        rows = [k for k in rows if k.claim_id not in hide]
+    return rows
 
 
 def is_public(db: Session) -> bool:

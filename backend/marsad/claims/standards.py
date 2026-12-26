@@ -188,8 +188,12 @@ def claimreview(db: Session, c: Claim, auth: dict | None = None) -> dict | None:
     from marsad.models.monitoring import Item
     from marsad.observatory import public_out
 
+    from marsad.claims import sensitivity
+
     v = current_verdict(c, approved_only=True)
     if v is None or not public_url_ok(v.published_url or ""):
+        return None
+    if sensitivity.blocks_public(db, c):  # تجريبية أو مرتبطة بتحقيق أو سرية: لا تُصدَّر (r1 #1)
         return None
     auth = auth or author(db)
     lang = claim_lang(c)
@@ -241,6 +245,11 @@ def claimreview_status(db: Session, c: Claim) -> dict:
         return {"ready": False, "missing": "لا حكم معتمد بعد.", "published_url": "", **extra}
     inherited = bool((v.meta or {}).get("published_url_from"))
     hint = {"inherited": inherited, "inherited_hint": "رابط المقال من الحكم السابق — غيّره إن نشرتم مادة جديدة." if inherited else ""}
+    from marsad.claims import sensitivity
+
+    why = sensitivity.blocks_public(db, c)
+    if why:
+        return {"ready": False, "published_url": v.published_url or "", **hint, **extra, "missing": why}
     if not public_url_ok(v.published_url or ""):
         return {"ready": False, "published_url": v.published_url or "", **hint, **extra,
                 "missing": "أضف رابط المقال المنشور على موقعكم (رابط عام يبدأ بـ https)؛ لا يُصدَّر ClaimReview دونه."}

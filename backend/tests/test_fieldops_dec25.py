@@ -475,7 +475,8 @@ def test_update_signature_and_tamper(admin, tmp_path):
     key = Ed25519PrivateKey.generate()
     pub = base64.b64encode(key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)).decode()
     assert admin.put("/api/admin/updates/keys", json={"keys": ["ليس مفتاحًا"]}).status_code == 422
-    assert admin.put("/api/admin/updates/keys", json={"keys": [pub]}).json()["public_keys"] == 1
+    assert admin.put("/api/admin/updates/keys", json={"keys": [pub]}).status_code == 403  # كلمة المرور (27 ديسمبر، r3 #9)
+    assert admin.put("/api/admin/updates/keys", json={"keys": [pub], "password": "correct-horse-1"}).json()["public_keys"] == 1
     ok = _upload(admin, _update_file(tmp_path, key=key)).json()
     assert ok["ok"] and ok["signed"]
     other = Ed25519PrivateKey.generate()
@@ -516,7 +517,8 @@ def test_release_channel_off_by_default_and_sends_nothing_identifying(admin, mon
         return R()
 
     monkeypatch.setattr(fetch, "get", get)
-    assert admin.put("/api/admin/updates/channel", json={"url": "https://releases.example/latest.json"}).status_code == 200
+    assert admin.put("/api/admin/updates/channel", json={"url": "https://releases.example/latest.json",
+                                                         "password": "correct-horse-1"}).status_code == 200
     r = admin.post("/api/admin/updates/check").json()
     assert r["channel"]["available"] and r["channel"]["latest"]["version"] == "9.9.9"
     assert seen["url"] == "https://releases.example/latest.json" and "?" not in seen["url"]

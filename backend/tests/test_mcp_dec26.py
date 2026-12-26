@@ -275,6 +275,8 @@ def test_admin_view_configs_and_try(admin):
     t = admin.post("/api/admin/mcp/try").json()
     assert {x["name"] for x in t["tools"]} >= {"check_claim"} and t["warnings"]
     created = admin.post("/api/admin/mcp/tokens", json={"name": "opencode"}).json()
-    assert created["token"] in created["configs"]["opencode"] and created["scopes"] == ["mcp.read"]
+    # الرمز في متغير بيئة لا في ملف الإعداد (27 ديسمبر، r3 #10)
+    assert created["token"] not in created["configs"]["opencode"] and created["token"] in created["configs"]["env_windows"]
+    assert created["scopes"] == ["mcp.read"]
     # الأداة لا تكتب شيئًا: لا أداة كتابة في القائمة
     assert not [x for x in t["tools"] if not x["annotations"]["readOnlyHint"]]

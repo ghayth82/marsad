@@ -237,8 +237,10 @@ def _peek_html(r: httpx.Response) -> str:
     return bytes(buf[:PEEK]).decode(r.encoding or "utf-8", errors="replace")
 
 
-def redirect_chain(url: str) -> dict:
-    """يتبع إعادة التوجيه خطوة خطوة (كل عنوان يُفحص قبل فتحه)، ولا يُشغّل JavaScript. يعيد الخطوات والعنوان النهائي."""
+def redirect_chain(url: str, hop_check=None) -> dict:
+    """يتبع إعادة التوجيه خطوة خطوة (كل عنوان يُفحص قبل فتحه)، ولا يُشغّل JavaScript. يعيد الخطوات والعنوان النهائي.
+    hop_check(url): يُسأل قبل فتح كل عنوان بعد الأول (قواعد «فتح رابط» للمساعد، r3 #5): يعيد رسالة لإيقاف السلسلة،
+    أو يرفع طلب إذن، أو None للمتابعة."""
     hops: list[dict] = []
     seen: set[str] = set()
     error = ""
@@ -250,6 +252,12 @@ def redirect_chain(url: str) -> dict:
                 error = "الرابط يعيد التوجيه في حلقة."
                 break
             seen.add(url)
+            if hop_check is not None and hops:
+                stop = hop_check(url)
+                if stop:
+                    hops.append({"url": url, "host": host_of(url), "status": None, "how": "", "error": stop, "stopped": True})
+                    error = stop
+                    break
             try:
                 fetch.check_address(url)
                 with c.stream("GET", url, headers={"Accept": "text/html,*/*;q=0.5"}) as r:
@@ -334,7 +342,7 @@ def via_archive(url: str) -> dict:
     return {"ok": True, "url": str(snap["url"]).replace("http://", "https://", 1), "date": when}
 
 
-def inspect(db: Session | None, raw: str, *, network: bool = True, mode: str = "direct") -> dict:
+def inspect(db: Session | None, raw: str, *, network: bool = True, mode: str = "direct", hop_check=None) -> dict:
     url = normalize_url(raw)
     if mode not in MODES:
         mode = "direct"
@@ -349,7 +357,7 @@ def inspect(db: Session | None, raw: str, *, network: bool = True, mode: str = "
     for t in authority_tricks(url):
         signals.append({"level": "warn", "text": t})
     archived = via_archive(url) if network and mode == "archive" else None
-    chain = redirect_chain(url) if opened else {"hops": [], "final": url, "error": "" if mode != "direct" or not network else "الفحص دون اتصال"}
+    chain = redirect_chain(url, hop_check) if opened else {"hops": [], "final": url, "error": "" if mode != "direct" or not network else "الفحص دون اتصال"}
     final = chain["final"]
     fh = host_of(final)
     dom = registrable(fh.removeprefix("www."))

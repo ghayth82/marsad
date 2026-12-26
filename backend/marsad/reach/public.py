@@ -51,6 +51,10 @@ def resolve_verdict(db: Session, path: str):
     v = dpub.approved(c)
     if v is None:
         return None
+    from marsad.claims import sensitivity
+
+    if sensitivity.blocks_public(db, c):  # تجريبية أو مرتبطة بتحقيق أو سرية (r1 #1، r3 #1)
+        return None
     return c, v, p
 
 

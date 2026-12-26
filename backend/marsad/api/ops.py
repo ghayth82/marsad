@@ -197,14 +197,35 @@ def update_rollback(body: PasswordIn, actor: User = Depends(manage_system), db: 
 
 class ChannelIn(BaseModel):
     url: str = Field("", max_length=500)
+    password: str = Field("", max_length=500)
+
+
+def _trust_change(db: Session, actor: User, password: str, summary: str, payload: dict) -> None:
+    """مفتاح التوقيع وقناة الإصدارات هما ما يقرر أي ملف يُقبل تحديثًا (r3 #9): كلمة المرور، وموافقة ثانية إن فعّلها المدير،
+    وتنبيه لمن يراقب العمليات الحساسة."""
+    from marsad.org import sensitive
+
+    _password(actor, password)
+    sensitive.gate(db, actor, "updates.trust", summary, payload)
+    sensitive.alert(db, actor, "updates.trust", summary)
 
 
 @router.put("/api/admin/updates/channel")
 def update_channel(body: ChannelIn, actor: User = Depends(manage_system), db: Session = Depends(get_db)):
     from marsad.ops import updates
+    from marsad.org import sensitive
 
+    url = (body.url or "").strip()
+    if url and not url.startswith("https://"):
+        _err(updates.UpdateError("رابط قناة الإصدارات يبدأ بـ https://، أو اتركه فارغًا لإيقاف التحقق."))
+    if url != (updates.channel_url(db) or ""):
+        try:
+            _trust_change(db, actor, body.password, f"قناة الإصدارات: {url or 'إيقاف التحقق'}"[:300], {"url": url})
+        except sensitive.NeedsApproval as e:
+            db.commit()
+            return sensitive.accepted(e)
     try:
-        updates.set_channel(db, body.url, actor)
+        updates.set_channel(db, url, actor)
     except updates.UpdateError as e:
         _err(e)
     db.commit()
@@ -222,14 +243,24 @@ def update_check(_: User = Depends(manage_system), db: Session = Depends(get_db)
 
 class KeysIn(BaseModel):
     keys: list[str] = Field(default_factory=list, max_length=5)
+    password: str = Field("", max_length=500)
 
 
 @router.put("/api/admin/updates/keys")
 def update_keys(body: KeysIn, actor: User = Depends(manage_system), db: Session = Depends(get_db)):
     from marsad.ops import updates
+    from marsad.org import sensitive
 
+    keys = [k.strip() for k in body.keys if k and k.strip()]
+    if keys != [k for k in updates.public_keys(db) if k not in updates.builtin_keys()]:
+        what = f"مفاتيح توقيع التحديث: {len(keys)}" + (" (إزالة كل المفاتيح: يُقبل الملف بمطابقة البصمة وحدها)" if not keys else "")
+        try:
+            _trust_change(db, actor, body.password, what, {"keys": keys})
+        except sensitive.NeedsApproval as e:
+            db.commit()
+            return sensitive.accepted(e)
     try:
-        updates.set_public_keys(db, body.keys, actor)
+        updates.set_public_keys(db, keys, actor)
     except updates.UpdateError as e:
         _err(e)
     db.commit()

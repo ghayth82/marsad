@@ -41,7 +41,7 @@ def _items(db: Session, q: str, limit: int) -> tuple[list[dict], int]:
              "link": f"/live?item={i.id}"} for i in rows], total
 
 
-def _claims(db: Session, q: str, nq: str, limit: int) -> list[dict]:
+def _claims(db: Session, q: str, nq: str, limit: int, user: User | None = None) -> list[dict]:
     from marsad.models.claims import Claim
 
     hit = search.search_ids("claims", q, sort=["created_ts:desc"], limit=limit)
@@ -51,10 +51,14 @@ def _claims(db: Session, q: str, nq: str, limit: int) -> list[dict]:
         # النص أو الأدلة أو الأحكام (نص البحث الموحّد للادّعاء)
         conds = [search.term_match([Claim.norm, Claim.search_norm], t) for t in search_terms(nq)]
         rows = db.scalars(select(Claim).where(*conds).order_by(Claim.created_at.desc()).limit(limit)).all()
+    from marsad.claims import sensitivity
     from marsad.claims.core import current_verdict
 
+    hide = sensitivity.travel_hidden(db, user, list(rows))  # «القفل السريع»: لا يظهر المخفي في البحث العام (r3 #3)
     out = []
     for c in rows:
+        if c.id in hide:
+            continue
         v = current_verdict(c)
         out.append({"id": c.id, "title": c.text[:200], "sub": c.speaker or "", "at": c.created_at.isoformat() if c.created_at else None,
                     "link": f"/claims/{c.id}", "verdict": None if v is None else
@@ -120,14 +124,16 @@ def _sources(db: Session, nq: str, limit: int) -> tuple[list[dict], int]:
     return out, total
 
 
-def _media(db: Session, q: str, limit: int) -> list[dict]:
+def _media(db: Session, q: str, limit: int, user: User | None = None) -> list[dict]:
+    from marsad.api.labs import can_see
     from marsad.models.labs import MediaFile
 
     words = [w for w in q.lower().split() if w]
     stmt = select(MediaFile).where(MediaFile.kind != "keyframe")
     for w in words:
         stmt = stmt.where(MediaFile.filename.icontains(w, autoescape=True))
-    rows = db.scalars(stmt.order_by(MediaFile.id.desc()).limit(limit)).all()
+    rows = [m for m in db.scalars(stmt.order_by(MediaFile.id.desc()).limit(limit * 3)).all()
+            if can_see(db, m, user)][:limit]  # مادة تحقيق: لفريقه وحده، حتى أسماء ملفاتها
     kinds = {"image": "صورة", "video": "فيديو", "audio": "تسجيل صوتي"}
     return [{"id": m.id, "title": m.filename or f"ملف {m.id}", "sub": kinds.get(m.kind, ""),
              "at": m.seen_at.isoformat() if getattr(m, "seen_at", None) else None,
@@ -152,7 +158,7 @@ def search_all(q: str = "", limit: int = PER_TYPE, user: User = Depends(current_
         rows, total = _items(db, q, limit)
         add("items", "أخبار", rows, f"/live?q={quote(q)}", total)
     if {"monitor.view", "claims.create", "verdicts.approve"} & perms:
-        add("claims", "الشائعات", _claims(db, q, nq, limit), f"/rumors?q={quote(q)}")
+        add("claims", "الشائعات", _claims(db, q, nq, limit, user), f"/rumors?q={quote(q)}")
     add("cases", "تحقيقات", _cases(db, user, nq, limit), "/cases")  # فرق التحقيق: لكل مستخدم ما هو عضو فيه
     if "monitor.view" in perms:
         add("entities", "أشخاص وجهات", _entities(db, q, nq, limit), f"/entities?q={quote(q)}")
@@ -161,6 +167,6 @@ def search_all(q: str = "", limit: int = PER_TYPE, user: User = Depends(current_
         rows, total = _sources(db, nq, limit)
         add("sources", "مصادر وجهات", rows, f"/sources?q={quote(q)}", total)
     if "labs.use" in perms:
-        add("media", "ملفات فُحصت", _media(db, q, limit), "/media-lab")
+        add("media", "ملفات فُحصت", _media(db, q, limit, user), "/media-lab")
     groups = [g for g in groups if g["items"]]
     return {"q": q, "groups": groups, "total": sum(g["total"] for g in groups)}

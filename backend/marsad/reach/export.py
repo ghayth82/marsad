@@ -25,6 +25,7 @@ STATE_KEY = "reach.static_export"
 
 
 def _active_pages(db: Session):
+    from marsad.claims import sensitivity
     from marsad.deskx import public as dpub
     from marsad.models.claims import Claim
     from marsad.models.deskx import VerdictPage
@@ -36,7 +37,7 @@ def _active_pages(db: Session):
         seen.add(p.claim_id)
         c = db.get(Claim, p.claim_id)
         v = dpub.approved(c) if c else None
-        if c is not None and v is not None:
+        if c is not None and v is not None and not sensitivity.blocks_public(db, c):
             yield c, v, p
 
 

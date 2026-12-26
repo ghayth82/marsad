@@ -184,14 +184,21 @@ def refresh(db: Session, actor, url: str | None = None, fetch=None) -> dict:
         if fetch is not None:
             raw = fetch(url)
         else:
-            # لا نرسل أي بيانات تعرّف بالجهاز أو المؤسسة: طلب GET عادي باسم عام للبرنامج
-            r = httpx.get(url, timeout=httpx.Timeout(30.0, connect=10.0), follow_redirects=True,
-                          headers={"User-Agent": "marsad-catalog", "Accept": "application/json"})
-            if r.status_code >= 400:
-                raise CatalogError(f"ردّ الموقع بخطأ ({r.status_code}). {keep}")
-            if len(r.content) > MAX_BYTES:
-                raise CatalogError(f"الملف أكبر من المتوقع، فلم نعتمده. {keep}")
-            raw = r.json()
+            # طبقة الجلب الآمنة (r3 #7): كل عنوان في سلسلة التحويل يُفحص (لا عناوين داخلية ولا خدمات الجهاز)،
+            # والحجم يُقطع عند الحد دون تحميل الباقي. لا نرسل أي بيانات تعرّف بالجهاز أو المؤسسة.
+            from marsad.monitor import fetch as safe
+
+            try:
+                r = safe.get(url, check_robots=False, max_bytes=MAX_BYTES)
+            except safe.FetchError as e:
+                if e.code == "too_large":
+                    raise CatalogError(f"الملف أكبر من المتوقع، فلم نعتمده. {keep}") from None
+                if e.status and e.status >= 400:
+                    raise CatalogError(f"ردّ الموقع بخطأ ({e.status}). {keep}") from None
+                if e.code == "blocked_address":
+                    raise CatalogError(f"عنوان قائمة الأسعار يشير إلى عنوان داخلي أو محجوب، فلم يُفتح. {keep}") from None
+                raise CatalogError(f"تعذّر الوصول إلى قائمة الأسعار من هذا الجهاز (لا إنترنت أو منعه الوكيل). {keep}") from None
+            raw = json.loads(r.content)
     except CatalogError:
         raise
     except (httpx.HTTPError, OSError) as e:

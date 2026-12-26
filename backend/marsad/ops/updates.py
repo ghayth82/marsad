@@ -74,8 +74,20 @@ def _norm_fp(s: str) -> str:
 
 # ---------- المفاتيح العامة للتوقيع ----------
 
+BUILTIN_KEYS_FILE = Path(__file__).with_name("release_keys.txt")  # مفاتيح عامة مضمّنة مع البرنامج (سطر لكل مفتاح)
+
+
+def builtin_keys() -> list[str]:
+    """المفتاح العام لموقّع الإصدارات، مضمَّن مع البرنامج نفسه (r3 #9): لا يزيله أحد من الإدارة. فارغ حتى يولّده غيث."""
+    try:
+        lines = BUILTIN_KEYS_FILE.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    return [x.strip() for x in lines if x.strip() and not x.lstrip().startswith("#")]
+
+
 def public_keys(db: Session) -> list[str]:
-    return [k for k in _get(db, KEYS_KEY, []) if isinstance(k, str)]
+    return list(dict.fromkeys(builtin_keys() + [k for k in _get(db, KEYS_KEY, []) if isinstance(k, str)]))
 
 
 def set_public_keys(db: Session, keys: list[str], actor=None) -> list[str]:
@@ -152,8 +164,10 @@ def inspect(db: Session, path: Path, fingerprint: str = "") -> dict:
     keys = public_keys(db)
     signed = bool(sig and keys and _verify_sig(raw, sig, keys))
     channel = (_get(db, CHANNEL_KEY, {}) or {}).get("latest") or {}
-    published = _norm_fp(fingerprint) or next((_norm_fp(f.get("sha256", "")) for f in channel.get("files") or []
-                                                 if f.get("kind") == "update" and f.get("version", channel.get("version")) == m["version"]), "")
+    # بصمة القناة تُعرض للمقارنة ولا تُعدّ تحققًا (r3 #9): من يتحكم في القناة يتحكم في الملف وبصمته معًا
+    from_channel = next((_norm_fp(f.get("sha256", "")) for f in channel.get("files") or []
+                         if f.get("kind") == "update" and f.get("version", channel.get("version")) == m["version"]), "")
+    published = _norm_fp(fingerprint)
     fp_ok = bool(published) and published == sha
     problems = []
     if bad:
@@ -163,11 +177,14 @@ def inspect(db: Session, path: Path, fingerprint: str = "") -> dict:
     if keys and not signed:
         problems.append("التوقيع غير صحيح أو غير موجود، والبرنامج مضبوط على قبول الملفات الموقّعة فقط.")
     if not keys and not fp_ok:
-        problems.append("قارن بصمة الملف بالبصمة المنشورة مع الإصدار والصقها في الخانة: لا يُطبَّق تحديث لم تُطابَق بصمته."
+        problems.append("قارن بصمة الملف بالبصمة المنشورة مع الإصدار (من مصدر غير قناة الإصدارات نفسها) والصقها في الخانة: "
+                        "لا يُطبَّق تحديث لم تُطابَق بصمته."
                         if not published else "البصمة المنشورة لا تطابق بصمة هذا الملف: لا تطبّقه، فقد يكون تلف أو بُدّل.")
     return {"file": path.name, "sha256": sha, "fingerprint": fingerprint_ar(sha), "version": m["version"], "current": here,
             "notes": str(m.get("notes", ""))[:4000], "created_at": m.get("created_at", ""), "signed": signed,
-            "fingerprint_ok": fp_ok, "files": len(m["files"]), "ok": not problems, "problems": problems}
+            "fingerprint_ok": fp_ok, "files": len(m["files"]), "ok": not problems, "problems": problems,
+            "channel_fingerprint": fingerprint_ar(from_channel) if from_channel else "",
+            "channel_match": bool(from_channel) and from_channel == sha}
 
 
 # ---------- التطبيق والرجوع ----------
@@ -312,6 +329,7 @@ def status(db: Session) -> dict:
     from marsad.config import get_settings
 
     return {"version": v, "mode": get_settings().mode, "active": active(), "public_keys": len(public_keys(db)),
+            "builtin_keys": len(builtin_keys()),
             "channel": {"url": ch.get("url", ""), "checked_at": ch.get("checked_at"), "error": ch.get("error", ""),
                         "latest": latest or None,
                         "available": bool(latest.get("version") and newer(str(latest["version"]), v["version"]))}}

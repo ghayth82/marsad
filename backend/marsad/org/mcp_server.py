@@ -438,13 +438,22 @@ def client_configs(url: str, token: str = "<الرمز>") -> dict:
     bearer = f"Bearer {token}"
     desktop = {"mcpServers": {"marsad": {"command": "npx", "args": ["-y", "mcp-remote", url, "--header", "Authorization:${MARSAD_AUTH}"],
                                          "env": {"MARSAD_AUTH": bearer}}}}
-    code = {"mcpServers": {"marsad": {"type": "http", "url": url, "headers": {"Authorization": bearer}}}}
+    # Claude Code وopencode: الرمز في متغير بيئة لا في الملف (r3 #10): ملف ‎.mcp.json كثيرًا ما يُرفع إلى Git
+    code = {"mcpServers": {"marsad": {"type": "http", "url": url, "headers": {"Authorization": "Bearer ${" + ENV_VAR + "}"}}}}
     oc = {"$schema": "https://opencode.ai/config.json",
-          "mcp": {"marsad": {"type": "remote", "url": url, "enabled": True, "oauth": False, "headers": {"Authorization": bearer}}}}
+          "mcp": {"marsad": {"type": "remote", "url": url, "enabled": True, "oauth": False,
+                             "headers": {"Authorization": "Bearer {env:" + ENV_VAR + "}"}}}}
     dump = lambda o: json.dumps(o, ensure_ascii=False, indent=2)  # noqa: E731
     return {"claude_desktop": dump(desktop), "claude_code": dump(code),
-            "claude_code_cmd": f'claude mcp add --transport http marsad {url} --header "Authorization: {bearer}"',
-            "opencode": dump(oc)}
+            "claude_code_cmd": f"claude mcp add --transport http marsad {url} --header 'Authorization: Bearer ${{{ENV_VAR}}}'",
+            "opencode": dump(oc),
+            "env_windows": f'setx {ENV_VAR} "{token}"', "env_unix": f"export {ENV_VAR}='{token}'",
+            "env_var": ENV_VAR, "git_note": GIT_NOTE}
+
+
+ENV_VAR = "MARSAD_MCP_TOKEN"
+GIT_NOTE = ("الرمز يُحفظ في متغير البيئة MARSAD_MCP_TOKEN على جهازك، لا في ملف الإعداد. لا تضع الرمز نفسه في ‎.mcp.json "
+            "ولا في opencode.json، ولا ترفع ملفًا فيه رمز إلى Git.")
 
 
 def overview(db: Session, base_url: str) -> dict:

@@ -48,8 +48,11 @@ def share_working(db: Session, actor, c: Claim, feed_ids: list[int]) -> Coalitio
     feeds = [f for f in db.scalars(select(PartnerFeed).where(PartnerFeed.id.in_(feed_ids or [-1])))]
     if not feeds:
         raise NewsroomError("اختر شريكًا واحدًا على الأقل من «المراصد الشريكة».")
-    if (c.meta or {}).get("confidential") or (c.meta or {}).get("case_id"):
-        raise NewsroomError("شائعة سرية أو مرتبطة بتحقيق: لا تُشارك.")
+    from marsad.claims import sensitivity
+
+    why = sensitivity.blocks_public(db, c)  # تحقيق، سرية، تجريبية (من البيانات نفسها)
+    if why:
+        raise NewsroomError("شائعة سرية أو مرتبطة بتحقيق أو تجريبية: لا تُشارك.")
     row = db.scalar(select(CoalitionItem).where(CoalitionItem.direction == "out", CoalitionItem.claim_id == c.id))
     text = _scrub(db, c)
     if row is None:
@@ -73,7 +76,12 @@ def export_file(db: Session, actor, feed_id: int | None = None, campaign_ids: li
     """«ملف التحالف» لشريك واحد (أو لكل من شاركناهم): ما نعمل عليه، ومؤشرات حملات اعتمد المحرّر مشاركتها."""
     from marsad.core.branding import org_display_name
 
+    from marsad.claims import sensitivity
+
     rows = db.scalars(select(CoalitionItem).where(CoalitionItem.direction == "out")).all()
+    claims = [db.get(Claim, r.claim_id) for r in rows if r.claim_id]
+    hide = sensitivity.withheld(db, [c for c in claims if c is not None], private=False)  # صارت سرية أو من تحقيق بعد المشاركة
+    rows = [r for r in rows if r.claim_id not in hide]
     working = [{"id": r.ext_id, "text": r.text, "status": r.status, "since": r.created_at.isoformat(), "updated": r.updated_at.isoformat()}
                for r in rows if feed_id is None or feed_id in (r.shared_with or [])]
     indicators = [campaign_indicators(db, cid) for cid in (campaign_ids or [])]
@@ -226,6 +234,10 @@ def campaign_indicators(db: Session, cid: int, techniques: list[str] | None = No
     c = db.get(Campaign, cid)
     if c is None:
         raise NewsroomError("الحملة غير موجودة")
+    from marsad.claims import sensitivity
+
+    if c.id in sensitivity.sample_ids(db, "campaigns"):
+        raise NewsroomError("حملة من المساحة التجريبية: لا تُشارك.")
     public = _public_accounts(db)
     posts, hidden = [], 0
     for it in (c.items or [])[:500]:

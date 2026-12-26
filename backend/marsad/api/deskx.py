@@ -733,10 +733,17 @@ class PagesIn(BaseModel):
 
 
 @router.get("/admin/public-pages")
-def pages_cfg(_: User = Depends(current_user), db: Session = Depends(get_db)):
+def pages_cfg(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """الإعداد كاملًا للمحرّر والمدير؛ لمن يعمل على الشائعات عنوان الصفحات العامة وحده (لروابط QR)، ولغيرهم لا شيء (r3 #13)."""
     from marsad.deskx import pages
 
-    return pages.settings_view(db)
+    perms = effective_permissions(user)
+    v = pages.settings_view(db)
+    if {"verdicts.approve", "system.manage", "users.manage"} & perms:
+        return v
+    if {"claims.create", "verdicts.propose", "monitor.view"} & perms:
+        return {k: v[k] for k in ("public_base", "public_base_warning", "verdict_pages", "tip_form") if k in v}
+    raise HTTPException(403, "لا تملك صلاحية لهذه الصفحة. اطلبها من المدير.")
 
 
 @router.put("/admin/public-pages")

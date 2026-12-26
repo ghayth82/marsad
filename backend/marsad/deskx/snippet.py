@@ -18,6 +18,10 @@ from marsad.deskx import public
 def build(db: Session, c, url: str = "") -> dict:
     from marsad.claims import standards
 
+    from marsad.claims import sensitivity
+
+    if sensitivity.is_sample(c):  # المقتطف يدوي كنص المشاركة؛ التجريبي وحده يُمنع (أحكامه مختلقة)
+        raise ValueError(sensitivity.blocks_public(db, c))
     b = public.build(db, c)
     v = public.approved(c)
     link = (url or "").strip() or b["link"]

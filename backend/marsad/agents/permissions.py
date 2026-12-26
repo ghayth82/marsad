@@ -212,7 +212,8 @@ def personal_rules(db: Session, user: User) -> list[AssistantGrant]:
 def _settled(db: Session, user: User, action: str, resource: str, consume: bool, allow_always: bool = True) -> str | None:
     if allow_always:
         for g in personal_rules(db, user):
-            if g.action == action and matches(db, g.resource, resource):
+            # موافقة شخصية لمورد واحد بعينه؛ نمط قديم محفوظ قبل 27 ديسمبر (مثل «**») لا يسوّي شيئًا (r3 #2)
+            if g.action == action and not any(ch in _WILD for ch in g.resource) and g.resource.lower() == resource.lower():
                 return "always"
     now = utcnow()
     g = db.scalar(select(AssistantGrant).where(
@@ -297,8 +298,8 @@ def answer(db: Session, user: User, action: str, resource: str, reply: str, cont
             raise RuleError("هذا ممنوع بقواعد المدير، فلا تسوّيه موافقة.")
         if reply == "always" and (ev["locked"] or action == "add_evidence"):
             raise RuleError("هذه القاعدة مقفلة من المدير: الموافقة «مرة واحدة» فقط.")
-        if reply == "always" and resource == "*":
-            raise RuleError("«دائمًا لهذا» لمورد محدد، لا للكل.")
+        if reply == "always":
+            resource = _exact_resource(action, resource)
         g = AssistantGrant(user_id=user.id, action=action, resource=resource, kind=reply, context=ctx,
                            expires_at=utcnow() + timedelta(minutes=ONCE_MINUTES) if reply == "once" else None)
         if reply == "always":
@@ -312,6 +313,31 @@ def answer(db: Session, user: User, action: str, resource: str, reply: str, cont
            {"action": action, "resource": resource, **ctx})
     db.flush()
     return {"reply": reply, "reply_ar": REPLIES[reply]}
+
+
+_WILD = set("*?[]@!")
+
+
+def _exact_resource(action: str, resource: str) -> str:
+    """«دائمًا لهذا» لمورد واحد بعينه (r3 #2): لا أنماط (* ? [ ] @ !) فلا تسمح ضغطة واحدة بكل شيء.
+    الإرسال السحابي: مفتاح حساسية معروف (أو اسمه العربي). فتح رابط: اسم نطاق صحيح بأحرف صغيرة."""
+    import re
+
+    r = (resource or "").strip()
+    if not r or any(ch in _WILD for ch in r):
+        raise RuleError("«دائمًا لهذا» لمورد محدد بعينه، لا لنمط أو للكل.")
+    if action == "send_cloud":
+        r = {v: k for k, v in SENSITIVITY.items()}.get(r, r)
+        if r not in SENSITIVITY:
+            raise RuleError("مورد الإرسال السحابي واحد من: عام، سري، تحقيق، أشخاص عاديون.")
+    elif action == "fetch_url":
+        r = r.lower().rstrip(".")
+        if not re.fullmatch(r"(?=.{1,253}$)([a-z0-9\u0621-\u064a-]{1,63}\.)*[a-z0-9\u0621-\u064a-]{1,63}(:\d{1,5})?", r):
+            raise RuleError("«دائمًا لهذا» لفتح الروابط: اسم موقع واحد (مثل example.com).")
+    elif action == "web_search":
+        if r not in ACTIONS["web_search"]["resources"]:
+            raise RuleError("خدمة بحث غير معروفة.")
+    return r
 
 
 def remove_personal(db: Session, user: User, gid: int) -> bool:
@@ -338,7 +364,13 @@ def catalog() -> dict:
 
 # ---------- حساسية المادة ----------
 
-def claim_sensitivity(c) -> list[str]:
+def claim_sensitivity(c, db: Session | None = None) -> list[str]:
+    """موارد «إرسال نص إلى خدمة سحابية» لهذه الشائعة. مع db تُشتق من البيانات نفسها (claims/sensitivity: روابط التحقيق
+    وعلامة «سرية» و«أشخاص عاديون»)، وهذا ما تستعمله كل المسارات (r3 #1)."""
+    if db is not None:
+        from marsad.claims import sensitivity
+
+        return sensitivity.resources(db, c)
     m = c.meta or {}
     out = []
     if m.get("case_id"):

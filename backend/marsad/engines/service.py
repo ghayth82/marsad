@@ -81,6 +81,41 @@ def month_spend(db: Session, engine_id: int) -> float:
     return round(float(total or 0.0), 6)  # تشغيلات الدمج مسجّلة كتشغيلات للمحرك أيضًا
 
 
+# حجز الكلفة المتوقعة قبل الاستدعاء (r3 #8): طلبات متزامنة كانت تمر كلها من فحص الحد ثم تتجاوزه معًا.
+# الحجز في ذاكرة العملية (البرنامج على الجهاز والخادم يعملان بعملية واحدة)، ويُفك بعد حفظ التشغيلات في القاعدة.
+_SPEND_LOCK = threading.Lock()
+_reserved: dict[int, float] = {}
+_held: dict[int, list[tuple[int, float]]] = {}  # رقم الطلب ← [(المحرك، المبلغ المحجوز)]
+_spent: dict[int, list[tuple[int, str, float]]] = {}  # رقم الطلب ← [(المحرك، اسمه، الكلفة الحقيقية)] حتى يُحفظ
+
+
+def reserve(db: Session, engine_id: int, est: float, lim: float | None, batch_id: int | None = None) -> bool:
+    """يحجز est من حد المحرك إن بقي مكان، ذريًا بين الخيوط. دون حد (محلي): يُقبل دائمًا."""
+    if lim is None:
+        return True
+    with _SPEND_LOCK:
+        if month_spend(db, engine_id) + _reserved.get(engine_id, 0.0) + (est or 0.0) > lim + 1e-9:
+            return False
+        _reserved[engine_id] = _reserved.get(engine_id, 0.0) + (est or 0.0)
+        if batch_id is not None:
+            _held.setdefault(batch_id, []).append((engine_id, est or 0.0))
+    return True
+
+
+def release(batch_id: int) -> None:
+    """يفك حجوزات الطلب بعد حفظ كلفته الحقيقية (أو فشله)."""
+    with _SPEND_LOCK:
+        for eid, amt in _held.pop(batch_id, []):
+            _reserved[eid] = max(0.0, _reserved.get(eid, 0.0) - amt)
+            if _reserved[eid] <= 1e-12:
+                _reserved.pop(eid, None)
+
+
+def reserved(engine_id: int) -> float:
+    with _SPEND_LOCK:
+        return _reserved.get(engine_id, 0.0)
+
+
 def limit_for(db: Session, e: Engine) -> float | None:
     if e.local:
         return None
@@ -325,7 +360,7 @@ def _still_within_limit(engine_id: int, est: float | None, lim: float | None):
     def check() -> bool:
         db = next(get_db())
         try:
-            return month_spend(db, engine_id) + (est or 0) <= lim
+            return month_spend(db, engine_id) + max(reserved(engine_id), est or 0) <= lim  # الحجوزات الجارية معها
         finally:
             db.close()
     return check
@@ -381,7 +416,7 @@ def _run_engines(db: Session, batch: EngineBatch, engines: list[Engine], system:
                                   prompt_version=prompt_version, model=e.model, request={"system": system, "user": user},
                                   status="error", error="أدخل سعر هذا المحرك في شاشة المحركات ليُحسب حد الإنفاق"))
             continue
-        if lim is not None and spent + (est or 0) > lim:
+        if lim is not None and (spent + (est or 0) > lim or not reserve(db, e.id, est or 0.0, lim, batch.id)):
             runs.append(EngineRun(batch_id=batch.id, engine_id=e.id, engine_name=e.name, task=task, prompt_id=prompt_id,
                                   prompt_version=prompt_version, model=e.model, request={"system": system, "user": user},
                                   status="limit", error=f"بلغ حد الإنفاق الشهري ({lim:g} $)"))
@@ -401,6 +436,9 @@ def _run_engines(db: Session, batch: EngineBatch, engines: list[Engine], system:
                                    background=bool(batch.background), may_retry=check))
                    for e, key, cap, check in allowed]
         results = [(e, f.result()) for e, f in futures]
+    # الكلفة الحقيقية لكل استدعاء ناجح تُحفظ حتى إن فشل حفظ الطلب بعدها (r3 #8): لا إنفاق غير مسجّل
+    _spent[batch.id] = [(e.id, e.name, cost(e, r["c"].input_tokens, r["c"].output_tokens, db) or 0.0)
+                        for e, r in results if r.get("ok") and not e.local]
 
     for e, r in results:
         run = EngineRun(batch_id=batch.id, engine_id=e.id, engine_name=e.name, task=task, prompt_id=prompt_id,
@@ -444,6 +482,8 @@ def execute_batch(batch_id: int) -> None:
         _run_engines(db, b, engines, system, user, p["max_tokens"], b.task, p["version"], b.task,
                      lambda out: prompts.validate(b.task, out))
         db.commit()
+        _spent.pop(batch_id, None)  # حُفظت الكلفة مع التشغيلات
+        release(batch_id)
         db.refresh(b)
         if b.mode == "multi" and b.merge_engine_id:
             ok = [r for r in b.runs if r.status == "ok"]
@@ -458,9 +498,15 @@ def execute_batch(batch_id: int) -> None:
             b.status, b.finished_at = "done", utcnow()
             db.add(MergeRun(batch_id=batch_id, merge_engine_name="—", source_run_ids=[], status="error",
                             error=f"عطل في التنفيذ: {err.__class__.__name__}"))
+            for eid, name, usd in _spent.pop(batch_id, []):  # المزوّد أجاب ودُفع له: تُسجَّل الكلفة وإن ضاع الرد
+                db.add(EngineRun(batch_id=batch_id, engine_id=eid, engine_name=name, task=b.task, prompt_id=b.task,
+                                 prompt_version="", model="", request={}, status="error", cost_usd=usd,
+                                 error="أجاب المحرك لكن تعذّر حفظ رده؛ سُجّلت كلفته في حد الإنفاق."))
             db.commit()
         raise
     finally:
+        _spent.pop(batch_id, None)
+        release(batch_id)
         db.close()
 
 

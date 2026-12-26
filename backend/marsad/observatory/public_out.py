@@ -317,13 +317,23 @@ def review(db: Session, c, v=None, built: dict | None = None) -> dict:
     from marsad.org.public_api import withheld_reasons
 
     secret = withheld_reasons(db, [c]).get(c.id, "")
-    secret = "" if secret == "تذكر أشخاصًا عاديين" else secret  # السري والمرتبط بتحقيق: لا يخرج نص قبل تأكيد صريح
+    secret = "" if secret in ("تذكر أشخاصًا عاديين", "من المساحة التجريبية") else secret  # السري والمرتبط بتحقيق: لا يخرج نص قبل تأكيد صريح
     needs = bool(open_) or ((bool(flagged) or bool(secret)) and not reviewed)
     return {"names": names, "open": len(open_), "flagged": len(flagged), "reviewed": reviewed and not open_, "needs_review": needs,
             "hash": h, "private_people": privacy.is_private(c), "secret": secret,
-            "message": "" if not needs else ("في النص أسماء قد تكون لأشخاص عاديين. قرّر في كل اسم (استبدله أو أبقِه) ثم اضغط «راجعتُ الخصوصية»."
-                                             if open_ else f"الشائعة {secret}: لا تخرج إلى الشركاء ولا النشرة. تأكد أن نشر الرد مقصود ثم اضغط «راجعتُ الخصوصية»."
-                                             if secret and not flagged else "النص تغيّر بعد آخر مراجعة. راجعه ثم اضغط «راجعتُ الخصوصية».")}
+            "message": "" if not needs else _review_message(secret, bool(open_), bool(flagged))}
+
+
+def _review_message(secret: str, open_: bool, flagged: bool) -> str:
+    """السبب الأهم أولًا (r3 #11): الشائعة المرتبطة بتحقيق أو السرية تُذكر قبل الأسماء، كي لا يظن المحرر أن التأكيد عن الأسماء وحدها."""
+    parts = []
+    if secret:
+        parts.append(f"الشائعة {secret}: لا تخرج إلى الشركاء ولا النشرة ولا صفحة عامة. تأكد أن نشر الرد يدويًا مقصود.")
+    if open_:
+        parts.append("في النص أسماء قد تكون لأشخاص عاديين. قرّر في كل اسم (استبدله أو أبقِه).")
+    elif flagged and not secret:
+        parts.append("النص تغيّر بعد آخر مراجعة. راجعه.")
+    return " ".join(parts + ["ثم اضغط «راجعتُ الخصوصية»."])
 
 
 def outputs(db: Session, c, link: str = "") -> dict:
@@ -333,8 +343,9 @@ def outputs(db: Session, c, link: str = "") -> dict:
 
 
 def require_reviewed(db: Session, c) -> None:
-    if review(db, c)["needs_review"]:
-        raise PrivacyPending("راجع الخصوصية أولًا: في النص أسماء قد تكون لأشخاص عاديين لم يُقرَّر فيها. افتح «النشر ← فحص الخصوصية».")
+    r = review(db, c)
+    if r["needs_review"]:
+        raise PrivacyPending(f"راجع الخصوصية أولًا. {r['message']} افتح «النشر ← فحص الخصوصية».")
 
 
 def decide(db: Session, user, c, name: str, by: str) -> dict:

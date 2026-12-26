@@ -620,10 +620,12 @@ def remerge(bid: int, body: MergeIn, user: User = Depends(use), db: Session = De
         raise HTTPException(409, "الدمج يحتاج مخرجين ناجحين على الأقل")
     try:
         svc.merge(db, b, _engine(db, body.merge_engine_id))
+        record(db, user, "engines.merge", "batch", str(bid), None, {"merge_engine_id": body.merge_engine_id})
+        db.commit()
     except svc.EngineError as e:
         _fail(e, 422)
-    record(db, user, "engines.merge", "batch", str(bid), None, {"merge_engine_id": body.merge_engine_id})
-    db.commit()
+    finally:
+        svc.release(bid)  # حجز الكلفة يُفك بعد حفظها (r3 #8)
     return batch_out(db, db.get(EngineBatch, bid), user)
 
 

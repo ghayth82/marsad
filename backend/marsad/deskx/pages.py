@@ -157,8 +157,11 @@ def publish(db: Session, actor: User, c: Claim) -> VerdictPage:
     v = public.approved(c)
     if v is None:
         raise PageError("الصفحة العامة لأحكام الشائعات المعتمدة فقط.")
-    if (c.meta or {}).get("confidential") or _in_confidential_case(db, c):
-        raise PageError("الشائعة مرتبطة بتحقيق سري، فلا تُنشر لها صفحة عامة.")
+    from marsad.claims import sensitivity
+
+    why = sensitivity.blocks_public(db, c)  # تحقيق، سرية، تجريبية: من البيانات نفسها (r3 #1، r1 #1)
+    if why:
+        raise PageError(why)
     public.build(db, c)  # يرفع NotReviewed إن لم تُراجَع الخصوصية
     p = _latest(db, c.id)
     if p is not None and p.status == "active" and p.verdict_id == v.id:
@@ -186,8 +189,16 @@ def revoke(db: Session, actor: User, c: Claim) -> None:
     record(db, actor, "verdict_page.revoke", "claim", str(c.id), None, {"page": p.id})
 
 
+def _blocked(db: Session, c: Claim) -> bool:
+    from marsad.claims import sensitivity
+
+    return bool(sensitivity.blocks_public(db, c))
+
+
 def _in_confidential_case(db: Session, c: Claim) -> bool:
-    return bool((c.meta or {}).get("case_id"))
+    from marsad.claims import sensitivity
+
+    return "case" in sensitivity.of(db, c)
 
 
 def _sources(db: Session, c: Claim, v=None) -> list[dict]:
@@ -243,6 +254,8 @@ def verdict_html(db: Session, token: str, count: bool = True) -> str | None:
         return None
     c = db.get(Claim, p.claim_id)
     cur = public.approved(c) if c else None
+    if c is not None and cur is not None and p.status == "active" and _blocked(db, c):  # صارت مرتبطة بتحقيق أو سرية بعد النشر
+        return _shell("الصفحة غير متاحة الآن", "<h1>الصفحة غير متاحة الآن</h1>", db=db)
     if p.status != "active" or c is None or cur is None:
         body = ("<h1>سُحب هذا الحكم</h1><p>لم تعد هذه الصفحة تعرض حكمًا. "
                 "إن كان الحكم قد صُحّح فستجد التصحيح في سجل التصحيحات.</p>"

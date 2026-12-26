@@ -26,7 +26,9 @@ def _publishable(db: Session, c) -> dict | None:
     from marsad.deskx import pages
     from marsad.reach.public import built
 
-    if (c.meta or {}).get("confidential") or (c.meta or {}).get("case_id"):
+    from marsad.claims import sensitivity
+
+    if sensitivity.blocks_public(db, c):  # تحقيق، سرية، تجريبية (من البيانات نفسها)
         return None
     p = pages.page_for(db, c)
     if p is None:

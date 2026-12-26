@@ -757,6 +757,12 @@ def public_feedback(scope: str, key: str, request: Request, helpful: str = Form(
 
     if not pages.settings(db)["verdict_pages"] or not core.settings(db)["feedback"]:
         return _html(None, db)
+    from marsad.core.public_page import public_base
+    from marsad.deskx import abuse
+
+    # من صفحة موقع آخر (نموذج مخفي يضغط عن كل زائر): لا يُعدّ (r3 #12)
+    if abuse.cross_site(request.headers, request.headers.get("host", ""), _safe_base(db, public_base)):
+        return RedirectResponse(f"/public/v/{key[:64]}", status_code=303)
     if not pages.rate_ok(client_ip(request), "feedback", 20, 60):
         back = f"/public/v/{key[:64]}?thanks=1"
         return RedirectResponse(back, status_code=303)
@@ -765,6 +771,13 @@ def public_feedback(scope: str, key: str, request: Request, helpful: str = Form(
         return _html(None, db)
     db.commit()
     return RedirectResponse(back, status_code=303)
+
+
+def _safe_base(db: Session, fn) -> str:
+    try:
+        return fn(db) or ""
+    except Exception:  # noqa: BLE001 — دون عنوان عام مضبوط يُقارن بعنوان الطلب وحده
+        return ""
 
 
 # ---------- الإضافات على كل صفحة عامة ----------

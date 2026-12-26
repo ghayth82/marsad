@@ -420,11 +420,22 @@ def claim_panel(cid: int, user: User = Depends(current_user), db: Session = Depe
 
 
 @router.get("/claims/{cid}/english")
-def claim_english(cid: int, _: User = Depends(current_user), db: Session = Depends(get_db)):
+def claim_english(cid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """المخارج الإنجليزية: لمن يرى الشائعات وحده، ولا تظهر المخفية بالقفل السريع، وتمر بفحص الخصوصية نفسه
+    الذي تمر به المخارج العربية (السرية والمرتبطة بتحقيق تحتاج «راجعتُ الخصوصية») — r1 #5."""
+    from marsad.api.claims import _travel, viewer as claims_viewer
     from marsad.newsroom import english
+    from marsad.observatory import public_out
 
+    claims_viewer(user)
+    c = _claim(db, cid)
+    if not _travel([c], db, user):
+        raise HTTPException(404, "غير موجود")
     try:
-        return english.outputs(db, _claim(db, cid))
+        public_out.require_reviewed(db, c)
+        return english.outputs(db, c)
+    except public_out.PrivacyPending as e:
+        _fail(e, 409)
     except ValueError as e:
         _fail(e, 409)
 
@@ -498,10 +509,14 @@ def handoffs(user: User = Depends(current_user), db: Session = Depends(get_db)):
     from marsad.newsroom.common import tz
 
     mine = db.scalars(select(Handoff).where(Handoff.author_id == user.id).order_by(Handoff.id.desc()).limit(10)).all()
+    staff = bool(HANDOFF_PERMS & effective_permissions(user))  # المتدرّب والمعلّم لا يرون أسماء الفريق (r1 #18)
     return {"pending": shifts.pending_for(db, user), "mine": [shifts.handoff_view(db, h) for h in mine],
-            "open": shifts.snapshot_lines(shifts.snapshot(db, user), tz(db)),
+            "open": shifts.snapshot_lines(shifts.snapshot(db, user), tz(db)) if staff else [],
             "people": [{"id": u.id, "name": u.full_name or u.email} for u in db.scalars(select(User).where(User.is_active.is_(True)).order_by(User.full_name))
-                       if u.id != user.id]}
+                       if u.id != user.id] if staff else []}
+
+
+HANDOFF_PERMS = {"claims.create", "verdicts.propose", "verdicts.approve", "monitor.view", "cases.create"}
 
 
 class HandoffIn(BaseModel):
@@ -512,6 +527,8 @@ class HandoffIn(BaseModel):
 @router.post("/handoffs")
 def create_handoff(body: HandoffIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
     from marsad.newsroom import shifts
+
+    _need(user, HANDOFF_PERMS)
 
     try:
         h = shifts.create_handoff(db, user, body.note, body.to_user_id)
