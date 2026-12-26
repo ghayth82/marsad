@@ -5,7 +5,8 @@ def test_appearance_saved_validated_and_defaulted(admin):
     c = admin
     p = c.get("/api/me").json()["preferences"]
     assert p["appearance"] == {"font": "noto", "leading": "comfy", "read_scale": 1.0, "read_width": "medium",
-                               "accent": "teal", "contrast": False, "density": "comfortable", "hints": True, "easy": False, "big": False}
+                               "accent": "teal", "contrast": False, "density": "comfortable", "hints": True, "easy": False, "big": False,
+                               "blur_graphic": True, "break_minutes": 0}
     r = c.patch("/api/me/preferences", json={"theme": "dark", "appearance": {"font": "naskh", "accent": "blue", "read_scale": 1.5}})
     assert r.status_code == 200, r.text
     p = c.get("/api/me").json()["preferences"]
