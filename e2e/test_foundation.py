@@ -146,6 +146,7 @@ def main() -> int:
         if not start_dark:
             admin.screenshot(path=SHOTS / "02-dark.png", full_page=True)
         admin.goto(f"{BASE}/me")
+        admin.evaluate("() => document.querySelectorAll('details.pref-fold').forEach((d) => { d.open = true; })")  # «تفضيلاتي» مطوية (r2 P3-7)
         admin.get_by_label("الوضع", exact=True).select_option("dark")
         expect(app).to_have_attribute("data-dark", "1")
         admin.get_by_role("button", name="أزرق", exact=True).click()

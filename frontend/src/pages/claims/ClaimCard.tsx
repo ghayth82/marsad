@@ -496,14 +496,14 @@ function Approvals({ c, onDone, setMsg, ppReady }: { c: Full; onDone: () => Prom
     }
   });
   return (
-    <div ref={boxRef} className="msg warn approvals" style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="الأحكام بانتظار الاعتماد" data-disagreement={disagree ? "1" : "0"}>
+    <div ref={boxRef} className={`approvals${disagree ? " msg warn" : ""}`} style={{ display: "flex", flexDirection: "column", gap: 8 }} aria-label="الأحكام بانتظار الاعتماد" data-disagreement={disagree ? "1" : "0"}>
       {disagree ? <>
         <b role="status">المقترحات مختلفة — القرار لك</b>
         <span>{countAr(props.length, { one: "اقتراح", two: "اقتراحان", few: "اقتراحات", many: "اقتراحًا" })} بانتظار الاعتماد بأحكام مختلفة. اختر الحكم الذي تعتمده؛ تصير البقية «مستبدَلة» ويبقى أثرها في السجل، ويُبلَّغ أصحابها.</span>
       </> : null}
       {/* «قبل النشر» في خطوة الاعتماد نفسها: «راجعتُها كلها» ضغطة واحدة، والبنود تبقى ظاهرة لمن يريدها */}
       <ChecklistToggle cid={c.id} ready={ppReady} onDone={() => setPpKey((k) => k + 1)} />
-      <PrepublishPanel key={ppKey} kind="claim" id={c.id} collapsed title="بنود «قبل النشر»" />
+      <PrepublishPanel key={ppKey} kind="claim" id={c.id} collapsed startClosed title="بنود «قبل النشر»" />
       {props.map((p) => (
         <div key={p.id} className="row" data-proposal={p.id} style={{ alignItems: "flex-start", flexWrap: "wrap" }}>
           <span className="f" style={{ minWidth: 160 }}>

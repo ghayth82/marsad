@@ -135,7 +135,7 @@ def main() -> int:
         shot(ed, "approve-2")
         ed.goto(f"{BASE}/rumors")
         ed.get_by_role("link").filter(has_text="تعطيل المدارس").first.click()
-        expect(ed.get_by_role("heading", name="قرار الصحفي")).to_be_visible(timeout=20000)
+        expect(ed.locator('section[aria-label="قرار الصحفي"]')).to_be_visible(timeout=20000)  # صندوق العمل
         shot(ed, "approve-3")
         shot(ed, "approve-4", ed.locator('section[aria-label="قرار الصحفي"]'))
         ed.get_by_role("tab", name="النشر").click()

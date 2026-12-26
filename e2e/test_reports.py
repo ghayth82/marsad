@@ -88,6 +88,7 @@ def main() -> int:
         expect(page.get_by_role("heading", name="المختبرات")).to_be_visible()
         expect(page.get_by_role("heading", name="تقييم المواقع")).to_have_count(0)
         page.goto(f"{BASE}/me")
+        page.evaluate("() => document.querySelectorAll('details.pref-fold').forEach((d) => { d.open = true; })")  # «تفضيلاتي» مطوية (r2 P3-7)
         expect(page.get_by_text("تنبيهات تيليغرام تعمل حين يضيف المدير بوت البرنامج.")).to_be_visible()
         page.goto(f"{BASE}/admin/settings")
         expect(page.get_by_label("بوت التنبيهات")).to_contain_text("@BotFather")

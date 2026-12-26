@@ -154,6 +154,7 @@ def main() -> int:
 
         # 3) رمز شخصي من «تفضيلاتي» ← إرسال كما تفعل الإضافة ← إلغاء
         page.goto(f"{BASE}/me")
+        page.evaluate("() => document.querySelectorAll('details.pref-fold').forEach((d) => { d.open = true; })")  # «تفضيلاتي» مطوية (r2 P3-7)
         sec = page.get_by_role("region", name="أرسل إلى المرصد")
         sec.get_by_label("اسم يذكّرك بمكانه").fill("متصفح المكتب")
         sec.get_by_role("button", name="أنشئ رمزًا").click()
@@ -212,6 +213,7 @@ def main() -> int:
         got = req.get(BASE + dl.get_attribute("href"))
         assert got.ok and got.body().startswith(b"%PDF") and "attachment" in got.headers["content-disposition"]
         page.goto(f"{BASE}/me")
+        page.evaluate("() => document.querySelectorAll('details.pref-fold').forEach((d) => { d.open = true; })")  # «تفضيلاتي» مطوية (r2 P3-7)
         sec = page.get_by_role("region", name="أرسل إلى المرصد")
         expect(sec.get_by_text("آخر استعمال")).to_be_visible()
         sec.get_by_role("button", name="ألغِه").click()
@@ -283,6 +285,7 @@ def main() -> int:
         expect(page.locator("[data-campaign]").get_by_role("heading", name="النص المشترك")).to_be_visible()
         no_overflow(page)
         page.goto(f"{BASE}/me")
+        page.evaluate("() => document.querySelectorAll('details.pref-fold').forEach((d) => { d.open = true; })")  # «تفضيلاتي» مطوية (r2 P3-7)
         expect(page.get_by_role("region", name="أرسل إلى المرصد")).to_be_visible()
         no_overflow(page)
         page.screenshot(path=SHOTS / "G2-07-me-390.png", full_page=True)

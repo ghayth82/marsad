@@ -192,3 +192,14 @@ def test_plans_payload_has_assistant_state_media_and_cities(admin, make_client):
     admin.put("/api/engines/settings/current", json={"default_engine_id": eid, "mode": "single", "enabled": False})
     st = admin.get(f"/api/claims/{cid}/plans").json()["assistant"]
     assert st["ready"] is False and "متوقف" in st["reason"]
+
+
+# ---------- صفحة الدعوة ----------
+
+def test_invite_info_prefills_name_typed_by_admin(admin, make_client):
+    r = admin.post("/api/admin/users", json={"email": "sara@example.com", "full_name": "سارة", "roles": [{"key": "journalist"}]})
+    tok = r.json()["invite_token"]
+    c = make_client()
+    d = c.post("/api/invite/info", json={"token": tok}).json()
+    assert d["full_name"] == "سارة" and d["learner"] is False
+    assert c.post("/api/invite/info", json={"token": "x" * 40}).json() == {"learner": False}  # رابط غير صالح: لا شيء

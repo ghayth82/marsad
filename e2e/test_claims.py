@@ -95,7 +95,7 @@ def main() -> int:
             assert req.put(f"{BASE}/api/engines/{e['id']}", headers=H, data=engine_body(e, enabled=False)).ok
         if left:
             page.reload()
-        expect(page.get_by_text("غير جاهز: لم تُختر خدمة بعد")).to_be_visible()
+        expect(page.get_by_label("قرار الصحفي").get_by_text("غير جاهز: لم تُختر خدمة بعد")).to_be_visible()  # وفي «خطة تحقق» سببها أيضًا
         expect(page.get_by_role("link", name="افتح «المساعد الذكي»")).to_have_attribute("href", "/engines")
         before = req.get(f"{BASE}/api/engines").json()["settings"]
         eids = [req.post(f"{BASE}/api/engines", headers=H, data={"name": n, "provider": "fake", "model": "fake", "options": {"fake_output": o}}).json()["id"]
@@ -162,14 +162,16 @@ def main() -> int:
         expect(page.get_by_text("حكم معتمد")).to_be_visible()
         expect(page.locator("[data-verdict-done]")).to_contain_text("مضلل")  # بعد الاعتماد: الحكم ملخّصًا ونموذج التصحيح مطوي
         expect(page.get_by_role("button", name="أرسل التصحيح للاعتماد")).to_have_count(0)
-        expect(page.locator("[data-prepublish-record]")).to_contain_text("تجاوزها")  # سجل «قبل النشر» يبقى للقراءة
+        page.get_by_role("tab", name="السجل").click()
+        expect(page.locator("[data-prepublish-record]")).to_contain_text("تجاوزها")  # سجل «قبل النشر» يبقى للقراءة في «المزيد ← السجل»
         page.get_by_role("tab", name="النشر").click()
         # ClaimReview برابط المقال المنشور فقط: دونه تنبيه، ومعه زر التنزيل (ولا عنوان داخلي في الملف)
+        page.locator("[data-web-publish] summary").click()  # «للمحرّر: النشر على الويب»
         cr = page.get_by_label("لمواقع التحقق")
         expect(cr.get_by_role("note")).to_contain_text("رابط المقال المنشور")
         cr.get_by_label("رابط المقال المنشور").fill("https://fact.example.org/2026/12/fuel-queues")
         cr.get_by_role("button", name="احفظ الرابط").click()
-        expect(cr.get_by_role("button", name="نزّل ClaimReview")).to_be_visible()
+        expect(cr.get_by_role("button", name="نزّل ملف مواقع التحقق")).to_be_visible()
         body = req.get(f"{BASE}/api/claims/{cid}").json()["claimreview"]
         assert body["url"].startswith("https://fact.example.org") and "localhost" not in str(body) and "127.0.0.1" not in str(body), body
         assert body["reviewRating"]["alternateName"] == "مجتزأ / خارج السياق"

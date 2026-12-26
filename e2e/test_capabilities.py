@@ -125,6 +125,7 @@ def main() -> int:
 
         # ---- العربية الميسّرة
         page.goto(f"{BASE}/me")
+        page.evaluate("() => document.querySelectorAll('details.pref-fold').forEach((d) => { d.open = true; })")  # «تفضيلاتي» مطوية (r2 P3-7)
         page.get_by_label("وضع العربية الميسّرة").check()
         expect(page.locator(".app[data-easy='1']")).to_have_count(1)
         page.get_by_label("وضع العربية الميسّرة").uncheck()
