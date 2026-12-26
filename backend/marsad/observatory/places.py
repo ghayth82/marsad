@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 from sqlalchemy.orm import Session
 
@@ -191,18 +192,34 @@ _TOPICS = [(t, w, _topic_rx(w), normalize_ar(w)) for t, words in TOPIC_WORDS.ite
 _OMAN = re.compile(r"سلطن[هة] عمان")
 
 
+def _needle(name: str) -> str:
+    n = normalize_ar(name)
+    return n[2:] if n.startswith("ال") and len(n) > 4 else n
+
+
+_PLACE_NEEDLES = [(g, name, rx, _needle(name)) for g, name, rx in _PLACES]
+
+
 def governorates(text: str) -> list[str]:
-    """المحافظات المذكورة فقط (بترتيب ظهورها)، بالشروط نفسها التي تستعملها البطاقة («سلطنة عمان» ليست عمّان)."""
+    return list(_governorates(text or ""))
+
+
+@lru_cache(maxsize=4096)
+def _governorates(text: str) -> tuple[str, ...]:
+    """المحافظات المذكورة فقط (بترتيب ظهورها)، بالشروط نفسها التي تستعملها البطاقة («سلطنة عمان» ليست عمّان).
+    فحص الاحتواء أولًا قبل التعبير النمطي: الإحصاءات تمرّ على آلاف الأخبار."""
     t = normalize_ar(text or "")
     t_no_oman = _OMAN.sub(" ", t)
     first: dict[str, int] = {}
-    for g, name, rx in _PLACES:
+    for g, name, rx, needle in _PLACE_NEEDLES:
+        if needle not in t:
+            continue
         src = t_no_oman if g == "عمّان" else t
         for m in rx.finditer(src):
             if _place_ok(src, m.start(), m.end(), name):
                 first[g] = min(first.get(g, m.start()), m.start())
                 break
-    return sorted(first, key=first.get)
+    return tuple(sorted(first, key=first.get))
 
 
 def suggest(text: str) -> dict:
