@@ -540,6 +540,7 @@ class VerdictIn(BaseModel):
     explanation: str
     engine_batch_id: int | None = None
     correction_reason: str = ""
+    headline: str = ""  # «العنوان المقترح» (اختياري، r5 #5): يراه المعتمِد في «ما سيُنشر» ليقيس عليه «الحقيقة أولًا»
 
 
 @router.post("/claims/{cid}/verdict")
@@ -550,6 +551,11 @@ def propose(cid: int, body: VerdictIn, user: User = Depends(create), db: Session
                             body.correction_reason, body.sublabel)
     except (core.ClaimError, PermissionError_) as e:
         raise HTTPException(422, str(e)) from None
+    if body.headline.strip() and core.pending_verdicts(c):
+        from marsad.text import clean_input
+
+        v = core.pending_verdicts(c)[-1]
+        v.meta = {**(v.meta or {}), "headline": clean_input(body.headline)[:200]}
     db.commit()
     return claim_row(c)
 

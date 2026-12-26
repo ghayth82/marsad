@@ -717,7 +717,7 @@ def verdict_view(v: Verdict, notes: dict | None = None) -> dict:
             "status": v.status, "status_ar": VERDICT_STATUS_AR.get(v.status, v.status), "author_id": v.author_id,
             "created_at": v.created_at.isoformat() if v.created_at else None, "note": n.get("note", ""),
             "no_new_evidence": bool((v.meta or {}).get("no_new_evidence")), "no_evidence": bool((v.meta or {}).get("no_evidence")),
-            "self_approved": bool((v.meta or {}).get("self_approved"))}
+            "self_approved": bool((v.meta or {}).get("self_approved")), "headline": (v.meta or {}).get("headline", "")}
 
 
 VERDICT_STATUS_AR = {"proposed": "بانتظار الاعتماد", "approved": "معتمد", "rejected": "مرفوض",

@@ -163,7 +163,7 @@ def register(router: APIRouter) -> None:
                              "top": [{"title": (e.title or "")[:200], "note": (e.note or "")[:200], "grade": e.grade, "kind": e.kind,
                                       "url": e.url} for e in sorted(c.evidence, key=lambda e: {"قاطع": 0, "مؤشر قوي": 1}.get(e.grade, 2))[:5]]},
                 "prepublish": None if pv is None else {"ready": pv["ready"], "outcome": pv["outcome"], "hint_count": pv["hint_count"],
-                                                       "done": sum(i["done"] for i in pv["items"]), "total": len(pv["items"]),
+                                                       **prepublish.counts(pv),
                                                        "hints": [h["text"] for i in pv["items"] for h in i["hints"]][:6]
                                                        + [h["text"] for h in pv["other_hints"]][:2]},
             })

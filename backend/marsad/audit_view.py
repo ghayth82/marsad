@@ -51,6 +51,7 @@ ACTIONS: dict[str, str] = {
     "foi.create": "تسجيل طلب معلومات", "foi.update": "تعديل طلب معلومات", "foi.status": "تغيير حالة طلب معلومات",
     "foi.attach": "إرفاق رد على طلب معلومات", "foi.delete": "حذف طلب معلومات", "foi.export": "تصدير تقرير طلبات المعلومات",
     "prepublish.complete": "إكمال قائمة «قبل النشر»", "prepublish.override": "تجاوز قائمة «قبل النشر» بسبب",
+    "prepublish.review_all": "«راجعتُها كلها» في قائمة «قبل النشر»",
     "prepublish.settings": "تعديل بنود قائمة «قبل النشر»",
     "translate.run": "طلب ترجمة بالمساعد الذكي", "translate.choose": "اختيار ترجمة أو تعديلها",
     "engine.create": "إضافة محرك", "engine.update": "تعديل محرك", "engine.delete": "حذف محرك",

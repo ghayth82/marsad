@@ -35,14 +35,14 @@ TOOLS: dict[str, dict] = {
                          "desc": "يطابق الأرقام في الشائعة بالأرقام الرسمية المحفوظة في البرنامج.", "params": {}},
     "link_check": {"name": "افحص الرابط", "kind": "auto",
                    "desc": "سلسلة التحويل والنطاق الحقيقي وعمره والنطاقات المقلِّدة.",
-                   "params": {"url": "الرابط", "mode": "direct (افتح من البرنامج) أو archive (عبر الأرشيف) أو offline (دون فتح)"}},
+                   "params": {"url": "الرابط", "mode": "طريقة الفحص"}},
     "weather": {"name": "طقس ذلك اليوم", "kind": "auto", "desc": "حالة الطقس في المكان والتاريخ المذكورين (مصدر يختاره المدير).",
-                "params": {"lat": "خط العرض", "lon": "خط الطول", "date": "التاريخ yyyy-mm-dd", "place": "اسم المكان"}},
+                "params": {"place": "المكان", "date": "التاريخ", "lat": "خط العرض", "lon": "خط الطول"}},
     "reverse_image": {"name": "ابحث عن أصل الصورة", "kind": "auto",
                       "desc": "روابط البحث العكسي في Google Lens وYandex وTinEye وBing لصورة لها رابط عام (لا يرسل البرنامج الصورة بنفسه).",
                       "params": {"image_url": "رابط الصورة"}},
     "seen_before": {"name": "هل ظهرت من قبل؟", "kind": "auto",
-                    "desc": "هل سبق أن مرّ النص أو الصورة على المكتب في شائعة أخرى.", "params": {"media_id": "رقم الملف في المختبر (اختياري)"}},
+                    "desc": "هل سبق أن مرّ النص أو الصورة على المكتب في شائعة أخرى.", "params": {"media_id": "الصورة أو الفيديو (اختياري)"}},
     "shadow_time": {"name": "الموقع والوقت من الظل", "kind": "manual", "desc": "يقدّر الوقت والمكان من طول الظل واتجاهه.",
                     "page": "/lab-tools/shadow", "params": {}},
     "media_lab": {"name": "افحص الصورة أو الفيديو في المختبر", "kind": "manual",
@@ -58,12 +58,33 @@ ARCHIVE_RES = {"search_archive": ["claims", "items"], "factcheck_archive": ["fac
                "official_figures": ["figures"], "seen_before": ["claims"]}
 
 
+# نوع كل معامل في «عدّلها» (r6 #6): الصحفي يختار من قائمة عربية أو تقويم أو مدينة، ولا يكتب رموزًا إنجليزية.
+# choice: [القيمة، الاسم، الشرح]؛ date: حقل التاريخ المشترك؛ place: مدينة تملأ الإحداثيات (وهي «متقدمة»)؛ media: ملف من أدلة الشائعة.
+LINK_MODE_CHOICES = [["direct", "افتحه من البرنامج", "يتبع التحويلات ويعرف تاريخ التسجيل. صاحب الرابط قد يعرف أن أحدًا فتحه، ومن أين."],
+                     ["archive", "عبر الأرشيف", "لا يصل أي طلب إلى موقع الرابط: نسأل أرشيف الإنترنت عن نسخة محفوظة."],
+                     ["offline", "دون فتح", "تحليل شكل الرابط وحده (نطاقات مقلِّدة، «@»، حروف متشابهة) دون أي طلب."]]
+FIELDS: dict[str, dict[str, dict]] = {
+    "link_check": {"url": {"type": "url"}, "mode": {"type": "choice", "choices": LINK_MODE_CHOICES, "default": "direct"}},
+    "weather": {"place": {"type": "place"}, "date": {"type": "date"}, "lat": {"type": "number", "advanced": True},
+                "lon": {"type": "number", "advanced": True}},
+    "reverse_image": {"image_url": {"type": "url"}},
+    "seen_before": {"media_id": {"type": "media"}},
+}
+
+
+def cities() -> list[dict]:
+    from marsad.labs.shadow import CITIES
+
+    return [{"name": n, "lat": la, "lon": lo} for n, la, lo in CITIES]
+
+
 class ToolError(ValueError):
     pass
 
 
 def catalog() -> list[dict]:
-    return [{"key": k, "name": v["name"], "kind": v["kind"], "desc": v["desc"], "params": v["params"]} for k, v in TOOLS.items()]
+    return [{"key": k, "name": v["name"], "kind": v["kind"], "desc": v["desc"], "params": v["params"],
+             "fields": {p: FIELDS.get(k, {}).get(p, {"type": "text"}) for p in v["params"]}} for k, v in TOOLS.items()]
 
 
 def tool_name(key: str) -> str:
@@ -75,9 +96,21 @@ def first_url(text: str) -> str:
     return m.group(0).rstrip(".,،)") if m else ""
 
 
+def _origin_evidence(e) -> bool:
+    """رابط هو «أصل الشائعة» (حيث نُشرت) لا مصدر حكمنا: ما اختاره الصحفي، أو ما جاء من بلاغ أو شريك أو «أرسل إلى المرصد»."""
+    from marsad.deskx.public import ORIGIN_TITLES
+
+    d = e.data or {}
+    if d.get("role") in ("verdict", "origin"):
+        return d["role"] == "origin"
+    return d.get("origin") in ("api", "tip", "share") or (e.title or "").startswith(ORIGIN_TITLES)
+
+
 def _claim_urls(c) -> list[str]:
+    """روابط الشائعة نفسها: في نصها، وما جاء مع الرسالة، وأدلة «أصل الشائعة». روابط أدلتنا (بيان الوزارة مثلًا) لا تدخل (r1 #9)."""
     intake = (c.meta or {}).get("intake") or {}
-    out = [first_url(c.text)] + [str(u) for u in intake.get("links") or [] if isinstance(u, str)] + [e.url for e in c.evidence if e.url]
+    out = [first_url(c.text)] + [str(u) for u in intake.get("links") or [] if isinstance(u, str)] + \
+        [e.url for e in c.evidence if e.url and _origin_evidence(e)]
     return list(dict.fromkeys(u for u in out if u))
 
 
@@ -209,10 +242,14 @@ def _run_link_check(db, user, p, c, agent, ctx):
 def _run_weather(db, user, p, c, agent, ctx):
     from marsad.deskx import weather as w
 
+    if (p.get("lat") in (None, "") or p.get("lon") in (None, "")) and p.get("place"):
+        city = next((x for x in cities() if x["name"] == str(p["place"]).strip()), None)
+        if city:
+            p["lat"], p["lon"] = city["lat"], city["lon"]
     try:
         lat, lon = float(p.get("lat")), float(p.get("lon"))
     except (TypeError, ValueError):
-        raise ToolError("أكمل المكان (خط العرض والطول) والتاريخ في «عدّلها».") from None
+        raise ToolError("اختر المكان والتاريخ في «عدّلها».") from None
     if not p.get("date"):
         raise ToolError("أكمل التاريخ في «عدّلها».")
     try:
@@ -244,7 +281,10 @@ def _run_seen_before(db, user, p, c, agent, ctx):
 
     rows: list[dict]
     if p.get("media_id"):
-        m = db.get(MediaFile, int(p["media_id"]))
+        try:
+            m = db.get(MediaFile, int(p["media_id"]))
+        except (TypeError, ValueError):
+            m = None
         if m is None:
             raise ToolError("الملف غير موجود في المختبر")
         rows = seen.for_media(db, m, exclude_claim=c.id)

@@ -516,6 +516,31 @@ def complete(db: Session, user: User, kind: str, tid: int, m: dict) -> Prepublis
     return p
 
 
+def review_all(db: Session, user: User, kind: str, tid: int, m: dict) -> PrepublishCheck:
+    """«راجعتُها كلها» (E4): يعلّم كل بند ينطبق ولم يُعلَّم باسم المحرّر، ثم يُكمل القائمة. البنود تبقى ظاهرة،
+    وما علّمه زميل قبله يبقى باسمه. ما «لا ينطبق» لا يُعلَّم."""
+    st = settings(db)
+    na = not_applicable(kind, m, hints(db, kind, m))
+    p = get_or_create(db, kind, tid)
+    now = utcnow().isoformat()
+    state = dict(p.state or {})
+    ticked = 0
+    for i in st["items"]:
+        if i["key"] in na or (state.get(i["key"]) or {}).get("done"):
+            continue
+        state[i["key"]] = {"done": True, "by": user.id, "at": now}
+        ticked += 1
+    p.state = state
+    _log(p, user, f"راجع البنود كلها ({ticked} علّمها دفعة واحدة)" if ticked else "راجع البنود كلها")
+    return complete(db, user, kind, tid, m)
+
+
+def counts(view_: dict) -> dict:
+    """ما يُعدّ في كل مكان: البنود التي تنطبق وحدها (r2 P2-5)، فلا يظهر «0 من 11» و«0 من 5» معًا."""
+    app = [i for i in view_["items"] if not i.get("na")]
+    return {"done": sum(1 for i in app if i["done"]), "total": len(app)}
+
+
 def override(db: Session, user: User, kind: str, tid: int, reason: str, m: dict) -> PrepublishCheck:
     reason = (reason or "").strip()
     if len(reason) < 5:

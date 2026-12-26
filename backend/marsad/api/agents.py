@@ -331,7 +331,9 @@ def claim_plans(cid: int, user: User = Depends(current_user), db: Session = Depe
               db.scalars(select(VerificationAgent).where(VerificationAgent.enabled.is_(True), VerificationAgent.mode == "main")
                          .order_by(VerificationAgent.name))]
     return {"plans": [plans.view(db, p, c, names) for p in rows], "agents": agents, "settings": plans.settings(db),
-            "can_assistant": has_permission(user, "engines.use"), "can_work": has_permission(user, "claims.create")}
+            "can_assistant": has_permission(user, "engines.use"), "can_work": has_permission(user, "claims.create"),
+            "assistant": plans.assistant_status(db) if has_permission(user, "engines.use") else {"ready": False, "reason": ""},
+            "media": plans.claim_media(c), "cities": T.cities()}
 
 
 class ProposeIn(BaseModel):

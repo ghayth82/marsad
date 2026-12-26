@@ -168,6 +168,22 @@ def complete(kind: str, tid: int, user: User = Depends(current_user), db: Sessio
     return _out(db, user, kind, tid, m)
 
 
+@router.post("/{kind}/{tid}/review-all")
+def review_all(kind: str, tid: int, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    """«راجعتُها كلها»: ضغطة واحدة تعلّم البنود التي تنطبق وتُكمل القائمة، باسم من ضغطها وفي السجل."""
+    m = _target(db, user, kind, tid)
+
+    def go():
+        try:
+            svc.review_all(db, user, kind, tid, m)
+        except svc.CheckError as e:
+            raise HTTPException(422, str(e)) from None
+        record(db, user, "prepublish.review_all", kind, tid)
+
+    _save(db, go)
+    return _out(db, user, kind, tid, m)
+
+
 class OverrideIn(BaseModel):
     reason: str = ""
 

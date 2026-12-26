@@ -365,6 +365,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     app.include_router(sources.router)
     app.include_router(analysis.router)
     app.include_router(claims.router)
+    from marsad.api import card_ui; app.include_router(card_ui.router)  # noqa: E702 — «ما سيُنشر» قبل الاعتماد (Q3)
     app.include_router(labs.router)
     app.include_router(visual.router)
     app.include_router(ratings.router)

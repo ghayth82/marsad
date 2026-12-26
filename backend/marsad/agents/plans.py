@@ -148,6 +148,33 @@ def guide(db: Session, a: VerificationAgent | None, tools: list[str], max_steps:
 
 # ---------- الاقتراح ----------
 
+def assistant_status(db: Session) -> dict:
+    """هل يستطيع المساعد اقتراح خطة الآن؟ (r2 P2-13): إن لم يكن جاهزًا تتقدّم «الخطة الأساسية» ويُذكر السبب."""
+    from marsad.engines import service as engines
+    from marsad.models.engines import Engine
+
+    if not engines.get_engine_settings(db).get("enabled", True):
+        return {"ready": False, "reason": "المساعد الذكي متوقف الآن. يشغّله مدير البرنامج."}
+    try:
+        _, ids, _ = engines.resolve_engines(db, PLAN_TASK, None, None, None)
+    except engines.EngineError:
+        return {"ready": False, "reason": "المساعد الذكي غير جاهز: لم تُختر خدمة بعد. يُعدّه مدير البرنامج."}
+    if not db.scalar(select(Engine.id).where(Engine.id.in_(ids), Engine.enabled.is_(True)).limit(1)):
+        return {"ready": False, "reason": "المساعد الذكي غير جاهز: كل المحركات موقوفة. يشغّلها مدير البرنامج."}
+    return {"ready": True, "reason": ""}
+
+
+def claim_media(c) -> list[dict]:
+    """صور الشائعة وفيديوهاتها المرفقة أدلةً، ليختار منها الصحفي في «هل ظهرت من قبل؟» بدل رقم الملف."""
+    out, seen = [], set()
+    for e in c.evidence:
+        mid = (e.data or {}).get("media_id")
+        if mid and mid not in seen:
+            seen.add(mid)
+            out.append({"id": int(mid), "title": (e.title or "ملف")[:120], "kind": (e.data or {}).get("media_kind") or "image"})
+    return out
+
+
 def _claim_text(db: Session, c) -> str:
     from marsad.models.monitoring import Item
 
