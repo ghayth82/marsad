@@ -634,3 +634,20 @@ def test_official_prefill_only_when_both_names_exist(admin, monkeypatch):
     s = admin.get("/api/glossary/prefill").json()["suggestions"]
     assert {(x["source_term"], x["target_term"]) for x in s} == {("Ministry of Testing", "وزارة اختبار"),
                                                                 ("وزارة اختبار", "Ministry of Testing")}
+
+
+def test_refresh_uses_the_url_typed_by_admin(admin, monkeypatch):
+    """العنوان الذي كتبه المدير يُستعمل في الطلب نفسه (لا العنوان الافتراضي)."""
+    from marsad.engines import catalog
+
+    seen = []
+
+    def fake_get(url, **kw):
+        seen.append(url)
+        raise httpx.ConnectError("refused")
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    r = admin.post("/api/engines/prices/refresh", json={"url": "https://mirror.example/api.json"})
+    assert r.status_code == 422 and seen == ["https://mirror.example/api.json"]
+    assert admin.get("/api/engines/prices").json()["url"] == "https://mirror.example/api.json"
+    assert catalog.DEFAULT_URL == "https://models.dev/api.json"

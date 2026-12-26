@@ -306,9 +306,11 @@ def catalog_refresh(body: CatalogIn, actor: User = Depends(_system), db: Session
     from marsad.engines import catalog
 
     try:
+        url = None
         if body.url is not None:
             catalog.set_url(db, actor, body.url)
-        out = catalog.refresh(db, actor)
+            url = body.url.strip() or catalog.DEFAULT_URL  # الإعداد لم يُكتب في القاعدة بعد: يُمرَّر العنوان نفسه
+        out = catalog.refresh(db, actor, url)
     except catalog.CatalogError as e:
         db.commit()  # العنوان الجديد يُحفظ ولو فشل الجلب
         return JSONResponse({"detail": str(e), "catalog": catalog.info(db)}, status_code=422)

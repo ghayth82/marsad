@@ -365,7 +365,7 @@ type Draft = { id?: number; name: string; provider: string; model: string; base_
   price_source?: string; price_date?: string; context?: number | null; output?: number | null };
 const emptyDraft: Draft = { name: "", provider: "anthropic", model: "", base_url: "", api_key: "", price_in: "", price_out: "", monthly_limit_usd: "", enabled: true };
 type CatalogRow = { name: string; in: number | null; out: number | null; context: number | null; output: number | null; date: string; knowledge?: string };
-const tokensAr = (n?: number | null) => (n ? (n >= 1_000_000 ? `${(n / 1_000_000).toLocaleString("ar")} مليون رمز` : `${Math.round(n / 1000).toLocaleString("ar")} ألف رمز`) : "");
+const tokensAr = (n?: number | null) => (n ? (n >= 1_000_000 ? `${(Math.round(n / 100_000) / 10).toLocaleString("ar")} مليون رمز` : `${Math.round(n / 1000).toLocaleString("ar")} ألف رمز`) : "");
 
 /** سطر مصدر السعر: «من قائمة الأسعار العامة، بتاريخ …» أو «أدخلها المدير». */
 export function PriceSource({ source, date }: { source?: string; date?: string }) {

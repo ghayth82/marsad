@@ -75,6 +75,7 @@ jobs:
           for i in $(seq 1 30); do curl -sf localhost:8000/api/health && break; sleep 1; done
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_foundation.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_engines.py
+          MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_engines_dec26.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_monitoring.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_claims.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_labs.py
