@@ -72,3 +72,32 @@ def test_figure_date_rejects_bad(raw):
 
     with pytest.raises(FigureError, match="30/9/2026"):
         _date(raw)
+
+
+ADMIN = {"email": "admin@example.org", "password": "correct horse battery", "full_name": "المدير"}
+
+
+def test_server_edition_requires_2fa_for_admin_and_editor(make_client, monkeypatch):
+    """r6 #2: على الخادم التحقق بخطوتين إلزامي للمدير والمحرّر من أول إعداد (يغيّره المدير)، كما يقول docs/SERVER.md."""
+    monkeypatch.setenv("MARSAD_MODE", "server")
+    monkeypatch.setenv("MARSAD_SETUP_CODE", "ABCD-1234-EF56-7890")
+    from marsad.config import get_settings
+
+    get_settings.cache_clear()
+    c = make_client()
+    r = c.post("/api/setup", json={**ADMIN, "setup_code": "ABCD-1234-EF56-7890"})
+    assert r.status_code == 200, r.text
+    assert r.json()["totp_required"] is True
+    from marsad.auth.service import REQUIRE_2FA_KEY
+    from sqlalchemy.orm import Session
+
+    from marsad.db import get_engine
+    from marsad.rbac.service import get_setting
+
+    with Session(get_engine()) as db:
+        assert sorted(get_setting(db, REQUIRE_2FA_KEY)) == ["admin", "editor"]
+    get_settings.cache_clear()
+
+
+def test_desktop_edition_2fa_stays_optional(admin):
+    assert admin.get("/api/me").json()["totp_required"] is False

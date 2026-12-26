@@ -120,6 +120,12 @@ def _setup_admin(body: "SetupIn", request: Request, response: Response, db: Sess
     # ما دام المدير وحده من يعتمد، يُسمح له باعتماد عمله مع تحذير صريح (rbac.check_can_approve).
     if rbac.get_setting(db, rbac.FOUR_EYES_KEY) is None:
         rbac.set_setting(db, rbac.FOUR_EYES_KEY, True, None)
+    # نسخة الخادم (مفتوحة للفريق وقد تكون على الإنترنت): التحقق بخطوتين إلزامي للمدير والمحرّر من البداية (r6 #2)،
+    # ويغيّره المدير من «التحقق بخطوتين الإلزامي». نسخة الجهاز تبقى اختيارية.
+    from marsad.auth import setup_code as _sc
+
+    if _sc.required() and rbac.get_setting(db, auth.REQUIRE_2FA_KEY) is None:
+        rbac.set_setting(db, auth.REQUIRE_2FA_KEY, ["admin", "editor"], None)
     token = auth.create_session(db, user, client_ip(request), request.headers.get("user-agent", ""))
     from marsad.desk import vault
 
