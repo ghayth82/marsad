@@ -144,6 +144,8 @@ def guard(db: Session, header: str | None, ip: str) -> ApiToken:
         code, msg = str(e).split("|", 1)
         if code == "403" and "الصلاحية" in msg:
             msg = "هذا الرمز لا يملك صلاحية «القراءة عبر MCP». أنشئ رمزًا من قسم «أدوات الذكاء الاصطناعي (MCP)»."
+        elif "ملغى" in msg:
+            msg = "الرمز ملغى. اطلب رمز MCP جديدًا من مدير البرنامج والصقه في إعداد أداتك."
         db.commit()
         raise Refused(int(code), msg, {"WWW-Authenticate": 'Bearer realm="marsad"'} if code == "401" else None) from None
     who = owner_of(db, t)
