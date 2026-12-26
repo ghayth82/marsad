@@ -24,6 +24,12 @@ class Engine(Base):
     price_in: Mapped[float | None] = mapped_column(Float, nullable=True)  # دولار لكل مليون رمز مُدخل
     price_out: Mapped[float | None] = mapped_column(Float, nullable=True)
     monthly_limit_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # مصدر السعر: "catalog" = من قائمة الأسعار العامة (بتاريخ price_date)، "manual" = أدخلها المدير، "" = قديم/غير معروف
+    price_source: Mapped[str] = mapped_column(String(12), default="")
+    price_date: Mapped[str] = mapped_column(String(10), default="")
+    # حدود النموذج (رموز). فارغ = من قائمة الأسعار العامة إن وُجد النموذج فيها
+    context_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    output_limit: Mapped[int | None] = mapped_column(Integer, nullable=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     options: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
@@ -48,6 +54,8 @@ class EngineBatch(Base):
     # مدير المحركات يرى الكلفة والحالة دون المحتوى.
     case_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     private: Mapped[bool] = mapped_column(Boolean, default=False)
+    # طلب لا ينتظره أحد أمام الشاشة (مهمة خلفية): انقطاع الشبكة يُنتظر حتى ساعة قبل الفشل
+    background: Mapped[bool] = mapped_column(Boolean, default=False)
 
     runs: Mapped[list["EngineRun"]] = relationship(back_populates="batch", order_by="EngineRun.id", lazy="selectin")
     merges: Mapped[list["MergeRun"]] = relationship(back_populates="batch", order_by="MergeRun.id", lazy="selectin")
@@ -74,6 +82,8 @@ class EngineRun(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     cost_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    # {"attempts": عدد المحاولات، "retries": عدد الإعادات، "glossary": مخالفات القاموس...}
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, index=True)
 
     batch: Mapped[EngineBatch] = relationship(back_populates="runs")

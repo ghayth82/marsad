@@ -43,3 +43,4 @@ from marsad.models.newsroom import (  # noqa: F401 — إدارة غرفة ال�
 )
 from marsad.models.reach import AudioSource, CardCode, OsmFeature, Prebunk, ReachCount, SiteSignal  # noqa: F401 — الوصول والتفاعل (K6)
 from marsad.models.agents import AssistantGrant, VerificationAgent, VerificationPlan  # noqa: F401 — المساعد ووكلاء التحقق وخططه (O2)
+from marsad.models.glossary import GlossaryTerm  # noqa: F401 — قاموس المصطلحات للترجمة والعربيزي (O1)
