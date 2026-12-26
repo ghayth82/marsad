@@ -578,7 +578,8 @@ fn watchdog(app: AppHandle, gen: u64) {
             app.state::<AppState>().fails.store(0, Ordering::SeqCst); // عشر دقائق دون توقف: يبدأ العدّ من جديد
         }
         let dead = {
-            let mut g = app.state::<AppState>().running.lock().unwrap();
+            let st = app.state::<AppState>();
+            let mut g = st.running.lock().unwrap();
             match g.as_mut() {
                 None => return,
                 Some(r) => r.children.iter_mut().any(|c| !matches!(c.try_wait(), Ok(None))).then(|| r.logs.clone()),
