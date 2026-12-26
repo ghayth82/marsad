@@ -674,7 +674,8 @@ def test_v1_claims_excludes_case_linked_and_confidential(admin):
     cl.meta = {**(cl.meta or {}), "private_people": True}
     db.commit()
     db.close()
-    tok = admin.post("/api/api-access/tokens", json={"name": "شريك", "scopes": ["claims.read"]}).json()["token"]
+    # «claims.read.open»: يرى ما قيد التحقق أيضًا (دونه يرى ما أرسله وما اعتُمد فقط، K2)؛ المحجوب يبقى محجوبًا
+    tok = admin.post("/api/api-access/tokens", json={"name": "شريك", "scopes": ["claims.read", "claims.read.open"]}).json()["token"]
     H = {"Authorization": f"Bearer {tok}"}
     ids = [x["id"] for x in admin.get("/api/v1/claims", headers=H).json()["claims"]]
     assert a in ids and b not in ids and c not in ids
