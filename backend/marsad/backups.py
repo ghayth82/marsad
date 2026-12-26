@@ -57,7 +57,7 @@ DB_GROUPS: dict[str, dict] = {
     "accounts": {"label": "الحسابات والإعدادات", "hint": "المستخدمون وأدوارهم وتفضيلاتهم، المحركات ومفاتيحها، إعدادات البرنامج",
                  "tables": ["users", "roles", "role_permissions", "role_templates", "user_roles", "user_permissions", "user_preferences",
                             "invites", "system_settings", "engines", "api_tokens", "webhooks", "audit_log",
-                            "dsr_requests", "breach_incidents"]},  # سجل حماية البيانات الشخصية
+                            "dsr_requests", "breach_incidents", "approval_requests"]},  # سجل حماية البيانات الشخصية
     "monitor": {"label": "المصادر والأخبار", "hint": "المواقع والقنوات، والأخبار المرصودة ونسخها",
                 "tables": ["outlets", "sources", "items", "item_versions", "item_facets"]},  # item_facets: حساب مسبق يُعاد بناؤه
     "stories": {"label": "القصص والكيانات", "hint": "تجميع القصص، والأشخاص والجهات وتصريحاتهم ووعودهم",
@@ -70,20 +70,20 @@ DB_GROUPS: dict[str, dict] = {
                           # أدوات المكتب: المتحدثون، المخاطر القانونية، الحدث الجاري، صفحات «كيف تحققنا»
                           "speaker_profiles", "speaker_links", "legal_risks", "crisis_events", "crisis_links", "crisis_entries",
                           "verdict_pages",
-                          "factcheck_reviews"]},  # أرشيف أحكام منصات التحقق (K3)
+                          "factcheck_reviews", "prebunks", "card_codes", "reach_counts"]},  # أرشيف أحكام منصات التحقق (K3)
     "labs": {"label": "فحوص الصور والفيديو والصوت", "hint": "سجل ما فُحص ونتائج كل فحص",
              "tables": ["media_files", "media_checks", "trusted_stamps"]},
     "tools": {"label": "أدوات التحقق", "hint": "الصفحات المحفوظة، البلاغات، الأرقام الرسمية",
-              "tables": ["snapshots", "tips", "official_figures", "live_sessions", "live_segments"]},
+              "tables": ["snapshots", "tips", "official_figures", "live_sessions", "live_segments", "audio_sources", "osm_features"]},
     "cases": {"label": "التحقيقات", "hint": "التحقيقات وأعضاؤها ووثائقها وسجلاتها ومسوداتها، وقوائم العقوبات",
               "tables": ["cases", "case_members", "case_documents", "case_records", "custody_log", "drafts", "sanction_entries"]},
     "ratings": {"label": "تقييم المواقع", "hint": "المنهجية والدرجات والوسوم وحق الرد",
-                "tables": ["rating_methodologies", "rating_scores", "rating_labels", "rating_replies"]},
+                "tables": ["rating_methodologies", "rating_scores", "rating_labels", "rating_replies", "site_signals"]},
     "engines_log": {"label": "سجل تشغيل المحركات", "hint": "ما شُغّل من مهام الذكاء الاصطناعي ونتائجه وقرارات الدمج",
                     "tables": ["engine_batches", "engine_runs", "engine_decisions", "merge_runs"]},
     "desk": {"label": "عمل الصحفي اليومي", "hint": "جهات الاتصال (مشفّرة)، طلبات المعلومات، قوائم «قبل النشر»، الترجمات",
              "tables": ["contacts", "contact_keys", "contact_shares", "contact_links", "contact_logs", "info_requests", "prepublish_checks",
-                        "translations"]},
+                        "translations", "projects", "project_links", "desks", "desk_members", "shift_slots", "handoffs", "staff_training", "coalition_items"]},
     "reports": {"label": "التقارير والتنبيهات والتدريب", "hint": "الموجز والتقارير، التنبيهات وإرسالها، التمارين وإجاباتها، والصفوف والواجبات والدروس",
                 "tables": ["reports", "notifications", "alert_deliveries", "exercises", "submissions", "webhook_deliveries",
                            "bulletins", "season_rules",

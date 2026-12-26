@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import os
+
 import base64
 import json
 import zipfile
@@ -413,6 +415,12 @@ def test_desktop_serve_disables_proxy_headers(monkeypatch):
     from marsad import desktop
 
     seen = {}
+    # «serve» يضبط متغيرات بيئة الجهاز بـ setdefault: تُضبط هنا لتُستعاد بعد الاختبار، وإلا شغّل كل تطبيق بعده
+    # عاملًا مضمّنًا يكتب في القاعدة مع الاختبارات («database is locked» متقطّع)
+    monkeypatch.setenv("MARSAD_EMBEDDED_WORKER", "0")
+    monkeypatch.setenv("MARSAD_MODE", os.environ.get("MARSAD_MODE", "server"))
+    from marsad.ops import startup
+    monkeypatch.setattr(startup, "phase", lambda *a, **k: None)
     monkeypatch.setattr(uvicorn, "run", lambda app, **kw: seen.update(kw))
     desktop.main(["serve", "--port", "8123"])
     assert seen["proxy_headers"] is False and seen["forwarded_allow_ips"] == ""

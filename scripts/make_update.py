@@ -31,6 +31,13 @@ def sha(p: Path) -> str:
 
 
 def main() -> int:
+    import sys
+
+    for stream in (sys.stdout, sys.stderr):  # طرفية ويندوز (cp1252) لا تطبع العربية
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
     ap = argparse.ArgumentParser()
     ap.add_argument("resources")
     ap.add_argument("out")
@@ -54,7 +61,9 @@ def main() -> int:
         z.writestr("manifest.json", raw)
         key = os.environ.get("MARSAD_UPDATE_SIGNING_KEY", "").strip()
         if key:
-            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+                Ed25519PrivateKey,
+            )
 
             sk = Ed25519PrivateKey.from_private_bytes(base64.b64decode(key))
             z.writestr("signature.json", json.dumps({"alg": "ed25519", "sig": base64.b64encode(sk.sign(raw)).decode()}))

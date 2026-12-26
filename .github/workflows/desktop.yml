@@ -13,6 +13,7 @@ jobs:
       run: { shell: pwsh }
     env:
       RES: desktop/src-tauri/resources
+      PYTHONUTF8: "1"  # سكربتات Python تطبع العربية على طرفية ويندوز
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
