@@ -130,6 +130,14 @@ def warnings(h: dict) -> list[dict]:
         if d.get("free") is not None and need and d["free"] < need and "النسخ" in d.get("label", ""):
             out.append({"level": "err", "text": "النسخة الاحتياطية تحتاج مساحة أكثر مما في قرص النسخ.",
                         "fix": "انسخ إلى قرص خارجي أولًا، أو غيّر مكان النسخ من «التخزين والإعدادات»."})
+    snap = h.get("snapshots_bytes") or 0
+    old = [x for x in h.get("snapshots") or [] if not x.get("rollback_point")]
+    data = next((d for d in h.get("disks") or [] if d.get("label") == "البيانات"), None)
+    if old and data and data.get("free") is not None and data["free"] < (h.get("db_bytes") or 0) * 2 + snap:
+        from marsad.core.arabic import size_ar
+
+        out.append({"level": "warn", "text": f"نسخ قاعدة البيانات من التحديثات السابقة تشغل {size_ar(snap)} على قرص البيانات، والمساحة الحرة قليلة.",
+                    "fix": "«صحة النظام» ← بطاقة «الجهاز» ← «أفرغ المساحة» (تبقى نقطة الرجوع الحالية)."})
     s = h.get("search") or {}
     if s.get("available") and s.get("reachable") is False:
         out.append({"level": "warn", "text": "محرك البحث لا يجيب؛ البحث يعمل من القاعدة (أبطأ).", "fix": "أعد تشغيل البرنامج."})
@@ -147,6 +155,10 @@ def signals(db: Session, base: dict) -> dict:
 
     out = {"mode": get_settings().mode, "memory": memory(), "queues": queues(db), "stuck": stuck(db),
            "growth": db_growth(db, base.get("db_bytes")), "backups": backups.health(db)}
+    from marsad.transfer import snapshots
+
+    snaps = snapshots(db.get_bind())  # نسخ القاعدة قبل التحديثات (الجهاز): تُعدّ في المساحة (Q5)
+    out["snapshots"], out["snapshots_bytes"] = snaps, sum(x["bytes"] for x in snaps)
     try:
         out["search"] = search_health.counts(db)
     except Exception:  # noqa: BLE001

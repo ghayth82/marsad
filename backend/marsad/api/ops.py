@@ -67,8 +67,24 @@ def ops_admin(_: User = Depends(manage_system), db: Session = Depends(get_db)):
     from marsad.core.paths import ensure_storage
     from marsad.ops import device, maintenance, netstate, offsite, updates
 
+    from marsad.transfer import snapshots
+
+    dev = {**device.summary(ensure_storage()), "snapshots": snapshots(db.get_bind())}  # نسخ القاعدة قبل التحديثات (Q5)
     return {"net": netstate.summary(db), "maintenance": maintenance.summary(db), "updates": updates.status(db),
-            "device": device.summary(ensure_storage()), "offsite": offsite.summary(db), "recovery": _recovery_state(db)}
+            "device": dev, "offsite": offsite.summary(db), "recovery": _recovery_state(db)}
+
+
+@router.post("/api/admin/ops/snapshots/prune")
+def ops_snapshots_prune(actor: User = Depends(manage_system), db: Session = Depends(get_db)):
+    """«أفرغ المساحة»: تُحذف نسخ القاعدة من التحديثات السابقة، وتبقى نقطة الرجوع الحالية."""
+    from marsad.audit import record
+    from marsad.transfer import drop_snapshots
+
+    r = drop_snapshots(db.get_bind())
+    record(db, actor, "storage.snapshots_pruned", "system", "", None, {"dropped": r["dropped"], "freed": r["freed"]})
+    db.commit()
+    return r
+
 
 
 class MeteredIn(BaseModel):

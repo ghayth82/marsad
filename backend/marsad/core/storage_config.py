@@ -122,7 +122,45 @@ def _is_within(a: Path, b: Path) -> bool:
         return False
 
 
-def _move_data(old: Path, new: Path) -> str:
+PROGRESS_FILE = "move-progress.json"  # غلاف ويندوز يقرؤه أثناء النقل ويعرض «نُسخ 3.2 من 40 غيغابايت» (Q5)
+
+
+def _copier(total: int, progress_path: Path | None):
+    """shutil.copy2 يعدّ ما نُسخ ويكتبه في ملف التقدّم مرة كل ثانيتين على الأكثر."""
+    import time
+
+    state = {"done": 0, "at": 0.0}
+
+    def write(final: bool = False) -> None:
+        if progress_path is None:
+            return
+        now = time.monotonic()
+        if not final and now - state["at"] < 2:
+            return
+        state["at"] = now
+        pct = int(state["done"] * 100 / total) if total else 100
+        text = f"نقل مجلد البيانات: نُسخ {state['done'] / 2**30:.1f} من {total / 2**30:.1f} غيغابايت ({pct}%). لا تغلق البرنامج."
+        try:
+            tmp = progress_path.with_name(progress_path.name + ".tmp")
+            tmp.write_text(json.dumps({"done": state["done"], "total": total, "pct": pct, "text": text}, ensure_ascii=False),
+                           encoding="utf-8")
+            tmp.replace(progress_path)
+        except OSError:
+            pass
+
+    def copy(src, dst, *, follow_symlinks=True):
+        out = shutil.copy2(src, dst, follow_symlinks=follow_symlinks)
+        try:
+            state["done"] += os.path.getsize(src)
+        except OSError:
+            pass
+        write()
+        return out
+
+    return copy, write
+
+
+def _move_data(old: Path, new: Path, progress_path: Path | None = None) -> str:
     if _is_within(new, old) or _is_within(old, new):
         raise StorageError("لا يمكن أن يكون المكان الجديد داخل القديم أو العكس")
     if not disk_available(new):
@@ -138,7 +176,11 @@ def _move_data(old: Path, new: Path) -> str:
     if size > free * 0.95:
         raise StorageError(
             f"المساحة غير كافية: البيانات {size / 2**30:.1f} غيغابايت والمتاح {free / 2**30:.1f}")
-    shutil.copytree(old, new, dirs_exist_ok=True)
+    copy, flush = _copier(size, progress_path)
+    try:
+        shutil.copytree(old, new, dirs_exist_ok=True, copy_function=copy)
+    finally:
+        flush(final=True)
     new_files, new_size = _tree_stats(new)
     if new_files < files or new_size < size:
         raise StorageError("النسخ لم يكتمل (عدد الملفات أو حجمها أقل من الأصل)؛ لم يُعتمد المكان الجديد")
@@ -158,7 +200,11 @@ def apply_pending(env: Mapping[str, str] | None = None) -> list[str]:
             old = resolve_data_root(env)
             new = expand_path(pending["data_dir"], env)
             if pending.get("move_data", True):
-                messages.append(_move_data(old, new))
+                prog = config_dir(env) / PROGRESS_FILE
+                try:
+                    messages.append(_move_data(old, new, prog))
+                finally:
+                    prog.unlink(missing_ok=True)
             else:
                 if not disk_available(new):
                     raise StorageError(f"القرص أو المجلد الأب غير موجود: {new.parent}")

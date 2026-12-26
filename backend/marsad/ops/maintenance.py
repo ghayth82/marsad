@@ -104,18 +104,13 @@ def last_runs(db: Session) -> dict:
 
 
 def _save(db: Session, tid: str, rec: dict) -> None:
-    from sqlalchemy.orm.attributes import flag_modified
-
+    from marsad.core.settings_upsert import upsert
     from marsad.models import SystemSetting
 
     row = db.get(SystemSetting, LAST_KEY)
     cur = dict(row.value) if row is not None and isinstance(row.value, dict) else {}
     cur[tid] = rec
-    if row is None:
-        db.add(SystemSetting(key=LAST_KEY, value=cur))
-    else:
-        row.value = cur
-        flag_modified(row, "value")
+    upsert(db, LAST_KEY, cur)  # الخادم والعامل معًا: جملة واحدة لا تتسابق على المفتاح
     db.commit()
 
 

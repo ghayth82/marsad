@@ -136,4 +136,10 @@ def summary(paths) -> dict:
             free = None
         disks.append({"label": label, "path": str(p), "free": free, "kind": disk_kind(p)})
     return {"app_memory": app_memory(), "uptime_s": int(time.time() - STARTED_AT), "disks": disks,
-            "unclean_shutdown": unclean_shutdown(paths.logs), "crashes": crashes(paths.logs)}
+            "unclean_shutdown": unclean_shutdown(paths.logs), "crashes": crashes(paths.logs), "startup_s": _startup_s()}
+
+
+def _startup_s() -> float | None:
+    from marsad.ops import startup
+
+    return startup.LAST["startup_s"]

@@ -24,6 +24,8 @@ from pathlib import Path
 
 import httpx
 
+from marsad.engines import procs
+
 log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 HF = "https://huggingface.co"
@@ -303,12 +305,16 @@ class Runner:
         self.current: str | None = None
         self.port = 0
         self.lock = threading.Lock()
+        self.last_used = time.monotonic()
+        self.reaper = procs.IdleReaper(self)  # يُفرَّغ النموذج بعد ربع ساعة دون طلبات
 
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.port}/v1"
 
     def ensure(self, mid: str) -> str:
         with self.lock:
+            self.last_used = time.monotonic()
+            self.reaper.start()
             if self.current == mid and self.proc and self.proc.poll() is None:
                 return self.base_url()
             m = get(mid)
@@ -322,9 +328,10 @@ class Runner:
                 s.bind(("127.0.0.1", 0))
                 self.port = s.getsockname()[1]
             cmd = [exe, "-m", str(path_of(m)), "--host", "127.0.0.1", "--port", str(self.port),
-                   "-c", str(min(m.get("context", 8192), 16384)), "-ngl", "999", "--jinja"]
+                   "-c", str(min(m.get("context", 8192), procs.context_cap())), "-ngl", "999", "--jinja"]
             kw = {"creationflags": 0x08000000} if os.name == "nt" else {}
             self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+            procs.register(self.proc.pid, "chat")  # تُوقف عند البدء التالي إن بقيت بعد خروج غير سليم
             self.current = mid
             deadline = time.time() + 300  # تحميل نموذج كبير من القرص قد يستغرق دقائق
             while time.time() < deadline:
@@ -347,6 +354,8 @@ class Runner:
                 self.proc.wait(10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        if self.proc:
+            procs.unregister(self.proc.pid)
         self.proc, self.current = None, None
 
 

@@ -219,6 +219,9 @@ def rebuild(db: Session, kinds: list[str] | None = None, batch: int = 2000) -> d
     return out
 
 
+REINDEX_MARKER = "reindex-needed"
+
+
 def rebuild_if_needed() -> None:
     """في الخلفية عند بدء الخادم: يعيد بناء الفهارس إن تغيّر شكلها في هذا الإصدار."""
     if not available():
@@ -231,11 +234,16 @@ def rebuild_if_needed() -> None:
 
         s = next(get_db())
         try:
-            if int(get_setting(s, "search_rev", 1) or 1) >= SEARCH_REV:
+            # غلاف ويندوز نقل فهرس Meilisearch من إصدار آخر جانبًا (لا يفتحه المضمَّن): يُبنى من القاعدة (Q5)
+            from marsad.core.paths import ensure_storage
+
+            marker = ensure_storage().root / "search" / REINDEX_MARKER
+            if int(get_setting(s, "search_rev", 1) or 1) >= SEARCH_REV and not marker.exists():
                 return
             log.info("إعادة بناء فهارس البحث: %s", rebuild(s))
             set_setting(s, "search_rev", SEARCH_REV)
             s.commit()
+            marker.unlink(missing_ok=True)
         except Exception:  # noqa: BLE001
             log.warning("تعذّرت إعادة بناء فهارس البحث؛ ستُعاد في التشغيل التالي", exc_info=True)
         finally:

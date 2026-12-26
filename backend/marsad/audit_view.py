@@ -34,7 +34,7 @@ ACTIONS: dict[str, str] = {
     "backup.package_create": "إنشاء حزمة نسخ", "backup.package_update": "تعديل حزمة نسخ", "backup.package_delete": "حذف حزمة نسخ",
     "backup.passphrase_reveal": "عرض عبارة مرور باقة نسخ", "backup.test": "اختبار استرداد نسخة احتياطية",
     # K4: الميدان والأجهزة المتواضعة والتحديث
-    "backup.relocated": "باقة نسخ وجدت قرصها الخارجي بحرف آخر", "net.metered": "تغيير «اتصال محدود»",
+    "backup.relocated": "باقة نسخ وجدت قرصها الخارجي بحرف آخر", "net.metered": "تغيير «اتصال محدود»", "storage.snapshots_pruned": "إفراغ نسخ القاعدة من التحديثات السابقة",
     "maintenance.run": "تشغيل الصيانة الليلية الآن", "update.staged": "تجهيز تحديث من ملف", "update.rollback": "طلب الرجوع إلى الإصدار السابق",
     "recovery.sheet": "عرض ورقة الاسترداد", "offsite.token": "إنشاء رمز سحب نسخة الخادم", "offsite.revoke": "إلغاء رمز سحب نسخة الخادم",
     "offsite.pull_set": "ضبط سحب نسخة الخادم",

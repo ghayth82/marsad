@@ -6,6 +6,7 @@ import { withJob } from "../../lib/jobs";
 import { agoAr, durationAr, fmtDateTimeAr, sizeAr } from "../../lib/i18n";
 import { PasswordInput } from "../../ui/PasswordInput";
 import { useSubmit } from "../../ui/LoadState";
+import { askConfirm } from "../../ui/confirm";
 
 type Inspect = { file: string; sha256: string; fingerprint: string; version: string; current: string; notes: string; signed: boolean;
   fingerprint_ok: boolean; ok: boolean; problems: string[] };
@@ -17,9 +18,10 @@ type Ops = {
     active: { state?: string; version?: string; previous_version?: string; reason?: string; staged_at?: string };
     public_keys: number; channel: { url: string; checked_at: string | null; error: string; latest: { version: string; notes?: string; page?: string } | null; available: boolean } };
   device: { app_memory: { bytes: number | null; total: number | null }; uptime_s: number; unclean_shutdown: string | null;
-    disks: { label: string; path: string; free: number | null; kind: string }[]; crashes: { count?: number; last?: string } };
+    disks: { label: string; path: string; free: number | null; kind: string }[]; crashes: { count?: number; last?: string };
+    snapshots?: { name: string; bytes: number; rollback_point: boolean }[]; startup_s?: number | null };
   offsite: { serve: { enabled: boolean; created_at: string | null; last_pull_at: string | null };
-    pull: { url: string; has_token: boolean; has_ca: boolean; last_ok_at: string | null; last_error: string; last_bytes: number | null; folder: string } };
+    pull: { url: string; has_token: boolean; has_ca: boolean; last_ok_at: string | null; last_error: string; last_bytes: number | null; folder: string; postponed?: string } };
   recovery: { applies: boolean; printed_at: string | null };
 };
 
@@ -74,6 +76,20 @@ export function OpsPanels() {
         {o.device.disks.map((d) => <div className="row" key={d.label}><span className="f">قرص {d.label}</span><span>{DISK[d.kind] ?? d.kind} · {d.free != null ? `${sizeAr(d.free)} حرة` : "غير متاح"}</span></div>)}
         <div className="row"><span className="f">يعمل منذ</span><span>{durationAr(o.device.uptime_s / 3600)}</span></div>
         {o.device.unclean_shutdown && <div className="row"><span className="f">آخر إطفاء غير سليم (انقطاع الكهرباء)</span><span className="mu" dir="ltr">{o.device.unclean_shutdown}</span></div>}
+        {o.device.startup_s != null && <div className="row" data-ops-startup><span className="f">بدء البرنامج آخر مرة</span><span>{Math.round(o.device.startup_s)} ث</span></div>}
+        {!!o.device.snapshots?.length && (() => {
+          const snaps = o.device.snapshots ?? [];
+          const old = snaps.filter((x) => !x.rollback_point);
+          return <div className="row" data-ops-snapshots style={{ flexWrap: "wrap", gap: 8 }}>
+            <span className="f">نسخ قاعدة البيانات من التحديثات</span>
+            <span>{snaps.length} · {sizeAr(snaps.reduce((a, x) => a + x.bytes, 0))}{snaps.some((x) => x.rollback_point) ? " (منها نقطة الرجوع الحالية)" : ""}</span>
+            {!!old.length && <button className="btn sm" disabled={busy} onClick={async () => {
+              if (!await askConfirm({ title: "أفرغ المساحة", ok: "احذف النسخ القديمة", danger: true,
+                message: `تُحذف ${old.length === 1 ? "نسخة واحدة" : `${old.length} نسخ`} من قاعدة البيانات أُخذت قبل تحديثات سابقة (${sizeAr(old.reduce((a, x) => a + x.bytes, 0))}). تبقى نقطة الرجوع الحالية، فيبقى «ارجع إلى الإصدار السابق» ممكنًا.` })) return;
+              run(() => api("/api/admin/ops/snapshots/prune", { method: "POST" }), "أُفرغت المساحة: بقيت نقطة الرجوع الحالية.");
+            }}>أفرغ المساحة</button>}
+          </div>;
+        })()}
         {!!o.device.crashes.count && <div className="row"><span className="f">توقف الخادم الداخلي وأُعيد تشغيله</span><span>{o.device.crashes.count}{o.device.crashes.last ? ` · آخرها ${fmtDateTimeAr(o.device.crashes.last)}` : ""}</span></div>}
       </section>
       <OffsitePanel o={o} server={server} reload={load} />
@@ -133,6 +149,7 @@ function UpdatePanel({ o, reload }: { o: Ops; reload: () => void }) {
       {st === "pending" && <div className="msg warn">تحديث {u.active.version} جاهز: أعد تشغيل البرنامج ليعمل.</div>}
       {st === "failed" && <div className="msg err">لم يبدأ الإصدار {u.active.version} فرجع البرنامج إلى {u.active.previous_version}. {u.active.reason ?? ""}</div>}
       {st === "rollback" && <div className="msg warn">طُلب الرجوع إلى {u.active.previous_version}: أعد تشغيل البرنامج.</div>}
+      {st === "superseded" && <div className="msg" role="status" data-update-superseded>ثُبّت إصدار أحدث من التحديث {u.active.version} الذي طُبّق من ملف، فيعمل الإصدار المثبَّت. بقي مجلد ذلك التحديث للسجل ولا يُستعمل.</div>}
       {u.mode === "server" ? (
         <span className="mu">على الخادم يُحدَّث البرنامج بالأمر <code dir="ltr">sudo marsad update</code>: نسخة احتياطية، ثم الإصدار الجديد، ثم انتظار جاهزيته، ورجوع تلقائي إن لم يبدأ.</span>
       ) : (
@@ -214,6 +231,7 @@ function OffsitePanel({ o, server, reload }: { o: Ops; server: boolean; reload: 
           <span className="mu" style={{ fontSize: 12 }}>إن كان لغرفة الأخبار خادم: هذا الحاسوب ينزّل نسخته اليومية المشفّرة مرة في اليوم (الجديد فقط، ويستأنف ما انقطع)، ويبقي آخر 7 نسخ في: <bdi dir="ltr">{p.folder}</bdi></span>
           <div className="row"><span className="f">آخر سحب ناجح</span><b>{p.last_ok_at ? `${fmtDateTimeAr(p.last_ok_at)}${p.last_bytes ? ` · ${sizeAr(p.last_bytes)} جديدة` : ""}` : "لم يُسحب بعد"}</b></div>
           {p.last_error && <div className="msg warn">{p.last_error}</div>}
+          {p.postponed && <div className="msg" role="status" data-offsite-postponed>{p.postponed}</div>}
           <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
             <label className="fld f" style={{ minWidth: 240 }}>عنوان الخادم<input className="inp" dir="ltr" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://marsad.example.org" /></label>
             <label className="fld f" style={{ minWidth: 200 }}>رمز السحب{p.has_token ? " (محفوظ)" : ""}<PasswordInput className="inp" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} /></label>

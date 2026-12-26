@@ -65,17 +65,10 @@ def _get(db: Session, key: str, default):
 
 
 def _put(db: Session, key: str, value) -> None:
-    from sqlalchemy.orm.attributes import flag_modified
+    """إدراج أو تحديث بلا سباق: أربعة عمّال رصد يكتبون «net.state» أول مرة معًا (مفتاح مكرر في PostgreSQL)."""
+    from marsad.core.settings_upsert import upsert
 
-    from marsad.models import SystemSetting
-
-    row = db.get(SystemSetting, key)
-    if row is None:
-        db.add(SystemSetting(key=key, value=value))
-        db.flush()  # الجلسة دون autoflush: دون هذا لا يراه db.get التالي فيُضاف مرتين (مفتاح مكرر في PostgreSQL)
-    else:
-        row.value = value
-        flag_modified(row, "value")
+    upsert(db, key, value)
 
 
 # ---------- هل الجهاز متصل؟ ----------
@@ -103,6 +96,50 @@ def probe(timeout: float = 3.0) -> bool:
 
 
 PROBE = probe  # الاختبارات تستبدله
+
+# ---------- ما تقوله فحوص المصادر نفسها ----------
+# الوكيل الذي يصل، أو شبكة المقهى التي تقبل الاتصال ثم لا تمرّر شيئًا، يجعل probe() يقول «متصل» والإنترنت منقطع.
+# فنعدّ نتائج فحوص المصادر في آخر دقيقتين (في الذاكرة): إن فشل 80% منها بأخطاء شبكة في خمسة مواقع مختلفة على الأقل
+# فالجهاز هو المنقطع لا المواقع، دون أي خدمة خارجية.
+SOURCES_WINDOW_S = 120
+SOURCES_MIN_HOSTS = 5
+SOURCES_FAIL_SHARE = 0.8
+CANARY_SOURCES = 3  # في الانقطاع الذي كشفته المصادر: كم مصدرًا يُجرَّب عند كل موعد إعادة
+_checks: list[tuple[float, str, bool]] = []
+_checks_lock = threading.Lock()
+
+
+def _host(url: str) -> str:
+    try:
+        return (urlparse(url).hostname or url or "").lower()
+    except ValueError:
+        return url or ""
+
+
+def note_check(url: str, ok: bool, now_mono: float | None = None) -> None:
+    """نتيجة فحص مصدر: نجح، أو فشل بخطأ شبكة (أخطاء الموقع نفسه، مثل 404، لا تُعدّ هنا)."""
+    t = time.monotonic() if now_mono is None else now_mono
+    with _checks_lock:
+        _checks.append((t, _host(url), ok))
+        cut = t - SOURCES_WINDOW_S
+        while _checks and _checks[0][0] < cut:
+            _checks.pop(0)
+        del _checks[:-2000]
+
+
+def sources_say_offline(now_mono: float | None = None) -> bool:
+    t = time.monotonic() if now_mono is None else now_mono
+    with _checks_lock:
+        recent = [c for c in _checks if c[0] >= t - SOURCES_WINDOW_S]
+    if not recent:
+        return False
+    failed = [c for c in recent if not c[2]]
+    return len({c[1] for c in failed}) >= SOURCES_MIN_HOSTS and len(failed) / len(recent) >= SOURCES_FAIL_SHARE
+
+
+def reset_checks() -> None:
+    with _checks_lock:
+        _checks.clear()
 
 
 def state(db: Session) -> dict:
@@ -139,6 +176,9 @@ def confirm_offline(db: Session, now: datetime | None = None) -> bool:
     st = state(db)
     if st.get("offline_since"):
         return True
+    if sources_say_offline():
+        _go_offline(db, st, now, reason="sources")
+        return True
     last = _dt(st.get("probe_at"))
     if last and (now - last).total_seconds() < PROBE_TTL_S and st.get("probe_ok", True):
         return False
@@ -151,17 +191,26 @@ def confirm_offline(db: Session, now: datetime | None = None) -> bool:
     return True
 
 
-def _go_offline(db: Session, st: dict, now: datetime) -> None:
+def source_ok(db: Session, url: str, now: datetime | None = None) -> None:
+    """فحص مصدر نجح: يُعدّ، وإن كان الجهاز «منقطعًا» فقد عاد الاتصال (أصدق من أي فحص آخر)."""
+    note_check(url, True)
+    if is_offline(db):
+        _back_online(db, state(db), now or _now())
+
+
+def _go_offline(db: Session, st: dict, now: datetime, reason: str = "probe") -> None:
     from marsad.models.engines import Notification
 
-    st.update(offline_since=_iso(now), step=0, next_at=_iso(now + timedelta(minutes=BACKOFF_MIN[0])), catchup_until=None)
+    st.update(offline_since=_iso(now), step=0, next_at=_iso(now + timedelta(minutes=BACKOFF_MIN[0])), catchup_until=None,
+              reason=reason)
     _put(db, STATE_KEY, st)
     db.add(Notification(kind="device.offline", text=_offline_text(db, now)))
     log.warning("الجهاز دون إنترنت؛ أُوقف عدّ أعطال المصادر")
 
 
 def tick(db: Session, now: datetime | None = None) -> str:
-    """كل دقيقة (قبل جدولة الفحوص): «offline» = لا فحص الآن، «online» = متصل."""
+    """كل دقيقة (قبل جدولة الفحوص): «offline» = لا فحص الآن، «online» = متصل،
+    «probe» = انقطاع كشفته المصادر والوكيل يصل: تُجرَّب بضعة مصادر (CANARY_SOURCES) فإن نجح واحد عاد الاتصال."""
     now = now or _now()
     st = state(db)
     if not st.get("offline_since"):
@@ -169,10 +218,16 @@ def tick(db: Session, now: datetime | None = None) -> str:
     nxt = _dt(st.get("next_at"))
     if nxt and now < nxt:
         return "offline"
-    if PROBE():
+    ok = PROBE()
+    step = min(int(st.get("step", 0)) + 1, len(BACKOFF_MIN) - 1)
+    if ok and st.get("reason") == "sources":
+        reset_checks()
+        st.update(step=step, next_at=_iso(now + timedelta(minutes=BACKOFF_MIN[step])), probe_at=_iso(now), probe_ok=True)
+        _put(db, STATE_KEY, st)
+        return "probe"
+    if ok:
         _back_online(db, st, now)
         return "online"
-    step = min(int(st.get("step", 0)) + 1, len(BACKOFF_MIN) - 1)
     st.update(step=step, next_at=_iso(now + timedelta(minutes=BACKOFF_MIN[step])), probe_at=_iso(now), probe_ok=False)
     _put(db, STATE_KEY, st)
     return "offline"
@@ -187,7 +242,8 @@ def _back_online(db: Session, st: dict, now: datetime) -> None:
 
     since = _dt(st.get("offline_since")) or now
     n = db.scalar(select(func.count(Source.id)).where(Source.active.is_(True))) or 0
-    st.update(offline_since=None, step=0, next_at=None, probe_at=_iso(now), probe_ok=True,
+    reset_checks()
+    st.update(offline_since=None, step=0, next_at=None, probe_at=_iso(now), probe_ok=True, reason=None,
               catchup_until=_iso(now + timedelta(minutes=CATCHUP_MIN)), last_outage={"from": _iso(since), "to": _iso(now)})
     _put(db, STATE_KEY, st)
     hours = (now - since).total_seconds() / 3600

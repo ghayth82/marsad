@@ -26,6 +26,8 @@ import numpy as np
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from marsad.engines import procs
+
 log = logging.getLogger(__name__)
 
 CONFIG = "semantic.config"
@@ -151,11 +153,15 @@ class EmbedRunner:
         self.current: str | None = None
         self.port = 0
         self.lock = threading.Lock()
+        self.last_used = time.monotonic()
+        self.reaper = procs.IdleReaper(self)  # يُفرَّغ النموذج بعد ربع ساعة دون طلبات
 
     def ensure(self, mid: str) -> str:
         from marsad.engines import local
 
         with self.lock:
+            self.last_used = time.monotonic()
+            self.reaper.start()
             if self.current == mid and self.proc and self.proc.poll() is None:
                 return f"http://127.0.0.1:{self.port}"
             m = _model_info(mid)
@@ -169,9 +175,10 @@ class EmbedRunner:
                 s.bind(("127.0.0.1", 0))
                 self.port = s.getsockname()[1]
             cmd = [exe, "-m", str(local.path_of(m)), "--host", "127.0.0.1", "--port", str(self.port), "--embedding",
-                   "-c", str(m.get("context", 2048)), "-ngl", "0"]
+                   "-c", str(min(m.get("context", 2048), procs.context_cap())), "-ngl", "0"]
             kw = {"creationflags": 0x08000000} if os.name == "nt" else {}
             self.proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+            procs.register(self.proc.pid, "embed")  # تُوقف عند البدء التالي إن بقيت بعد خروج غير سليم
             self.current = mid
             deadline = time.time() + 120
             while time.time() < deadline:
@@ -194,6 +201,8 @@ class EmbedRunner:
                 self.proc.wait(10)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        if self.proc:
+            procs.unregister(self.proc.pid)
         self.proc, self.current = None, None
 
 

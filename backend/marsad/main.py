@@ -153,6 +153,7 @@ def _bootstrap() -> None:
     from marsad.tasks import ensure_queue_schema
 
     ensure_storage()
+    from marsad.engines.procs import reap_stale; reap_stale()  # noqa: E702 — llama-server بقي من تشغيل سابق (Q5)
     migrate()
     ensure_queue_schema(get_engine())
     db = next(get_db())

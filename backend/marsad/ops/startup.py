@@ -71,8 +71,29 @@ def tick(n: int = 1) -> None:
         _write()
 
 
+LAST = {"startup_s": None}
+
+
+def _process_started() -> float:
+    """وقت بدء العملية نفسها (قبل استيراد المكتبات)، وإلا وقت تحميل هذا الملف."""
+    try:
+        import psutil
+
+        return psutil.Process().create_time()
+    except Exception:  # noqa: BLE001 — تقدير فقط
+        return _LOADED
+
+
+_LOADED = time.time()
+
+
 def ready() -> None:
+    """البدء اكتمل: تُحفظ مدته («بدء البرنامج: 18 ث» في «صحة النظام») فيظهر أي بطء جديد."""
+    LAST["startup_s"] = round(max(0.0, time.time() - _process_started()), 1)
     phase("ready", "جاهز")
+    with _lock:
+        _state["startup_s"] = LAST["startup_s"]
+        _write(force=True)
 
 
 def end(name: str) -> None:

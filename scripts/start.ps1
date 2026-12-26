@@ -92,6 +92,7 @@ if ($pending) {
       if ($pending.move_data -ne $false -and (Test-Path -LiteralPath $old)) {
         $src = Get-TreeStats $old
         if ($src.Size -gt (Get-FreeBytes $new) * 0.95) { throw ('المساحة غير كافية: البيانات {0:N1} غيغابايت' -f ($src.Size / 1GB)) }
+        Say ('نقل مجلد البيانات: {0:N1} غيغابايت… لا تغلق النافذة.' -f ($src.Size / 1GB))  # كما في storage_config._copier
         robocopy $old $new /E /COPY:DAT /R:2 /W:2 /NFL /NDL /NJH /NJS /NP | Out-Null
         if ($LASTEXITCODE -ge 8) { throw "فشل النسخ (robocopy $LASTEXITCODE)" }
         $dst = Get-TreeStats $new

@@ -173,15 +173,51 @@ def check_source(db: Session, src: Source, fetch_full: bool = True, commit_every
         return _check_source(db, src, fetch_full, commit_every)
 
 
-def _device_offline(db: Session, err: Exception, now: datetime) -> bool:
+def _device_offline(db: Session, err: Exception, now: datetime, url: str = "") -> bool:
     """خطأ شبكة والجهاز نفسه دون إنترنت: لا يُعدّ عطلًا في المصدر (تنبيه واحد للجهاز كله بدل تنبيه لكل مصدر)."""
     from marsad.ops import netstate
 
     try:
-        return netstate.network_error(err) and netstate.confirm_offline(db, now)
+        if not netstate.network_error(err):
+            return False
+        netstate.note_check(url, False)
+        return netstate.confirm_offline(db, now)
     except Exception:  # noqa: BLE001 — فحص الاتصال لا يوقف الرصد
         log.debug("connectivity probe failed", exc_info=True)
+        db.rollback()  # دون هذا تفشل الجملة التالية بـ PendingRollbackError ويفشل فحص المصدر كله
         return False
+
+
+def _source_error(db: Session, src: Source, msg: str) -> None:
+    """«توقف رصد المصدر»: تنبيه لكل مصدر، إلا إن تتابعت أكثر من ثلاثة في عشر دقائق فتنبيه واحد مجمَّع يُحدَّث عدده."""
+    from datetime import timedelta
+
+    from sqlalchemy import func, select
+
+    since = utcnow() - timedelta(minutes=10)
+    group = db.scalar(select(Notification).where(Notification.kind == "source.errors", Notification.created_at >= since,
+                                                 Notification.read_at.is_(None)).order_by(Notification.id.desc()).limit(1))
+    if group is not None:
+        import re
+
+        m = re.search(r"تعذّر رصد (\d+)", group.text)
+        n = (int(m.group(1)) if m else 4) + 1
+        group.text = _group_text(db, n, group.created_at)
+        return
+    recent = db.scalar(select(func.count(Notification.id)).where(Notification.kind == "source.error",
+                                                                 Notification.created_at >= since)) or 0
+    if recent >= 3:
+        db.add(Notification(kind="source.errors", text=_group_text(db, recent + 1, since)))
+        return
+    db.add(Notification(kind="source.error", text=f"توقف رصد المصدر «{src.title or src.url}»: {msg}"))
+
+
+def _group_text(db: Session, n: int, since) -> str:
+    from marsad.core.arabic import count_ar
+    from marsad.ops.netstate import when_ar
+
+    return (f"تعذّر رصد {count_ar(n, 'source')} منذ {when_ar(db, since)}. افتح «المصادر» وصفِّ بـ«متوقف» لترى الأسباب؛ "
+            "إن كانت كلها أخطاء اتصال فالمشكلة غالبًا في شبكة الجهاز لا في المواقع.")
 
 
 def _check_source(db: Session, src: Source, fetch_full: bool = True, commit_every: int = 0) -> dict:
@@ -206,13 +242,13 @@ def _check_source(db: Session, src: Source, fetch_full: bool = True, commit_ever
                 src.outlet.website = info["url"]
         except Exception as err:  # noqa: BLE001 — عطل مصدر يُسجَّل ولا يوقف البقية
             src.last_checked_at = now
-            if _device_offline(db, err, now):
+            if _device_offline(db, err, now, src.read_url or src.url):
                 return {"new": 0, "error": "", "offline": True}
             src.consecutive_errors += 1
             src.last_error = f"تعذّر اكتشاف المصدر: {err}"
             if src.consecutive_errors >= ERRORS_BEFORE_ALERT and src.status != "error":
                 src.status = "error"
-                db.add(Notification(kind="source.error", text=f"توقف رصد المصدر «{src.title or src.url}»: {src.last_error}"))
+                _source_error(db, src, src.last_error)
             return {"new": 0, "error": src.last_error}
     reader = readers.READERS.get(src.kind)
     if src.kind == "social":
@@ -232,14 +268,17 @@ def _check_source(db: Session, src: Source, fetch_full: bool = True, commit_ever
         entries, meta = reader(src.read_url or src.url, dict(src.meta or {}))
     except Exception as err:  # noqa: BLE001 — كل عطل يُسجَّل ولا يوقف بقية المصادر
         msg = str(err) if isinstance(err, fetch.FetchError) else f"عطل في القراءة: {err.__class__.__name__}"
-        if _device_offline(db, err, now):
+        if _device_offline(db, err, now, src.read_url or src.url):
             return {"new": 0, "error": "", "offline": True}
         src.consecutive_errors += 1
         src.last_error = msg
         if src.consecutive_errors >= ERRORS_BEFORE_ALERT and src.status != "error":
             src.status = "error"
-            db.add(Notification(kind="source.error", text=f"توقف رصد المصدر «{src.title or src.url}»: {msg}"))
+            _source_error(db, src, msg)
         return {"new": 0, "error": msg}
+    from marsad.ops import netstate
+
+    netstate.source_ok(db, src.read_url or src.url, now)  # نجاح فحص: يُعدّ، ويعيد «متصل» إن كان الجهاز «منقطعًا»
     if src.status == "error":
         db.add(Notification(kind="source.recovered", text=f"عاد رصد المصدر «{src.title or src.url}» للعمل."))
     # علامة الطلب المشروط (ETag/Last-Modified) لا تُحفظ إلا بعد حفظ كل المواد: إن تعطّل الحفظ في منتصفه

@@ -28,7 +28,7 @@ AUDIENCE = {"tip": "claims.create", "promise": "monitor.view", "workflow": None,
             "engine": "engines.manage", "report": "monitor.view", "story": "monitor.view"}
 TG_SETTING, CHATS, LINKS = "alerts.telegram", "alerts.telegram_chats", "alerts.telegram_links"
 TZ = "Asia/Amman"
-ICON = {"rumor.return": "🔁", "rumor.spike": "🚨", "campaign": "🕸", "follow": "🔔", "source.error": "⚠️", "report.morning": "☀️",
+ICON = {"rumor.return": "🔁", "rumor.spike": "🚨", "campaign": "🕸", "follow": "🔔", "source.error": "⚠️", "source.errors": "⚠️", "report.morning": "☀️",
         "report.weekly": "📊", "tip.new": "📨", "promise.due": "⏰", "workflow.assigned": "📌", "workflow.overdue": "⏱", "workflow.soon": "⏳"}
 
 

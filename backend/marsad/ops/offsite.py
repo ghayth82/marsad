@@ -160,7 +160,7 @@ def public(db: Session) -> dict:
     s = pull_settings(db)
     return {"url": s.get("url", ""), "has_token": bool(s.get("token_enc")), "has_ca": bool(s.get("ca_pem")),
             "last_ok_at": s.get("last_ok_at"), "last_error": s.get("last_error", ""), "last_bytes": s.get("last_bytes"),
-            "last_attempt_at": s.get("last_attempt_at"), "folder": str(dest_root())}
+            "last_attempt_at": s.get("last_attempt_at"), "folder": str(dest_root()), "postponed": s.get("postponed", "")}
 
 
 def dest_root() -> Path:
@@ -272,15 +272,28 @@ def pull(db: Session, progress=None) -> dict:
         db.commit()
         raise
     s = pull_settings(db)
-    s.update(last_ok_at=_now().isoformat(timespec="seconds"), last_error="", last_bytes=got, package=m.get("package"))
+    s.update(last_ok_at=_now().isoformat(timespec="seconds"), last_error="", last_bytes=got, package=m.get("package"),
+             postponed="")
     _put(db, PULL_KEY, s)
     db.commit()
     return {"ok": True, "bytes": got, "files": len(files), "package": m.get("package")}
 
 
+METERED_NOTE = "مؤجلة: اتصال محدود. يُسحب حين يعود اتصال غير محدود، أو اضغط «اسحب الآن»."
+
+
 def run_due(db: Session) -> dict | None:
     if not due(db):
         return None
+    from marsad.ops import netstate
+
+    if netstate.metered(db):  # إنترنت الهاتف أو باقة: لا تُنزَّل نسخة الخادم كاملة وحدها (مئات الميغابايت)
+        s = pull_settings(db)
+        if s.get("postponed") != METERED_NOTE:
+            s["postponed"] = METERED_NOTE
+            _put(db, PULL_KEY, s)
+            db.commit()
+        return {"ok": False, "postponed": "metered"}
     try:
         return pull(db)
     except OffsiteError as e:

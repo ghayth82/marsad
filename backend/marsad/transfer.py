@@ -676,6 +676,49 @@ def db_size(engine: Engine) -> int:
         return 0
 
 
+SNAPSHOT_RE = r"^marsad_(pre|after)_[A-Za-z0-9_]+$"
+
+
+def snapshot_name(version: str) -> str:
+    """الاسم نفسه الذي يعطيه غلاف ويندوز (ops.rs: db_snapshot_name) لنسخة القاعدة قبل التحديث."""
+    import re
+
+    return "marsad_pre_" + re.sub(r"[^A-Za-z0-9]", "_", version or "")
+
+
+def snapshots(engine: Engine) -> list[dict]:
+    """نسخ القاعدة الكاملة التي يتركها التحديث من ملف على الجهاز (قبل التحديث marsad_pre_…، وبعد الرجوع marsad_after_…).
+    كل واحدة بحجم القاعدة تقريبًا، فتُعدّ في المساحة. على SQLite والخادم: لا شيء."""
+    if engine.dialect.name != "postgresql":
+        return []
+    try:
+        with engine.connect() as conn:
+            rows = conn.execute(text("SELECT datname, pg_database_size(datname) FROM pg_database "
+                                     "WHERE datname ~ :re ORDER BY oid DESC"), {"re": SNAPSHOT_RE}).all()
+    except Exception:  # noqa: BLE001 — تقدير فقط
+        return []
+    from marsad.ops import updates
+
+    a = updates.active()
+    keep = snapshot_name(a.get("version", "")) if a.get("state") in ("active", "pending") else ""
+    return [{"name": n, "bytes": int(b or 0), "rollback_point": n == keep} for n, b in rows]
+
+
+def drop_snapshots(engine: Engine) -> dict:
+    """«أفرغ المساحة»: تُحذف نسخ القاعدة القديمة كلها، وتبقى نقطة الرجوع الحالية وحدها (إن وُجد تحديث نشط)."""
+    import re
+
+    out = {"dropped": [], "freed": 0}
+    for s in snapshots(engine):
+        if s["rollback_point"] or not re.match(SNAPSHOT_RE, s["name"]):
+            continue
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.exec_driver_sql(f'DROP DATABASE IF EXISTS "{s["name"]}"')
+        out["dropped"].append(s["name"])
+        out["freed"] += s["bytes"]
+    return out
+
+
 def preflight(engine: Engine, free: int | None = None, ram: int | None = None) -> dict:
     """«تحديث آمن»: قبل نسخة الأمان التي تسبق الترقية، هل في قرص النسخ مساحة تكفيها، وفي الجهاز ذاكرة تكفي؟
     إن لم يكفِ: لا ترحيل ولا نسخ، ورسالة تقول ما الناقص وما العمل (يعرضها برنامج الجهاز بدل «لم يستجب الخادم»).

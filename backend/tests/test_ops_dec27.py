@@ -414,3 +414,285 @@ def test_changed_master_key_message_is_about_backups(admin, tmp_path):
     r = backups.run_package(db, pkg["id"])
     assert not r["ok"] and "ورقة الاسترداد" in r["error"] and "المحرك" not in r["error"]
     db.close()
+
+
+# ---------------------------------------------------------------- 9. وكيل يصل والإنترنت منقطع: المصادر نفسها تكشفه
+
+
+def _sources(db, n):
+    from marsad.models.monitoring import Outlet, Source
+
+    o = Outlet(name="جهة الانقطاع")
+    db.add(o)
+    db.flush()
+    out = []
+    for i in range(n):
+        s = Source(outlet_id=o.id, url=f"https://net{i}.example/feed", kind="rss", read_url=f"https://net{i}.example/feed")
+        db.add(s)
+        out.append(s)
+    db.commit()
+    return out
+
+
+def test_reachable_proxy_does_not_hide_offline(admin, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import select
+
+    from marsad.models.engines import Notification
+    from marsad.monitor import fetch, readers
+    from marsad.monitor.service import check_source
+    from marsad.ops import netstate
+
+    netstate.reset_checks()
+    monkeypatch.setitem(readers.READERS, "rss", lambda u, m: (_ for _ in ()).throw(fetch.FetchError.of("dns", "getaddrinfo failed")))
+    monkeypatch.setattr(netstate, "PROBE", lambda: True)  # الوكيل يصل
+    db = _db()
+    srcs = _sources(db, 8)
+    for _ in range(3):
+        for s in srcs:
+            check_source(db, s)
+        db.commit()
+    kinds = [n.kind for n in db.scalars(select(Notification))]
+    assert "device.offline" in kinds
+    assert all(s.status != "error" for s in srcs), [s.consecutive_errors for s in srcs]
+    st = netstate.state(db)
+    assert st["offline_since"] and st["reason"] == "sources"
+    # عند الموعد: الوكيل ما زال يصل ⇐ «probe» (بضعة مصادر تُجرَّب)، لا «عاد الاتصال»
+    now = datetime.now(timezone.utc)
+    assert netstate.tick(db, now + timedelta(minutes=2)) == "probe"
+    assert netstate.is_offline(db)
+    # مصدر نجح: عاد الاتصال، تنبيه واحد
+    monkeypatch.setitem(readers.READERS, "rss", lambda u, m: ([], {}))
+    check_source(db, srcs[0])
+    db.commit()
+    assert not netstate.is_offline(db)
+    assert len([n for n in db.scalars(select(Notification)) if n.kind == "device.online"]) == 1
+    netstate.reset_checks()
+    db.close()
+
+
+def test_one_site_down_is_not_offline():
+    from marsad.ops import netstate
+
+    netstate.reset_checks()
+    for i in range(10):
+        netstate.note_check("https://one.example/feed", False, now_mono=100.0 + i)
+    assert not netstate.sources_say_offline(110.0)  # موقع واحد، لا خمسة
+    for i in range(5):
+        netstate.note_check(f"https://h{i}.example/", False, now_mono=111.0)
+    for i in range(10):
+        netstate.note_check(f"https://ok{i}.example/", True, now_mono=111.0)
+    assert not netstate.sources_say_offline(112.0)  # أغلب الفحوص ناجحة
+    netstate.reset_checks()
+    for i in range(6):
+        netstate.note_check(f"https://h{i}.example/", False, now_mono=200.0)
+    assert netstate.sources_say_offline(201.0)
+    assert not netstate.sources_say_offline(200.0 + netstate.SOURCES_WINDOW_S + 5)  # خارج النافذة
+    netstate.reset_checks()
+
+
+def test_source_error_notifications_are_grouped(admin, monkeypatch):
+    from sqlalchemy import select
+
+    from marsad.models.engines import Notification
+    from marsad.monitor import fetch, readers
+    from marsad.monitor.service import check_source
+    from marsad.ops import netstate
+
+    netstate.reset_checks()
+    # خطأ من الموقع نفسه (لا شبكة): يُعدّ عطلًا في كل مصدر
+    monkeypatch.setitem(readers.READERS, "rss", lambda u, m: (_ for _ in ()).throw(fetch.FetchError("الموقع ردّ 500", status=500)))
+    db = _db()
+    for n in db.scalars(select(Notification).where(Notification.kind.in_(["source.error", "source.errors"]))):
+        db.delete(n)
+    db.commit()
+    srcs = _sources(db, 7)
+    for _ in range(3):
+        for s in srcs:
+            check_source(db, s)
+        db.commit()
+    single = [n for n in db.scalars(select(Notification).where(Notification.kind == "source.error"))]
+    group = [n for n in db.scalars(select(Notification).where(Notification.kind == "source.errors"))]
+    assert len(single) == 3 and len(group) == 1
+    assert "تعذّر رصد 7 مصادر" in group[0].text
+    db.close()
+
+
+# ---------------------------------------------------------------- 10. الإعداد يُكتب بلا سباق
+
+
+def test_settings_upsert_inserts_updates_and_refreshes_session(admin):
+    from marsad.core.settings_upsert import upsert
+    from marsad.models import SystemSetting
+
+    a, b = _db(), _db()
+    assert a.get(SystemSetting, "q5.race") is None
+    upsert(a, "q5.race", {"n": 1})
+    a.commit()
+    upsert(b, "q5.race", {"n": 2})  # «الثاني» لا يجد المفتاح مكررًا
+    b.commit()
+    row = a.get(SystemSetting, "q5.race")
+    a.expire_all()
+    assert a.get(SystemSetting, "q5.race").value == {"n": 2} and row is not None
+    upsert(a, "q5.race", {"n": 3})
+    assert a.get(SystemSetting, "q5.race").value == {"n": 3}  # الكائن المحمَّل يُحدَّث في الجلسة نفسها
+    a.commit()
+    a.close()
+    b.close()
+
+
+def test_device_offline_rolls_back_failed_session(admin, monkeypatch):
+    from marsad.monitor import fetch
+    from marsad.monitor.service import _device_offline
+    from marsad.ops import netstate
+
+    def boom(db, now):
+        raise RuntimeError("UniqueViolation")
+
+    monkeypatch.setattr(netstate, "confirm_offline", boom)
+    db = _db()
+    called = []
+    monkeypatch.setattr(db, "rollback", lambda: called.append(1))
+    assert _device_offline(db, fetch.FetchError.of("dns", "x"), None, "https://a.example/") is False
+    assert called
+    db.close()
+
+
+# ---------------------------------------------------------------- 15. السحب من الخادم على اتصال محدود
+
+
+def test_offsite_pull_postponed_on_metered(admin, monkeypatch):
+    from marsad import crypto
+    from marsad.ops import netstate, offsite
+
+    db = _db()
+    offsite._put(db, offsite.PULL_KEY, {"url": "https://srv.example", "token_enc": crypto.encrypt("t")})
+    db.commit()
+    monkeypatch.setattr(netstate, "metered", lambda db: True)
+    called = []
+    monkeypatch.setattr(offsite, "pull", lambda db, progress=None: called.append(1))
+    assert offsite.run_due(db) == {"ok": False, "postponed": "metered"}
+    assert not called
+    assert "اتصال محدود" in offsite.public(db)["postponed"]
+    monkeypatch.setattr(netstate, "metered", lambda db: False)
+    offsite.run_due(db)
+    assert called
+    db.close()
+
+
+# ---------------------------------------------------------------- 3. llama-server: لا يبقى بعد الخروج، ويُفرَّغ بعد ربع ساعة
+
+
+def test_llama_pidfile_reaps_stale_process_from_previous_run(admin, monkeypatch):
+    import sys
+
+    from marsad.engines import procs
+
+    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        procs.register(p.pid, "chat")
+        v = procs._read()
+        v[str(p.pid)]["owner"] = -1  # من تشغيل سابق
+        procs._write(v)
+        psutil = pytest.importorskip("psutil")
+        monkeypatch.setattr(psutil.Process, "name", lambda self: "llama-server.exe")
+        assert procs.reap_stale() == 1
+        p.wait(10)
+        assert p.returncode is not None
+        assert procs._read() == {}
+    finally:
+        if p.poll() is None:
+            p.kill()
+
+
+def test_llama_idle_unload_and_low_spec_context(monkeypatch):
+    import threading
+    import time as _t
+
+    from marsad.engines import procs
+
+    class P:
+        def __init__(self):
+            self.alive = True
+
+        def poll(self):
+            return None if self.alive else 0
+
+    class R:
+        def __init__(self):
+            self.proc, self.lock, self.last_used, self.stopped = P(), threading.Lock(), _t.monotonic(), 0
+
+        def stop(self):
+            self.stopped += 1
+            self.proc = None
+
+    r = R()
+    reaper = procs.IdleReaper(r)
+    monkeypatch.setenv("MARSAD_LLAMA_IDLE_MIN", "15")
+    assert reaper.check(_t.monotonic() + 60) is False
+    assert reaper.check(_t.monotonic() + 16 * 60) is True and r.stopped == 1
+    monkeypatch.setenv("MARSAD_LLAMA_IDLE_MIN", "0")
+    r.proc = P()
+    assert reaper.check(_t.monotonic() + 10**6) is False  # الصفر يوقف التفريغ
+    monkeypatch.setenv("MARSAD_LOW_SPEC", "1")
+    assert procs.context_cap() == 8192
+    monkeypatch.delenv("MARSAD_LOW_SPEC")
+    assert procs.context_cap() == 16384
+
+
+# ---------------------------------------------------------------- 5. نسخ القاعدة من التحديثات تُعدّ وتُفرَّغ
+
+
+def test_snapshot_name_matches_desktop_wrapper():
+    from marsad.transfer import snapshot_name, snapshots
+
+    assert snapshot_name("9.0.0-rc1") == "marsad_pre_9_0_0_rc1"  # ops.rs: db_snapshot_name
+
+    class E:
+        class dialect:
+            name = "sqlite"
+
+    assert snapshots(E()) == []
+
+
+def test_ops_shows_snapshots_and_prune_is_audited(admin, monkeypatch):
+    from marsad import transfer
+
+    monkeypatch.setattr(transfer, "snapshots", lambda eng: [{"name": "marsad_pre_1_0", "bytes": 10, "rollback_point": True},
+                                                             {"name": "marsad_pre_0_9", "bytes": 20, "rollback_point": False}])
+    monkeypatch.setattr(transfer, "drop_snapshots", lambda eng: {"dropped": ["marsad_pre_0_9"], "freed": 20})
+    o = admin.get("/api/admin/ops").json()
+    assert len(o["device"]["snapshots"]) == 2 and "startup_s" in o["device"]
+    r = admin.post("/api/admin/ops/snapshots/prune")
+    assert r.status_code == 200 and r.json()["dropped"] == ["marsad_pre_0_9"]
+    from sqlalchemy import select
+
+    from marsad.models import AuditLog
+
+    db = _db()
+    assert db.scalar(select(AuditLog).where(AuditLog.action == "storage.snapshots_pruned")) is not None
+    db.close()
+
+
+def test_health_warns_about_snapshots_on_full_disk():
+    from marsad.health import warnings
+
+    w = warnings({"db_bytes": 100, "snapshots_bytes": 300, "worker_age_s": 1,
+                  "snapshots": [{"name": "marsad_pre_1", "bytes": 300, "rollback_point": False}],
+                  "disks": [{"label": "البيانات", "free": 200}]})
+    assert any("التحديثات السابقة" in x["text"] for x in w)
+
+
+# ---------------------------------------------------------------- 17. مدة البدء تظهر في «صحة النظام»
+
+
+def test_startup_duration_recorded(tmp_path, monkeypatch):
+    from marsad.ops import startup
+
+    monkeypatch.setattr(startup, "_path", lambda: tmp_path / "startup.json")
+    startup.ready()
+    assert startup.LAST["startup_s"] is not None and startup.LAST["startup_s"] >= 0
+    import json
+
+    assert json.loads((tmp_path / "startup.json").read_text(encoding="utf-8"))["phase"] == "ready"

@@ -64,17 +64,13 @@ HEARTBEAT_KEY = "worker.heartbeat"
 @bp.task(name="system.heartbeat", queue=QUEUE_FAST)
 def heartbeat(timestamp: int) -> str:
     """نبضة كل دقيقة: تُظهر في لوحة النظام أن العامل يعمل."""
+    from marsad.core.settings_upsert import upsert
     from marsad.db import get_db
-    from marsad.models import SystemSetting
 
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     db = next(get_db())
     try:
-        row = db.get(SystemSetting, HEARTBEAT_KEY)
-        if row is None:
-            db.add(SystemSetting(key=HEARTBEAT_KEY, value=now))
-        else:
-            row.value = now
+        upsert(db, HEARTBEAT_KEY, now)  # الخادم والعامل معًا: جملة واحدة لا تتسابق
         db.commit()
         from marsad.ops import netstate
 
@@ -131,11 +127,14 @@ def monitor_tick(timestamp: int) -> int:
 
     db = next(get_db())
     try:
-        if netstate.tick(db) == "offline":
+        net = netstate.tick(db)
+        if net == "offline":
             db.commit()
             return 0  # الجهاز دون إنترنت: لا فحوص حتى يعود (بمهلة تطول: 1، 2، 5، 15 دقيقة)
         db.commit()
         ids = [s.id for s in due_sources(db)]
+        if net == "probe":  # انقطاع كشفته المصادر والوكيل يصل: بضعة مصادر فقط، ونجاح واحد منها يعني عودة الاتصال
+            ids = ids[:netstate.CANARY_SOURCES]
         limit = netstate.catchup_limit(db)
         if limit is not None:
             ids = ids[:limit]  # بعد عودة الاتصال: على دفعات خلال خمس دقائق، لا كلها في دقيقة
