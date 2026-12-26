@@ -7,9 +7,15 @@ const BUILD = "__BUILD__";
 const SHELL = `marsad-shell-${BUILD}`;
 const SHARE = "marsad-share";
 const PRECACHE = ["/", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
+// ملفات «الدليل» و«التقط من الميدان» وما تحتاجه (يكتبها vite.config.ts عند البناء): شريط «لا اتصال» يعد بأنهما يعملان،
+// فتُحفظ من أول فتح للبرنامج لا بعد زيارتهما (نحو 120 كيلوبايت مضغوطة).
+const OFFLINE = [];
 
 self.addEventListener("install", (e) => {
-  e.waitUntil(caches.open(SHELL).then((c) => c.addAll(PRECACHE)).catch(() => {}).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(SHELL).then(async (c) => {
+    await c.addAll(PRECACHE);
+    await Promise.all(OFFLINE.map((u) => c.add(u).catch(() => {})));  // ملف واحد تعذّر لا يمنع الباقي
+  }).catch(() => {}).then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", (e) => {

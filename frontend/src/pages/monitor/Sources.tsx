@@ -28,6 +28,7 @@ const OUTLET_KINDS: Record<string, string> = { news: "موقع إخباري", of
   institution: "مؤسسة", factcheck: "منصة تحقق", channel: "قناة أو حساب على منصة", suspect: "نراقبه (مشبوه)", other: "أخرى" };
 const readHow = (s: { kind: string; kind_ar: string }) => (s.kind === "rss" || s.kind === "sitemap" ? `تُقرأ من ${s.kind_ar}` : s.kind_ar);
 const PAGE = 300; // أول دفعة تظهر فورًا، والباقي يُحمَّل بعدها على دفعات
+const AUTO_ALL = 2000; // حتى هذا العدد تُحمَّل كل الجهات في الخلفية؛ أكثر منه: بالطلب («عرض المزيد») والتصفية من الخادم
 const SHOW = 50; // ما يُرسم من القائمة في المرة الواحدة («عرض المزيد»)
 const PLATFORM: Record<string, string> = { facebook: "فيسبوك", instagram: "إنستغرام", x: "X", tiktok: "تيك توك", telegram: "تيليغرام", youtube: "يوتيوب" };
 const OUTLETS = { one: "جهة", two: "جهتان", few: "جهات", many: "جهة", fem: true };
@@ -45,8 +46,10 @@ export function Sources() {
   const [msg, setMsg] = useState<{ kind: "ok" | "err" | "warn"; text: string } | null>(null);
   const gen = useRef(0);
   type Page = { total: number; outlets: Outlet[] };
-  // آلاف الجهات: الدفعة الأولى تظهر فورًا، ثم البقية على دفعات (التصفية تعمل على ما وصل)
-  const load = useCallback(async () => {
+  // آلاف الجهات: الدفعة الأولى تظهر فورًا، ثم البقية على دفعات (التصفية تعمل على ما وصل). أكثر من AUTO_ALL جهة
+  // (5000 جهة كانت 3.6 ميغابايت تُنزَّل كلها): لا تُحمَّل البقية إلا بطلب، والتصفية تسأل الخادم.
+  const loaded = useRef(0);
+  const load = useCallback(async (upTo?: number) => {
     const g = ++gen.current;
     try {
       let got: Outlet[] = [];
@@ -55,12 +58,30 @@ export function Sources() {
         const r = await api<Page>(`/api/outlets?envelope=1&limit=${off ? 1000 : PAGE}&offset=${off}`);
         if (g !== gen.current) return; // تحميل أحدث بدأ
         got = off ? [...got, ...r.outlets] : r.outlets;
-        setOutlets(got); setTotal(r.total);
+        setOutlets(got); setTotal(r.total); loaded.current = got.length;
         off += r.outlets.length;
         if (off >= r.total || !r.outlets.length) break;
+        if (r.total > AUTO_ALL && off >= (upTo ?? PAGE)) break; // البقية بالطلب
       }
     } catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
   }, []);
+  const more = async () => {  // الدفعة التالية (1000) حين تكثر الجهات
+    try {
+      const r = await api<Page>(`/api/outlets?envelope=1&limit=1000&offset=${loaded.current}`);
+      setOutlets((cur) => { const ids = new Set(cur.map((o) => o.id)); const next = [...cur, ...r.outlets.filter((o) => !ids.has(o.id))]; loaded.current = next.length; return next; });
+      setTotal(r.total);
+    } catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
+  };
+  // التصفية والجهات لم تُحمَّل كلها: يُسأل الخادم (الاسم والموقع والروابط والوسوم) وتُضاف النتائج إلى القائمة
+  useEffect(() => {
+    if (!filter.trim() || total == null || loaded.current >= total) return;
+    const t = setTimeout(() => {
+      api<Page>(`/api/outlets?envelope=1&limit=200&q=${encodeURIComponent(filter.trim())}`).then((r) => {
+        setOutlets((cur) => { const ids = new Set(cur.map((o) => o.id)); return [...cur, ...r.outlets.filter((o) => !ids.has(o.id))]; });
+      }).catch(() => {});
+    }, 350);
+    return () => clearTimeout(t);
+  }, [filter, total]);
   /** تحديث جهات بعينها (بعد تعديل أو أثناء الفحص) دون إعادة القائمة كلها. */
   const refresh = useCallback(async (ids: number[]) => {
     if (!ids.length) return;
@@ -79,7 +100,7 @@ export function Sources() {
   }, [checkingIds, refresh]);
   const run = async (fn: () => Promise<unknown>, ok: string, only?: number) => {
     setMsg(null);
-    try { await fn(); await (only ? refresh([only]) : load()); setMsg({ kind: "ok", text: ok }); } catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
+    try { await fn(); await (only ? refresh([only]) : load(loaded.current)); setMsg({ kind: "ok", text: ok }); } catch (e) { setMsg({ kind: "err", text: (e as Error).message }); }
   };
   const all = outlets.flatMap((o) => o.sources);
   const shown = outlets.filter((o) => (!openOutlet || filter || o.id === openOutlet)
@@ -100,7 +121,10 @@ export function Sources() {
             <input className="inp" style={{ width: 220, height: 36 }} placeholder="تصفية بالاسم أو الوسم" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="تصفية" />
           </div>
           {!outlets.length && <span className="mu">لا توجد مصادر بعد. الصق رابطًا أعلاه، أو أضف القائمة المقترحة.</span>}
-          {total != null && outlets.length < total && <span className="mu" role="status">تُحمَّل بقية الجهات… ({outlets.length} من {total})</span>}
+          {total != null && outlets.length < total && (total <= AUTO_ALL
+            ? <span className="mu" role="status">تُحمَّل بقية الجهات… ({outlets.length} من {total})</span>
+            : <span className="mu" role="status" data-sources-partial>تظهر {outlets.length} من {total} جهة. اكتب في «تصفية» يبحث في كل الجهات، أو{" "}
+                <button type="button" className="btn sm" onClick={more}>حمّل 1000 أخرى</button></span>)}
           {shown.slice(0, visible).map((o) => <OutletRow key={o.id} o={o} manage={manage} initiallyOpen={o.id === openOutlet} run={run} />)}
           {shown.length > visible && (
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

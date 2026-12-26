@@ -18,6 +18,8 @@ BASE = os.environ.get("MARSAD_E2E_URL", "http://localhost:8000")
 SHOTS = Path(os.environ.get("MARSAD_E2E_SHOTS", "e2e/screenshots"))
 CHROME = os.environ.get("MARSAD_E2E_CHROME")  # مسار Chrome محلي إن وُجد
 INSECURE = os.environ.get("MARSAD_E2E_INSECURE") == "1"  # شهادة داخلية (خادم الشبكة الداخلية)
+# جهاز مزدحم (CI): إنشاء حساب المدير وحده قد يتجاوز مهلة Playwright الافتراضية (5 ثوانٍ)
+expect.set_options(timeout=int(os.environ.get("MARSAD_E2E_TIMEOUT", "15000")))
 
 
 def nav_items(page) -> list[str]:

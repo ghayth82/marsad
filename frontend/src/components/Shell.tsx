@@ -1,5 +1,5 @@
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { DEFAULT_APPEARANCE, type Prefs } from "../api";
 import { activeDestination, activeTab, isLearner, navDestinations, sectionTitle } from "../nav";
 import { Icon } from "./Icon";
@@ -11,7 +11,8 @@ import { Frame } from "./Frame";
 import { HistoryNav } from "./HistoryNav";
 import { ReaderDrawer } from "./Reader";
 import { Bell } from "../ui/Bell";
-import { HelpDrawer } from "../pages/Help";
+// درج المساعدة يُحمَّل عند فتحه فقط: نص الدليل كله كان في الواجهة الأولى (197 من 200 كيلوبايت) — Q5
+const HelpDrawer = lazy(() => import("../pages/Help").then((m) => ({ default: m.HelpDrawer })));
 import { UserMenu } from "./UserMenu";
 import { ConfirmHost } from "../ui/confirm";
 import { PermissionHost } from "../ui/PermissionAsk";
@@ -187,7 +188,7 @@ export function Shell() {
           </div>
         </div>
       )}
-      {help && <HelpDrawer topic={intro?.[2] ?? "start"} path={loc.pathname} onClose={() => setHelp(false)} />}
+      {help && <Suspense fallback={null}><HelpDrawer topic={intro?.[2] ?? "start"} path={loc.pathname} onClose={() => setHelp(false)} /></Suspense>}
       <div className="main">
         <header className="top">
           <HistoryNav en={en} />

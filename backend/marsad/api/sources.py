@@ -112,7 +112,16 @@ def outlets(response: Response, limit: int | None = None, offset: int = 0, field
 
     stmt = select(Outlet).order_by(Outlet.name, Outlet.id)
     if q.strip():
-        stmt = stmt.where(Outlet.name.icontains(clean_input(q)[:100], autoescape=True))
+        # الاسم أو الموقع أو رابط أحد مصادره أو عنوانه أو الوسم (ما تصفّي به صفحة «المصادر» حين لا تُحمَّل كل الجهات)
+        from sqlalchemy import String, cast, or_
+
+        t = clean_input(q)[:100]
+        src = select(Source.id).where(Source.outlet_id == Outlet.id,
+                                      or_(Source.url.icontains(t, autoescape=True), Source.title.icontains(t, autoescape=True)))
+        stmt = stmt.where(or_(Outlet.name.icontains(t, autoescape=True), Outlet.website.icontains(t, autoescape=True),
+                              cast(Outlet.tags, String).icontains(t, autoescape=True),
+                              cast(Outlet.tags, String).icontains(json.dumps(t)[1:-1], autoescape=True),  # الوسم العربي مخزّن بـ \\u
+                              src.exists()))
     if ids.strip():
         try:
             stmt = stmt.where(Outlet.id.in_([int(x) for x in ids.split(",") if x.strip()][:1000]))

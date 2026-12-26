@@ -23,6 +23,28 @@ from marsad.text import normalize_ar, search_terms
 router = APIRouter(prefix="/api", tags=["search"])
 
 PER_TYPE = 8
+# دون Meilisearch (توقف، أو فهرس يُبنى من جديد) يُبحث في القاعدة: آخر 5000 من كل نوع فقط، وكل قسم بحد زمني
+# (1.5 ثانية في PostgreSQL)، فلا ينتظر الصحفي ثوانيَ لأن قسمًا واحدًا بطيء. القسم الذي تجاوز حده يُترك ويقال ذلك.
+RECENT = 5000
+SECTION_MS = 1500
+
+
+def _capped(db: Session, fn, *a, **k):
+    """يشغّل قسمًا بحد زمني في PostgreSQL. تجاوز الحد ⇐ (None) والقسم يُترك."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+
+    pg = db.get_bind().dialect.name == "postgresql"
+    try:
+        if pg:
+            db.execute(text(f"SET LOCAL statement_timeout = {SECTION_MS}"))
+        return fn(*a, **k)
+    except DBAPIError as e:
+        msg = str(getattr(e, "orig", e)).lower()
+        if pg and ("statement timeout" in msg or "canceling statement" in msg):
+            db.rollback()
+            return None
+        raise
 
 
 def _contains(col, nq: str):
@@ -50,7 +72,8 @@ def _claims(db: Session, q: str, nq: str, limit: int, user: User | None = None) 
     else:
         # النص أو الأدلة أو الأحكام (نص البحث الموحّد للادّعاء)
         conds = [search.term_match([Claim.norm, Claim.search_norm], t) for t in search_terms(nq)]
-        rows = db.scalars(select(Claim).where(*conds).order_by(Claim.created_at.desc()).limit(limit)).all()
+        recent = select(Claim.id).order_by(Claim.id.desc()).limit(RECENT).scalar_subquery()
+        rows = db.scalars(select(Claim).where(Claim.id.in_(recent), *conds).order_by(Claim.created_at.desc()).limit(limit)).all()
     from marsad.claims import sensitivity
     from marsad.claims.core import current_verdict
 
@@ -73,7 +96,8 @@ def _entities(db: Session, q: str, nq: str, limit: int) -> list[dict]:
     if hit is not None:
         rows = _by_ids(db, Entity, hit[0])
     else:
-        rows = db.scalars(select(Entity).where(*_contains(Entity.norm, nq)).limit(limit)).all()
+        recent = select(Entity.id).order_by(Entity.id.desc()).limit(RECENT).scalar_subquery()
+        rows = db.scalars(select(Entity).where(Entity.id.in_(recent), *_contains(Entity.norm, nq)).limit(limit)).all()
     kinds = {"person": "شخص", "org": "جهة", "place": "مكان"}
     return [{"id": e.id, "title": e.name, "sub": kinds.get(e.kind, ""), "at": None, "link": f"/entities/{e.id}"} for e in rows]
 
@@ -85,7 +109,9 @@ def _stories(db: Session, q: str, nq: str, limit: int) -> list[dict]:
     if hit is not None:
         rows = _by_ids(db, Story, hit[0])
     else:
-        rows = db.scalars(select(Story).where(*_contains(Story.norm, nq)).order_by(Story.updated_at.desc()).limit(limit)).all()
+        recent = select(Story.id).order_by(Story.id.desc()).limit(RECENT).scalar_subquery()
+        rows = db.scalars(select(Story).where(Story.id.in_(recent), *_contains(Story.norm, nq))
+                          .order_by(Story.updated_at.desc()).limit(limit)).all()
     return [{"id": s.id, "title": s.title or "(قصة دون عنوان)", "sub": "", "at": s.updated_at.isoformat() if s.updated_at else None,
              "link": f"/stories/{s.id}", "count": s.item_count} for s in rows]
 
@@ -151,22 +177,50 @@ def search_all(q: str = "", limit: int = PER_TYPE, user: User = Depends(current_
     if not nq:
         return {"q": q, "groups": groups, "total": 0}
 
-    def add(key: str, label: str, rows: list[dict], more: str | None = None, total: int | None = None):
+    slow: list[str] = []
+
+    def add(key: str, label: str, rows: list[dict] | None, more: str | None = None, total: int | None = None):
+        if rows is None:  # تجاوز حده الزمني
+            slow.append(label)
+            return
         groups.append({"key": key, "label": label, "items": rows, "total": len(rows) if total is None else total, "more": more})
 
-    if "monitor.view" in perms:
-        rows, total = _items(db, q, limit)
-        add("items", "أخبار", rows, f"/live?q={quote(q)}", total)
+    # الشائعات وأحكامها أولًا (r2 P2-15): سؤال غرفة الأخبار «هل تحققنا من هذا؟» قبل «ماذا نُشر؟»
     if {"monitor.view", "claims.create", "verdicts.approve"} & perms:
-        add("claims", "الشائعات", _claims(db, q, nq, limit, user), f"/rumors?q={quote(q)}")
+        crow = _capped(db, _claims, db, q, nq, limit, user)
+        if crow is None:
+            crow = []
+            slow.append("الشائعات")
+        crow.sort(key=lambda r: (r["verdict"] is None or r["verdict"].get("proposed", False),))  # المحسوم أولًا
+        add("claims", "الشائعات", crow, f"/rumors?q={quote(q)}")
+        best = next((r for r in crow if r["verdict"] and not r["verdict"].get("proposed")), None)
+        if best is not None:  # «حُكم عليها: مفبرك · 26/12/2026»: الجواب في سطر واحد
+            from marsad.claims.core import current_verdict
+            from marsad.core.arabic import date_ar
+            from marsad.models.claims import Claim
+
+            c = db.get(Claim, best["id"])
+            v = current_verdict(c, approved_only=True) if c is not None else None
+            if v is not None and v.approved_at:
+                groups[-1]["answer"] = {"claim_id": c.id, "label": v.label, "date": date_ar(v.approved_at), "link": best["link"],
+                                        "text": f"حُكم عليها: {v.label} · {date_ar(v.approved_at)}", "title": best["title"]}
+    if "monitor.view" in perms:
+        got = _capped(db, _items, db, q, limit)
+        rows, total = got if got is not None else (None, None)
+        add("items", "أخبار", rows, f"/live?q={quote(q)}", total)
     add("cases", "تحقيقات", _cases(db, user, nq, limit), "/cases")  # فرق التحقيق: لكل مستخدم ما هو عضو فيه
     if "monitor.view" in perms:
-        add("entities", "أشخاص وجهات", _entities(db, q, nq, limit), f"/entities?q={quote(q)}")
-        add("stories", "قصص", _stories(db, q, nq, limit), "/stories")
+        add("entities", "أشخاص وجهات", _capped(db, _entities, db, q, nq, limit), f"/entities?q={quote(q)}")
+        add("stories", "قصص", _capped(db, _stories, db, q, nq, limit), "/stories")
     if "sources.view" in perms or "monitor.view" in perms:
-        rows, total = _sources(db, nq, limit)
+        got = _capped(db, _sources, db, nq, limit)
+        rows, total = got if got is not None else (None, None)
         add("sources", "مصادر وجهات", rows, f"/sources?q={quote(q)}", total)
     if "labs.use" in perms:
         add("media", "ملفات فُحصت", _media(db, q, limit, user), "/media-lab")
     groups = [g for g in groups if g["items"]]
-    return {"q": q, "groups": groups, "total": sum(g["total"] for g in groups)}
+    out = {"q": q, "groups": groups, "total": sum(g["total"] for g in groups)}
+    if slow:
+        out["slow"] = slow
+        out["slow_text"] = f"البحث في {'، '.join(slow)} أبطأ من المعتاد الآن (محرك البحث لا يجيب)؛ افتح القسم نفسه للبحث فيه."
+    return out

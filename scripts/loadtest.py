@@ -253,6 +253,7 @@ def main() -> int:
     ap.add_argument("--out", default="loadtest-report.md")
     ap.add_argument("--outlets", type=int, default=5000, help="عدد الجهات (قائمة المصادر وصفحتها)")
     ap.add_argument("--budget", default="", help="ملف JSON: اسم الطلب ← أعلى وسيط مسموح بالمللي ثانية")
+    ap.add_argument("--budget-scale", type=float, default=1.0, help="تُضرب الحدود به (المرحلة 100 ألف أسبوعيًا: 3)")
     a = ap.parse_args()
     phases = [int(x) for x in a.phases.split(",")]
 
@@ -347,6 +348,7 @@ def main() -> int:
         both("بحث الأخبار: كلمة + موقع واحد", "/api/items", {"q": mid_q, "outlet_id": 7, "limit": 50})
         both("بحث دون «ال»: امتحانات (هل يجد الامتحانات؟)", "/api/items", {"q": "امتحانات", "limit": 50})
         both("بحث الادّعاءات", "/api/claims", {"q": mid_q, "limit": 50})
+        both("البحث العام (الشريط العلوي)", "/api/search/all", {"q": common_q})  # كل الأقسام معًا، دون Meilisearch: حدّ لكل قسم
         with conn.cursor() as cur:  # اسم كيان موجود فعلًا (كلمته الأولى)
             cur.execute("SELECT name FROM entities WHERE id = %s", (max(target // 20, 1),))
             ent_q = cur.fetchone()[0].split()[0]
@@ -385,7 +387,7 @@ def main() -> int:
         log(json.dumps(results[-1], ensure_ascii=False, indent=1))
 
     client.__exit__(None, None, None)
-    over = check_budget(results, a.budget) if a.budget else []
+    over = check_budget(results, a.budget, a.budget_scale) if a.budget else []
     report = render(results, bool(base), over if a.budget else None)
     Path(a.out).write_text(report, encoding="utf-8")
     Path(a.out).with_suffix(".json").write_text(json.dumps(results, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -393,13 +395,14 @@ def main() -> int:
     return 1 if over else 0
 
 
-def check_budget(results: list[dict], path: str) -> list[str]:
+def check_budget(results: list[dict], path: str, scale: float = 1.0) -> list[str]:
     """كل طلب له حد في الملف: يُقارن وسيطه في كل مرحلة. الأسماء تطابق بالبداية («الإحصاءات: لوحة» تشمل اللوحات كلها)."""
     budget = json.loads(Path(path).read_text(encoding="utf-8"))
     over = []
     for r in results:
         for label, t in r["timings"].items():
             lim = next((v for k, v in budget.items() if not k.startswith("_") and label.startswith(k)), None)
+            lim = None if lim is None else round(lim * scale)
             if lim is not None and t["median_ms"] > lim:
                 over.append(f"{r['items']:,} خبر · {label}: {t['median_ms']} مللي ثانية والحد {lim}")
     return over

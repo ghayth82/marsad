@@ -696,3 +696,48 @@ def test_startup_duration_recorded(tmp_path, monkeypatch):
     import json
 
     assert json.loads((tmp_path / "startup.json").read_text(encoding="utf-8"))["phase"] == "ready"
+
+
+# ---------------------------------------------------------------- 16. البحث العام دون Meilisearch، والجهات بالطلب، وضغط الردود
+
+
+def test_search_all_marks_slow_section_and_still_answers(admin, monkeypatch):
+    from marsad.api import search_all
+
+    admin.post("/api/claims", json={"text": "شائعة عن الحكومة والمدارس", "speaker": ""})
+    real = search_all._capped
+
+    def capped(db, fn, *a, **k):
+        if fn is search_all._entities:
+            return None  # كأن القسم تجاوز حده الزمني
+        return real(db, fn, *a, **k)
+
+    monkeypatch.setattr(search_all, "_capped", capped)
+    r = admin.get("/api/search/all", params={"q": "الحكومة"}).json()
+    assert r["slow"] == ["أشخاص وجهات"] and "أبطأ من المعتاد" in r["slow_text"]
+    assert any(g["key"] == "claims" for g in r["groups"])
+
+
+def test_outlets_filter_matches_source_url_and_website(admin):
+    from marsad.models.monitoring import Outlet, Source
+
+    db = _db()
+    o = Outlet(name="جهة الفلترة", website="https://filter-site.example", tags=["رسمي"])
+    db.add(o)
+    db.flush()
+    db.add(Source(outlet_id=o.id, url="https://feeds.filter-feed.example/rss", kind="rss", title="خلاصة الأخبار العاجلة"))
+    db.commit()
+    db.close()
+    for q in ("filter-feed", "filter-site", "العاجلة", "رسمي", "الفلترة"):
+        r = admin.get("/api/outlets", params={"envelope": 1, "limit": 50, "q": q}).json()
+        assert any(x["name"] == "جهة الفلترة" for x in r["outlets"]), q
+
+
+def test_api_json_is_gzipped_on_desktop(admin):
+    for i in range(5):
+        admin.post("/api/claims", json={"text": f"شائعة طويلة للضغط رقم {i} " * 20, "speaker": ""})
+    r = admin.get("/api/claims", params={"limit": 50}, headers={"Accept-Encoding": "gzip"})
+    assert r.status_code == 200 and r.headers.get("content-encoding") == "gzip"
+    from marsad.core.security_mw import ApiGZip
+
+    assert any(s in "/api/admin/backup/file" for s in ApiGZip.SKIP)

@@ -175,6 +175,41 @@ jobs:
           if ($p.ExitCode -ne 0) { Get-ChildItem -Recurse out/Marsad-Portable/data/logs -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "== $_"; Get-Content $_ -Tail 40 }; throw "فشل فحص النسخة المحمولة" }
           if (-not (Test-Path out/Marsad-Portable/data/archive)) { throw "لم تُنشأ مجلدات البيانات" }
 
+      - name: "التحديث من ملف ثم الرجوع ثم مثبِّت أحدث فوقه (على النسخة المحمولة)"
+        timeout-minutes: 15
+        run: |
+          $port = "out/Marsad-Portable"
+          $upd = "$port/data/updates"
+          function SelfTest($name) {
+            $p = Start-Process "$port/marsad.exe" -ArgumentList '--selftest' -Wait -PassThru -NoNewWindow `
+                 -RedirectStandardOutput "out/$name.txt" -RedirectStandardError "out/$name-err.txt"
+            Get-Content "out/$name.txt", "out/$name-err.txt"
+            if ($p.ExitCode -ne 0) { throw "فشل الفحص: $name" }
+            return (Get-Content "out/$name.txt" -Raw)
+          }
+          function State() { (Get-Content "$upd/active.json" -Raw | ConvertFrom-Json).state }
+          # 1) تحديث «9.9.9» مُجهَّز كما يفعل «طبّق التحديث» (الخادم الداخلي والواجهة في updates/versions)
+          New-Item -ItemType Directory -Force "$upd/versions/9.9.9" | Out-Null
+          Copy-Item -Recurse "$port/resources/marsad-server" "$upd/versions/9.9.9/"
+          Copy-Item -Recurse "$port/resources/web" "$upd/versions/9.9.9/"
+          '{"state":"pending","version":"9.9.9","dir":"versions/9.9.9","previous_version":"","previous_dir":"","safety_backup":"ci"}' |
+            Set-Content -Encoding utf8NoBOM "$upd/active.json"
+          $o = SelfTest "update-apply"
+          if ((State) -ne "active") { throw "التحديث لم يصر نشطًا: $(State)" }
+          if ($o -notmatch "نسخة من قاعدة البيانات قبله") { throw "لم تُؤخذ نسخة القاعدة قبل التحديث" }
+          # 2) الرجوع: القاعدة الحالية تُحفظ باسم آخر ونسخة ما قبل التحديث تعود
+          $a = Get-Content "$upd/active.json" -Raw | ConvertFrom-Json
+          $a.state = "rollback"; $a | ConvertTo-Json | Set-Content -Encoding utf8NoBOM "$upd/active.json"
+          $o = SelfTest "update-rollback"
+          if ((State) -ne "rolled_back") { throw "الرجوع لم يكتمل: $(State)" }
+          if ($o -notmatch "الرجوع إلى الإصدار") { throw "لم يُعد تسمية القاعدة عند الرجوع" }
+          # 3) تحديث قديم (0.0.1) نشط ثم المضمَّن أحدث منه: يعمل المضمَّن (superseded)
+          '{"state":"active","version":"0.0.1","dir":"versions/9.9.9","previous_version":"","previous_dir":"","safety_backup":"ci"}' |
+            Set-Content -Encoding utf8NoBOM "$upd/active.json"
+          $o = SelfTest "update-superseded"
+          if ((State) -ne "superseded") { throw "مثبِّت أحدث لم يتقدّم على التحديث القديم: $(State)" }
+          Remove-Item -Recurse -Force $upd
+
       - name: "تثبيت صامت على جهاز نظيف ثم فحص (حالة 1)"
         timeout-minutes: 10
         run: |

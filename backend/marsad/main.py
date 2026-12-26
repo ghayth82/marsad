@@ -288,6 +288,8 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.core.security_mw import HostAllowlist, SecurityHeaders, Timing
 
     app.add_middleware(Timing)  # أبطأ الطلبات لصفحة «صحة النظام» (في الذاكرة)
+    if os.environ.get("MARSAD_MODE") != "server":  # الخادم: Caddy يضغط؛ الجهاز والشبكة المحلية: ردود /api/ مضغوطة (Q5)
+        from marsad.core.security_mw import ApiGZip; app.add_middleware(ApiGZip)  # noqa: E702
     app.add_middleware(SecurityHeaders)
     app.add_middleware(HostAllowlist)  # الأخير يعمل أولًا: اسم مضيف غريب لا يصل إلى شيء
     app.add_exception_handler(OverflowError, _big_int)

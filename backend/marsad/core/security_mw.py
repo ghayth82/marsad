@@ -171,3 +171,23 @@ def slowest(n: int = 10, hours: int = 24) -> list[dict]:
             out.append({"route": name, "count": len(d), "p95_ms": round(d[min(len(d) - 1, int(len(d) * 0.95))] * 1000),
                         "max_ms": round(d[-1] * 1000)})
     return sorted(out, key=lambda r: -r["p95_ms"])[:n]
+
+
+class ApiGZip:
+    """ضغط ردود /api/ (JSON) على الجهاز والشبكة المحلية، حيث لا Caddy يضغطها كما على الخادم: قائمة 5000 جهة كانت
+    3.6 ميغابايت تمر على شبكة المكتب كما هي. الملفات المنزَّلة لا تُضغط (أغلبها مضغوط أصلًا، وبعضها كبير)."""
+
+    SKIP = ("/file", "/download", "/export", "/archive", "/media", "/backup", "/offsite", "/diagnostics", "/attachment",
+            "/stream", "/events")
+
+    def __init__(self, app, minimum_size: int = 2048):
+        from starlette.middleware.gzip import GZipMiddleware
+
+        self.app = app
+        self.gzip = GZipMiddleware(app, minimum_size=minimum_size)
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "") if scope["type"] == "http" else ""
+        if path.startswith("/api/") and not any(s in path for s in self.SKIP):
+            return await self.gzip(scope, receive, send)
+        return await self.app(scope, receive, send)

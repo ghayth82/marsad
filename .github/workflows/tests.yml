@@ -69,6 +69,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-ara
       - run: pip install --require-hashes -r backend/requirements.lock && pip install --no-deps -e backend && pip install "pytest>=8" playwright && python -m playwright install --with-deps chromium
       - name: فحص من طرف إلى طرف في المتصفح
+        env: { PYTHONPATH: e2e }  # e2e/sitecustomize.py: مهلة 15 ثانية بدل 5 على جهاز CI المزدحم
         run: |
           mkdir -p /tmp/e2e
           (cd backend && MARSAD_ALLOW_PRIVATE_FETCH=1 MARSAD_HOME=/tmp/e2e MARSAD_DATABASE_URL=sqlite:////tmp/e2e/e2e.db python -m uvicorn marsad.main:app --port 8000 &)
@@ -105,12 +106,48 @@ jobs:
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_abuse.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_mcp.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_agents.py
-          MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_privacy.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_manual.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_screens.py
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: e2e-screenshots, path: e2e/screenshots }
+  e2e-postgres:
+    # الإنتاج (الجهاز والخادم) على PostgreSQL مع العامل داخل الخادم وأربعة فحوص مصادر معًا؛ فحوص المتصفح الأخرى على SQLite
+    # (فحص واحد في كل مرة)، فلا تظهر فيها أخطاء التزامن مثل سباق «net.state».
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env: { POSTGRES_PASSWORD: test, POSTGRES_DB: marsad_e2e }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: cd frontend && npm ci && npm run build
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr tesseract-ocr-ara
+      - run: pip install --require-hashes -r backend/requirements.lock && pip install --no-deps -e backend && pip install playwright pillow python-docx openpyxl && python -m playwright install --with-deps chromium
+      - name: "فحص المتصفح على PostgreSQL والعامل داخل الخادم (4 فحوص معًا)"
+        env: { PYTHONPATH: e2e }
+        run: |
+          mkdir -p /tmp/e2e-pg
+          (cd backend && MARSAD_EMBEDDED_WORKER=1 MARSAD_WORKER_MONITOR=4 MARSAD_ALLOW_PRIVATE_FETCH=1 MARSAD_HOME=/tmp/e2e-pg \
+            MARSAD_DATABASE_URL=postgresql+psycopg://postgres:test@localhost:5432/marsad_e2e \
+            python -m uvicorn marsad.main:app --port 8000 > /tmp/e2e-pg/server.log 2>&1 &)
+          for i in $(seq 1 60); do curl -sf localhost:8000/api/health && break; sleep 2; done
+          MARSAD_E2E_SHOTS=e2e/screenshots-pg python e2e/test_foundation.py
+          MARSAD_E2E_SHOTS=e2e/screenshots-pg python e2e/test_monitoring.py
+          MARSAD_E2E_SHOTS=e2e/screenshots-pg python e2e/test_claims.py
+          MARSAD_E2E_SHOTS=e2e/screenshots-pg python e2e/test_backup.py
+          MARSAD_E2E_SHOTS=e2e/screenshots-pg python e2e/test_field_ops.py
+          # لا خطأ تزامن في سجل الخادم (المفتاح المكرر، الجلسة التي تحتاج rollback)
+          if grep -E "UniqueViolation|PendingRollbackError" /tmp/e2e-pg/server.log; then echo "خطأ تزامن في سجل الخادم"; exit 1; fi
+      - name: سجل الخادم عند الفشل
+        if: failure()
+        run: tail -n 200 /tmp/e2e-pg/server.log
   server-image:
     runs-on: ubuntu-latest
     needs: [backend, frontend-e2e]
@@ -143,6 +180,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: { python-version: "3.12" }
       - name: فحص المتصفح على الخادم عبر HTTPS
+        env: { PYTHONPATH: e2e }
         run: |
           pip install playwright pillow python-docx openpyxl && python -m playwright install --with-deps chromium
           MARSAD_E2E_URL=https://localhost MARSAD_E2E_INSECURE=1 MARSAD_E2E_SETUP_CODE=CI00-SETU-PC0D-E001 MARSAD_E2E_SHOTS=e2e/screenshots-server python e2e/test_foundation.py

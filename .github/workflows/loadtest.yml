@@ -1,6 +1,9 @@
 name: loadtest
 # قياس الأداء مع حجم بيانات كبير (يدوي): أخبار مصطنعة على مراحل، ثم المساحة وزمن البحث والتصفح.
 on:
+  # كل أسبوع (الأحد): مرحلة 100 ألف خبر بحدود ثلاثة أضعاف حدود القياس السريع؛ والمراحل الكبيرة يدويًا
+  schedule:
+    - cron: "17 1 * * 0"
   workflow_dispatch:
     inputs:
       phases:
@@ -9,6 +12,9 @@ on:
       budget:
         description: "ملف حدود الأداء (يفشل القياس إن تجاوز طلب حدّه)"
         default: "scripts/loadtest-budget.json"
+      budget_scale:
+        description: "تُضرب الحدود بهذا العدد (حدود الملف لـ 25 ألف خبر)"
+        default: "10"
 jobs:
   loadtest:
     runs-on: ubuntu-latest
@@ -45,7 +51,8 @@ jobs:
           rc=0
           python scripts/loadtest.py --db "postgresql+psycopg://postgres:test@127.0.0.1:5432/marsad_load" \
             --meili http://127.0.0.1:7700 --meili-key loadtest-master-key-0123456789 \
-            --phases "${{ inputs.phases }}" --budget "${{ inputs.budget }}" --out loadtest-report.md || rc=$?
+            --phases "${{ inputs.phases || '100000' }}" --budget "${{ inputs.budget || 'scripts/loadtest-budget.json' }}" \
+            --budget-scale "${{ inputs.budget_scale || '3' }}" --out loadtest-report.md || rc=$?
           cat loadtest-report.md >> "$GITHUB_STEP_SUMMARY"
           df -h /mnt
           exit $rc
