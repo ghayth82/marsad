@@ -18,9 +18,10 @@ backup() {
 backup_files() {
   # الملفات (./data: الصفحات المؤرشفة وصور المختبر ووثائق التحقيقات) لا يحملها pg_dump. نسخة تراكمية بـ GNU tar:
   # كاملة كل يوم أحد (أو أول مرة)، وما جدّ فقط في بقية الأيام؛ وتبقى آخر سلسلتين كاملتين.
-  # تعمل داخل حاوية api بمستخدمها نفسه (مالك /data و/backups)، فلا تحتاج صلاحيات على الخادم ولا تُخلط الملكية.
+  # تعمل في حاوية api بمستخدمها نفسه (مالك /data و/backups)، فلا تحتاج صلاحيات على الخادم ولا تُخلط الملكية.
   local stamp="$1"
-  dc exec -T -e STAMP="$stamp" -e WEEKDAY="$(date +%u)" api sh -ec '
+  # حاوية مؤقتة من الصورة نفسها: تعمل والخادم متوقف أيضًا (نسخة الأمان قبل التحديث)
+  dc run --rm --no-deps -T -e STAMP="$stamp" -e WEEKDAY="$(date +%u)" --entrypoint sh api -ec '
     snap=/backups/files/.snapshot
     mkdir -p /backups/files
     if [ "$WEEKDAY" = 7 ] || [ ! -f "$snap" ]; then rm -f "$snap"; level=full; else level=inc; fi
