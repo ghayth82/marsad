@@ -157,6 +157,76 @@ struct Running {
 /// بداية رسالة خطأ تعني «أعد التشغيل مرة» (الرجوع التلقائي إلى الإصدار السابق).
 const RETRY: &str = "\u{1}retry:";
 
+/// مسار تفهمه أدوات PostgreSQL على ويندوز. PostgreSQL يقرأ مساراته بترميز النظام القديم (ANSI)، فمجلد باسم
+/// عربي (اسم مستخدم عربي، أو نسخة محمولة في مجلد عربي) يُفشل initdb وpg_ctl. المسار الإنجليزي يُعاد كما هو؛
+/// وإلا فالاسم القصير (8.3) من ويندوز، وإن لم يوجد فرابط مجلد (junction) باسم إنجليزي في ProgramData\Marsad\paths
+/// يشير إليه. لا يُنقل شيء ولا يُحذف: الملفات في مكانها، والرابط طريق إليها فقط.
+fn pg_path(p: &Path) -> PathBuf {
+    if p.to_string_lossy().is_ascii() {
+        return p.to_path_buf();
+    }
+    #[cfg(windows)]
+    {
+        if let Some(short) = short_path(p) {
+            if short.to_string_lossy().is_ascii() {
+                return short;
+            }
+        }
+        if let Some(j) = ascii_junction(p) {
+            return j;
+        }
+    }
+    p.to_path_buf()
+}
+
+#[cfg(windows)]
+fn short_path(p: &Path) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetShortPathNameW(long: *const u16, short: *mut u16, len: u32) -> u32;
+    }
+    let wide: Vec<u16> = p.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut buf = vec![0u16; 1024];
+    let n = unsafe { GetShortPathNameW(wide.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if n == 0 || n >= buf.len() {
+        return None;
+    }
+    Some(PathBuf::from(OsString::from_wide(&buf[..n])))
+}
+
+#[cfg(windows)]
+fn ascii_junction(p: &Path) -> Option<PathBuf> {
+    let base = PathBuf::from(std::env::var_os("ProgramData")?).join("Marsad").join("paths");
+    if !base.to_string_lossy().is_ascii() || fs::create_dir_all(&base).is_err() {
+        return None;
+    }
+    // اسم ثابت لكل مسار (FNV-1a)، فيُعاد استعمال الرابط نفسه في كل تشغيل
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in p.to_string_lossy().as_bytes() {
+        h = (h ^ u64::from(*b)).wrapping_mul(0x100000001b3);
+    }
+    let link = base.join(format!("{h:016x}"));
+    let same = |a: &Path| match (fs::canonicalize(a), fs::canonicalize(p)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    };
+    if link.exists() && same(&link) {
+        return Some(link);
+    }
+    if fs::symlink_metadata(&link).is_ok() {
+        let _ = fs::remove_dir(&link); // رابط قديم يشير إلى مكان آخر: يُزال الرابط وحده، لا ما يشير إليه
+    }
+    let ok = hidden(Command::new("cmd").arg("/C").arg("mklink").arg("/J").arg(&link).arg(p))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    (ok && same(&link)).then_some(link)
+}
+
 fn hidden(cmd: &mut Command) -> &mut Command {
     #[cfg(windows)]
     cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW: لا نوافذ سوداء
@@ -271,21 +341,24 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
 
     // 2) قاعدة البيانات المضمَّنة
     report("تشغيل قاعدة البيانات…");
-    let pgbin = l.resources.join("pgsql").join("bin");
+    let pgbin = pg_path(&l.resources.join("pgsql")).join("bin");
     let pg_ctl = pgbin.join(format!("pg_ctl{EXE}"));
-    let pg_data = data_root.join("db");
+    let _ = fs::create_dir_all(data_root.join("db"));
+    let pg_root = pg_path(&data_root);
+    let pg_data = pg_root.join("db");
+    let pg_logs = pg_root.join("logs");
     // الإصدار الرئيسي المضمَّن مثبّت (PG_MAJOR)؛ مجلد قاعدة من إصدار آخر يُرقّى بنسخة أمان، أو يتوقف البرنامج دون أن يمسه
     match pgversion::plan(&l.resources, &pg_data) {
         pgversion::Plan::Ready => {}
         pgversion::Plan::Blocked(msg) => return Err(msg),
         pgversion::Plan::Upgrade { from, to, old_bin } => {
             report(&format!("ترقية قاعدة البيانات من PostgreSQL {from} إلى {to}… تُحفظ نسخة كاملة قبلها، وقد يستغرق ذلك دقائق."));
-            upgrade_pg(&old_bin, &pgbin, &pg_data, &from, &s("pg_password"), &l.config, &logs)?;
+            upgrade_pg(&pg_path(&old_bin), &pgbin, &pg_data, &from, &s("pg_password"), &pg_path(&l.config), &pg_logs)?;
         }
     }
     if !pg_data.join("PG_VERSION").exists() {
         report("إنشاء قاعدة البيانات أول مرة…");
-        let pwfile = l.config.join(".pw-init");
+        let pwfile = pg_path(&l.config).join(".pw-init");
         fs::write(&pwfile, s("pg_password")).map_err(|e| e.to_string())?;
         let r = run_quiet(
             Command::new(pgbin.join(format!("initdb{EXE}")))
@@ -312,7 +385,7 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
         Command::new(&pg_ctl)
             .arg("start").arg("-D").arg(&pg_data)
             .arg("-o").arg(ops::pg_options(pg_port, low))
-            .arg("-l").arg(logs.join("postgres.log"))
+            .arg("-l").arg(pg_logs.join("postgres.log"))
             .args(["-w", "-t", "1800"]) // الاستعادة بعد انقطاع الكهرباء على قرص HDD قد تتجاوز 90 ثانية
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -489,7 +562,7 @@ fn upgrade_pg(old_bin: &Path, new_bin: &Path, pg_data: &Path, from: &str, passwo
     let out = hidden(
         Command::new(new_bin.join(format!("pg_upgrade{EXE}")))
             .arg("-b").arg(old_bin).arg("-B").arg(new_bin)
-            .arg("-d").arg(&kept).arg("-D").arg(pg_data)
+            .arg("-d").arg(pg_path(&kept)).arg("-D").arg(pg_data)
             .args(["-U", "marsad", "-p", &p_old.to_string(), "-P", &p_new.to_string()])
             .env("PGPASSWORD", password)
             .current_dir(logs),
