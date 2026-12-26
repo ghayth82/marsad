@@ -62,14 +62,8 @@ export function AssistantRules() {
                   <select className="inp" value={r.action} disabled={!d.can_edit || lockedNoEdit} onChange={(e) => set(i, { action: e.target.value, resource: "*" })}>
                     {d.actions.map((x) => <option key={x.key} value={x.key}>{x.name}</option>)}
                   </select></label>
-                <label className="fld" style={{ minWidth: 160 }}>{a?.resource ?? "المورد"}
-                  {a && a.resources.length > 0 && r.action === "send_cloud"
-                    ? <select className="inp" value={r.resource} disabled={!d.can_edit || lockedNoEdit} onChange={(e) => set(i, { resource: e.target.value })}>
-                        <option value="*">الكل</option>{a.resources.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</select>
-                    : <input className="inp" dir="ltr" list={`res-${r.action}`} value={r.resource} disabled={!d.can_edit || lockedNoEdit}
-                             onChange={(e) => set(i, { resource: e.target.value })} aria-label="المورد" />}
-                  <datalist id={`res-${r.action}`}>{a?.resources.map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}</datalist>
-                </label>
+                <ResourcePicker label={a?.resource ?? "المورد"} options={a?.resources ?? []} custom={r.action !== "send_cloud"}
+                  value={r.resource} disabled={!d.can_edit || lockedNoEdit} onChange={(v) => set(i, { resource: v })} />
                 <label className="fld">القاعدة
                   <select className="inp" value={r.effect} disabled={!d.can_edit || lockedNoEdit} onChange={(e) => set(i, { effect: e.target.value as Rule["effect"] })}>
                     {d.effects.filter((x) => !(r.action === "add_evidence" && x.key === "allow")).map((x) => <option key={x.key} value={x.key}>{x.label}</option>)}
@@ -89,8 +83,7 @@ export function AssistantRules() {
           {!d.can_edit && <span className="mu">يعدّلها مدير المحركات.</span>}
           {msg && <div className={`msg ${msg.k}`} role={msg.k === "err" ? "alert" : "status"}>{msg.t}</div>}
           <span className="mu" style={{ fontSize: 12 }}>
-            المورد نمط فيه * (مثل <span dir="ltr">*.gov.jo</span>)، أو مجموعة: <span dir="ltr">@official</span> المواقع الرسمية الموثّقة،
-            <span dir="ltr"> @known</span> المواقع المعروفة، <span dir="ltr">@shorteners</span> الروابط المختصرة.
+            المورد «الكل»، أو مجموعة («المواقع الرسمية الموثّقة» و«المواقع المعروفة» و«الروابط المختصرة»)، أو «نطاق أو نمط آخر…» لموقع واحد أو نمط فيه * يكتبه المدير.
           </span>
         </section>
         <section className="card">
@@ -106,5 +99,28 @@ export function AssistantRules() {
         </section>
       </>}
     </div>
+  );
+}
+
+const CUSTOM = "__custom__";
+
+/** المورد بأسماء عربية: «الكل» والمجموعات، و«نطاق أو نمط آخر…» يفتح خانة نمط للمتقدمين (r6 #19). */
+export function ResourcePicker({ label, options, value, custom, disabled, onChange }: {
+  label: string; options: { key: string; label: string }[]; value: string; custom: boolean; disabled: boolean; onChange: (v: string) => void;
+}) {
+  const known = value === "*" || options.some((o) => o.key === value);
+  const [open, setOpen] = useState(!known);
+  const typing = custom && (open || !known);
+  return (
+    <label className="fld" style={{ minWidth: 180 }}>{label}
+      <select className="inp" value={typing ? CUSTOM : value} disabled={disabled} aria-label={label}
+        onChange={(e) => { const v = e.target.value; if (v === CUSTOM) { setOpen(true); if (known) onChange(""); } else { setOpen(false); onChange(v); } }}>
+        <option value="*">الكل</option>
+        {options.map((o) => <option key={o.key} value={o.key}>{o.label}</option>)}
+        {custom && <option value={CUSTOM}>نطاق أو نمط آخر…</option>}
+      </select>
+      {typing && <input className="inp" dir="ltr" value={value} disabled={disabled} placeholder="news.example.org أو *.gov.jo" aria-label="النطاق أو النمط"
+        onChange={(e) => onChange(e.target.value)} />}
+    </label>
   );
 }

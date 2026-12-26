@@ -44,6 +44,12 @@ export function Manual({ startOnly = false }: { startOnly?: boolean }) {
   const [basic, setBasic] = useState<boolean>(() => { try { return localStorage.getItem(BASIC_KEY) !== "0"; } catch { return true; } });
   const [q, setQ] = useState(() => new URLSearchParams(loc.search).get("q") ?? "");
   const [missing, setMissing] = useState(false);
+  const [far, setFar] = useState(false);  // «إلى الأعلى» يظهر بعد أن ينزل القارئ شاشتين
+  useEffect(() => {
+    const on = () => setFar(scrollY > 1200);
+    addEventListener("scroll", on, { passive: true });
+    return () => removeEventListener("scroll", on);
+  }, []);
   useEffect(() => {
     if (isAdmin) api<RoleRow[] | { roles: RoleRow[] }>("/api/admin/roles").then((r) => setRoles(Array.isArray(r) ? r : r.roles)).catch(() => setRoles(null));
   }, [isAdmin]);
@@ -55,26 +61,27 @@ export function Manual({ startOnly = false }: { startOnly?: boolean }) {
     return new Set(r?.permissions ?? []);
   }, [me, who, roles]);
   const searching = q.trim().length > 1;
+  // «؟ ← الخطوات بالتفصيل» يفتح /help/manual#الوحدة: وحدة متقدمة تُعرض ولو كان «الأساسي فقط» مؤشّرًا (حتى يغيّره القارئ)
+  const target = decodeURIComponent(loc.hash.replace(/^#/, ""));
+  const targetUnit = useMemo(() => (target ? manualFor(perms).flatMap((p) => p.units).find((x) => x.id === target) : undefined), [perms, target]);
+  const [ack, setAck] = useState("");
+  const basicNow = basic && !(targetUnit?.level === "advanced" && ack !== target);
   // البحث يشمل الوحدات المتقدمة أيضًا: «الأساسي فقط» لا يخفي نتيجة بحث
   const parts = useMemo(() => {
-    const all = manualFor(perms, { basicOnly: basic && !searching });
+    const all = manualFor(perms, { basicOnly: basicNow && !searching });
     return startOnly ? all.filter((p) => p.key === "start") : all;
-  }, [perms, basic, searching, startOnly]);
+  }, [perms, basicNow, searching, startOnly]);
   const hits = useMemo(() => (searching ? searchUnits(parts, q) : null), [parts, q, searching]);
   const mark = useMemo(() => (searching ? markFor(q) : undefined), [q, searching]);
-  const toggleBasic = (v: boolean) => { setBasic(v); try { localStorage.setItem(BASIC_KEY, v ? "1" : "0"); } catch { /* */ } };
+  const toggleBasic = (v: boolean) => { setAck(target); setBasic(v); try { localStorage.setItem(BASIC_KEY, v ? "1" : "0"); } catch { /* */ } };
 
-  // «؟ ← الخطوات بالتفصيل» يفتح /help/manual#الوحدة: وحدة متقدمة تُظهر كل الوحدات، ووحدة ليست لدورك تُقال
-  const target = decodeURIComponent(loc.hash.replace(/^#/, ""));
+  // الوحدة التي ليست في دليل الدور المختار تُقال؛ الموجودة يُنزل إليها
   useEffect(() => {
     if (!target || startOnly) return;
-    const everyUnit = manualFor(perms).flatMap((p) => p.units);
-    const u = everyUnit.find((x) => x.id === target);
-    if (u?.level === "advanced" && basic) { setBasic(false); return; }
-    setMissing(!u && target.startsWith("m-") && !target.startsWith("m-sec-"));
+    setMissing(!targetUnit && target.startsWith("m-") && !target.startsWith("m-sec-"));
     const t = setTimeout(() => document.getElementById(target)?.scrollIntoView?.({ block: "start" }), 0);
     return () => clearTimeout(t);
-  }, [target, perms, basic, startOnly]);
+  }, [target, targetUnit, startOnly, basicNow]);
 
   if (!me) return null;
   const choices: [string, string][] = [["me", "ما أستطيعه أنا"],
@@ -94,7 +101,7 @@ export function Manual({ startOnly = false }: { startOnly?: boolean }) {
         <div className="row" style={{ gap: 8, flexWrap: "wrap", alignItems: "flex-end" }}>
           <label className="fld" style={{ minWidth: 220 }}>الدليل لـ
             <select className="inp" value={who} onChange={(e) => setWho(e.target.value)}>{choices.map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
-          {!startOnly && <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={basic} onChange={(e) => toggleBasic(e.target.checked)} data-basic-only />
+          {!startOnly && <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={basicNow} onChange={(e) => toggleBasic(e.target.checked)} data-basic-only />
             الأساسي فقط</label>}
           <button type="button" className="btn pri" onClick={() => window.print()}>{startOnly ? "اطبع «ابدأ هنا»" : "اطبع الدليل / احفظه PDF"}</button>
           <a className="btn" href={KIT_URL} download data-kit>نزّل حزمة التدريب</a>
@@ -104,12 +111,12 @@ export function Manual({ startOnly = false }: { startOnly?: boolean }) {
         {!startOnly && <label className="fld" style={{ maxWidth: 520 }}>ابحث في الدليل
           <input className="inp" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="مثل: النسخة الاحتياطية، عربيزي، رمز الإعداد" data-manual-search /></label>}
         {searching && <span className="mu" role="status" data-manual-count>{count ? `${count} ${count === 1 ? "وحدة تطابق" : count === 2 ? "وحدتان تطابقان" : "وحدات تطابق"} «${q.trim()}»` : `لا وحدة تطابق «${q.trim()}» في دليل ${label}.`}</span>}
-        {!searching && basic && !startOnly && <span className="mu" style={{ fontSize: 13 }}>الوحدات «المتقدمة» مخفية. أزل «الأساسي فقط» لتراها، أو ابحث: البحث يشملها.</span>}
+        {!searching && basicNow && !startOnly && <span className="mu" style={{ fontSize: 13 }}>الوحدات «المتقدمة» مخفية. أزل «الأساسي فقط» لتراها، أو ابحث: البحث يشملها.</span>}
         {missing && <div className="msg warn" role="status">الوحدة التي فتحتها ليست في دليل «{label}». اختر دورًا آخر في «الدليل لـ»، أو افتح «الدليل المختصر».</div>}
         {!searching && <nav aria-label="فهرس دليل التدريب"><ol className="manual-toc">{shown.map((p) => <li key={p.key}><a href={`#${p.id}`}>{p.title}</a></li>)}</ol></nav>}
       </section>
       <article className="card manual" dir="rtl" lang="ar">
-        <p className="mu" style={{ margin: 0 }}>{startOnly ? "ابدأ هنا" : "دليل التدريب الكامل"} — {label}{basic && !searching && !startOnly ? " · الأساسي فقط" : ""}. الأوقات كلها بتوقيت عمّان.</p>
+        <p className="mu" style={{ margin: 0 }}>{startOnly ? "ابدأ هنا" : "دليل التدريب الكامل"} — {label}{basicNow && !searching && !startOnly ? " · الأساسي فقط" : ""}. الأوقات كلها بتوقيت عمّان.</p>
         {shown.map((p) => (
           <section key={p.key} id={p.id}>
             <MdView blocks={parseMd(hits ? (p.head.match(/^##.*$/m)?.[0] ?? "") : p.head)} mark={mark} />
@@ -117,7 +124,7 @@ export function Manual({ startOnly = false }: { startOnly?: boolean }) {
           </section>
         ))}
       </article>
-      <a href="#main" className="btn manual-top no-print" onClick={(e) => { e.preventDefault(); scrollTo({ top: 0, behavior: "smooth" }); }}>إلى الأعلى</a>
+      {far && <a href="#main" className="btn manual-top no-print" onClick={(e) => { e.preventDefault(); scrollTo({ top: 0, behavior: "smooth" }); }}>إلى الأعلى</a>}
     </div>
   );
 }
