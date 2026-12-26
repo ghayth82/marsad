@@ -353,7 +353,9 @@ def observatory_tick(timestamp: int) -> dict:
 
     db = next(get_db())
     try:
-        b = bulletin.run_due(db)
+        from marsad.features import is_off
+
+        b = None if is_off(db, "observatory") else bulletin.run_due(db)  # «المزايا»: المرصد العام مطفأ = لا مسودة نشرة
         db.commit()
         seasons.ensure_seeded(db)
         n = seasons.scan(db)
@@ -388,7 +390,9 @@ def capabilities_tick(timestamp: int) -> dict:
 
     db = next(get_db())
     try:
-        out = {"partners": federation.refresh_all(db)}
+        from marsad.features import is_off
+
+        out = {"partners": 0 if is_off(db, "partners") else federation.refresh_all(db)}  # «المزايا»: الشركاء مطفأة = لا جلب
         db.commit()
         out["vectors"] = semantic.index_pending(db)
         db.commit()
@@ -467,6 +471,10 @@ def audio_sources_tick(timestamp: int) -> dict:
 
     db = next(get_db())
     try:
+        from marsad.features import is_off
+
+        if is_off(db, "audio_sources"):  # «المزايا»: البث الصوتي مطفأ = لا تسجيل ولا تفريغ
+            return {"skipped": "feature_off"}
         return audio.tick(db)
     finally:
         db.close()

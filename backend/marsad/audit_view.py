@@ -16,6 +16,7 @@ from marsad.models import AuditLog, User
 # مفتاح العملية ← اسمها بالعربية. مفتاح غير مذكور يُعرض بقاعدة البادئة (GROUPS) ثم كما هو.
 ACTIONS: dict[str, str] = {
     "alerts.bot": "إعداد بوت التنبيهات",
+    "feature.enable": "تشغيل ميزة من «المزايا»", "feature.disable": "إطفاء ميزة من «المزايا»",  # E5 (Q4)
     # قدرات 24 ديسمبر (H6)
     "tip.reply_match": "رد على بلاغ بحكم سابق", "live.start": "بدء جلسة مباشرة", "live.end": "إنهاء جلسة مباشرة",
     "live.claim": "تسجيل شائعة من جلسة مباشرة", "semantic.config": "إعداد المطابقة بالمعنى",
@@ -352,6 +353,8 @@ def target_text(a: AuditLog, names: dict) -> str:
         return SETTINGS.get(a.target_id, f"إعداد {a.target_id}")
     if a.target_type == "case":
         return f"تحقيق رقم {a.target_id}"
+    if a.target_type == "feature" and isinstance(a.after, dict) and a.after.get("name"):
+        return f"ميزة «{a.after['name']}»"
     if a.target_type == "backup" and isinstance(a.after, dict) and a.after.get("name"):
         return f"باقة النسخ «{a.after['name']}»"
     n = names.get((a.target_type, a.target_id))

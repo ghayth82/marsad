@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from marsad import features
 from marsad import preferences as prefs
 from marsad.api.deps import SESSION_COOKIE, client_ip, current_user
 from marsad.auth import service as auth
@@ -28,7 +29,7 @@ def me_payload(db: Session, user: User) -> dict:
         "id": user.id, "email": user.email, "full_name": user.full_name,
         "totp_enabled": user.totp_enabled,
         "totp_required": auth.is_required(db, user),
-        "access": rbac.explain(user),
+        "access": {**rbac.explain(user), **features.access_extra(db)},  # المزايا المطفأة (E5): تختفي من القائمة والمسارات
         "preferences": prefs.effective_preferences(db, user),
         "permission_labels": {k: v["ar"] for k, v in PERMISSIONS.items()},
     }

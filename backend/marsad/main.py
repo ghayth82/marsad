@@ -277,6 +277,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     app = FastAPI(title="مرصد التحقق", lifespan=lifespan, docs_url="/api/docs" if docs else None,
                   openapi_url="/api/openapi.json" if docs else None, redoc_url=None)
     app.add_middleware(RetryWhenBusy)
+    from marsad.features import FeatureGate; app.add_middleware(FeatureGate)  # noqa: E702 — «الإدارة ← المزايا»: الخادم يرفض الميزة المطفأة (E5)
     app.add_middleware(BodyLimit)
     from marsad.deskx.abuse import PublicBodyLimit; app.add_middleware(PublicBodyLimit)  # noqa: E702 — الصفحات العامة: 9 ميغابايت وتُحسب المحاولة (K2)
     from marsad.deskx.abuse import install_log_filter; install_log_filter()  # noqa: E702 — سجل الوصول دون عناوين ولا صفحات عامة (K2)
@@ -403,6 +404,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import quality as quality_api; app.include_router(quality_api.router)  # noqa: E702 — جودة التحليل العربي (K3)
     from marsad.api import agents as agents_api; app.include_router(agents_api.router); agents_api.install(app)  # noqa: E702 — ما يُسمح للمساعد ووكلاء التحقق وخططه (O2)
     from marsad.api import mcp as mcp_api; app.include_router(mcp_api.router)  # noqa: E702 — خادم MCP للقراءة فقط (O3)
+    from marsad.api import admin_home; app.include_router(admin_home.router)  # noqa: E702 — «يحتاج انتباهك» و«المزايا» (E5)
     from marsad.api import glossary as glossary_api; app.include_router(glossary_api.router)  # noqa: E702 — قاموس المصطلحات (O1)
 
     if static_dir is None:

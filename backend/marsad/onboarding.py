@@ -1,7 +1,8 @@
 """الإعداد الأول وجاهزية غرفة الأخبار (للمدير).
 
-خمس خطوات اختيارية بعد إنشاء حساب المدير (اسم الجهة ورابطها، نسخة على قرص آخر، حفظ عبارة المرور، زميل يعتمد أو
-«أعمل وحدي»، المصادر المقترحة)، ثم لوحة «جاهزية غرفة الأخبار» في «صحة النظام» بفحوص لكل منها زر يصلحها.
+سبع خطوات اختيارية بعد إنشاء حساب المدير (اسم الجهة ورابطها، نسخة على قرص آخر، حفظ عبارة المرور، زميل يعتمد أو
+«أعمل وحدي»، المصادر المقترحة، بلد غرفة الأخبار، السياسة التحريرية)، ثم «فحوص الجاهزية» في صفحة «الإعداد الأول»
+(«الإدارة ← الإعداد الأول») بفحوص لكل منها زر يصلحها.
 لا شيء يُفعَّل وحده: كل فحص يقول ما ينقص ومكان إصلاحه، والقرار للمدير.
 """
 
@@ -18,7 +19,7 @@ from sqlalchemy.orm import Session
 STATE_KEY = "onboarding.state"
 PATTERN_KEY = "ui.default_pattern"
 PATTERNS = {"a": "أ: غرفة الأخبار الليلية (داكن)", "b": "ب: تحريري فاتح", "c": "ج: مساحة التحقيق"}
-ACKS = {"passphrase_saved", "solo", "wizard_done", "wizard_skipped"}
+ACKS = {"passphrase_saved", "solo", "wizard_done", "wizard_skipped", "policy_seen"}
 WORKER_STALE_S = 15 * 60
 
 
@@ -93,14 +94,14 @@ def _backup_checks(db: Session, root: Path) -> list[dict]:
         {"key": "backup_offdisk", "ok": bool(off), "title": "نسخة احتياطية على قرص آخر",
          "detail": f"باقة «{off[0]}» تُحفظ على قرص غير قرص البيانات." if off else
                    "كل النسخ على قرص البيانات نفسه: إن تعطّل القرص ضاعت البيانات ونسخها معًا. اختر مجلدًا على قرص خارجي أو USB.",
-         "fix": "/admin/backup", "fix_label": "اختر مكان النسخ"},
+         "fix": "/admin/data/backup", "fix_label": "اختر مكان النسخ"},
         {"key": "backup_tested", "ok": tested, "title": "اختبار استرداد خلال 30 يومًا",
          "detail": "جُرّب فتح آخر نسخة بنجاح خلال 30 يومًا." if tested else "لم تُختبر أي نسخة خلال 30 يومًا. «اختبر الاسترداد» يقرأ النسخة دون أن يغيّر شيئًا.",
-         "fix": "/admin/backup", "fix_label": "اختبر الاسترداد"},
+         "fix": "/admin/data/backup", "fix_label": "اختبر الاسترداد"},
         {"key": "passphrase_saved", "ok": seen, "title": "عبارة مرور النسخ محفوظة خارج الجهاز",
          "detail": "اطّلعت على عبارة المرور وأكدت حفظها." if seen else
                    "النسخة اليومية مشفّرة بعبارة وضعها البرنامج. اعرضها واحفظها خارج الجهاز، وإلا فلن تُفتح النسخ على جهاز آخر بعد عطل هذا الجهاز.",
-         "fix": "/admin/backup", "fix_label": "اعرض عبارة المرور", "ack": "passphrase_saved"},
+         "fix": "/admin/data/backup", "fix_label": "اعرض عبارة المرور", "ack": "passphrase_saved"},
     ]
 
 
@@ -125,7 +126,7 @@ def readiness(db: Session) -> dict:
     checks.append({"key": "newsroom", "ok": bool(name), "title": "اسم غرفة الأخبار",
                    "detail": f"يظهر «{name}» على البطاقات والردود والتقارير." if name else
                              "لم يُكتب اسم الجهة، فتُوقَّع المخارج العامة باسم محايد. اكتب اسم غرفة الأخبار ورابط موقعها.",
-                   "fix": "/admin/health#setup", "fix_label": "اكتب الاسم"})
+                   "fix": "/admin/setup", "fix_label": "اكتب الاسم"})
     checks += _backup_checks(db, root)
 
     n_appr = len(approvers(db, "verdicts.approve"))
@@ -134,7 +135,7 @@ def readiness(db: Session) -> dict:
                    "detail": (f"{n_appr} يملكون الاعتماد." if n_appr >= 2 else
                               "اخترت «أعمل وحدي»: تعتمد عملك بنفسك، ويُكتب «اعتماد ذاتي» على الحكم." if solo else
                               "شخص واحد يعتمد الأحكام، فيعتمد عمله بنفسه. ادعُ محرّرًا ثانيًا، أو اختر «أعمل وحدي» ليُكتب «اعتماد ذاتي» على الحكم."),
-                   "fix": "/admin/users", "fix_label": "ادعُ محرّرًا", "ack": "solo" if n_appr < 2 else None})
+                   "fix": "/admin/team/users", "fix_label": "ادعُ محرّرًا", "ack": "solo" if n_appr < 2 else None})
 
     req = set(get_setting(db, auth.REQUIRE_2FA_KEY, []) or [])
     staff = [u for u in db.scalars(select(User).where(User.is_active.is_(True)))
@@ -143,14 +144,14 @@ def readiness(db: Session) -> dict:
     ok2 = not missing or {"admin", "editor"} <= req
     checks.append({"key": "two_step", "ok": ok2, "title": "التحقق بخطوتين للمدير والمحرّرين",
                    "detail": "مفعّل أو إلزامي لهم." if ok2 else f"{len(missing)} من المدير والمحرّرين دون تحقق بخطوتين.",
-                   "fix": "/admin/settings#two-step", "fix_label": "اجعله إلزاميًا"})
+                   "fix": "/admin/security/login", "fix_label": "اجعله إلزاميًا"})
 
     page = get_setting(db, "transparency.page", {}) or {}
     filled = [k for k, v in page.items() if isinstance(v, str) and v.strip()] if isinstance(page, dict) else []
     okt = len(filled) >= 3
     checks.append({"key": "transparency", "ok": okt, "title": "صفحة الشفافية",
                    "detail": "مكتوبة." if okt else "منهجيتكم وسياسة التصحيح والتواصل لم تُكتب بعد.",
-                   "fix": "/admin/transparency", "fix_label": "اكتب صفحة الشفافية"})
+                   "fix": "/admin/public/transparency", "fix_label": "اكتب صفحة الشفافية"})
 
     hb = db.get(SystemSetting, tasks.HEARTBEAT_KEY)
     age = None
@@ -164,7 +165,7 @@ def readiness(db: Session) -> dict:
                    "detail": "يعمل: الرصد والنسخ اليومية تجري في موعدها." if okw else
                              ("لم يعمل بعد: لا تُجلب أخبار ولا تُؤخذ نسخ يومية. شغّل البرنامج كاملًا (لا الواجهة وحدها)." if age is None
                               else "توقف منذ أكثر من ربع ساعة: الرصد والنسخ اليومية متوقفة. أعد تشغيل البرنامج."),
-                   "fix": "/admin/health", "fix_label": "صحة النظام"})
+                   "fix": "/admin/system/health", "fix_label": "صحة النظام"})
 
     try:
         u = shutil.disk_usage(root)
@@ -173,7 +174,7 @@ def readiness(db: Session) -> dict:
         free = 1.0
     checks.append({"key": "disk", "ok": free >= 0.10, "title": "مساحة القرص أكثر من 10٪",
                    "detail": f"المتاح {round(free * 100)}٪." if free >= 0.10 else f"المتاح {round(free * 100)}٪ فقط. انقل البيانات أو أفرغ مساحة.",
-                   "fix": "/admin/settings", "fix_label": "مكان التخزين"})
+                   "fix": "/admin/data/storage", "fix_label": "مكان التخزين"})
 
     n_src = db.scalar(select(func.count()).select_from(Source)) or 0
     checks.append({"key": "sources", "ok": n_src > 0, "title": "مصادر للرصد",
@@ -186,11 +187,30 @@ def readiness(db: Session) -> dict:
     if missed:
         checks.append({"key": "targets", "ok": False, "title": "الأهداف تتحقق",
                        "detail": "لم تتحقق شهرين متتاليين: " + "، ".join(missed) + ".",
-                       "fix": "/admin/newsroom/impact", "fix_label": "الأثر والأهداف"})
+                       "fix": "/admin/public/impact", "fix_label": "الأثر والأهداف"})
 
     done = sum(1 for c in checks if c["ok"])
     wizard_open = not st.get("wizard_done") and not st.get("wizard_skipped")
-    return {"checks": checks, "done": done, "total": len(checks), "wizard_open": wizard_open, "state": st}
+    steps = setup_steps(db, checks, st)
+    return {"checks": checks, "done": done, "total": len(checks), "wizard_open": wizard_open, "state": st,
+            "steps": steps, "steps_done": sum(1 for x in steps if x["done"])}
+
+
+STEPS = (("newsroom", "اسم غرفة الأخبار"), ("backup", "نسخة على قرص آخر"), ("passphrase", "عبارة مرور النسخ"),
+         ("approvers", "من يعتمد الأحكام"), ("sources", "المصادر المقترحة"), ("country", "بلد غرفة الأخبار"),
+         ("policy", "سياستكم التحريرية (اختياري)"))
+
+
+def setup_steps(db: Session, checks: list[dict], st: dict) -> list[dict]:
+    """خطوات «الإعداد الأول» السبع (r1 #14): عدد واحد في الشريط والصفحة والدليل. الفحوص العشرة شيء آخر («فحوص الجاهزية»)."""
+    from marsad.rbac.service import get_setting
+
+    ok = {c["key"]: c["ok"] for c in checks}
+    done = {"newsroom": ok.get("newsroom", False), "backup": ok.get("backup_offdisk", False),
+            "passphrase": ok.get("passphrase_saved", False), "approvers": ok.get("approvers", False),
+            "sources": ok.get("sources", False), "country": bool(get_setting(db, "newsroom.country", None)),
+            "policy": bool(st.get("policy_seen"))}
+    return [{"key": k, "title": t, "done": bool(done[k])} for k, t in STEPS]
 
 
 def set_newsroom(db: Session, user, name: str, url: str) -> dict:
