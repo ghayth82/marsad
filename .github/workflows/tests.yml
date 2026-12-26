@@ -174,6 +174,60 @@ jobs:
           after=$(count); echo "بعد: $after"
           test "$before" = "$after"
           for i in $(seq 1 30); do curl -ksf https://localhost/api/health && break; sleep 3; done
+      - name: "التحديث ثم الرجوع: marsad update إلى إصدار يرقّي القاعدة، ثم marsad rollback بعد ضياع النسخ اليومية"
+        run: |
+          # سجل محلي للصور: «القديم» هو صورة هذا الفحص، و«الجديد» هو نفسها مع ترحيل إضافي يغيّر شكل القاعدة
+          docker run -d -p 5000:5000 --name reg registry:2
+          for i in $(seq 1 20); do curl -sf http://localhost:5000/v2/ && break; sleep 1; done
+          OLD=localhost:5000/marsad:${{ github.sha }}
+          docker tag $IMAGE:${{ github.sha }} $OLD && docker push -q $OLD
+          HEAD_REV=$(python3 - <<'PY'
+          import pathlib, re
+          revs, downs = set(), set()
+          for f in pathlib.Path("backend/marsad/migrations/versions").glob("*.py"):
+              t = f.read_text(encoding="utf-8")
+              m = re.search(r"^revision\s*=\s*['\"]([^'\"]+)", t, re.M); d = re.search(r"^down_revision\s*=\s*['\"]([^'\"]+)", t, re.M)
+              if m: revs.add(m.group(1))
+              if d: downs.add(d.group(1))
+          print(sorted(revs - downs)[0])
+          PY
+          )
+          echo "آخر ترحيل: $HEAD_REV"
+          mkdir -p /tmp/newimg
+          printf '%s\n' "revision = '9999_ci_update'" "down_revision = '$HEAD_REV'" "branch_labels = None" "depends_on = None" \
+            "import sqlalchemy as sa" "from alembic import op" \
+            "def upgrade():" "    op.create_table('ci_update_probe', sa.Column('id', sa.Integer, primary_key=True))" \
+            "def downgrade():" "    op.drop_table('ci_update_probe')" > /tmp/newimg/9999_ci_update.py
+          printf '%s\n' "FROM $OLD" "COPY 9999_ci_update.py /app/backend/marsad/migrations/versions/" "ENV MARSAD_VERSION=ci-new" > /tmp/newimg/Dockerfile
+          docker build -q -t localhost:5000/marsad:latest /tmp/newimg && docker push -q localhost:5000/marsad:latest
+          q() { cd /tmp/srv && docker compose exec -T postgres psql -U marsad -d marsad -tAc "$1"; cd - >/dev/null; }
+          counts="select (select count(*) from users)||'/'||(select count(*) from claims)||'/'||(select count(*) from cases)"
+          # الخادم على الصورة القديمة من السجل المحلي، وقناة latest
+          sudo sed -i "s#^MARSAD_IMAGE=.*#MARSAD_IMAGE=$OLD#" /tmp/srv/.env && echo MARSAD_CHANNEL=latest | sudo tee -a /tmp/srv/.env
+          (cd /tmp/srv && docker compose up -d)
+          for i in $(seq 1 60); do curl -ksf https://localhost/api/health >/dev/null && break; sleep 3; done
+          before=$(q "$counts"); old_rev=$(q "select version_num from alembic_version"); echo "قبل التحديث: $before ($old_rev)"
+          sudo MARSAD_DIR=/tmp/srv MARSAD_UPDATE_LOG=/tmp/marsad-update.log deploy/server/marsad update
+          test "$(q "select version_num from alembic_version")" = "9999_ci_update"
+          grep -q "^MARSAD_IMAGE=localhost:5000/marsad:ci-new" /tmp/srv/.env
+          q "insert into ci_update_probe (id) values (1)"
+          sudo ls /tmp/srv/backups/db/pre-update/
+          # كأن 14 يومًا مرّت: دورة النسخ اليومية حذفت كل النسخ القديمة؛ تبقى نسخة ما قبل التحديث وحدها
+          sudo find /tmp/srv/backups/db -maxdepth 1 -name '*.dump' -delete
+          sudo MARSAD_YES=1 MARSAD_DIR=/tmp/srv deploy/server/marsad rollback
+          for i in $(seq 1 60); do curl -ksf https://localhost/api/health >/dev/null && break; sleep 3; done
+          curl -ksf https://localhost/api/health
+          after=$(q "$counts"); echo "بعد الرجوع: $after"
+          test "$before" = "$after"
+          test "$(q "select version_num from alembic_version")" = "$old_rev"
+          test "$(cd /tmp/srv && docker inspect -f '{{.Config.Image}}' $(docker compose ps -q api))" = "$OLD"
+          # لا «Can't locate revision» في سجل الإصدار القديم، ولا إعادة تشغيل متكررة
+          if (cd /tmp/srv && docker compose logs api 2>&1 | grep -q "Can't locate revision"); then echo "الإصدار القديم بدأ على قاعدة رقّاها الجديد"; exit 1; fi
+          test "$(cd /tmp/srv && docker inspect -f '{{.RestartCount}}' $(docker compose ps -q api))" = "0"
+          # رجوع بلا نسخة ما قبل التحديث يُرفض والبرنامج يبقى يعمل
+          sudo sed -i "s#^MARSAD_PREVIOUS_BACKUP=.*#MARSAD_PREVIOUS_BACKUP=/tmp/srv/backups/db/missing.dump#" /tmp/srv/.env
+          if sudo MARSAD_YES=1 MARSAD_DIR=/tmp/srv deploy/server/marsad rollback; then echo "قُبل رجوع بلا نسخة ما قبل التحديث"; exit 1; fi
+          curl -ksf https://localhost/api/health
       - name: السجلات عند الفشل
         if: failure()
         run: cd /tmp/srv && docker compose logs --tail=100
@@ -185,6 +239,12 @@ jobs:
           V=v$(date -u +%Y.%m.%d)-$(echo ${{ github.sha }} | cut -c1-7)
           docker tag $IMAGE:${{ github.sha }} $IMAGE:latest && docker tag $IMAGE:${{ github.sha }} $IMAGE:$V
           docker push $IMAGE:${{ github.sha }} && docker push $IMAGE:$V && docker push $IMAGE:latest
+      - name: "قناة stable: تُنشر من الإصدارات الموسومة فقط (v*)"
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker tag $IMAGE:${{ github.sha }} $IMAGE:stable && docker tag $IMAGE:${{ github.sha }} $IMAGE:${GITHUB_REF_NAME}
+          docker push $IMAGE:${{ github.sha }} && docker push $IMAGE:${GITHUB_REF_NAME} && docker push $IMAGE:stable
   windows-storage:
     runs-on: windows-latest
     steps:

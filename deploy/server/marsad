@@ -57,6 +57,18 @@ restore_test() {
   echo "اختبار الاستعادة نجح: $(basename "$latest") — $n مستخدم"
 }
 
+in_container() {
+  # مسار نسخة على الخادم ← مسارها داخل الحاويات (/backups/...). نسخة خارج مجلد النسخ تُنسخ إليه أولًا.
+  local p b; p="$(realpath "$1")"; b="$(realpath backups)"
+  if [[ "$p" != "$b"/* ]]; then mkdir -p backups/db; cp -p "$p" backups/db/; p="$b/db/$(basename "$p")"; fi
+  echo "/backups/${p#"$b"/}"
+}
+
+wait_health() {
+  for i in $(seq 1 60); do dc exec -T api python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')" 2>/dev/null && return 0; sleep 3; done
+  return 1
+}
+
 restore() {
   # استعادة كاملة: تُستبدل قاعدة البيانات بالنسخة (الأحدث أو المذكورة). يُؤخذ قبلها نسخة من الحال الحالي.
   local f="${1:-}"; [[ -n "$f" ]] || f="$(ls -1t backups/db/*.dump 2>/dev/null | head -n1 || true)"
@@ -65,12 +77,15 @@ restore() {
     read -rp "ستُستبدل كل البيانات الحالية بالنسخة $(basename "$f"). اكتب «استعادة» للتأكيد: " ok
     [[ "$ok" == "استعادة" ]] || { echo "أُلغي"; exit 1; }
   fi
+  local src; src="$(in_container "$f")"
   backup
   dc stop api worker
   dc exec -T postgres sh -c "dropdb -U marsad --if-exists marsad && createdb -U marsad marsad \
-    && pg_restore -U marsad -d marsad --no-owner /backups/db/$(basename "$f")"
-  dc start api worker
-  for i in $(seq 1 40); do dc exec -T api python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/health')" 2>/dev/null && break; sleep 3; done
+    && pg_restore -U marsad -d marsad --no-owner '$src'"
+  # إنشاء الحاويات من جديد بالصورة المكتوبة في .env الآن (لا «start»: يعيد الحاويات القديمة بصورتها هي،
+  # فيرقّي إصدارٌ أحدث النسخةَ المستعادة من جديد عند الرجوع)
+  dc up -d --force-recreate api worker
+  wait_health || { echo "استُعيدت النسخة ولم يجب الخادم بعد. راجع: marsad logs" >&2; exit 1; }
   echo "استُعيدت النسخة $(basename "$f")."
 }
 
@@ -96,7 +111,7 @@ set_env() {  # set_env مفتاح قيمة: يستبدل السطر في .env أ
   local k="$1" v="$2"
   if grep -q "^$k=" .env; then sed -i "s#^$k=.*#$k=$v#" .env; else echo "$k=$v" >> .env; fi
 }
-get_env() { grep -E "^$1=" .env | tail -n1 | cut -d= -f2-; }
+get_env() { { grep -E "^$1=" .env || true; } | tail -n1 | cut -d= -f2-; }
 
 pin_image() {
   # يحوّل «latest» إلى الإصدار الثابت الذي تحمله الصورة (بصمة الإيداع)، ليبقى الخادم عليه حتى «marsad update»
@@ -111,7 +126,7 @@ pin_image() {
   fi
 }
 
-LOG=/var/log/marsad-update.log
+LOG="${MARSAD_UPDATE_LOG:-/var/log/marsad-update.log}"
 
 healthy() {  # healthy ثوانٍ: ينتظر /api/health (الترحيل ونسخة الأمان قد يأخذان دقائق على خادم صغير)
   local until=$(( $(date +%s) + $1 ))
@@ -131,31 +146,56 @@ update() {
   free="$(df -Pk "$MARSAD_DIR" | awk 'NR==2{print $4}')"
   need=$(( 1600000 + $(du -sk backups/db 2>/dev/null | tail -n1 | cut -f1) / 7 ))
   if (( free < need )); then echo "المساحة الحرة $((free/1024)) ميغابايت ولا تكفي للتحديث (نحو $((need/1024))). أفرغ مساحة ثم أعد."; exit 1; fi
-  backup
-  set_env MARSAD_PREVIOUS_BACKUP "$(ls -1t backups/db/*.dump | head -n1)"
-  latest="${cur%:*}:latest"
-  local ok=""
-  for i in 1 2 3; do  # الاتصال الضعيف: ثلاث محاولات، وما نُزّل من الطبقات يبقى
-    if docker pull -q "$latest" >/dev/null; then ok=1; break; fi
-    echo "انقطع التنزيل (محاولة $i من 3)، نعيد بعد 20 ثانية..."; sleep 20
+  # قناة التحديث (MARSAD_CHANNEL في .env): stable = الإصدارات الموسومة فقط (الافتراضي)، latest = آخر ما نجح في الفحص على main.
+  # ما دام لم يُنشر إصدار موسوم بعد، يأخذ الافتراضي latest ويقول ذلك.
+  local channel explicit; explicit="$(get_env MARSAD_CHANNEL)"; channel="${explicit:-stable}"
+  latest="${cur%:*}:$channel"
+  local ok="" err
+  for i in 1 2 3 4; do  # الاتصال الضعيف: ثلاث محاولات، وما نُزّل من الطبقات يبقى
+    if err="$(docker pull -q "$latest" 2>&1 >/dev/null)"; then ok=1; break; fi
+    if [[ "$err" == *unauthorized* || "$err" == *denied* ]] && [[ -t 0 && -z "${LOGGED_IN:-}" ]]; then
+      # رمز GitHub لا يبقى على الخادم بعد التثبيت: يُطلب هنا ويُمسح بعد التنزيل
+      local u tok; u="$(get_env GHCR_USER)"; u="${u:-ghayth82}"
+      read -r -s -p "رمز القراءة من GitHub (read:packages) لتنزيل الإصدار — لا يظهر أثناء الكتابة: " tok; echo
+      echo "$tok" | docker login "${latest%%/*}" -u "$u" --password-stdin >/dev/null && LOGGED_IN="${latest%%/*}"
+      continue
+    fi
+    if [[ "$err" == *"not found"* || "$err" == *"manifest unknown"* ]] && [[ -z "$explicit" && "$channel" == stable ]]; then
+      echo "لم يُنشر إصدار مستقر موسوم بعد: يُؤخذ آخر إصدار نجح في الفحص (latest)."
+      channel=latest; latest="${cur%:*}:latest"; continue
+    fi
+    (( i < 4 )) || break
+    echo "انقطع التنزيل (محاولة $i)، نعيد بعد 20 ثانية..."; sleep 20
   done
-  [[ -n "$ok" ]] || { echo "تعذّر تنزيل الإصدار الجديد. البرنامج على إصداره كما هو ($cur)."; exit 1; }
+  [[ -z "${LOGGED_IN:-}" ]] || docker logout "$LOGGED_IN" >/dev/null 2>&1 || true
+  if [[ -z "$ok" ]]; then
+    echo "تعذّر تنزيل الإصدار الجديد ($latest). البرنامج على إصداره كما هو ($cur)."
+    exit 1
+  fi
   new="$(pin_image "$latest")"
   if [[ "$new" == "$cur" ]]; then echo "البرنامج على آخر إصدار ($new)."; return; fi
+  backup
+  # نسخة ما قبل التحديث خارج دورة الأيام الأربعة عشر (backups/db/pre-update/)، تبقى حتى التحديث الناجح التالي
+  local pre; pre="backups/db/pre-update/pre-update-${cur##*:}.dump"
+  mkdir -p backups/db/pre-update
+  cp -p "$(ls -1t backups/db/*.dump | head -n1)" "$pre"
+  set_env MARSAD_PREVIOUS_BACKUP "$MARSAD_DIR/$pre"
   set_env MARSAD_PREVIOUS_IMAGE "$cur"
   set_env MARSAD_IMAGE "$new"
   dc up -d
   echo "ينتظر جاهزية الإصدار الجديد (حتى 15 دقيقة: ترقية القاعدة ونسخة الأمان)..."
-  if ! healthy 900; then
+  if ! healthy "${MARSAD_UPDATE_WAIT:-900}"; then
     echo "لم يبدأ الإصدار الجديد $new خلال 15 دقيقة. يرجع البرنامج وحده إلى $cur مع نسخة ما قبل التحديث."
     dc logs --tail=80 api || true
     MARSAD_YES=1 rollback
     exit 1
   fi
   echo "حُدّث البرنامج: $cur ← $new"
+  # التحديث نجح: تبقى نسخة ما قبله فقط، وتُحذف نسخ ما قبل التحديثات الأقدم
+  find backups/db/pre-update -name 'pre-update-*.dump' ! -samefile "$pre" -delete 2>/dev/null || true
   echo "أُخذت نسخة احتياطية قبل التحديث. للرجوع إلى الإصدار السابق: marsad rollback"
   # الصور القديمة (نحو 1.5 غيغابايت لكل منها): يبقى الحالي والسابق للرجوع
-  docker image ls --format '{{.Repository}}:{{.Tag}}' "${cur%:*}" | grep -vxF -e "$new" -e "$cur" -e "${cur%:*}:latest" | xargs -r docker image rm >/dev/null 2>&1 || true
+  docker image ls --format '{{.Repository}}:{{.Tag}}' "${cur%:*}" | grep -vxF -e "$new" -e "$cur" -e "${cur%:*}:latest" -e "$latest" | xargs -r docker image rm >/dev/null 2>&1 || true
   docker image prune -f >/dev/null 2>&1 || true
 }
 
@@ -163,17 +203,25 @@ rollback() {
   local prev cur bk
   prev="$(get_env MARSAD_PREVIOUS_IMAGE)"; cur="$(get_env MARSAD_IMAGE)"; bk="$(get_env MARSAD_PREVIOUS_BACKUP)"
   [[ -n "$prev" ]] || { echo "لا إصدار سابق مسجّل (لم يُحدَّث البرنامج بـ marsad update بعد)."; exit 1; }
+  if [[ -z "$bk" || ! -f "$bk" ]]; then
+    # بلا نسخة ما قبل التحديث يبدأ الإصدار السابق على قاعدة رقّاها الإصدار الجديد فلا يعمل: نرفض بدل أن نكسر الخادم
+    echo "لا أستطيع الرجوع: نسخة ما قبل التحديث غير موجودة (${bk:-لا نسخة مسجّلة})." >&2
+    echo "البرنامج باقٍ على $cur كما هو. إن كانت عندك نسخة من قبل التحديث: marsad restore <النسخة> ثم أعد marsad rollback." >&2
+    exit 1
+  fi
   echo "الرجوع من $cur إلى $prev."
   echo "التحديث ربما غيّر شكل قاعدة البيانات؛ الإصدار السابق يحتاج النسخة التي أُخذت قبل التحديث:"
-  echo "  ${bk:-لا نسخة مسجّلة}"
+  echo "  $bk"
   echo "ما أُضيف بعد التحديث يُفقد إن استُعيدت النسخة (تُؤخذ نسخة من الحال الحالي أولًا، فلا يضيع نهائيًا)."
   if [[ "${MARSAD_YES:-}" != "1" ]]; then
     read -rp "اكتب «رجوع» للتأكيد: " ok
     [[ "$ok" == "رجوع" ]] || { echo "أُلغي"; exit 1; }
   fi
+  # إيقاف الإصدار الجديد قبل تبديل الصورة، ثم الاستعادة، ثم حاويات جديدة من الصورة السابقة
+  dc stop api worker
   set_env MARSAD_IMAGE "$prev"
   set_env MARSAD_PREVIOUS_IMAGE "$cur"
-  if [[ -n "$bk" && -f "$bk" ]]; then MARSAD_YES=1 restore "$bk"; fi
+  MARSAD_YES=1 restore "$bk"
   dc up -d
   echo "رجع البرنامج إلى $prev."
 }

@@ -121,6 +121,8 @@ if [[ "$CUR_IMAGE" == *:latest ]]; then  # التثبيت يبقى على هذا
   fi
 fi
 docker compose pull -q --ignore-pull-failures 2>/dev/null || true
+# رمز GitHub لا يبقى على الخادم: «marsad update» يطلبه من جديد حين يحتاجه
+docker logout ghcr.io >/dev/null 2>&1 || true
 docker compose up -d
 
 # ---------- أداة الإدارة والنسخ اليومي ----------
@@ -132,6 +134,18 @@ cat > /etc/cron.d/marsad <<'CRON'
 40 2 * * * root /usr/local/bin/marsad backup >> /var/log/marsad-backup.log 2>&1
 10 4 1 * * root /usr/local/bin/marsad restore-test >> /var/log/marsad-backup.log 2>&1
 CRON
+# تدوير سجلات التحديث والنسخ (أسبوعيًا، آخر 8 أسابيع مضغوطة)
+cat > /etc/logrotate.d/marsad <<'ROT'
+/var/log/marsad-update.log /var/log/marsad-backup.log {
+  weekly
+  rotate 8
+  compress
+  delaycompress
+  missingok
+  notifempty
+  copytruncate
+}
+ROT
 
 say "انتظار جاهزية البرنامج..."
 for _ in $(seq 1 60); do
