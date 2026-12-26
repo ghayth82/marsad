@@ -436,6 +436,20 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
                 .map_err(|e| format!("تعذّر الرجوع إلى الإصدار السابق: {e}"))?;
             ops::set_state(&data_root, if a.reason.is_empty() { "rolled_back" } else { "failed" }, "");
         }
+        // تبقى آخر ثلاث نسخ من كل نوع ونسخة الإصدار الحالي (للرجوع)، ويُحذف الأقدم. خطأ هنا لا يوقف البدء.
+        let listed = run_quiet(
+            Command::new(pgbin.join(format!("psql{EXE}")))
+                .args(["-h", "127.0.0.1", "-p", &pg_port.to_string(), "-U", "marsad", "-d", "postgres", "-At", "-c",
+                       "SELECT datname FROM pg_database WHERE datname LIKE 'marsad\\_pre\\_%' OR datname LIKE 'marsad\\_after\\_%' ORDER BY oid DESC"])
+                .env("PGPASSWORD", s("pg_password")),
+            "psql",
+        );
+        if let Ok(out) = listed {
+            let names: Vec<String> = out.lines().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+            for old in ops::snapshots_to_drop(&names, &snap) {
+                let _ = psql(&format!("DROP DATABASE IF EXISTS \"{old}\""));
+            }
+        }
     }
 
     let mut children = Vec::new();

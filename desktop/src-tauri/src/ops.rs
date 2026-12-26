@@ -236,6 +236,27 @@ pub fn db_snapshot_name(version: &str) -> String {
     format!("marsad_pre_{clean}")
 }
 
+/// نسخ القاعدة قبل التحديث (marsad_pre_…) والمحفوظة بعد الرجوع (marsad_after_…): تبقى آخر KEEP_SNAPSHOTS من كل نوع
+/// (قرار غيث، 26 ديسمبر). names مرتبة من الأحدث إلى الأقدم؛ يُعاد ما يُحذف. لا تُمس «marsad» ولا نسخة الإصدار الحالي.
+pub const KEEP_SNAPSHOTS: usize = 3;
+
+pub fn snapshots_to_drop(names_newest_first: &[String], keep_current: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for prefix in ["marsad_pre_", "marsad_after_"] {
+        let mut kept = 0;
+        for n in names_newest_first.iter().filter(|n| n.starts_with(prefix)) {
+            if n == keep_current {
+                continue;
+            }
+            kept += 1;
+            if kept > KEEP_SNAPSHOTS - usize::from(prefix == "marsad_pre_" && names_newest_first.iter().any(|x| x == keep_current)) {
+                out.push(n.clone());
+            }
+        }
+    }
+    out
+}
+
 // ---------- «جهاز متواضع» ----------
 
 pub fn meili_args(low: bool) -> Vec<String> {
@@ -352,6 +373,18 @@ mod tests {
         set_state(&data, "active", "");
         assert_eq!(active(&data).unwrap().state, "active");
         assert_eq!(db_snapshot_name("9.0.0-rc1"), "marsad_pre_9_0_0_rc1");
+    }
+
+    #[test]
+    fn keeps_last_three_snapshots_of_each_kind_and_the_current_one() {
+        let v = |xs: &[&str]| xs.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let names = v(&["marsad_pre_5", "marsad_pre_4", "marsad_after_4_x", "marsad_pre_3", "marsad_pre_2", "marsad_after_3_y",
+                        "marsad_pre_1", "marsad_after_2_z", "marsad_after_1_w"]);
+        assert_eq!(snapshots_to_drop(&names, "marsad_pre_5"), v(&["marsad_pre_2", "marsad_pre_1", "marsad_after_1_w"]));
+        // نسخة الإصدار الحالي تبقى ولو كانت أقدم من غيرها
+        let names = v(&["marsad_pre_9", "marsad_pre_8", "marsad_pre_7", "marsad_pre_6", "marsad_pre_1"]);
+        assert_eq!(snapshots_to_drop(&names, "marsad_pre_1"), v(&["marsad_pre_7", "marsad_pre_6"]));
+        assert!(snapshots_to_drop(&v(&["marsad", "marsad_pre_1"]), "marsad_pre_1").is_empty());
     }
 
     #[test]
