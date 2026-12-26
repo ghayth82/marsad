@@ -97,6 +97,7 @@ ACTIONS: dict[str, str] = {
     "federation.token_add": "رمز موجز لمرصد شريك", "federation.token_revoke": "إلغاء رمز موجز لمرصد شريك",
     "federation.change_decide": "قرار في حكم غيّره مرصد شريك",
     "api.token.blocked_ip": "رمز وصول استُعمل من عنوان غير مسموح", "api.token.ips": "تعديل العناوين المسموحة لرمز وصول",
+    "mcp.call": "استعلام من أداة ذكاء اصطناعي (MCP)", "mcp.blocked": "رفض رمز MCP (القفل السريع أو حساب موقوف)",
     "api.trace": "تتبّع موجز مسرَّب إلى رمزه", "privacy.cloud_unblock": "السماح بإرسال بيانات التحقيقات إلى خدمات سحابية",
     "export.large": "تصدير كبير", "vault.unlock_off_hours": "فتح دفتر المصادر خارج ساعات العمل",
     "tip.surge": "موجة بلاغات (إغراق محتمل)", "tip.blocked": "بلاغ مرفوض من النموذج العام",
@@ -200,7 +201,8 @@ SETTINGS = {"newsroom.probation": "فترة التجربة للصحفي الجد
             "four_eyes": "قاعدة «المراجعة الثنائية»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
             "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي",
             "backup.packages": "باقات النسخ الاحتياطي", "prepublish.settings": "قائمة «قبل النشر»", "foi.settings": "مهلة طلبات المعلومات", "rbac.known_permissions": "قائمة الصلاحيات المعروفة",
-            "security.require_2fa_roles": "أدوار يلزمها التحقق بخطوتين", "privacy.cloud_case_data": "منع إرسال بيانات التحقيقات إلى خدمات سحابية"}
+            "security.require_2fa_roles": "أدوار يلزمها التحقق بخطوتين", "privacy.cloud_case_data": "منع إرسال بيانات التحقيقات إلى خدمات سحابية",
+            "mcp.settings": "قراءة أدوات الذكاء الاصطناعي من مرصد (MCP)", "mcp.owners": "أصحاب رموز MCP"}
 
 KEYS = {"label": "الحكم", "grade": "درجة الدليل", "evidence_grade": "درجة الدليل", "status": "الحالة", "note": "ملاحظة",
         "reason": "السبب", "verdict_id": "رقم الحكم", "text": "النص", "value": "القيمة", "enabled": "مفعّل", "on": "مفعّل",
@@ -212,7 +214,7 @@ KEYS = {"label": "الحكم", "grade": "درجة الدليل", "evidence_grade
         "token": "الرمز", "entries": "العناصر", "wayback": "أرشيف الإنترنت", "official_item_id": "المصدر الرسمي",
         "count": "العدد", "expires_at": "ينتهي في", "users": "المستخدمون", "full_name": "الاسم",
         "sessions_ended": "أُنهيت جلساته", "share_tokens_revoked": "رموز إرسال أُلغيت", "two_step_kept": "بقي التحقق بخطوتين",
-        "other_sessions_ended": "جلسات أخرى أُنهيت", "scopes": "الصلاحيات", "user_id": "المستخدم", "new_account": "حساب جديد"}
+        "other_sessions_ended": "جلسات أخرى أُنهيت", "tool": "الأداة", "results": "عدد النتائج", "scopes": "الصلاحيات", "user_id": "المستخدم", "new_account": "حساب جديد"}
 STATUS = {"proposed": "مقترح", "approved": "معتمد", "rejected": "مرفوض", "superseded": "مستبدَل", "reopened": "أُعيد فتحه",
           "new": "جديد", "investigating": "قيد التحقق", "verdict": "محسوم", "dismissed": "مرفوض", "archived": "مؤرشف",
           "assigned": "مُسند", "open": "مفتوح", "closed": "مغلق", "urgent": "عاجل", "high": "مهم", "normal": "عادي",

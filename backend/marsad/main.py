@@ -335,6 +335,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     async def csrf_guard(request: Request, call_next):
         # كل طلب يغيّر شيئًا يجب أن يأتي من واجهتنا (ترويسة لا يرسلها نموذج من موقع آخر)
         bearer = request.url.path.startswith(("/api/v1/", "/api/share/")) and (request.headers.get("authorization") or "").lower().startswith("bearer ")
+        bearer = bearer or request.url.path == "/api/mcp"  # MCP برمز Bearer وحده ولا يقرأ ملف تعريف الدخول: لا خطر CSRF
         if request.url.path.startswith("/api/") and request.method not in SAFE_METHODS \
                 and request.headers.get("x-marsad") != "1" and not bearer:
             return JSONResponse({"detail": "طلب مرفوض"}, status_code=403)
@@ -396,6 +397,7 @@ def create_app(static_dir: Path | None = None) -> FastAPI:
     from marsad.api import security as security_api; app.include_router(security_api.router)  # noqa: E702 — الأمان والموافقة الثانية والقفل السريع (K2)
     from marsad.api import newsroom as newsroom_api; app.include_router(newsroom_api.router)  # noqa: E702 — إدارة غرفة الأخبار (K5)
     from marsad.api import quality as quality_api; app.include_router(quality_api.router)  # noqa: E702 — جودة التحليل العربي (K3)
+    from marsad.api import mcp as mcp_api; app.include_router(mcp_api.router)  # noqa: E702 — خادم MCP للقراءة فقط (O3)
 
     if static_dir is None:
         from marsad.core.paths import app_home

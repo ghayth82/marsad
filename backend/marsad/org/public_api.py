@@ -25,7 +25,8 @@ from marsad.models import User
 from marsad.models.org import ApiToken, Webhook, WebhookDelivery
 
 SCOPES = {"verdicts.read": "قراءة الأحكام المعتمدة", "claims.read": "قراءة الشائعات ذات الحكم المعتمد وما أرسله الشريك نفسه",
-          "claims.read.open": "قراءة الشائعات قيد التحقق (لم يُعتمد حكمها بعد)", "claims.write": "إنشاء شائعة"}
+          "claims.read.open": "قراءة الشائعات قيد التحقق (لم يُعتمد حكمها بعد)", "claims.write": "إنشاء شائعة",
+          "mcp.read": "القراءة عبر MCP (أدوات الذكاء الاصطناعي)"}
 READS_PER_MINUTE = 60  # حد القراءة لكل رمز (الأحكام والشائعات)
 EVENTS = {"verdict.approved": "اعتماد حكم", "verdict.corrected": "تصحيح حكم معتمد"}
 BACKOFF_MIN = [0, 1, 5, 30, 120, 720]  # دقائق بين المحاولات
