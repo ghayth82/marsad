@@ -210,6 +210,7 @@ def test_official_repeat_of_debunked_claim_raises_speaker_alert(admin):
         assert "speaker_repeats" in (db.get(Claim, cid).meta or {})
     finally:
         db.close()
+    assert any("كرّر قائلها" in a["text"] for a in admin.get("/api/rumors/alerts").json())
 
 
 # ---------- المحافظات والمواضيع ----------
@@ -444,6 +445,7 @@ def test_quality_page_run_examples_and_permissions(admin, make_client):
     out = admin.post("/api/admin/quality/run", json={}).json()
     assert out["gate"] == [] and any(row["task"] == "topic" for row in out["rows"])
     ov = admin.get("/api/admin/quality").json()
+    assert isinstance(ov["rules"], list)
     assert ov["history"][0]["examples"] == 1 and ov["examples"]["topic"] == 1 and ov["semantic"]["threshold"]
     assert admin.delete(f"/api/admin/quality/examples/{ex[0]['id']}").json()["ok"]
     log = admin.get("/api/admin/audit", params={"action": "quality.run"}).json()
@@ -481,3 +483,20 @@ def test_ocr_strips_bidi_and_flags_mixed_digits(admin):
     assert media._BIDI.sub("", "\u200fنص\u200e") == "نص"
     rows = media._text_rows(__import__("PIL.Image", fromlist=["Image"]).new("L", (200, 100), 255))
     assert rows == []
+
+
+def test_rule_precision_counts_topic_corrections(admin):
+    from marsad import quality
+    from marsad.models.observatory import ClaimPlace
+
+    cid = admin.post("/api/claims", json={"text": "رح يقطعوا الكهربا عن الزرقاء يوم الجمعة الجاي"}).json()["id"]
+    db = _db()
+    try:
+        db.merge(ClaimPlace(claim_id=cid, topic="الاقتصاد", auto_topic="الخدمات", governorate="الزرقاء", auto_governorate="الزرقاء",
+                            manual=True))
+        db.commit()
+        rows = {r["rule"]: r for r in quality.rule_precision(db)}
+    finally:
+        db.close()
+    assert rows["اقتراح الموضوع"]["overruled"] == 1 and rows["اقتراح المحافظة"]["kept"] == 1
+    assert rows["اقتراح الموضوع"]["by_dialect"] == {"شامية": "0/1"}

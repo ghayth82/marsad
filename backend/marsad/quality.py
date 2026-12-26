@@ -136,3 +136,47 @@ def example_counts(db: Session) -> dict[str, int]:
 
 def norm_word(w: str) -> str:
     return normalize_ar(w)
+
+
+def rule_precision(db: Session, days: int = 90) -> list[dict]:
+    """«دقة القواعد»: لكل قاعدة آلية، كم مرة أبقى الصحفي اقتراحها وكم مرة غيّره في آخر 90 يومًا، وحسب نوع العربية.
+    أعداد فقط، دون نصوص. لا يتغير شيء وحده: المدير يقرأ ويقرر."""
+    from datetime import timedelta
+
+    from marsad.db import utcnow
+    from marsad.models import Campaign, Claim, EvalExample
+    from marsad.models.observatory import ClaimPlace
+    from marsad.observatory.public_out import decisions
+
+    since = utcnow() - timedelta(days=days)
+    rows: dict[str, dict] = {}
+
+    def add(rule: str, kept: bool, dialect: str = "") -> None:
+        r = rows.setdefault(rule, {"rule": rule, "kept": 0, "overruled": 0, "by_dialect": {}})
+        r["kept" if kept else "overruled"] += 1
+        if dialect:
+            d = r["by_dialect"].setdefault(dialect, [0, 0])
+            d[0 if kept else 1] += 1
+
+    dia = {cid: (m or {}).get("dialect", "") for cid, m in db.execute(select(Claim.id, Claim.meta).where(Claim.created_at >= since))}
+    for p in db.scalars(select(ClaimPlace).where(ClaimPlace.manual.is_(True), ClaimPlace.updated_at >= since)):
+        if p.auto_topic:
+            add("اقتراح الموضوع", p.topic == p.auto_topic, dia.get(p.claim_id, ""))
+        if p.auto_governorate:
+            add("اقتراح المحافظة", p.governorate == p.auto_governorate, dia.get(p.claim_id, ""))
+    for c in db.scalars(select(Claim).where(Claim.created_at >= since)):
+        for _, how in decisions(c).items():
+            add("اسم قد يدل على شخص عادي (الخصوصية)", how != "keep", dia.get(c.id, ""))
+    for st in db.scalars(select(Campaign.status).where(Campaign.detected_at >= since, Campaign.status != "new")):
+        add("حملة منسّقة محتملة", st != "dismissed")
+    n_rej = db.scalar(select(func.count()).select_from(EvalExample).where(EvalExample.task == "match",
+                                                                          EvalExample.created_at >= since)) or 0
+    if n_rej:
+        rows.setdefault("شائعة مشابهة («ليست هي»)", {"rule": "شائعة مشابهة («ليست هي»)", "kept": 0, "overruled": 0, "by_dialect": {}})
+        rows["شائعة مشابهة («ليست هي»)"]["overruled"] += n_rej
+    out = []
+    for r in rows.values():
+        n = r["kept"] + r["overruled"]
+        out.append({**r, "n": n, "kept_pct": round(100 * r["kept"] / n) if n else None,
+                    "by_dialect": {k: f"{a}/{a + b}" for k, (a, b) in r["by_dialect"].items()}})
+    return sorted(out, key=lambda x: -x["n"])

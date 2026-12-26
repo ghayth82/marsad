@@ -11,7 +11,8 @@ type Ov = { tasks: Record<string, string>; history: Hist[]; examples: Record<str
   semantic: { enabled: boolean; model: string; threshold: number; model_threshold: number; threshold_custom: boolean; ready: boolean; reason: string; query_prompt: string };
   desk_learning: { on: boolean; trained: boolean; labels: number; min_labels: number; ready: boolean; positives: number; negatives: number; trained_at: string | null;
     top_words: [string, number][] };
-  archive: { total: number; by_outlet: Record<string, number> }; regions: string[]; baseline: Record<string, { primary: number | null }> };
+  archive: { total: number; by_outlet: Record<string, number> }; regions: string[];
+  rules: { rule: string; kept: number; overruled: number; n: number; kept_pct: number | null; by_dialect: Record<string, string> }[]; baseline: Record<string, { primary: number | null }> };
 type Ex = { id: number; task: string; text: string; expected: Record<string, unknown>; note: string; at: string };
 type Cal = { ok: boolean; reason?: string; model?: string; current?: number; proposed?: number; at?: { P: number; R: number }; cases?: number };
 type Word = { word: string; claims: number; news: number };
@@ -95,6 +96,16 @@ export function Quality() {
         <div key={x.id} className="row"><span className="f"><span className="pill p-n">{ov.tasks[x.task] ?? x.task}</span> {x.text}
           {x.note && <span className="mu" style={{ display: "block", fontSize: 12 }}>{x.note}</span>}</span>
           <button className="btn sm" disabled={busy} onClick={() => act(() => api(`/api/admin/quality/examples/${x.id}`, { method: "DELETE" }), "حُذف المثال.")}>احذف</button></div>))}
+    </section>
+
+    <section className="card" data-rule-precision>
+      <h2>دقة القواعد</h2>
+      <span className="mu">في آخر 90 يومًا: كم مرة أبقى الصحفيون اقتراح كل قاعدة وكم مرة غيّروه، وحسب نوع العربية. أعداد فقط. قاعدة يُغيَّر اقتراحها كثيرًا تحتاج مراجعة؛ لا يتغير شيء وحده.</span>
+      {!(ov.rules ?? []).length && <span className="mu">لا قرارات كافية بعد.</span>}
+      {(ov.rules ?? []).map((r) => (
+        <div key={r.rule} className="row"><span className="f">{r.rule}<br /><span className="mu" style={{ fontSize: 12 }}>
+          أُبقي {r.kept} من {r.n}{Object.keys(r.by_dialect).length ? ` · حسب اللهجة: ${Object.entries(r.by_dialect).map(([k, v]) => `${k} ${v}`).join("، ")}` : ""}</span></span>
+          {r.kept_pct != null && <span className={`pill ${r.kept_pct >= 70 ? "p-ok" : "p-warn"}`}>أُبقي {r.kept_pct}٪</span>}</div>))}
     </section>
 
     <section className="card" data-semantic-threshold>

@@ -618,9 +618,12 @@ def radar(hours: int = 3, _: User = Depends(viewer), db: Session = Depends(get_d
     return [{**r, "samples": [titles.get(i, "") for i in r["items"][:3]]} for r in rows]
 
 
+ALERT_KINDS = ("rumor.return", "rumor.speaker_repeat")  # «عادت شائعة» و«كرّر قائلها ادّعاءً سبق الحكم عليه» (K3)
+
+
 @router.get("/rumors/alerts")
 def alerts(_: User = Depends(viewer), db: Session = Depends(get_db)):
-    rows = db.scalars(select(Notification).where(Notification.kind == "rumor.return").order_by(Notification.id.desc()).limit(50))
+    rows = db.scalars(select(Notification).where(Notification.kind.in_(ALERT_KINDS)).order_by(Notification.id.desc()).limit(50))
     return [{"id": n.id, "text": n.text, "created_at": n.created_at.isoformat(), "read": n.read_at is not None} for n in rows]
 
 

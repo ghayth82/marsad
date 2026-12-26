@@ -29,7 +29,7 @@ def overview(_: User = Depends(ADMIN), db: Session = Depends(get_db)):
             "semantic": {k: sem.get(k) for k in ("enabled", "model", "threshold", "model_threshold", "threshold_custom", "ready",
                                                  "reason", "query_prompt")},
             "desk_learning": worthiness_model.state(db), "archive": factcheck_archive.stats(db),
-            "regions": list(quality.REGIONS)}
+            "regions": list(quality.REGIONS), "rules": quality.rule_precision(db)}
 
 
 class RunIn(BaseModel):
