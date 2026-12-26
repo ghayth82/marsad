@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { useSubmit } from "../../ui/LoadState";
 import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
+import { McpAccess } from "./McpAccess";
 
 type Token = { id: number; name: string; prefix: string; scopes: string[]; expires_at: string | null; revoked: boolean; expired: boolean; last_used_at: string | null; uses: number;
   daily_limit?: number; used_today?: number; allow_ips?: string[] };
@@ -78,6 +79,7 @@ export function ApiAccess() {
             </div>
           ))}
         </section>
+        <McpAccess />
         <PartnerPreview />
         <TraceLeak />
         <section className="card">

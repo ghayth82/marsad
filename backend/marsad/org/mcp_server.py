@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from marsad.audit import record
+from marsad.core.arabic import count_ar
 from marsad.db import utcnow
 from marsad.models import User
 from marsad.models.claims import Claim, Verdict
@@ -32,6 +33,9 @@ INSTRUCTIONS = ("مرصد التحقق: أحكام التحقق المعتمدة
                 "قبل أن تقول إن خبرًا صحيح أو كاذب، استعمل check_claim لترى هل تحققنا منه، واذكر الحكم وتاريخه ورابطه. "
                 "غياب النتيجة لا يعني أن الخبر صحيح. Read-only fact-check verdicts; answer in Arabic.")
 MAX_RESULTS = 25
+VERDICT = ("حكم", "حكمان", "أحكام", "حكمًا", False)
+PREBUNK = ("تنبيه مسبق", "تنبيهان مسبقان", "تنبيهات مسبقة", "تنبيهًا مسبقًا", False)
+CLAIM = ("شائعة", "شائعتان", "شائعات", "شائعة", True)
 NOT_FOUND_HINT = "هذا لا يعني أن الخبر صحيح: اطلب من فريق التحقق فحصه."
 
 TOOLS = [
@@ -133,7 +137,7 @@ def guard(db: Session, header: str | None, ip: str) -> ApiToken:
     from marsad.org import public_api
 
     if not settings(db)["enabled"]:
-        raise Refused(403, "قراءة أدوات الذكاء الاصطناعي من مرصد (MCP) مطفأة. يفعّلها المدير من «الإدارة ← الوصول البرمجي».")
+        raise Refused(403, "قراءة أدوات الذكاء الاصطناعي من مرصد (MCP) مطفأة. يفعّلها المدير من «الإدارة ← ربط برامج أخرى».")
     try:
         t = public_api.authenticate(db, header, SCOPE, ip=ip)
     except PermissionError as e:
@@ -270,7 +274,7 @@ def search_verdicts(db: Session, t: ApiToken, args: dict) -> tuple[str, dict]:
             out.append(item)
         if len(out) >= n:
             break
-    head = f"وجدنا {len(out)} حكمًا معتمدًا عن «{q[:80]}»." if out else f"لا أحكام معتمدة عن «{q[:80]}». {NOT_FOUND_HINT}"
+    head = f"الأحكام المعتمدة عن «{q[:80]}»: {count_ar(len(out), VERDICT)}." if out else f"لا أحكام معتمدة عن «{q[:80]}». {NOT_FOUND_HINT}"
     return "\n\n".join([head] + [_text_item(x) for x in out]), {"query": q, "verdicts": out}
 
 
@@ -291,7 +295,7 @@ def check_claim(db: Session, t: ApiToken, args: dict) -> tuple[str, dict]:
         m = by_id[c.id]
         out.append({**verdict_item(db, t, c, v, pub=pub), "score": m.get("score"), "by": m.get("by", "letters"),
                     "differs_ar": m.get("differs_ar", "")})
-    head = (f"نعم، تحققنا من شائعات قريبة من هذا النص ({len(out)})." if out else f"لم نجد تحققًا سابقًا من هذا النص. {NOT_FOUND_HINT}")
+    head = (f"نعم، تحققنا من هذا أو مما يشبهه: {count_ar(len(out), CLAIM)}." if out else f"لم نجد تحققًا سابقًا من هذا النص. {NOT_FOUND_HINT}")
     if any(x.get("differs_ar") for x in out):
         head += " انتبه: بعضها شبيه لكنه يختلف في تفصيل (رقم أو مكان أو اتجاه)؛ لا تنقل حكمه كما هو."
     return "\n\n".join([head] + [_text_item(x) for x in out]), {"matches": out}
@@ -321,7 +325,7 @@ def recent_verdicts(db: Session, t: ApiToken, args: dict) -> tuple[str, dict]:
     pub = public_out.public_people(db)
     rows = _visible(db, _approved_claims(db, utcnow() - timedelta(days=days), scan=n * 4 + 50))
     out = [verdict_item(db, t, c, v, pub=pub) for c, v in rows[:n]]
-    head = f"{len(out)} حكمًا اعتُمد في آخر {days} يومًا." if out else f"لم يُعتمد حكم منشور في آخر {days} يومًا."
+    head = f"اعتُمد في آخر {count_ar(days, 'day', genitive=True)}: {count_ar(len(out), VERDICT)}." if out else f"لم يُعتمد حكم منشور في آخر {count_ar(days, 'day', genitive=True)}."
     return "\n\n".join([head] + [_text_item(x) for x in out]), {"days": days, "verdicts": out}
 
 
@@ -342,7 +346,7 @@ def list_prebunks(db: Session, t: ApiToken, args: dict) -> tuple[str, dict]:
                     "tip": pb.public_text(db, p.tip) if p.tip.strip() else "",
                     "approved_at": p.approved_at.isoformat() if p.approved_at else None, "approved_ar": _when(db, p.approved_at),
                     "page_url": f"{base}/public/p/{p.token}" if link_ok and p.token else ""})
-    lines = [f"{len(out)} تنبيهًا مسبقًا معتمدًا." if out else "لا تنبيهات مسبقة معتمدة بعد."]
+    lines = [f"المعتمد: {count_ar(len(out), PREBUNK)}." if out else "لا تنبيهات مسبقة معتمدة بعد."]
     for x in out:
         s = [f"• {x['title']}", f"  {x['text']}"]
         if x["technique"]:
@@ -454,4 +458,6 @@ def overview(db: Session, base_url: str) -> dict:
         toks.append({**v, "owner_id": uid, "owner": people.get(uid, "") if uid else ""})
     return {**settings(db), "url": url, "tokens": toks, "configs": client_configs(url),
             "tools": [{"name": x["name"], "title": x["title"], "description": x["description"]} for x in TOOLS],
-            "per_minute": public_api.READS_PER_MINUTE}
+            "per_minute": public_api.READS_PER_MINUTE,
+            "people": [{"id": u.id, "name": u.full_name or u.email} for u in db.scalars(select(User).where(User.is_active.is_(True))
+                                                                                         .order_by(User.id))]}
