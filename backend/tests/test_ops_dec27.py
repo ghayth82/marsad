@@ -145,3 +145,272 @@ def test_update_default_channel_is_stable_with_fallback(tmp_path):
     text = log.read_text(encoding="utf-8")
     assert "pull -q reg/marsad:stable" in text and "pull -q reg/marsad:latest" in text
     assert "لم يُنشر إصدار مستقر" in r.stdout
+
+
+# ---------------------------------------------------------------- 2. النسخة المشفّرة تُضغط قبل التشفير
+
+
+def test_seal_compresses_before_encrypting_and_reads_old_format():
+    import io
+
+    from marsad.transfer import MAGIC, _Seal
+
+    seal = _Seal(b"k" * 32)
+    body = ("سطر جدول متكرر في النسخة " * 20000).encode()
+    buf = io.BytesIO()
+    seal.write_stream(buf, "tables/x/00000.jsonl", body)
+    assert len(buf.getvalue()) < len(body) / 5  # كان المشفّر بحجم النص كاملًا
+    buf.seek(0)
+    assert b"".join(seal.read_stream(buf, "tables/x/00000.jsonl")) == body
+
+    # الصيغة 2 القديمة (دون ضغط) تبقى مقروءة
+    prefix = os.urandom(8)
+    old = io.BytesIO()
+    old.write(MAGIC + prefix)
+    ct = seal.aead.encrypt(prefix + (0).to_bytes(4, "big"), b"old body", b"m|last")
+    old.write(len(ct).to_bytes(4, "big") + ct)
+    old.seek(0)
+    assert b"".join(seal.read_stream(old, "m")) == b"old body"
+
+    # ما لا يصغر بالضغط (صورة، فيديو) يُخزَّن كما هو داخل القطعة
+    rnd = os.urandom(300_000)
+    buf = io.BytesIO()
+    seal.write_stream(buf, "b", rnd)
+    assert len(buf.getvalue()) < len(rnd) + 200
+    buf.seek(0)
+    assert b"".join(seal.read_stream(buf, "b")) == rnd
+
+
+def _pkg(admin, dest, **kw):
+    body = {"name": "أسبوعي", "items": ["db:claims"], "dest": str(dest),
+            "schedule": {"kind": "manual"}, "keep": 3, "encrypt": False, **kw}
+    r = admin.post("/api/admin/backup/packages", json=body)
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_encrypted_package_is_close_to_unencrypted_size(admin, tmp_path):
+    for i in range(60):
+        assert admin.post("/api/claims", json={"text": f"شائعة رقم {i} عن انقطاع الكهرباء في المدينة " * 3,
+                                               "speaker": ""}).status_code == 200
+    plain_dest, enc_dest = tmp_path / "a", tmp_path / "b"
+    plain_dest.mkdir()
+    enc_dest.mkdir()
+    p1 = _pkg(admin, plain_dest, name="عادية")
+    p2 = _pkg(admin, enc_dest, name="مشفّرة", encrypt=True, passphrase="correct horse 9")
+    for p in (p1, p2):
+        assert admin.post(f"/api/admin/backup/packages/{p['id']}/run").status_code == 200
+    size = lambda d: sum(f.stat().st_size for f in d.rglob("*.marsad-backup"))  # noqa: E731
+    assert size(enc_dest) <= size(plain_dest) * 1.2 + 4096, (size(enc_dest), size(plain_dest))
+    path = admin.post("/api/admin/backup/list", json={"folder": str(next(enc_dest.rglob("*.marsad-backup")).parent)}).json()[0]["path"]
+    r = admin.post("/api/admin/backup/inspect", json={"path": path, "passphrase": "correct horse 9"})
+    assert r.status_code == 200, r.text
+    assert next(c for c in r.json()["contents"] if c["id"] == "db:claims")["rows"] >= 60
+    # المحتوى المضغوط ثم المشفّر يُفك ويُسترد
+    r = admin.post("/api/admin/backup/restore", json={"path": path, "items": ["db:claims"], "passphrase": "correct horse 9"})
+    assert r.status_code == 200, r.text
+
+
+# ---------------------------------------------------------------- 7. الملفات التي تعذّر نسخها تُعدّ وتُذكر، والمسار لا يطول
+
+
+def _db():
+    from marsad.db import get_db
+
+    return next(get_db())
+
+
+def test_skipped_files_are_counted_and_warned(admin, tmp_path, monkeypatch):
+    import shutil as sh
+
+    from sqlalchemy import select
+
+    from marsad import backups
+    from marsad.core.paths import ensure_storage
+    from marsad.models.engines import Notification
+
+    d = ensure_storage().cases / "عقود"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "وثيقة - أ - aaaaaaaa - 2026-12-27.pdf").write_bytes(b"%PDF a")
+    (d / "وثيقة - ب - bbbbbbbb - 2026-12-27.pdf").write_bytes(b"%PDF b")
+    real = sh.copy2
+
+    def locked(src, dst, *a, **k):
+        if "ب - bbbb" in str(src):
+            raise PermissionError(13, "الملف مقفل")
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(backups.shutil, "copy2", locked)
+    db = _db()
+    pkg = backups.upsert(db, {"name": "ملفات", "items": ["files:cases"], "dest": str(tmp_path), "schedule": {"kind": "manual"},
+                              "keep": 3, "encrypt": False}, None)
+    db.commit()
+    r = backups.run_package(db, pkg["id"])
+    assert r["ok"] and r["skipped"] == 1 and r["files"] == 1
+    p = next(x for x in backups.packages(db) if x["id"] == pkg["id"])
+    assert p["last_skipped"] == 1 and "وتعذّر" in p["last_message"]
+    assert any(n.kind == "backup.failed" and "تعذّر نسخ" in n.text for n in db.scalars(select(Notification)))
+    assert any(w["kind"] == "skipped_files" for w in backups.warnings(db)) is False  # باقة يدوية: لا تنبيه في الصفحة
+    rows = [dict(x, schedule={"kind": "daily", "time": "03:00"}) if x["id"] == pkg["id"] else x for x in backups.packages(db)]
+    backups._save(db, rows)
+    db.commit()
+    assert any(w["kind"] == "skipped_files" for w in backups.warnings(db))
+    # نسخة تالية ناجحة كلها تمسح العدّاد
+    monkeypatch.setattr(backups.shutil, "copy2", real)
+    assert backups.run_package(db, pkg["id"])["skipped"] == 0
+    p = next(x for x in backups.packages(db) if x["id"] == pkg["id"])
+    assert p["last_skipped"] == 0
+    db.close()
+
+
+def test_relative_path_is_capped(admin):
+    from marsad.core import naming
+
+    name = naming.file_name("موقع إخباري طويل الاسم جدًا جدًا", "عنوان " * 30, "abcdef1234", None, ".html.gz")
+    rel, path = naming.place("monitor", "2026-12", "مصدر باسم طويل " * 8, name=name)
+    assert len(rel) <= naming.REL_MAX, (len(rel), rel)
+    assert rel.endswith(".html.gz") and "abcdef12" in rel and naming.today() in rel
+    short = naming.file_name("خبرني", "تأجيل الامتحانات", "ab12cd34ef", None, ".pdf")
+    assert naming.place("monitor", "2026-12", name=short)[0].endswith(short)  # الاسم القصير كما هو
+
+
+# ---------------------------------------------------------------- 8. النسخ المجدولة تنتظر هدوء الجهاز، والفشل يتباعد
+
+
+def test_scheduled_backup_waits_for_warmup_and_quiet(monkeypatch):
+    from marsad import backups
+    from marsad.ops import activity, maintenance
+
+    monkeypatch.setattr(maintenance, "STARTED", 1000.0)
+    monkeypatch.setitem(backups._DEFER, "since", None)
+    assert backups.quiet_enough(1000.0 + 60) == (False, "warmup")
+    activity.touch("/api/claims", now=1000.0 + 700)
+    assert backups.quiet_enough(1000.0 + 710) == (False, "busy")
+    assert backups.quiet_enough(1000.0 + 700 + backups.QUIET_S + 1)[0] is True
+    # الصحفي يعمل باستمرار: تبدأ بعد نصف ساعة على كل حال
+    monkeypatch.setitem(backups._DEFER, "since", None)
+    t = 5000.0
+    activity.touch("/api/items", now=t)
+    assert backups.quiet_enough(t + 1)[0] is False
+    activity.touch("/api/items", now=t + backups.MAX_DEFER_S)
+    assert backups.quiet_enough(t + backups.MAX_DEFER_S + 1) == (True, "deferred_max")
+    # استطلاع الواجهة الدوري لا يُعدّ نشاطًا
+    before = activity._LAST["at"]
+    activity.touch("/api/me/notifications")
+    activity.touch("/api/presence")
+    assert activity._LAST["at"] == before
+
+
+def test_run_due_respects_quiet(admin, tmp_path, monkeypatch):
+    from marsad import backups
+
+    db = _db()
+    pkg = backups.upsert(db, {"name": "مجدولة", "items": ["db:accounts"], "dest": str(tmp_path),
+                              "schedule": {"kind": "daily", "time": "00:00"}, "keep": 3, "encrypt": False}, None)
+    db.commit()
+    assert pkg["id"] in backups.due(db)
+    monkeypatch.setattr(backups, "quiet_enough", lambda: (False, "warmup"))
+    assert backups.run_due(db) == []
+    assert backups.run_due(db, quiet=True)
+    db.close()
+
+
+def test_backup_failures_back_off():
+    from marsad.backups import retry_minutes
+
+    assert [retry_minutes({"fail_count": n}) for n in (1, 2, 3, 4, 9)] == [5, 15, 60, 60, 60]
+    assert retry_minutes({}) == 5
+
+
+def test_retry_waits_longer_after_second_failure(admin, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from marsad import backups
+
+    db = _db()
+    pkg = backups.upsert(db, {"name": "تفشل", "items": ["db:accounts"], "dest": str(tmp_path),
+                              "schedule": {"kind": "daily", "time": "00:00"}, "keep": 3, "encrypt": False}, None)
+    db.commit()
+    monkeypatch.setattr(backups, "create_backup", lambda *a, **k: (_ for _ in ()).throw(backups.BackupError("القرص ممتلئ")))
+    backups.run_package(db, pkg["id"])
+    backups.run_package(db, pkg["id"])
+    p = next(x for x in backups.packages(db) if x["id"] == pkg["id"])
+    assert p["fail_count"] == 2
+    now = datetime.now(timezone.utc)
+    assert pkg["id"] not in backups.due(db, now + timedelta(minutes=6))
+    assert pkg["id"] in backups.due(db, now + timedelta(minutes=16))
+    db.close()
+
+
+def test_monthly_drill_restores_a_sample_and_checks_files(admin, tmp_path, monkeypatch):
+    from marsad import backups
+    from marsad.core.paths import ensure_storage
+
+    for i in range(30):
+        admin.post("/api/claims", json={"text": f"شائعة العيّنة رقم {i} عن المدارس", "speaker": ""})
+    d = ensure_storage().cases / "عيّنة"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "وثيقة - ج - cccccccc - 2026-12-27.pdf").write_bytes(b"%PDF c" * 100)
+    db = _db()
+    pkg = backups.upsert(db, {"name": "للاختبار", "items": ["db:claims", "files:cases"], "dest": str(tmp_path),
+                              "schedule": {"kind": "daily", "time": "00:00"}, "keep": 3, "encrypt": True,
+                              "passphrase": "correct horse 9"}, None)
+    db.commit()
+    assert backups.run_package(db, pkg["id"])["ok"]
+    monkeypatch.setattr(backups, "DRILL_SAMPLE_ROWS", 5)
+    r = backups.restore_drill(db, pkg["id"], full=False)
+    assert r["ok"], r
+    assert "بعيّنة" in r["message"]
+    # ملف نُزع من المخزن يُكشف
+    store = next(tmp_path.rglob(backups.STORE_NAME))
+    for f in store.rglob("*"):
+        if f.is_file() and f.suffix != ".json":
+            f.unlink()
+    r = backups.restore_drill(db, pkg["id"], full=True)
+    assert not r["ok"] and any("ملف ناقص" in x for x in r["problems"])
+    db.close()
+
+
+# ---------------------------------------------------------------- 14. الخادم: نسخة البرنامج الكاملة أسبوعية
+
+
+def test_server_app_package_becomes_weekly(admin, monkeypatch):
+    from marsad import backups
+    from marsad.config import get_settings
+
+    db = _db()
+    monkeypatch.setattr(get_settings(), "mode", "server")
+    rows = [dict(r, server_weekly=False, schedule={"kind": "daily", "time": "03:23", "weekday": 4, "day": 1}, keep=14)
+            if r["id"] == backups.DAILY_ID else r for r in backups.packages(db)]
+    backups._save(db, rows)
+    db.commit()
+    backups.ensure_daily(db)
+    d = next(r for r in backups.packages(db) if r["id"] == backups.DAILY_ID)
+    assert d["schedule"]["kind"] == "weekly" and d["keep"] == 4 and d["server_weekly"]
+    # ما غيّره المدير بيده يبقى
+    rows = [dict(r, server_weekly=False, schedule={"kind": "daily", "time": "01:00"}, keep=7) if r["id"] == backups.DAILY_ID else r
+            for r in backups.packages(db)]
+    backups._save(db, rows)
+    db.commit()
+    backups.ensure_daily(db)
+    d = next(r for r in backups.packages(db) if r["id"] == backups.DAILY_ID)
+    assert d["schedule"]["kind"] == "daily" and d["keep"] == 7
+    db.close()
+
+
+# ---------------------------------------------------------------- 18. رسالة تغيّر المفتاح في سياق النسخ
+
+
+def test_changed_master_key_message_is_about_backups(admin, tmp_path):
+    from marsad import backups
+
+    db = _db()
+    pkg = backups.upsert(db, {"name": "مفتاح", "items": ["db:accounts"], "dest": str(tmp_path), "schedule": {"kind": "manual"},
+                              "keep": 3, "encrypt": True, "passphrase": "correct horse 9"}, None)
+    db.commit()
+    rows = [dict(r, passphrase_enc="gAAAAA-not-valid") if r["id"] == pkg["id"] else r for r in backups.packages(db)]
+    backups._save(db, rows)
+    db.commit()
+    r = backups.run_package(db, pkg["id"])
+    assert not r["ok"] and "ورقة الاسترداد" in r["error"] and "المحرك" not in r["error"]
+    db.close()

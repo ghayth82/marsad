@@ -17,6 +17,9 @@ from marsad.core.paths import SUBDIRS, ensure_storage
 _BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f\u200e\u200f\u202a-\u202e\u2066-\u2069]')
 _RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 TITLE_MAX = 60
+# طول المسار النسبي كاملًا (المجلدات + اسم الملف): جذر البيانات على ويندوز نحو 35 حرفًا، ومخزن النسخ غير المشفّرة
+# يضيف نحو 45 حرفًا قبل المسار النسبي نفسه، والحد على ويندوز 260 حرفًا. يُقصَّر العنوان أولًا ثم أسماء المجلدات.
+REL_MAX = 180
 
 
 def clean(text: str, limit: int = TITLE_MAX) -> str:
@@ -48,7 +51,12 @@ def place(key: str, *folders: str, name: str, raw: bytes | None = None) -> tuple
     """يحدد مكان الملف تحت مجلد الوظيفة ويُرجع (المسار النسبي لجذر البيانات، المسار الكامل).
     إن وُجد ملف بالاسم نفسه ومحتوى مختلف أُضيف رقم؛ وإن كان المحتوى نفسه أُعيد المسار دون كتابة."""
     root = ensure_storage().root
-    rel_dir = "/".join([SUBDIRS[key], *[clean(f, 80) or "بدون اسم" for f in folders]])
+    parts = [clean(f, 80) or "بدون اسم" for f in folders]
+    rel_dir = "/".join([SUBDIRS[key], *parts])
+    name = fit_name(name, REL_MAX - len(rel_dir) - 1)
+    if len(rel_dir) + 1 + len(name) > REL_MAX:  # العنوان قُصّر إلى حده ولم يكفِ: تُقصَّر المجلدات الفرعية
+        rel_dir = "/".join([SUBDIRS[key], *[clean(f, 30) or "بدون اسم" for f in parts]])
+        name = fit_name(name, REL_MAX - len(rel_dir) - 1)
     d = root / rel_dir
     d.mkdir(parents=True, exist_ok=True)
     stem, ext = _split(name)
@@ -59,6 +67,24 @@ def place(key: str, *folders: str, name: str, raw: bytes | None = None) -> tuple
         n += 1
         cand = f"{stem} ({n}){ext}"
     return f"{rel_dir}/{cand}", d / cand
+
+
+def fit_name(name: str, limit: int) -> str:
+    """يقصّر عنوان الاسم («النوع - العنوان - البصمة - التاريخ») حتى لا يتجاوز limit حرفًا، ويبقي البصمة والتاريخ والامتداد."""
+    if len(name) <= limit:
+        return name
+    stem, ext = _split(name)
+    bits = stem.split(" - ")
+    if len(bits) >= 3:
+        fixed = len(" - ".join(bits[:1] + bits[2:])) + 3 + len(ext)
+        room = max(8, limit - fixed)
+        bits[1] = clean(bits[1], room) or bits[1][:room]
+        out = " - ".join(bits) + ext
+        if len(out) <= limit or len(bits[0]) <= 12:
+            return out
+        bits[0] = clean(bits[0], 12) or bits[0][:12]
+        return " - ".join(bits) + ext
+    return (clean(stem, max(8, limit - len(ext))) or stem[: max(8, limit - len(ext))]) + ext
 
 
 def _split(name: str) -> tuple[str, str]:

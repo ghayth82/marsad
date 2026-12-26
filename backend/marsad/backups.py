@@ -291,6 +291,7 @@ def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, 
     counts: dict[str, int] = {}
     tables = _tables()
     files_meta: dict[str, int] = {}
+    skipped: list[str] = []  # ملفات تعذّر نسخها (مسار طويل، ملف يقفله برنامج الحماية): تُعدّ وتُذكر، لا تُتجاوز بصمت
 
     def put(z: zipfile.ZipFile, member: str, body) -> None:
         """body: bytes أو ملف مفتوح. المشفّر قطعة قطعة؛ غير المشفّر مضغوط في الملف."""
@@ -344,6 +345,7 @@ def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, 
                                 part.replace(target)
                         except OSError as e:
                             log.warning("تعذّر نسخ %s: %s", rel, e)
+                            skipped.append(rel)
                             continue
                         if beat:
                             beat()
@@ -359,7 +361,7 @@ def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, 
                       "revision": revision, "encrypted": bool(box), "kdf": KDF if box else None, "secret_id": _secret_id(),
                       "items": sorted([f"db:{g}" for g in dbs] + [f"files:{g}" for g in file_groups]),
                       "auto_added": sorted(f"db:{g}" for g in dbs_all - dbs), "tables": counts, "files": files_meta,
-                      "audit_head": _audit_head(engine)}  # رأس سجل العمليات المتسلسل: يكشف لاحقًا حذف سطور من آخره
+                      "audit_head": _audit_head(engine), "skipped_files": len(skipped)}  # رأس سجل العمليات المتسلسل: يكشف لاحقًا حذف سطور من آخره
             z.writestr("header.json", json.dumps(header, ensure_ascii=False, indent=1))
     except BaseException:
         tmp.unlink(missing_ok=True)  # لا يبقى نصف نسخة بجانب النسخ السليمة
@@ -371,7 +373,8 @@ def create_backup(engine: Engine, items: list[str], store_dir: Path, name: str, 
             p.unlink(missing_ok=True)
         if box:
             _drop_legacy_names(store_dir)
-    return {"file": str(out), "size": out.stat().st_size, "tables": sum(counts.values()), "files": sum(files_meta.values())}
+    return {"file": str(out), "size": out.stat().st_size, "tables": sum(counts.values()), "files": sum(files_meta.values()),
+            "skipped": len(skipped), "skipped_sample": skipped[:5]}
 
 
 def _audit_head(engine: Engine) -> dict:
@@ -622,7 +625,7 @@ def _chunks(seq, n):
 
 
 def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", passphrase: str | None = None,
-            safety: bool = True, reindex: bool = True, with_files: bool = True) -> dict:
+            safety: bool = True, reindex: bool = True, with_files: bool = True, sample_rows: int | None = None) -> dict:
     """يسترد من النسخة ما اختير منها. mode: merge (أضف الناقص) أو replace (استبدل الأقسام المختارة).
     الجداول تُقرأ قطعة قطعة (ذاكرة محدودة)، إلا نسخة من إصدار أقدم: تُرقّى كاملة في قاعدة مؤقتة أولًا."""
     from marsad.migrate import current_revision
@@ -688,9 +691,26 @@ def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", pa
                 upgraded = {tn: up.get(tn, []) for tn in data}
                 result["upgraded_from"] = h["revision"]
 
+            sampled: dict[str, int] = {}
+
             def parts(tn: str):
                 if upgraded is not None:
                     yield upgraded.get(tn, [])
+                    return
+                if sample_rows and (h.get("tables") or {}).get(tn, 0) > sample_rows:
+                    # اختبار الاسترداد الشهري: كل القطع تُفك وتُقرأ (سلامة النسخة)، وتُسترد آخرها فقط حتى sample_rows صفًا
+                    from collections import deque
+
+                    tail: deque = deque()
+                    held = 0
+                    for part in rd.table_parts(tn):
+                        tail.append(part)
+                        held += len(part)
+                        while tail and held - len(tail[0]) >= sample_rows:
+                            held -= len(tail.popleft())
+                    sampled[tn] = held
+                    for part in tail:
+                        yield convert(tn, part)
                     return
                 for part in rd.table_parts(tn):
                     yield convert(tn, part)
@@ -722,6 +742,7 @@ def restore(engine: Engine, path: str, items: list[str], mode: str = "merge", pa
                         for k in ("added", "updated", "skipped"):
                             tot[k] += r[k]
                     result["tables"][tn] = tot
+                result["sampled"] = sampled
                 if engine.dialect.name == "postgresql":
                     for tn in order:
                         t = tables[tn]
@@ -780,8 +801,12 @@ def daily_default() -> dict:
     من صفحة النسخ ويحفظها، أو يضع عبارة يختارها."""
     import secrets
 
+    from marsad.config import get_settings
+
+    server = get_settings().mode == "server"  # على الخادم: pg_dump كل ليلة هو الأساس، وهذه أسبوعية (انظر ensure_daily)
     return {"id": DAILY_ID, "builtin": True, "name": "النسخة اليومية", "items": _daily_items(),
-            "dest": "", "schedule": {"kind": "daily", "time": "03:23", "weekday": 4, "day": 1}, "keep": 14, "encrypt": True,
+            "dest": "", "schedule": {"kind": "weekly" if server else "daily", "time": "03:23", "weekday": 4, "day": 1},
+            "keep": 4 if server else 14, "encrypt": True, "server_weekly": server,
             "passphrase_enc": crypto.encrypt(secrets.token_urlsafe(24)), "auto_passphrase": True}
 
 
@@ -799,6 +824,14 @@ def warnings(db: Session) -> list[dict]:
                         "text": f"«{p['name']}» مشفّرة بعبارة مرور وضعها البرنامج. لتفتحها على جهاز آخر (بعد عطل الجهاز مثلًا) "
                                 "اعرض العبارة واحفظها في مكان آمن خارج هذا الجهاز، أو ضع عبارة تختارها.",
                         "action": "اعرض عبارة المرور"})
+        if p.get("last_skipped"):
+            sample = "، ".join((p.get("last_skipped_sample") or [])[:2])
+            out.append({"id": p["id"], "kind": "skipped_files",
+                        "text": f"آخر نسخة من «{p['name']}» لم تنسخ {count_ar(p['last_skipped'], 'file')}"
+                                + (f" (منها: {sample})" if sample else "") + ".",
+                        "detail": "السبب عادة مسار أطول مما يقبله ويندوز أو ملف يقفله برنامج الحماية. "
+                                  "انقل مجلد البيانات إلى مسار أقصر (مثل D:\\Marsad) أو أغلق البرنامج الذي يقفل الملف، ثم «انسخ الآن».",
+                        "action": "انسخ الآن"})
     out += _drive_warnings(db)
     return out
 
@@ -850,7 +883,17 @@ def ensure_daily(db: Session) -> bool:
         d = next(r for r in rows if r["id"] == DAILY_ID)
         if get_settings().mode == "server" and not d.get("server_files_added"):
             items = sorted(set(d.get("items") or []) | {f"files:{g}" for g in FILE_GROUPS})
-            _save(db, [dict(r, items=items, server_files_added=True) if r["id"] == DAILY_ID else r for r in rows])
+            d = dict(d, items=items, server_files_added=True)
+            rows = [d if r["id"] == DAILY_ID else r for r in rows]
+            _save(db, rows)
+        if get_settings().mode == "server" and not d.get("server_weekly"):
+            # الخادم ينسخ القاعدة كل ليلة بـ pg_dump (الأمر marsad backup، وبه يستعيد): نسخة البرنامج الكاملة المشفّرة
+            # تصير أسبوعية (آخر 4) بدل نسختين كاملتين كل يوم في المجلد نفسه. ما غيّره المدير بيده يبقى كما هو.
+            s = d.get("schedule") or {}
+            if s.get("kind") == "daily" and s.get("time") == "03:23" and int(d.get("keep") or 14) == 14:
+                d = dict(d, schedule={**s, "kind": "weekly", "weekday": 4}, keep=4)
+            d = dict(d, server_weekly=True)
+            _save(db, [d if r["id"] == DAILY_ID else r for r in rows])
         return False
     _save(db, [daily_default()] + rows)
     return True
@@ -990,6 +1033,20 @@ def remove(db: Session, pid: str, actor=None) -> None:
     _save(db, [r for r in packages(db) if r["id"] != pid], actor)
 
 
+KEY_CHANGED = ("هذه النسخة أُعدّت بمفتاح جهاز آخر أو قبل إعادة التثبيت، فلا يعرف البرنامج عبارة مرورها: "
+               "ضع ورقة الاسترداد أو اكتب عبارة المرور التي عرضتها وحفظتها.")
+
+
+def _pkg_pass(pkg: dict) -> str | None:
+    """عبارة مرور الباقة المحفوظة (مشفّرة بسرّ الجهاز). تغيّر السر الرئيسي ⇐ رسالة تخص النسخ، لا «أدخل مفتاح المحرك»."""
+    if not pkg.get("passphrase_enc"):
+        return None
+    try:
+        return crypto.decrypt(pkg["passphrase_enc"])
+    except ValueError:
+        raise BackupError(KEY_CHANGED) from None
+
+
 def _set_status(db: Session, pid: str, **kw) -> None:
     """حالة التشغيل (تعمل، نجحت، فشلت) تُكتب مباشرة دون سجل العمليات: ليست تغيير إعداد من أحد.
     التشغيل نفسه يُسجَّل مرة واحدة: باسم المدير إن شغّله بيده (backup.run)، وباسم البرنامج إن كان مجدولًا."""
@@ -1098,7 +1155,7 @@ def run_package(db: Session, pid: str) -> dict:
     started = datetime.now(timezone.utc).isoformat()
     _set_status(db, pid, last_status="running", last_started_at=started, last_beat_at=started)
     try:
-        pp = crypto.decrypt(pkg["passphrase_enc"]) if pkg.get("encrypt") and pkg.get("passphrase_enc") else None
+        pp = _pkg_pass(pkg) if pkg.get("encrypt") else None
         r = create_backup(get_engine(), pkg["items"], pkg_dir(pkg), pkg["name"], pp, keep=pkg.get("keep", 7),
                           beat=_beater(pid))
         extra = {}
@@ -1108,9 +1165,17 @@ def run_package(db: Session, pid: str) -> dict:
             folder = expand_path(pkg["dest"]) / ROOT_NAME
             drives.write_marker(folder, pkg)  # القرص يُعرف بعلامته إن عاد بحرف آخر
             extra = drives.target_info(folder)
+        msg = f"{count_ar(r['tables'], RECORD)} و{count_ar(r['files'], 'file', zero='لا ملفات')}"
+        if r.get("skipped"):
+            msg = f"نُسخ {count_ar(r['files'], 'file', zero='لا ملفات')} وتعذّر {count_ar(r['skipped'], 'file')}؛ {count_ar(r['tables'], RECORD)}"
         _set_status(db, pid, last_status="ok", last_run_at=started, last_file=r["file"], last_size=r["size"],
-                    last_message=f"{count_ar(r['tables'], RECORD)} و{count_ar(r['files'], 'file', zero='لا ملفات')}",
-                    waiting_drive=False, **extra)
+                    last_message=msg, waiting_drive=False, fail_count=0, last_skipped=r.get("skipped", 0),
+                    last_skipped_sample=r.get("skipped_sample", []), **extra)
+        if r.get("skipped") and not pkg.get("last_skipped"):
+            db.add(Notification(kind="backup.failed",
+                                text=f"النسخة «{pkg['name']}» اكتملت وتعذّر نسخ {count_ar(r['skipped'], 'file')} "
+                                     f"(مسار طويل جدًا أو ملف يقفله برنامج آخر). أولها: {r['skipped_sample'][0]}"))
+            db.commit()
         if extra.get("target_removable") or pkg.get("waiting_drive"):
             db.add(Notification(kind="backup.drive_done", text=f"انتهت النسخة «{pkg['name']}» إلى القرص الخارجي؛ يمكنك نزعه بأمان."))
             db.commit()
@@ -1119,9 +1184,10 @@ def run_package(db: Session, pid: str) -> dict:
         db.rollback()
         msg = str(e) if isinstance(e, BackupError) else f"تعذّر النسخ: {e}"
         log.warning("فشلت باقة النسخ %s: %s", pkg["name"], msg)
-        # موعد النسخة لا يُحسب «تم»: تُعاد المحاولة كل خمس دقائق حتى تنجح (القرص يُوصل، المساحة تتوفر)،
+        # موعد النسخة لا يُحسب «تم»: تُعاد المحاولة بعد 5 ثم 15 ثم 60 دقيقة حتى تنجح (القرص يُوصل، المساحة تتوفر)،
         # والتنبيه مرة واحدة لا في كل محاولة.
-        _set_status(db, pid, last_status="error", last_attempt_at=started, last_message=msg)
+        _set_status(db, pid, last_status="error", last_attempt_at=started, last_message=msg,
+                    fail_count=int(pkg.get("fail_count") or 0) + 1)
         if pkg.get("last_status") != "error":
             db.add(Notification(kind="backup.failed", text=f"فشلت النسخة الاحتياطية «{pkg['name']}»: {msg} ستُعاد المحاولة وحدها."))
         db.commit()
@@ -1161,7 +1227,7 @@ def restore_test(db: Session, pid: str) -> dict:
         raise BackupError("لا نسخة بعد لهذه الباقة. انسخ أولًا ثم اختبر.")
     at = datetime.now(timezone.utc).isoformat()
     try:
-        pp = crypto.decrypt(pkg["passphrase_enc"]) if pkg.get("passphrase_enc") else None
+        pp = _pkg_pass(pkg)
         r = verify(pkg["last_file"], pp)
     except BackupError as e:
         _set_status(db, pid, last_test_at=at, last_test_ok=False, last_test_message=str(e))
@@ -1171,7 +1237,39 @@ def restore_test(db: Session, pid: str) -> dict:
     return {**r, "ok": not r["missing_files"], "message": msg}
 
 
-def restore_drill(db: Session, pid: str, progress=None) -> dict:
+DRILL_SAMPLE_ROWS = 20_000  # الاختبار الشهري: آخر 20 ألف صف من كل جدول كبير، وكل الجداول الصغيرة
+DRILL_FILES = 40            # وعيّنة عشوائية من الملفات: موجودة في المخزن وبحجمها
+
+
+def _check_files(rd: _Reader, n: int = DRILL_FILES, max_bytes: int = 20 * 1024 * 1024) -> list[str]:
+    """عيّنة من الملفات: موجودة في المخزن، وحجمها كما في النسخة (المشفّر يُفك إن كان أصغر من 20 ميغابايت)."""
+    import random
+
+    lines = list(rd.file_lines())
+    problems = []
+    for f in random.sample(lines, min(n, len(lines))):
+        src = rd.stored(f)
+        if not src.exists():
+            problems.append(f"ملف ناقص من المخزن: {f['rel']}")
+            continue
+        want = f.get("size")
+        if want is None:
+            continue
+        if rd.box:
+            if want > max_bytes:
+                continue
+            with open(src, "rb") as fin:
+                got = sum(len(c) for c in rd.box.seal.read_stream(fin, f["b"]))
+        elif rd.fernet:
+            continue
+        else:
+            got = src.stat().st_size
+        if got != want:
+            problems.append(f"حجم الملف {f['rel']} في المخزن غير ما نُسخ")
+    return problems
+
+
+def restore_drill(db: Session, pid: str, progress=None, full: bool = True) -> dict:
     """«جرّب الاسترداد في نسخة مؤقتة»: آخر نسخة من الباقة تُسترد فعلًا في قاعدة SQLite مؤقتة بإصدار البرنامج الحالي،
     ثم يُتحقق أن بنيتها مطابقة للنماذج وأن عدد صفوف كل جدول كما في النسخة. لا يمس البيانات الحقيقية، ويُحذف بعده.
     يُشغَّل بالزر، وتلقائيًا مرة في الشهر للباقات المجدولة. النتيجة تظهر في «صحة النسخ»: «آخر اختبار استرداد ناجح»."""
@@ -1187,7 +1285,7 @@ def restore_drill(db: Session, pid: str, progress=None) -> dict:
     if not pkg.get("last_file") or not Path(pkg["last_file"]).exists():
         raise BackupError("لا نسخة بعد لهذه الباقة. انسخ أولًا ثم جرّب الاسترداد.")
     at = datetime.now(timezone.utc).isoformat()
-    pp = crypto.decrypt(pkg["passphrase_enc"]) if pkg.get("passphrase_enc") else None
+    pp = _pkg_pass(pkg)
     tmpdir = Path(tempfile.mkdtemp(prefix="marsad-drill-", dir=ensure_storage().tmp))
     eng = create_engine(f"sqlite:///{(tmpdir / 'drill.db').as_posix()}")
     ok, problems, restored = False, [], 0
@@ -1195,7 +1293,8 @@ def restore_drill(db: Session, pid: str, progress=None) -> dict:
         @__import__("sqlalchemy").event.listens_for(eng, "connect")
         def _fk(dbapi_conn, _):
             dbapi_conn.isolation_level = None
-            dbapi_conn.execute("PRAGMA foreign_keys=ON")
+            # العيّنة (آخر الصفوف) قد تشير إلى آباء خارجها: لا تُفحص المفاتيح الأجنبية فيها، وتُطابق الأعداد بدلها
+            dbapi_conn.execute("PRAGMA foreign_keys=ON" if full else "PRAGMA foreign_keys=OFF")
 
         @__import__("sqlalchemy").event.listens_for(eng, "begin")
         def _begin(conn):
@@ -1208,9 +1307,17 @@ def restore_drill(db: Session, pid: str, progress=None) -> dict:
         dbs = [x for x in (h.get("items") or []) if x.startswith("db:")]
         if progress:
             progress(2, 4)
+        sampled: dict[str, int] = {}
         if dbs:
-            r = restore(eng, pkg["last_file"], dbs, "merge", pp, safety=False, reindex=False, with_files=False)
+            r = restore(eng, pkg["last_file"], dbs, "merge", pp, safety=False, reindex=False, with_files=False,
+                        sample_rows=None if full else DRILL_SAMPLE_ROWS)
             restored = sum(t["added"] + t["updated"] for t in r["tables"].values())
+            sampled = r.get("sampled") or {}
+        rd = _open(Path(pkg["last_file"]), pp)
+        try:
+            problems += _check_files(rd)
+        finally:
+            rd.close()
         if progress:
             progress(3, 4)
         diff = pending_diff(eng)
@@ -1221,8 +1328,9 @@ def restore_drill(db: Session, pid: str, progress=None) -> dict:
             for tn, n in (h.get("tables") or {}).items():
                 if tn in tables:
                     got = conn.execute(select(func.count()).select_from(tables[tn])).scalar() or 0
-                    if got < n:
-                        problems.append(f"الجدول {tn}: {got} من {n}")
+                    want = sampled.get(tn, n)
+                    if got < want:
+                        problems.append(f"الجدول {tn}: {got} من {want}")
         ok = not problems
     except BackupError as e:
         problems.append(str(e))
@@ -1234,7 +1342,10 @@ def restore_drill(db: Session, pid: str, progress=None) -> dict:
         shutil.rmtree(tmpdir, ignore_errors=True)
     msg = (f"استُرد {count_ar(restored, RECORD)} في نسخة مؤقتة وطابقت النسخة" if ok
            else "لم ينجح الاسترداد التجريبي: " + "؛ ".join(problems[:5]))
-    _set_status(db, pid, last_drill_at=at, last_drill_ok=ok, last_drill_message=msg, **({"last_drill_ok_at": at} if ok else {}))
+    if ok and not full:
+        msg = f"اختبار شهري بعيّنة: استُرد {count_ar(restored, RECORD)} (آخر الصفوف من الجداول الكبيرة) وطابقت النسخة"
+    _set_status(db, pid, last_drill_at=at, last_drill_ok=ok, last_drill_message=msg, last_drill_full=full,
+                **({"last_drill_ok_at": at} if ok else {}))
     if not ok:
         from marsad.models.engines import Notification
 
@@ -1269,7 +1380,8 @@ def health(db: Session) -> dict:
         rows.append({k: p.get(k) for k in ("id", "name", "last_status", "last_run_at", "last_message", "last_test_at",
                                            "last_test_ok", "last_test_message", "encrypt", "builtin", "last_drill_at",
                                            "last_drill_ok", "last_drill_message", "last_drill_ok_at", "last_size",
-                                           "last_attempt_at", "waiting_drive", "target_removable")}
+                                           "last_attempt_at", "waiting_drive", "target_removable", "last_skipped",
+                                           "fail_count", "last_drill_full")}
                     | {"stale": is_stale(p)}
                     | {"scheduled": (p.get("schedule") or {}).get("kind", "manual") != "manual"})
     return {"packages": rows, "warnings": warnings(db)}
@@ -1314,8 +1426,8 @@ def due(db: Session, now: datetime | None = None) -> list[str]:
             continue
         att = p.get("last_attempt_at")
         if p.get("last_status") == "error" and att and \
-                (now or datetime.now(timezone.utc)) - datetime.fromisoformat(att) < timedelta(minutes=RETRY_MINUTES):
-            continue  # فشلت قبل قليل: المحاولة التالية بعد خمس دقائق
+                (now or datetime.now(timezone.utc)) - datetime.fromisoformat(att) < timedelta(minutes=retry_minutes(p)):
+            continue  # فشلت قبل قليل: المحاولة التالية بعد 5 ثم 15 ثم 60 دقيقة (لا تُعاد نسخة كاملة كل خمس دقائق)
         if p.get("dest") and not _target_ready(db, p):
             continue  # القرص الخارجي غير موصول: تنتظره دون محاولات فاشلة
         out.append(p["id"])
@@ -1323,6 +1435,39 @@ def due(db: Session, now: datetime | None = None) -> list[str]:
 
 
 RETRY_MINUTES = 5
+BACKOFF_MINUTES = (5, 15, 60)
+
+
+def retry_minutes(p: dict) -> int:
+    """انتظار ما بعد الفشل رقم n: 5 ثم 15 ثم 60 دقيقة (وتبقى 60)."""
+    n = max(1, int(p.get("fail_count") or 1))
+    return BACKOFF_MINUTES[min(n, len(BACKOFF_MINUTES)) - 1]
+
+
+# النسخ المجدولة لا تبدأ مع فتح الجهاز: تنتظر عشر دقائق بعد بدء البرنامج (كالصيانة الثقيلة)، ثم دقيقتين دون طلبات
+# من الواجهة؛ وإن بقي الصحفي يعمل تبدأ بعد نصف ساعة من الانتظار على كل حال. «انسخ الآن» لا ينتظر.
+QUIET_S = 120
+MAX_DEFER_S = 30 * 60
+_DEFER = {"since": None}
+
+
+def quiet_enough(now_mono: float | None = None) -> tuple[bool, str]:
+    import time as _t
+
+    from marsad.ops import activity, maintenance
+
+    now_mono = _t.monotonic() if now_mono is None else now_mono
+    if now_mono - maintenance.STARTED < maintenance.WARMUP_S:
+        return False, "warmup"
+    if activity.idle_seconds(now_mono) >= QUIET_S:
+        _DEFER["since"] = None
+        return True, "idle"
+    if _DEFER["since"] is None:
+        _DEFER["since"] = now_mono
+    if now_mono - _DEFER["since"] >= MAX_DEFER_S:
+        _DEFER["since"] = None
+        return True, "deferred_max"
+    return False, "busy"
 
 
 def _target_ready(db: Session, p: dict) -> bool:
@@ -1349,11 +1494,14 @@ def _target_ready(db: Session, p: dict) -> bool:
     return False
 
 
-def run_due(db: Session, now: datetime | None = None) -> list[dict]:
+def run_due(db: Session, now: datetime | None = None, quiet: bool | None = None) -> list[dict]:
     from marsad.audit import record
 
     out = []
-    for pid in due(db, now):
+    ids = due(db, now)
+    if ids and not (quiet if quiet is not None else quiet_enough()[0]):
+        return out  # بدأ البرنامج للتو أو الصحفي يعمل: تنتظر النسخة (انظر quiet_enough)
+    for pid in ids:
         r = run_package(db, pid)
         name = next((p["name"] for p in packages(db) if p["id"] == pid), pid)
         record(db, None, "backup.scheduled", "backup", pid, None,

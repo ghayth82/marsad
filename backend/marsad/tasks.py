@@ -441,7 +441,7 @@ def restore_drill(timestamp: int) -> list:
 
     db = next(get_db())
     try:
-        return [backups.restore_drill(db, pid)["ok"] for pid in backups.drill_due(db)]
+        return [backups.restore_drill(db, pid, full=False)["ok"] for pid in backups.drill_due(db)]  # الشهري بعيّنة
     finally:
         db.close()
 

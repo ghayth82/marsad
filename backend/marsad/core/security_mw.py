@@ -138,6 +138,9 @@ class Timing:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or not scope.get("path", "").startswith("/api/"):
             return await self.app(scope, receive, send)
+        from marsad.ops import activity
+
+        activity.touch(scope.get("path", ""))  # النسخ المجدولة تنتظر هدوء الواجهة (Q5)
         t0 = time.perf_counter()
         try:
             return await self.app(scope, receive, send)

@@ -21,6 +21,7 @@ import json
 import os
 import shutil
 import sys
+import time
 import zipfile
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -74,7 +75,30 @@ def _pass_key(passphrase: str, salt: bytes) -> Fernet:
 # دون تحميله كله في الذاكرة. اسم العنصر جزء من التوقيع (لا يُبدَّل عنصر بآخر)، والقطعة الأخيرة معلَّمة (لا يُقتطع الملف).
 
 MAGIC = b"MRS2"
+# الصيغة 3 (27 ديسمبر): كل قطعة تُضغط (zlib) قبل التشفير، فالمشفَّر لا يكبر نحو ستة أضعاف كما كان (النص المشفّر لا يُضغط).
+# أول بايت من القطعة قبل التشفير: 0 = كما هي (صورة أو فيديو لا يصغر بالضغط)، 1 = مضغوطة. الصيغة 2 تبقى مقروءة.
+MAGIC3 = b"MRS3"
 CHUNK = 1024 * 1024
+
+
+def _pack(chunk: bytes) -> bytes:
+    import zlib
+
+    z = zlib.compress(chunk, 6)
+    return b"\x01" + z if len(z) < len(chunk) else b"\x00" + chunk
+
+
+def _unpack(pt: bytes) -> bytes:
+    import zlib
+
+    if not pt:
+        raise TransferError("الملف تالف")
+    if pt[:1] == b"\x01":
+        try:
+            return zlib.decompress(pt[1:])
+        except zlib.error as e:
+            raise TransferError("الملف تالف") from e
+    return pt[1:]
 
 
 class _Seal:
@@ -87,34 +111,37 @@ class _Seal:
         return prefix + i.to_bytes(4, "big")
 
     def write_stream(self, out, name: str, src) -> None:
-        """يشفّر src (bytes أو ملف مفتوح) قطعة قطعة إلى out (ملف مفتوح للكتابة). الذاكرة: قطعتان على الأكثر."""
+        """يضغط src (bytes أو ملف مفتوح) ثم يشفّره قطعة قطعة إلى out (ملف مفتوح للكتابة). الذاكرة: قطعتان على الأكثر."""
         import io
 
         f = io.BytesIO(src) if isinstance(src, (bytes, bytearray)) else src
         prefix = os.urandom(8)
-        out.write(MAGIC + prefix)
+        out.write(MAGIC3 + prefix)
         i, cur = 0, f.read(CHUNK)
         while True:
             nxt = f.read(CHUNK) if cur else b""
             last = not nxt
-            ct = self.aead.encrypt(self._nonce(prefix, i), cur, name.encode() + (b"|last" if last else b"|more"))
+            ct = self.aead.encrypt(self._nonce(prefix, i), _pack(cur), name.encode() + (b"|last" if last else b"|more"))
             out.write(len(ct).to_bytes(4, "big") + ct)
             if last:
                 break
             cur, i = nxt, i + 1
 
     def write(self, z: zipfile.ZipFile, name: str, src) -> None:
-        """src: bytes أو ملف مفتوح للقراءة."""
-        with z.open(name, "w", force_zip64=True) as out:
+        """src: bytes أو ملف مفتوح للقراءة. العنصر مخزّن دون ضغط الحزمة (مضغوط قبل التشفير)."""
+        info = zipfile.ZipInfo(name, date_time=time.localtime()[:6])
+        info.compress_type = zipfile.ZIP_STORED
+        with z.open(info, "w", force_zip64=True) as out:
             self.write_stream(out, name, src)
 
     def read_stream(self, f, name: str):
-        """يفك تشفير ما كتبته write_stream قطعة قطعة."""
+        """يفك تشفير ما كتبته write_stream قطعة قطعة (الصيغتان 2 و3)."""
         from cryptography.exceptions import InvalidTag
 
         head = f.read(12)
-        if head[:4] != MAGIC:
+        if head[:4] not in (MAGIC, MAGIC3):
             raise TransferError("الملف تالف أو ليس ملف نقل من «مرصد التحقق»")
+        packed = head[:4] == MAGIC3
         prefix, i = head[4:], 0
         while True:
             ln = f.read(4)
@@ -129,7 +156,7 @@ class _Seal:
                     pt = None
             if pt is None:
                 raise TransferError("عبارة المرور غير صحيحة أو الملف تالف")
-            yield pt
+            yield _unpack(pt) if packed else pt
             if tag == b"|last":
                 return
             i += 1

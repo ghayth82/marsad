@@ -57,6 +57,9 @@ services:
     restart: unless-stopped
     logging: *logging
     mem_limit: ${MARSAD_PG_MEM:-2g}
+    # Docker يعطي /dev/shm بحجم 64 ميغابايت فقط، فتفشل الاستعلامات المتوازية الكبيرة (الإحصاءات والتقييم على مليون مادة)
+    # بـ «could not resize shared memory segment»
+    shm_size: ${MARSAD_PG_SHM:-256m}
     command: ["postgres", "-c", "shared_buffers=${MARSAD_PG_SHARED_BUFFERS:-256MB}", "-c", "max_connections=${MARSAD_PG_MAX_CONN:-60}",
               "-c", "work_mem=${MARSAD_PG_WORK_MEM:-8MB}"]
     environment:

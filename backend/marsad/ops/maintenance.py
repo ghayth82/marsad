@@ -57,7 +57,7 @@ def _reconcile(db: Session):
 def _drill(db: Session):
     from marsad import backups
 
-    return [backups.restore_drill(db, pid)["ok"] for pid in backups.drill_due(db)]
+    return [backups.restore_drill(db, pid, full=False)["ok"] for pid in backups.drill_due(db)]  # الشهري بعيّنة؛ الكامل بالزر
 
 
 def _foi(db: Session):
