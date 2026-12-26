@@ -103,7 +103,11 @@ def verify(db: Session) -> dict:
     elif tail_cut:
         msg = "آخر السجل لا يطابق الرأس المحفوظ: حُذفت سطور من آخره. قارن بالرأس المكتوب في النسخ الاحتياطية."
     else:
-        msg = f"السجل سليم: {n} سطرًا مختومًا متسلسلًا." + (f" {pending} سطرًا حديثًا ينتظر الختم (خلال دقائق)." if pending else "")
+        from marsad.core.arabic import count_ar
+
+        line = ("سطر", "سطران", "أسطر", "سطرًا", False)
+        msg = (f"السجل سليم: {count_ar(n, line)}، كلها مختومة ومتسلسلة." if n else "السجل سليم: لا سطر مختومًا بعد.") + (
+            f" ما ينتظر الختم (خلال دقائق): {count_ar(pending, line)}." if pending else "")
     return {"ok": ok, "checked": n, "broken": broken, "tail_cut": tail_cut, "pending": pending, "late": late, "head": h,
             "message": msg}
 
