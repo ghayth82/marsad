@@ -29,6 +29,13 @@ def _no_internet(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _engine_retry_no_sleep(monkeypatch):
+    """إعادة المحاولة مع المزوّدين (engines/retry) لا تنام في الاختبارات، والجهاز «متصل» دون فحص شبكة حقيقي."""
+    monkeypatch.setattr("marsad.engines.service.SLEEP", lambda s: None)
+    monkeypatch.setattr("marsad.engines.service._device_online", lambda: True)
+
+
+@pytest.fixture(autouse=True)
 def _private_fetch(monkeypatch):
     """مواقع الاختبار تعمل على 127.0.0.1؛ منع العناوين الداخلية يُختبر صراحةً في test_fetch_safety.py."""
     monkeypatch.setenv("MARSAD_ALLOW_PRIVATE_FETCH", "1")

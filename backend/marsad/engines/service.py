@@ -184,7 +184,8 @@ def _privacy_route(db: Session, user: User, task: str, ids: list[int], merge: in
 def create_batch(db: Session, user: User, task: str, data: dict, mode: str | None = None,
                  engine_ids: list[int] | None = None, merge_engine_id: int | None = None, *,
                  case_id: int | None = None, private: bool = False, personal: bool = False,
-                 cloud_reason: str | None = None) -> EngineBatch:
+                 cloud_reason: str | None = None,
+                 sensitivity: list[str] | None = None, agent: dict | None = None) -> EngineBatch:
     """case_id: الطلب من مادة قضية (يراه أعضاؤها وحدهم). private: يراه صاحبه وحده.
     personal: نص من تحقيق أو دفتر المصادر أو البلاغات (يمر بقاعدة حماية البيانات: _privacy_route)."""
     if task not in prompts.PROMPTS:
@@ -196,6 +197,10 @@ def create_batch(db: Session, user: User, task: str, data: dict, mode: str | Non
     mode, ids, merge = resolve_engines(db, task, mode, engine_ids, merge_engine_id)
     if case_id or personal:
         ids, merge = _privacy_route(db, user, task, ids, merge, cloud_reason)
+    from marsad.agents import permissions as assistant_rules  # «اسمح / اسأل / امنع» للإرسال السحابي (O2)
+
+    ids, merge = assistant_rules.route_cloud(db, user, task, ids, merge, sensitivity or (
+        ["case"] if case_id else ["private_people"] if personal else ["public"]), agent)
     found = {e.id: e for e in db.scalars(select(Engine).where(Engine.id.in_(ids)))}
     missing = [i for i in ids if i not in found]
     if missing:

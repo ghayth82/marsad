@@ -119,7 +119,8 @@ def _norm(s: str) -> str:
 
 def candidates(b: EngineBatch) -> list[dict]:
     out = [{"run_id": r.id, "engine": r.engine_name, "text": r.output["translation"], "source_lang": r.output.get("source_lang", ""),
-            "notes": r.output.get("notes", "")} for r in b.runs if r.status == "ok" and r.task == "translate" and r.output]
+            "notes": r.output.get("notes", ""), "glossary": (r.meta or {}).get("glossary") or []}
+           for r in b.runs if r.status == "ok" and r.task == "translate" and r.output]
     for m in b.merges:
         if m.status == "ok" and m.output and (m.output.get("final") or {}).get("translation"):
             f = m.output["final"]
@@ -175,4 +176,19 @@ def view(db: Session, t: Translation | None) -> dict | None:
             # عدة محركات وتعذّر بعضها: يعرف الصحفي أن ما يراه ليس من كل المحركات
             out["failed_engines"] = [{"engine": r.engine_name, "error": r.error or ""}
                                      for r in b.runs if r.status != "ok" and r.task == "translate"]
+            out.update(glossary_view(b, t))
     return out
+
+
+def glossary_view(b: EngineBatch, t: Translation) -> dict:
+    """ما لم يُحترم من قاموس المصطلحات في الترجمة المعروضة (للعرض فقط؛ لا يُصحَّح شيء وحده).
+    الترجمة التي عدّلها الصحفي تُفحص من جديد على مدخلات القاموس المحفوظة مع الطلب."""
+    from marsad.desk.glossary import check, violations_text
+
+    entries = list((b.input or {}).get("glossary") or [])
+    used = [e for e in entries if e.get("kind") != "style"]
+    if t.status == "ready" and t.translated:
+        v = check(entries, t.original, t.translated)
+    else:
+        v = []
+    return {"glossary": v, "glossary_text": violations_text(len(v)), "glossary_used": len(used)}

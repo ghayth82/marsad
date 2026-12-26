@@ -388,7 +388,8 @@ def register(router: APIRouter) -> None:
             from marsad.engines import service as engines
 
             try:
-                b = engines.create_batch(db, user, "refine_statement", {"text": text, "claim": c.text})
+                # المسودة جاهزة دونه، فلا ينتظره أحد: انقطاع الشبكة يُنتظر (مهمة خلفية)
+                b = engines.create_batch(db, user, "refine_statement", {"text": text, "claim": c.text}, background=True)
                 stt["batch_id"] = b.id
                 bg.add_task(engines.execute_batch, b.id)  # بعد حفظ الطلب
             except engines.EngineError as e:

@@ -600,7 +600,10 @@ def ask_engines(cid: int, body: EngineAsk, bg: BackgroundTasks, user: User = Dep
     notes = "\n".join(f"- دليل ({e.kind}، {e.grade or 'دون درجة'}): {e.title} {e.note}".strip() for e in c.evidence)
     data = {"claim": c.text, "text": "\n\n".join(x for x in [first.text[:6000] if first else "", notes] if x)}
     try:
-        b = engines.create_batch(db, user, "classify_verdict", data, body.mode, body.engine_ids, body.merge_engine_id)
+        from marsad.agents.permissions import claim_sensitivity  # «اسمح / اسأل / امنع»: حساسية الشائعة (O2)
+
+        b = engines.create_batch(db, user, "classify_verdict", data, body.mode, body.engine_ids, body.merge_engine_id,
+                                 sensitivity=claim_sensitivity(c))
     except engines.EngineError as e:
         raise HTTPException(422, str(e)) from None
     c.meta = {**(c.meta or {}), "engine_batches": [*(c.meta or {}).get("engine_batches", []), b.id]}

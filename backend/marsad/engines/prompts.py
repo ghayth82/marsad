@@ -60,7 +60,7 @@ PROMPTS: dict[str, dict] = {
     },
     "translate": {
         "name": "ترجمة نص",
-        "version": "1.0",
+        "version": "1.1",  # 1.1: قاموس المصطلحات المعتمد يُضاف بعد النص حين يخصه
         "system": "أنت مترجم صحفي دقيق وأمين. " + GUARD,
         "instruction": (
             "ترجم النص كاملًا وبأمانة إلى اللغة المطلوبة المذكورة بعد النص (العربية إن لم تُذكر). "
@@ -72,7 +72,7 @@ PROMPTS: dict[str, dict] = {
     },
     "arabizi": {
         "name": "تحويل العربيزي إلى العربية",
-        "version": "1.0",
+        "version": "1.1",  # 1.1: قاموس المصطلحات المعتمد
         "system": "أنت محرر عربي يقرأ العربيزي (العربية المكتوبة بحروف لاتينية وأرقام: 3=ع، 7=ح، 2=ء، 5=خ، 6=ط، 9=ص). " + GUARD,
         "instruction": (
             "اكتب النص نفسه بالحروف العربية كما يُنطق، باللهجة نفسها، دون ترجمة إلى الفصحى ودون تلخيص أو إضافة أو حذف. "
@@ -127,6 +127,12 @@ def render(task: str, data: dict) -> tuple[str, str]:
         parts.append("النص:\n" + wrap_content(str(data["text"])))
     if task == "translate":
         parts.append("اللغة المطلوبة: " + str(data.get("target") or "العربية"))
+    if task in ("translate", "arabizi") and data.get("glossary"):
+        from marsad.desk.glossary import prompt_block
+
+        block = prompt_block(list(data["glossary"]))
+        if block:
+            parts.append(block)
     return p["system"], "\n\n".join(parts)
 
 

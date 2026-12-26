@@ -441,6 +441,9 @@ def claim_doc(db: Session, request: Request, cid: int) -> Doc:
                                     "title": items[a.item_id].title if a.item_id in items else "",
                                     "url": items[a.item_id].url if a.item_id in items else ""} for a in apps],
                                   {"widths": {"at": 16, "kind": 13, "outlet": 16, "title": 35, "url": 20}})))
+    from marsad.agents.plans import report_blocks as _plan_blocks  # خطط التحقق (داخلية، O2)
+
+    blocks += _plan_blocks(db, c)
     blocks += _accountability_blocks(db, c, v, pending)
     return Doc("تقرير الشائعة", blocks, {"name": c.text[:60]})
 

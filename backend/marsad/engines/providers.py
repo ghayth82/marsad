@@ -31,7 +31,14 @@ TIMEOUT = httpx.Timeout(180.0, connect=15.0)
 
 
 class ProviderError(Exception):
-    pass
+    """kind يقرّر إعادة المحاولة (engines/retry): rate | server | timeout | network | unreachable | proxy | cert |
+    client | content | other. retry_after بالثواني كما طلبه المزوّد. attempts يُملأ بعد الاستسلام."""
+
+    def __init__(self, message: str = "", *, kind: str = "other", status: int | None = None,
+                 retry_after: float | None = None):
+        super().__init__(message)
+        self.kind, self.status, self.retry_after = kind, status, retry_after
+        self.attempts = 1
 
 
 @dataclass
@@ -69,28 +76,40 @@ def _post(url: str, headers: dict, body: dict, timeout: httpx.Timeout = TIMEOUT)
     try:
         r = httpx.post(url, headers=headers, json=body, timeout=timeout)
     except httpx.HTTPError as e:
-        raise ProviderError(f"تعذّر الاتصال بالمحرك: {e.__class__.__name__}") from None
+        from marsad.engines.retry import classify
+
+        err = ProviderError(f"تعذّر الاتصال بالمحرك: {e.__class__.__name__}", kind=classify(e))
+        raise err from e
     if r.status_code >= 400 and _network_block(r):
-        raise ProviderError(f"{NETWORK_BLOCKED} (proxy {r.status_code})")
+        # 502/503 بصفحة ليست من المزوّد قد تكون بوابة عابرة: تُعاد المحاولة؛ 403/405/407 منع ثابت من الوكيل
+        kind = "server" if r.status_code in (502, 503) else "proxy"
+        raise ProviderError(f"{NETWORK_BLOCKED} (proxy {r.status_code})", kind=kind, status=r.status_code)
     if r.status_code >= 400:
+        from marsad.engines.retry import RETRY_STATUSES, retry_after_s
+
         try:
             detail = r.json()
             msg = (detail.get("error") or {}).get("message") if isinstance(detail.get("error"), dict) else detail.get("error")
         except ValueError:
             msg = None
         hint = {401: "المفتاح غير صحيح", 403: "المفتاح لا يملك صلاحية", 404: "اسم النموذج أو العنوان غير صحيح",
-                429: "تجاوزت حدود المزوّد مؤقتًا"}.get(r.status_code, "خطأ من المزوّد")
-        raise ProviderError(f"{hint} ({r.status_code}){': ' + str(msg)[:300] if msg else ''}")
+                429: "تجاوزت حدود المزوّد مؤقتًا", 529: "المزوّد مزدحم الآن"}.get(r.status_code, "خطأ من المزوّد")
+        kind = "rate" if r.status_code == 429 else "server" if r.status_code in RETRY_STATUSES else "client"
+        hint_flag = r.headers.get("x-should-retry")  # بعض المزوّدين يقولون صراحةً: أعد أو لا تُعد
+        if hint_flag == "false" and kind in ("rate", "server"):
+            kind = "client"
+        raise ProviderError(f"{hint} ({r.status_code}){': ' + str(msg)[:300] if msg else ''}", kind=kind,
+                            status=r.status_code, retry_after=retry_after_s(r.headers))
     return r.json()
 
 
 def complete(provider: str, *, model: str, system: str, user: str, api_key: str | None,
-             base_url: str = "", max_tokens: int = 2000, options: dict | None = None) -> Completion:
+             base_url: str = "", max_tokens: int = 2000, options: dict | None = None, attempt: int = 1) -> Completion:
     options = options or {}
     base = (base_url or PROVIDERS.get(provider, {}).get("base_url", "")).rstrip("/")
 
     if provider == "fake":
-        return _fake(options, user)
+        return _fake(options, user, attempt)
 
     if provider == "local":  # المحرك المدمج: يُحمَّل النموذج (أو يُبدَّل إليه) ثم يُسأل كأي مزوّد متوافق
         from marsad.engines.local import RUNNER, LocalError
@@ -122,7 +141,7 @@ def complete(provider: str, *, model: str, system: str, user: str, api_key: str 
                    "generationConfig": {"maxOutputTokens": max_tokens, "responseMimeType": "application/json"}})
         cands = d.get("candidates") or []
         if not cands:
-            raise ProviderError("لم يُرجع المحرك أي مخرج (قد يكون حجبه لسبب يخص المحتوى)")
+            raise ProviderError("لم يُرجع المحرك أي مخرج (قد يكون حجبه لسبب يخص المحتوى)", kind="content")
         text = "".join(p.get("text", "") for p in cands[0].get("content", {}).get("parts", []))
         u = d.get("usageMetadata", {})
         return Completion(text, u.get("promptTokenCount", 0), u.get("candidatesTokenCount", 0), d.get("modelVersion", model))
@@ -148,10 +167,21 @@ def complete(provider: str, *, model: str, system: str, user: str, api_key: str 
     raise ProviderError(f"مزوّد غير معروف: {provider}")
 
 
-def _fake(options: dict, user: str) -> Completion:
-    """مخرجات ثابتة من إعدادات المحرك: fake_output (نص أو JSON)، fake_fail، fake_delay، fake_tokens."""
+def _fake(options: dict, user: str, attempt: int = 1) -> Completion:
+    """مخرجات ثابتة من إعدادات المحرك: fake_output (نص أو JSON)، fake_fail، fake_delay، fake_tokens.
+    fake_flaky: قائمة رموز HTTP تفشل بها المحاولات الأولى بالترتيب (مثل [429, 503]) لاختبار إعادة المحاولة؛
+    "dns" بدل الرمز = لا طريق إلى الشبكة."""
     if options.get("fake_delay"):
         time.sleep(float(options["fake_delay"]))
+    flaky = options.get("fake_flaky") or []
+    if attempt <= len(flaky):
+        code = flaky[attempt - 1]
+        if code == "dns":
+            raise ProviderError("تعذّر الاتصال بالمحرك: ConnectError", kind="unreachable")
+        code = int(code)
+        kind = "rate" if code == 429 else "server" if code >= 500 else "client"
+        raise ProviderError(f"خطأ وهمي من المزوّد ({code})", kind=kind, status=code,
+                            retry_after=options.get("fake_retry_after"))
     if options.get("fake_fail"):
         raise ProviderError(str(options.get("fake_fail")) if isinstance(options.get("fake_fail"), str) else "تعطّل المحرك الوهمي")
     out = options.get("fake_output", {"summary": "مخرج وهمي", "points": []})

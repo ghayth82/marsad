@@ -9,7 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from marsad import crypto
-from marsad.api.deps import require
+from marsad.api.deps import current_user, require
 from marsad.audit import record
 from marsad.db import get_db
 from marsad.engines import prompts
@@ -161,16 +161,34 @@ class EngineIn(BaseModel):
     monthly_limit_usd: float | None = Field(None, ge=0)
     enabled: bool = True
     options: dict | None = None  # غير مرسَل = يبقى كما هو (نموذج «تعديل» لا يرسله فلا تُمحى خيارات المزوّد)
+    # "catalog": السعر كما ملأته قائمة الأسعار العامة دون تعديل؛ "manual": أدخله المدير؛ غير مرسَل = يُستنتج
+    price_source: str | None = None
+    context_limit: int | None = Field(None, ge=1)
+    output_limit: int | None = Field(None, ge=1)
 
 
 def _apply(db: Session, e: Engine, body: EngineIn) -> None:
     if body.provider not in PROVIDERS:
         raise HTTPException(422, "مزوّد غير معروف")
+    from marsad.engines import catalog
+
     local = PROVIDERS[body.provider]["local"]
-    if not local and body.enabled and (body.price_in is None or body.price_out is None):
-        raise HTTPException(422, "أدخل سعر المحرك (لكل مليون رمز) ليُحسب حد الإنفاق، أو احفظه معطّلًا")
+    pin, pout, source, date = body.price_in, body.price_out, "manual", ""
+    row = None if local else catalog.lookup(db, body.provider, body.model.strip(), body.base_url.strip())
+    if not local and (pin is None or pout is None) and row and row.get("in") is not None and row.get("out") is not None:
+        pin, pout = (pin if pin is not None else row["in"]), (pout if pout is not None else row["out"])
+        source = "catalog" if (body.price_in is None and body.price_out is None) else "manual"
+    elif not local and row and body.price_source == "catalog" and pin == row.get("in") and pout == row.get("out"):
+        source = "catalog"  # ملأتها القائمة ولم يغيّرها المدير
+    if source == "catalog":
+        date = (row or {}).get("date", "")
+    if not local and body.enabled and (pin is None or pout is None):
+        raise HTTPException(422, "أدخل سعر المحرك (لكل مليون رمز) ليُحسب حد الإنفاق، أو احفظه معطّلًا. "
+                                 "هذا النموذج ليس في قائمة الأسعار العامة.")
     e.name, e.provider, e.model, e.base_url = body.name.strip(), body.provider, body.model.strip(), body.base_url.strip()
-    e.local, e.price_in, e.price_out = local, body.price_in, body.price_out
+    e.local, e.price_in, e.price_out = local, pin, pout
+    e.price_source, e.price_date = ("" if local or pin is None else source), date
+    e.context_limit, e.output_limit = body.context_limit, body.output_limit
     e.monthly_limit_usd, e.enabled = body.monthly_limit_usd, body.enabled
     if body.options is not None:
         e.options = body.options
@@ -254,6 +272,71 @@ def models(body: ModelsIn, _: User = Depends(manage), db: Session = Depends(get_
         _fail(e, 422)
 
 
+# ---------- قائمة الأسعار العامة (models.dev) ----------
+
+@router.get("/prices")
+def catalog_info(_: User = Depends(manage), db: Session = Depends(get_db)):
+    from marsad.engines import catalog
+
+    return catalog.info(db)
+
+
+@router.get("/prices/lookup")
+def catalog_lookup(provider: str, model: str, base_url: str = "", _: User = Depends(manage), db: Session = Depends(get_db)):
+    """سعر النموذج وحدوده من القائمة، لملء نموذج «أضف محركًا» حين يختار المدير نموذجًا."""
+    from marsad.engines import catalog
+
+    row = catalog.lookup(db, provider, model, base_url)
+    return {"found": row is not None, "model": row}
+
+
+def _system(user: User = Depends(current_user)) -> User:
+    if not has_permission(user, "system.manage"):
+        raise HTTPException(403, "تحديث قائمة الأسعار لمدير النظام")
+    return user
+
+
+class CatalogIn(BaseModel):
+    url: str | None = None
+
+
+@router.post("/prices/refresh")
+def catalog_refresh(body: CatalogIn, actor: User = Depends(_system), db: Session = Depends(get_db)):
+    """«حدّث قائمة الأسعار»: يجلبها من جهاز المستخدم بطلبه فقط. الفشل يبقي القائمة الحالية برسالة واضحة."""
+    from marsad.engines import catalog
+
+    try:
+        if body.url is not None:
+            catalog.set_url(db, actor, body.url)
+        out = catalog.refresh(db, actor)
+    except catalog.CatalogError as e:
+        db.commit()  # العنوان الجديد يُحفظ ولو فشل الجلب
+        return JSONResponse({"detail": str(e), "catalog": catalog.info(db)}, status_code=422)
+    db.commit()
+    return out
+
+
+@router.put("/prices/url")
+def catalog_url(body: CatalogIn, actor: User = Depends(_system), db: Session = Depends(get_db)):
+    from marsad.engines import catalog
+
+    try:
+        out = catalog.set_url(db, actor, body.url or "")
+    except catalog.CatalogError as e:
+        _fail(e, 422)
+    db.commit()
+    return out
+
+
+@router.post("/prices/reset")
+def catalog_reset(actor: User = Depends(_system), db: Session = Depends(get_db)):
+    from marsad.engines import catalog
+
+    out = catalog.reset(db, actor)
+    db.commit()
+    return out
+
+
 @router.put("/settings/current")
 def put_settings(changes: dict, actor: User = Depends(manage), db: Session = Depends(get_db)):
     try:
@@ -333,13 +416,20 @@ def quick_cloud(body: QuickCloudIn, actor: User = Depends(manage), db: Session =
                  api_key=key, max_tokens=30)
     except (ProviderError, ValueError) as e:
         return JSONResponse({"detail": _plain_provider_error(e), "details": str(e)}, status_code=422)
-    pin, pout = quick_price(body.provider, m["id"])
+    from marsad.engines import catalog
+
+    row = catalog.lookup(db, body.provider, m["id"])
+    if row and row.get("in") is not None and row.get("out") is not None:
+        pin, pout, psrc, pdate = row["in"], row["out"], "catalog", row.get("date", "")
+    else:
+        (pin, pout), psrc, pdate = quick_price(body.provider, m["id"]), "manual", ""
     e = db.scalar(select(Engine).where(Engine.provider == body.provider).order_by(Engine.id))
     if e is None:
         e = Engine(name=QUICK_CLOUD[body.provider]["name"], provider=body.provider, model=m["id"])
         db.add(e)
     e.model, e.local, e.enabled = m["id"], False, True
-    e.price_in, e.price_out = pin, pout  # تقديرية؛ حد الإنفاق الافتراضي يُطبَّق لأن monthly_limit_usd فارغ
+    e.price_in, e.price_out = pin, pout  # حد الإنفاق الافتراضي يُطبَّق لأن monthly_limit_usd فارغ
+    e.price_source, e.price_date = psrc, pdate
     e.api_key_enc, e.api_key_hint = crypto.encrypt(key), crypto.mask(key)
     db.flush()
     _make_default(db, actor, e)
@@ -401,6 +491,18 @@ def run(body: RunIn, bg: BackgroundTasks, user: User = Depends(use), db: Session
     return {"batch_id": b.id, "status": b.status}
 
 
+def retry_text(attempts) -> str:
+    from marsad.engines.retry import retries_text
+
+    return retries_text(int(attempts or 1))
+
+
+def glossary_text(n: int) -> str:
+    from marsad.desk.glossary import violations_text
+
+    return violations_text(n)
+
+
 def batch_out(db: Session, b: EngineBatch, user: User | None = None) -> dict:
     """الكلفة لمن يدير المحركات فقط (user=None: كاملة، للاستعمال الداخلي)."""
     d = db.scalar(select(EngineDecision).where(EngineDecision.batch_id == b.id))
@@ -410,8 +512,12 @@ def batch_out(db: Session, b: EngineBatch, user: User | None = None) -> dict:
         "runs": [{"id": r.id, "engine_id": r.engine_id, "engine": r.engine_name, "task": r.task, "status": r.status,
                   "error": r.error, "output": r.output, "model": r.model, "model_version": r.model_version,
                   "prompt": f"{r.prompt_id}@{r.prompt_version}", "input_tokens": r.input_tokens,
-                  "output_tokens": r.output_tokens, "cost_usd": r.cost_usd, "duration_ms": r.duration_ms}
+                  "output_tokens": r.output_tokens, "cost_usd": r.cost_usd, "duration_ms": r.duration_ms,
+                  "attempts": (r.meta or {}).get("attempts", 1), "retries_text": retry_text((r.meta or {}).get("attempts", 1)),
+                  "glossary": (r.meta or {}).get("glossary") or [],
+                  "glossary_text": glossary_text(len((r.meta or {}).get("glossary") or []))}
                  for r in b.runs if r.task == b.task],
+        "waiting": svc.waiting(b.id) if b.status != "done" else [],
         "merges": [{"id": m.id, "engine": m.merge_engine_name, "status": m.status, "error": m.error, "output": m.output,
                     "cost_usd": next((r.cost_usd for r in b.runs if r.id == m.engine_run_id), None),
                     "created_at": m.created_at.isoformat()} for m in b.merges],

@@ -57,6 +57,10 @@ ACTIONS: dict[str, str] = {
     "engine.local_activate": "تشغيل نموذج على الجهاز", "engine.local_download": "تنزيل نموذج على الجهاز",
     "engine.local_remove": "حذف نموذج من الجهاز", "engine.quick_cloud": "ربط خدمة سحابية بالمفتاح",
     "engines.decision": "قرار على اقتراح المحركات", "engines.merge": "دمج أجوبة المحركات", "engines.run": "تشغيل المحركات",
+    "engines.catalog_refresh": "تحديث قائمة أسعار النماذج", "engines.catalog_reset": "العودة إلى قائمة الأسعار المضمّنة",
+    "glossary.propose": "اقتراح مصطلح في القاموس", "glossary.update": "تعديل مصطلح في القاموس",
+    "glossary.approve": "اعتماد مصطلح في القاموس", "glossary.reject": "رفض مصطلح مقترح في القاموس",
+    "glossary.delete": "حذف مصطلح من القاموس",
     "entity.merge": "دمج اسمين لشخص أو جهة", "entity.update": "تعديل شخص أو جهة",
     "evidence.add": "إرفاق دليل",
     "evidence.update": "تعديل سرية دليل أو درجته",
@@ -178,7 +182,7 @@ GROUPS = {"login": "الدخول", "user": "المستخدمون", "role": "ال
           "workflow": "سير العمل", "evidence": "الأدلة", "labs": "المختبرات", "figure": "الأرقام المرجعية", "story": "القصص",
           "stories": "القصص", "tip": "البلاغات", "promise": "الوعود", "invite": "المستخدمون", "totp": "الدخول",
           "password": "الدخول", "transfer": "التخزين", "snapshot": "الأرشفة", "entity": "الأشخاص والجهات",
-          "contacts": "جهات الاتصال", "foi": "طلبات المعلومات", "prepublish": "قبل النشر", "translate": "الترجمة",
+          "contacts": "جهات الاتصال", "foi": "طلبات المعلومات", "prepublish": "قبل النشر", "translate": "الترجمة", "glossary": "قاموس المصطلحات",
           "share": "أرسل إلى المرصد", "class": "التدريب", "assignment": "التدريب", "training": "التدريب",
           "bulletin": "المرصد العام", "season": "المرصد العام", "howwe": "المرصد العام", "campaign": "الحملات المنسّقة",
           "link": "أدوات المكتب", "weather": "المختبرات", "election": "مكتب الانتخابات", "field": "من الميدان", "legal": "المخاطر القانونية",
@@ -193,13 +197,14 @@ TARGET = {"live_session": "جلسة مباشرة", "dsr": "طلب صاحب بي�
           "api_token": "رمز وصول", "ip": "جهاز", "class": "صف دراسي", "assignment": "واجب", "submission": "إجابة طالب",
           "bulletin": "نشرة", "season": "قاعدة موسمية", "campaign": "حملة منسّقة", "media": "ملف وسائط",
           "legal_risk": "خطر قانوني", "crisis": "حدث جارٍ", "shift": "مناوبة", "handoff": "تسليم مناوبة", "project": "مشروع ممول",
-          "desk": "مكتب", "partner": "مرصد شريك", "system": "النظام"}
+          "desk": "مكتب", "partner": "مرصد شريك", "system": "النظام", "glossary": "مصطلح", "catalog": "قائمة الأسعار"}
 
 SETTINGS = {"newsroom.probation": "فترة التجربة للصحفي الجديد", "newsroom.targets": "أهداف الأداء", "newsroom.transparency": "حقول الشفافية المنظمة",
             "newsroom.country": "بلد غرفة الأخبار", "newsroom.country_edits": "حزمة بلد غرفة الأخبار", "newsroom.sample": "المساحة التجريبية",
             "newsroom.monthly_report": "تقرير الإدارة الشهري", "newsroom.graphic": "قائمة المحتوى القاسي",
             "four_eyes": "قاعدة «المراجعة الثنائية»", "org.name": "اسم المؤسسة", "workflow.sla_hours": "مهل سير العمل",
             "cases.encrypt_files": "تشفير ملفات التحقيقات", "engines.settings": "إعدادات المساعد الذكي",
+            "engines.model_catalog_url": "عنوان قائمة أسعار النماذج", "glossary.builtin_off": "قواعد القاموس المضمّنة الموقوفة",
             "backup.packages": "باقات النسخ الاحتياطي", "prepublish.settings": "قائمة «قبل النشر»", "foi.settings": "مهلة طلبات المعلومات", "rbac.known_permissions": "قائمة الصلاحيات المعروفة",
             "security.require_2fa_roles": "أدوار يلزمها التحقق بخطوتين", "privacy.cloud_case_data": "منع إرسال بيانات التحقيقات إلى خدمات سحابية",
             "mcp.settings": "قراءة أدوات الذكاء الاصطناعي من مرصد (MCP)", "mcp.owners": "أصحاب رموز MCP"}
