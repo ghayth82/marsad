@@ -1,5 +1,6 @@
 // «خطة تحقق» على بطاقة الشائعة: المساعد يقترح خطوات مرتبة (يقرأ فقط)، كل خطوة أداة حقيقية في البرنامج.
 // «نفّذ هذه الخطوة» يمر بقواعد «اسمح / اسأل / امنع»، والنتيجة دليل مقترح لا يُضاف إلا بـ«اقبله دليلًا».
+import { useFeatures } from "../../lib/features";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
@@ -31,7 +32,13 @@ type Payload = { plans: Plan[]; agents: { id: number; name: string; description:
 const PILL: Record<string, string> = { proposed: "p-n", done: "p-ok", running: "p-warn", skipped: "p-n", failed: "p-bad", blocked: "p-bad", accepted: "p-ok" };
 const STEP = { one: "خطوة", two: "خطوتان", few: "خطوات", many: "خطوة", fem: true };
 
-export function PlanPanel({ cid, onEvidence }: { cid: number; onEvidence?: () => void }) {
+/** «الإدارة ← المزايا»: «وكلاء التحقق وخطة التحقق» مطفأة = لا لوحة خطة على البطاقة (الخادم يرفضها أيضًا). */
+export function PlanPanel(props: { cid: number; onEvidence?: () => void }) {
+  const { on } = useFeatures();
+  return on("agents") ? <PlanPanelInner {...props} /> : null;
+}
+
+function PlanPanelInner({ cid, onEvidence }: { cid: number; onEvidence?: () => void }) {
   const l = useLoad(() => api<Payload>(`/api/claims/${cid}/plans`), [cid]);
   const tools = useLoad(() => api<{ tools: Tool[] }>("/api/agents").then((d) => d.tools), []);
   const [agent, setAgent] = useState<string>("");

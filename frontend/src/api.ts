@@ -122,7 +122,8 @@ export type Prefs = {
 
 export type RoleAccess = { key: string; name_ar: string; expires_at: string | null; active: boolean; permissions: string[] };
 export type Override = { permission: string; effect: "grant" | "deny"; expires_at: string | null; active: boolean };
-export type Access = { roles: RoleAccess[]; overrides: Override[]; effective: string[] };
+export type Access = { roles: RoleAccess[]; overrides: Override[]; effective: string[];
+  features_off?: string[]; features_hidden?: string[] };  // «الإدارة ← المزايا» (E5): المطفأ ومساراته
 
 export type Me = {
   id: number;

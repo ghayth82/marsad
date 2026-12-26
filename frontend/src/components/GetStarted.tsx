@@ -1,4 +1,5 @@
 // «ابدأ من هنا»: خطوات للمستخدم الجديد تُشطب حين يُنجزها هو نفسه (لا حين يُنجزها زميله)، و«ماذا تريد أن تفعل؟» يوصلك إلى الشاشة الصحيحة.
+import { useFeatures } from "../lib/features";
 import { Icon } from "./Icon";
 import { useEffect, useState } from "react";
 import { DATA_CHANGED } from "../lib/events";
@@ -68,6 +69,7 @@ export function goalTarget(g: { to: string; mission?: string }, guided: boolean,
 
 export function Goals({ onTour }: { onTour?: () => void }) {
   const can = useCan();
+  const { shown } = useFeatures();
   const { me } = useSession();
   const key = `${KEY}.${me?.id ?? 0}`;
   const [g, setG] = useState<G | null>(null);
@@ -78,7 +80,7 @@ export function Goals({ onTour }: { onTour?: () => void }) {
     addEventListener(DATA_CHANGED, load);
     return () => removeEventListener(DATA_CHANGED, load);
   }, []);
-  const goals = GOALS.filter((x) => can(x.perm));
+  const goals = GOALS.filter((x) => can(x.perm) && shown(x.to));  // «المزايا»: المطفأ لا يُقترح
   if (!goals.length) return null;
   const startList = goals.filter((x) => x.start);
   const startDone = !!g && startList.every((x) => (g[x.start!] ?? 0) > 0);

@@ -1,6 +1,5 @@
 import { C2paTrust, LabToolsAdmin } from "./LabTools";
 import { OpsPanels } from "./OpsPanels";  // الإصدار والتحديث والاتصال والصيانة والجهاز (K4)
-import { ReadinessPanel } from "./Readiness";
 import { PasswordInput } from "../../ui/PasswordInput";
 import { askConfirm } from "../../ui/confirm";
 import { type Job, withJob } from "../../lib/jobs";
@@ -34,7 +33,7 @@ export function Settings() {
   );
 }
 
-function FourEyes() {
+export function FourEyes() {
   const [on, setOn] = useState<boolean | null>(null);
   const [approvers, setApprovers] = useState<number | null>(null);
   useEffect(() => { api<{ enabled: boolean; approvers?: number }>("/api/admin/settings/four-eyes").then((r) => { setOn(r.enabled); setApprovers(r.approvers ?? null); }); }, []);
@@ -52,7 +51,7 @@ function FourEyes() {
   );
 }
 
-function StorageCard() {
+export function StorageCard() {
   const [st, setSt] = useState<Storage | null>(null);
   const [f, setF] = useState({ data_dir: "", backup_dir: "", move_data: true });
   const [err, setErr] = useState("");
@@ -118,7 +117,7 @@ type Folders = { root: string; encrypt_case_files: boolean; reorganizing: boolea
 const size = (b: number) => (b ? sizeAr(b) : "فارغ");
 
 /** «أين ملفاتي؟»: مجلد لكل وظيفة باسمه العربي، وعدد ملفاته وحجمه، وخيار تشفير وثائق التحقيقات. */
-function FilesCard() {
+export function FilesCard() {
   const [d, setD] = useState<Folders | null>(null);
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
@@ -148,7 +147,7 @@ function FilesCard() {
       ))}
       {(() => {
         const missing = d.folders.filter((x) => !["backups", "exports"].includes(x.key) && !d.auto_backed_up.includes(x.key));
-        return missing.length > 0 && <div className="msg warn">لا تُنسخ تلقائيًا: {missing.map((x) => x.name).join("، ")}. أضفها إلى «النسخة اليومية» أو باقة أخرى من تبويب <a href="/admin/backup">«النسخ الاحتياطي»</a>.</div>;
+        return missing.length > 0 && <div className="msg warn">لا تُنسخ تلقائيًا: {missing.map((x) => x.name).join("، ")}. أضفها إلى «النسخة اليومية» أو باقة أخرى من صفحة <a href="/admin/data/backup">«النسخ الاحتياطي»</a>.</div>;
       })()}
       <h3>وثائق التحقيقات</h3>
       <label className="chk"><input type="checkbox" aria-label="تشفير وثائق التحقيقات" checked={d.encrypt_case_files} disabled={busy} onChange={(e) => toggle(e.target.checked)} />
@@ -161,7 +160,7 @@ function FilesCard() {
   );
 }
 
-function Sanctions() {
+export function Sanctions() {
   const [name, setName] = useState("OpenSanctions");
   const [file, setFile] = useState<File | null>(null);
   const [msg, setMsg] = useState("");
@@ -191,7 +190,7 @@ const FIELD_AR: Record<string, string> = { access_token: "رمز الوصول (A
   client_key: "Client key", client_secret: "Client secret", api_token: "مفتاح Apify" };
 
 /** موصلات فيسبوك وإنستغرام وX وتيك توك: مبنية، وتعمل حين يُضاف مفتاح مزوّد أو وصول بحثي. */
-function SocialProviders() {
+export function SocialProviders() {
   const [d, setD] = useState<{ platforms: Platform[]; providers: Record<string, string>; note: string } | null>(null);
   const load = () => api<typeof d>("/api/social/providers").then(setD);
   useEffect(() => { load(); }, []);
@@ -244,7 +243,7 @@ function PlatformRow({ p, providers, reload }: { p: Platform; providers: Record<
 }
 
 /** بوت تيليغرام للتنبيهات: يُنشأ عبر @BotFather ويُلصق رمزه هنا. */
-function TelegramBot() {
+export function TelegramBot() {
   const [st, setSt] = useState<{ configured: boolean; username: string | null; masked: string | null } | null>(null);
   const [token, setToken] = useState("");
   const [msg, setMsg] = useState("");
@@ -271,7 +270,7 @@ function TelegramBot() {
   );
 }
 
-function FactCheckKey() {
+export function FactCheckKey() {
   const [st, setSt] = useState<{ configured: boolean; masked: string | null } | null>(null);
   const [key, setKey] = useState("");
   const [msg, setMsg] = useState("");
@@ -293,7 +292,7 @@ function FactCheckKey() {
   );
 }
 
-function ReportSchedule() {
+export function ReportSchedule() {
   const [s, setS] = useState<{ morning: string; weekly: string; weekly_day: number; enabled: boolean } | null>(null);
   const [msg, setMsg] = useState("");
   useEffect(() => { api<{ schedule: typeof s }>("/api/reports").then((r) => setS(r.schedule)).catch(() => {}); }, []);
@@ -316,7 +315,7 @@ function ReportSchedule() {
 }
 
 /** ملف النقل: كل البيانات والملفات في ملف واحد محمي بعبارة مرور، للانتقال إلى خادم أو جهاز آخر. */
-function Transfer() {
+export function Transfer() {
   const [pass, setPass] = useState("");
   const [busy, setBusy] = useState(false);
   const [r, setR] = useState<{ name: string; path: string; size: number; records: number; files: number; note?: string } | null>(null);
@@ -378,7 +377,7 @@ export function Backups() {
 }
 
 /** سياسة اختيارية: أدوار يلزم أصحابها التحقق بخطوتين، ومن لم يفعّله منهم بعد. */
-function SecurityPolicy() {
+export function SecurityPolicy() {
   const [st, setSt] = useState<{ require_2fa_roles: string[]; missing: { id: number; email: string; full_name: string }[] } | null>(null);
   const [roles, setRoles] = useState<{ key: string; name_ar: string }[]>([]);
   useEffect(() => {
@@ -403,7 +402,7 @@ function SecurityPolicy() {
 }
 
 /** قانون حماية البيانات الشخصية: بيانات التحقيقات لا تخرج إلى خدمات الذكاء الاصطناعي السحابية إلا بإذن وسبب. */
-function Privacy() {
+export function Privacy() {
   const [on, setOn] = useState<boolean | null>(null);
   useEffect(() => { api<{ block_cloud_case_data: boolean }>("/api/admin/settings/privacy").then((r) => setOn(r.block_cloud_case_data)).catch(() => {}); }, []);
   if (on === null) return null;
@@ -429,7 +428,9 @@ type Health = {
   slowest: { route: string; count: number; p95_ms: number; max_ms: number }[]; error?: string;
 } & HealthSignals;
 
-/** «صحة النظام» للمدير: هل القاعدة والطابور والعامل والأقراص بخير، وما أبطأ الصفحات. */
+/** «صحة النظام» للمدير (E5، r2 P2-7): بلغة بسيطة أولًا — هل البرنامج بخير وما الذي يحتاج إصلاحًا وكيف —
+ * والتفاصيل التقنية (أبطأ الطلبات، الفهارس، الطوابير، فهرس البحث) مطوية تحت «تفاصيل تقنية». الإعداد الأول صار صفحة وحده،
+ * والتحديث والاتصال والجهاز في «التحديث والجهاز». */
 export function SystemHealth() {
   const [h, setH] = useState<Health | null>(null);
   const [err, setErr] = useState("");
@@ -437,46 +438,65 @@ export function SystemHealth() {
   useEffect(() => { load(); }, []);
   if (!h) return <section className="card"><h2>صحة النظام</h2>{err ? <div className="msg err">{err}</div> : <p className="mu">يُحمَّل…</p>}</section>;
   const worker = h.worker_age_s == null ? "لم يعمل بعد" : h.worker_age_s < 180 ? "يعمل" : `متوقف منذ ${agoCount(Math.round(h.worker_age_s / 60), W.minute)}`;
+  const slow = h.slowest.filter((r) => !r.route.includes("{path:path}"));
   return (
     <div className="cols">
       <div className="grow">
-        <ReadinessPanel />
-        <section className="card" aria-label="صحة النظام">
+        <section className="card" aria-label="صحة النظام" data-health-plain>
           <h2>صحة النظام</h2>
-          <span className="mu" style={{ fontSize: 12 }}>هل يعمل العامل والقاعدة والبحث والنسخ، وما الذي يحتاج إصلاحًا وكيف.</span>
+          <span className="mu" style={{ fontSize: 14 }}>هل البرنامج بخير، وما الذي يحتاج إصلاحًا وكيف.</span>
+          <h3 style={{ margin: "4px 0 0" }}>ما يحتاج إصلاحًا</h3>
           <HealthWarnings h={h} />
           {h.error && <div className="msg warn">{h.error}</div>}
-          <div className="row"><span className="f">قاعدة البيانات</span><b>{h.db_bytes != null ? sizeAr(h.db_bytes) : "—"}</b></div>
-          <div className="row"><span className="f">المهام في الخلفية (العامل)</span><span className={`pill ${h.worker_age_s != null && h.worker_age_s < 180 ? "p-ok" : "p-warn"}`}>{worker}</span></div>
+          <div className="row"><span className="f">المهام في الخلفية (الرصد والنسخ والتنبيهات)</span><span className={`pill ${h.worker_age_s != null && h.worker_age_s < 180 ? "p-ok" : "p-warn"}`}>{worker}</span></div>
           {h.queue && <div className="row"><span className="f">مهام تنتظر</span><b>{h.queue.waiting}{h.queue.waiting ? ` (أقدمها منذ ${agoCount(Math.max(1, Math.round(h.queue.oldest_wait_s / 60)), W.minute)})` : ""}</b></div>}
           {h.disks.map((d) => (
-            <div className="row" key={d.label}><span className="f">{d.label}<br /><bdi className="mu" dir="ltr" style={{ fontSize: 12 }}>{d.path}</bdi></span>
-              <b>{d.free != null ? `${sizeAr(d.free)} حرة من ${sizeAr(d.total ?? 0)}` : "غير متاح"}</b></div>
+            <div className="row" key={d.label}><span className="f">المساحة الحرة: {d.label}</span>
+              <b>{d.free != null ? `${sizeAr(d.free)} من ${sizeAr(d.total ?? 0)}` : "غير متاح"}</b></div>
           ))}
-          <button className="btn sm" onClick={load}>تحديث</button>
+          <div className="row" style={{ gap: 8, flexWrap: "wrap" }}>
+            <button className="btn sm" onClick={load}>تحديث</button>
+            <a className="btn sm" href="/api/admin/system-health/diagnostics" download>نزّل ملف التشخيص</a>
+            <span className="mu" style={{ fontSize: 13 }}>أرسله لمن يساعدك في عطل؛ لا يحوي شائعات ولا جهات اتصال.</span>
+          </div>
         </section>
-        <section className="card" aria-label="أبطأ الطلبات">
-          <h2>أبطأ الطلبات (آخر 24 ساعة)</h2>
-          <span className="mu" style={{ fontSize: 12 }}>منذ آخر تشغيل للبرنامج. «95٪» تعني أن 95 من كل 100 طلب أسرع من هذا الرقم.</span>
-          {!h.slowest.filter((r) => !r.route.includes("{path:path}")).length && <p className="mu">لا طلبات بعد.</p>}
-          {h.slowest.filter((r) => !r.route.includes("{path:path}")).map((r) => (
-            <div className="row" key={r.route}><span className="f"><code dir="ltr" style={{ fontSize: 12 }}>{r.route}</code><br /><span className="mu">{countAr(r.count, { one: "طلب", two: "طلبان", few: "طلبات", many: "طلبًا" })}</span></span>
-              <b>{r.p95_ms} مللي ثانية (الأبطأ {r.max_ms})</b></div>
-          ))}
-        </section>
-        <HealthMore h={h} reload={load} />
-        <OpsPanels />
+        <details className="card" data-tech>
+          <summary><b>تفاصيل تقنية</b> <span className="mu">(للمسؤول التقني)</span></summary>
+          <div style={{ display: "flex", flexDirection: "column", gap: 14, marginTop: 10 }}>
+            <section className="card" aria-label="القاعدة والأقراص">
+              <h2>القاعدة والأقراص</h2>
+              <div className="row"><span className="f">قاعدة البيانات</span><b>{h.db_bytes != null ? sizeAr(h.db_bytes) : "—"}</b></div>
+              {h.disks.map((d) => (
+                <div className="row" key={d.label}><span className="f">{d.label}<br /><bdi className="mu" dir="ltr" style={{ fontSize: 12 }}>{d.path}</bdi></span>
+                  <b>{d.free != null ? `${sizeAr(d.free)} حرة من ${sizeAr(d.total ?? 0)}` : "غير متاح"}</b></div>
+              ))}
+            </section>
+            <section className="card" aria-label="أبطأ الطلبات">
+              <h2>أبطأ الطلبات (آخر 24 ساعة)</h2>
+              <span className="mu" style={{ fontSize: 12 }}>منذ آخر تشغيل للبرنامج. «95٪» تعني أن 95 من كل 100 طلب أسرع من هذا الرقم.</span>
+              {!slow.length && <p className="mu">لا طلبات بعد.</p>}
+              {slow.map((r) => (
+                <div className="row" key={r.route}><span className="f"><code dir="ltr" style={{ fontSize: 12 }}>{r.route}</code><br /><span className="mu">{countAr(r.count, { one: "طلب", two: "طلبان", few: "طلبات", many: "طلبًا" })}</span></span>
+                  <b>{r.p95_ms} مللي ثانية (الأبطأ {r.max_ms})</b></div>
+              ))}
+            </section>
+            <HealthMore h={h} reload={load} />
+            {h.indexes.length > 0 && (
+              <section className="card" aria-label="أكبر الجداول والفهارس">
+                <h2>أكبر الجداول والفهارس</h2>
+                {h.tables.map((t) => <div className="row" key={t.name}><code className="f" dir="ltr">{t.name}</code><span>{sizeAr(t.bytes)}</span></div>)}
+                <h3>الفهارس</h3>
+                {h.indexes.map((t) => <div className="row" key={t.name}><code className="f" dir="ltr" style={{ fontSize: 12 }}>{t.name}</code><span>{sizeAr(t.bytes)}</span></div>)}
+              </section>
+            )}
+          </div>
+        </details>
       </div>
-      {h.indexes.length > 0 && (
-        <div className="side">
-          <section className="card" aria-label="أكبر الجداول والفهارس">
-            <h2>أكبر الجداول والفهارس</h2>
-            {h.tables.map((t) => <div className="row" key={t.name}><code className="f" dir="ltr">{t.name}</code><span>{sizeAr(t.bytes)}</span></div>)}
-            <h3>الفهارس</h3>
-            {h.indexes.map((t) => <div className="row" key={t.name}><code className="f" dir="ltr" style={{ fontSize: 12 }}>{t.name}</code><span>{sizeAr(t.bytes)}</span></div>)}
-          </section>
-        </div>
-      )}
     </div>
   );
+}
+
+/** «التحديث والجهاز»: الإصدار والتحديث، والاتصال، والصيانة الليلية، والجهاز، وورقة الاسترداد (كانت أسفل «صحة النظام»). */
+export function UpdatesPage() {
+  return <div className="cols"><div className="grow"><OpsPanels /></div></div>;
 }

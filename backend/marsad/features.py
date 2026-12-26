@@ -26,9 +26,8 @@ class Feature:
 
 
 FEATURES: tuple[Feature, ...] = (
-    Feature("investigations", "التحقيقات", "«تحقيقاتي» و«بناء القصة» و«جهات الاتصال» و«طلبات المعلومات».",
-            api=(r"/api/cases(/|$)", r"/api/cases-info", r"/api/drafts", r"/api/contacts", r"/api/me/vault", r"/api/foi"),
-            ui=("/cases", "/story-builder", "/contacts", "/foi")),
+    Feature("investigations", "التحقيقات", "«تحقيقاتي» و«بناء القصة» وزر «أضفه إلى تحقيق». جهات الاتصال وطلبات المعلومات تبقى.",
+            api=(r"/api/cases(/|$|\?)", r"/api/cases-info", r"/api/drafts"), ui=("/cases", "/story-builder")),
     Feature("training", "التدريب والصفوف", "الدروس والصفوف والتمارين والشهادات، وحسابات المتدرّبين لا ترى شيئًا.",
             api=(r"/api/classroom", r"/api/training", r"/certificate/verify"), ui=("/training", "/first-check"),
             admin=("team/training",)),
@@ -131,7 +130,7 @@ class FeatureGate:
             return await self.app(scope, receive, send)
         from starlette.concurrency import run_in_threadpool
 
-        if not await run_in_threadpool(_off_now, key):
+        if not await run_in_threadpool(off_now, key):
             return await self.app(scope, receive, send)
         import json
 
@@ -148,7 +147,7 @@ class FeatureGate:
         await send({"type": "http.response.body", "body": body})
 
 
-def _off_now(key: str) -> bool:
+def off_now(key: str) -> bool:
     from marsad.db import get_db
 
     gen = get_db()

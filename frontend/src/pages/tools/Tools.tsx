@@ -9,6 +9,7 @@ import { useEffect, useState } from "react";
 import { Link, NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { api, apiForm } from "../../api";
 import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
+import { useFeatures } from "../../lib/features";
 import { useCan } from "../../session";
 import { countAr, fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import "../../styles/assistant.css";
@@ -21,6 +22,7 @@ const fmt = (iso: string | null) => fmtDateTimeAr(iso);
 export function Tools() {
   const can = useCan();
   const work = can("claims.create") || can("verdicts.propose") || can("verdicts.approve");
+  const { shown } = useFeatures();  // «الإدارة ← المزايا»: المطفأ لا يظهر هنا
   const all = [
     { to: "workflow", ar: "سير العمل", what: "رتّب الشائعات حسب مرحلتها، وتابع من يعمل على ماذا ومتى موعده.", ok: work },
     { to: "tips", ar: "البلاغات", what: "استقبل ما يرسله الجمهور، وحوّل المهم منه إلى شائعة تتحقق منه.", ok: can("claims.create") },
@@ -49,14 +51,14 @@ export function Tools() {
             <span className="mu">اختر ما تريد فعله:</span>
             <ul className="tl-list">
               {can("claims.create") && <li><Link to="/mission" data-mission-link><b>وضع المهمة</b><span>خطوات مرقّمة لمهمة واحدة: تحقق من رسالة واتساب أو صورة، أو أرشف صفحة، حتى الرد الجاهز.</span></Link></li>}
-              {work && <li><Link to="/live-session"><b>جلسة مباشرة</b><span>تابع مؤتمرًا أو بثًا: الجمل التي تستحق التحقق تُبرز، وتسجّل أيًا منها شائعة بتوقيتها.</span></Link></li>}
+              {shown("/live-session") && work && <li><Link to="/live-session"><b>جلسة مباشرة</b><span>تابع مؤتمرًا أو بثًا: الجمل التي تستحق التحقق تُبرز، وتسجّل أيًا منها شائعة بتوقيتها.</span></Link></li>}
               {tabs.map((t) => <li key={t.to}><Link to={`/tools/${t.to}`}><b>{t.ar}</b><span>{t.what}</span></Link></li>)}
               {/* أدوات المكتب (J5) */}
               {(work || can("labs.use")) && <li><Link to="/link-check" data-desk-link="link-check"><b>افحص الرابط</b><span>إلى أين يأخذ الرابط المختصر؟ منذ متى سُجّل موقعه؟ هل يقلّد موقعًا رسميًا؟ دون فتحه في متصفحك.</span></Link></li>}
-              {work && <li><Link to="/crisis" data-desk-link="crisis"><b>حدث جارٍ</b><span>غرفة لحدث كبير (منخفض، زلزال، حرب): شائعاته وأخباره وبلاغاته، وما نعرفه وما لم يُتحقق منه، وتسليم المناوبة.</span></Link></li>}
-              {work && <li><Link to="/election" data-desk-link="election"><b>مكتب الانتخابات</b><span>اربط ادّعاءات المرشحين والنواب بأصحابها، واضبط الموسم الانتخابي والصمت، وجهّز ادّعاءات الحملات هذا الأسبوع.</span></Link></li>}
-              {(can("claims.create") || can("cases.create")) && <li><Link to="/field" data-desk-link="field"><b>التقط من الميدان</b><span>صوّر بهاتفك في مكان الحدث، بختم بصمة الملف وموقعك إن شئت، ويُرفع حين يعود الاتصال.</span></Link></li>}
-              {work && <li><Link to="/prebunk" data-desk-link="prebunk"><b>تنبيه مسبق</b><span>قبل الامتحانات ورمضان والعواصف والانتخابات: «توقّعوا هذه الشائعة» بالحقيقة أولًا وتسمية الحيلة، من أحكام السنوات الماضية.</span></Link></li>}
+              {shown("/crisis") && work && <li><Link to="/crisis" data-desk-link="crisis"><b>حدث جارٍ</b><span>غرفة لحدث كبير (منخفض، زلزال، حرب): شائعاته وأخباره وبلاغاته، وما نعرفه وما لم يُتحقق منه، وتسليم المناوبة.</span></Link></li>}
+              {shown("/election") && work && <li><Link to="/election" data-desk-link="election"><b>مكتب الانتخابات</b><span>اربط ادّعاءات المرشحين والنواب بأصحابها، واضبط الموسم الانتخابي والصمت، وجهّز ادّعاءات الحملات هذا الأسبوع.</span></Link></li>}
+              {shown("/field") && (can("claims.create") || can("cases.create")) && <li><Link to="/field" data-desk-link="field"><b>التقط من الميدان</b><span>صوّر بهاتفك في مكان الحدث، بختم بصمة الملف وموقعك إن شئت، ويُرفع حين يعود الاتصال.</span></Link></li>}
+              {shown("/prebunk") && work && <li><Link to="/prebunk" data-desk-link="prebunk"><b>تنبيه مسبق</b><span>قبل الامتحانات ورمضان والعواصف والانتخابات: «توقّعوا هذه الشائعة» بالحقيقة أولًا وتسمية الحيلة، من أحكام السنوات الماضية.</span></Link></li>}
               {can("labs.use") && <li><Link to="/lab-tools" data-desk-link="lab-tools"><b>أدوات الصور الإضافية</b><span>قارن صورتين، وأين قد تكون الصورة من الظل، وصور YouTube المصغّرة، والبحث عن المكان بمعالمه.</span></Link></li>}
               {can("verdicts.approve") && <li><Link to="/legal" data-desk-link="legal"><b>المخاطر القانونية وحق الرد</b><span>الإنذارات والشكاوى المفتوحة و«الحفظ القانوني»، والشائعات التي لم يُسجَّل فيها تواصل مع صاحب الادّعاء.</span></Link></li>}
             </ul>

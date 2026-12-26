@@ -68,13 +68,13 @@ export function OpsBanner() {
       {home && s?.update_available && (
         <div className="msg app-banner app-chip" role="region" aria-label="إصدار جديد" data-banner="update">
           <span style={{ flex: 1 }}>إصدار جديد متاح: {s.update_available.version} (هذا {s.version}).</span>
-          <Link className="btn sm" to="/admin/health#update">التحديث</Link>
+          <Link className="btn sm" to="/admin/system/updates">التحديث</Link>
         </div>
       )}
       {home && s?.backup_reminder && (
         <div className="msg warn app-banner app-chip" role="region" aria-label="نسخة على قرص خارجي" data-banner="external-backup">
           <span style={{ flex: 1 }}>{s.backup_reminder.text}. {s.backup_reminder.detail ?? ""}</span>
-          <Link className="btn sm" to="/admin/backup">النسخ الاحتياطي</Link>
+          <Link className="btn sm" to="/admin/data/backup">النسخ الاحتياطي</Link>
         </div>
       )}
     </>

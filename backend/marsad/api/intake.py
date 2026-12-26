@@ -48,6 +48,10 @@ ACTIONS = {
 
 def _actions(user: User, ids: list[str]) -> list[dict]:
     perms = effective_permissions(user)
+    from marsad.features import off_now  # «الإدارة ← المزايا»: التحقيقات المطفأة لا تُعرض زرًا
+
+    if any(i in ("case", "case_keep") for i in ids) and off_now("investigations"):
+        ids = [i for i in ids if i not in ("case", "case_keep")]
     return [{"id": i, "label": ACTIONS[i][0], "hint": ACTIONS[i][1]} for i in ids if any(p in perms for p in ACTIONS[i][2])]
 
 

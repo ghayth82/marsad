@@ -5,17 +5,19 @@ import { NavLink, useNavigate, useParams } from "react-router-dom";
 import { api, apiForm } from "../../api";
 import { Checks, fileUrl, fmt, gradePill, gradeText, labPath, mmss, type Media, type Recent, UploadForm, Verdict } from "./common";
 import { Sealed } from "../../ui/Sealed";
+import { useFeatures } from "../../lib/features";
 
 type Cmp = { similarity: number; offset_s: number; verdict: string; grade: string };
 
 /** «الصوت»: فحص التسجيل وتفريغ التسجيلات في مكان واحد (التفريغ كان تحت «أدوات التحقق»). */
 export function AudioNav() {
+  const { shown } = useFeatures();
   return (
     <nav className="tabs" aria-label="الصوت">
       <NavLink to="/audio-lab" end className={({ isActive }) => (isActive ? "on" : "")}>افحص تسجيلًا</NavLink>
       <NavLink to="/tools/transcripts" className={({ isActive }) => (isActive ? "on" : "")}>تفريغ التسجيلات</NavLink>
-      <NavLink to="/live-session" className={({ isActive }) => (isActive ? "on" : "")}>جلسة مباشرة</NavLink>
-      <NavLink to="/audio-sources" className={({ isActive }) => (isActive ? "on" : "")}>البث الصوتي</NavLink>
+      {shown("/live-session") && <NavLink to="/live-session" className={({ isActive }) => (isActive ? "on" : "")}>جلسة مباشرة</NavLink>}
+      {shown("/audio-sources") && <NavLink to="/audio-sources" className={({ isActive }) => (isActive ? "on" : "")}>البث الصوتي</NavLink>}
     </nav>
   );
 }

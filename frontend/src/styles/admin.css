@@ -1,0 +1,46 @@
+/* «الإدارة» (E5): قائمة جانبية بعناوين المجموعات على الحاسوب، وقائمة تنزل خطوة خطوة على الهاتف. */
+.adm{display:grid;grid-template-columns:232px minmax(0,1fr);gap:16px;align-items:start;min-width:0}
+.adm-main{display:flex;flex-direction:column;gap:12px;min-width:0}
+.adm-side{position:sticky;top:8px;display:flex;flex-direction:column;gap:2px;background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:8px;max-height:calc(100vh - 96px);overflow-y:auto}
+.adm-side a{display:block;padding:6px 10px;border-radius:8px;color:var(--tx);text-decoration:none;font-size:14.5px;line-height:1.4}
+.adm-side a:hover{background:var(--sf2);text-decoration:none}
+.adm-side a.on{background:var(--acs);color:var(--act);font-weight:700}
+.adm-grp{display:flex;flex-direction:column;gap:1px;margin-top:8px;padding-top:8px;border-top:1px solid var(--bd)}
+.adm-grp-h{font-size:13px;font-weight:700;color:var(--mu);padding:2px 10px 4px}
+.adm-search{position:relative}
+.adm-search .inp{width:100%}
+.adm-hits{position:absolute;inset-inline:0;top:calc(100% + 4px);z-index:30;list-style:none;margin:0;padding:4px;background:var(--sf);border:1px solid var(--bd);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.12);max-height:60vh;overflow-y:auto}
+.adm-hits button{display:block;width:100%;text-align:start;background:none;border:0;padding:8px 10px;border-radius:8px;font:inherit;color:var(--tx);cursor:pointer}
+.adm-hits button:hover,.adm-hits button:focus-visible{background:var(--sf2)}
+.adm-page{display:flex;flex-direction:column;gap:12px;min-width:0}
+.adm-body{display:flex;flex-direction:column;gap:12px;min-width:0}
+.adm-crumb{font-size:14px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.adm-back{text-decoration:none}
+.adm-title{font-size:16px;line-height:1.6}
+.adm-title .mu{font-size:14px}
+.adm-related{display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-top:1px solid var(--bd);padding-top:10px}
+.adm-related .chip{display:inline-flex;align-items:center;text-decoration:none}
+.adm-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.adm-card{border:1px solid var(--bd);border-radius:10px;padding:10px 12px;display:flex;flex-direction:column;gap:6px;background:var(--sf2);min-width:0}
+.adm-card.lv-err{border-color:var(--bad);background:var(--bads)}
+.adm-card.lv-warn{border-color:var(--warn);background:var(--warns)}
+.adm-drill{display:flex;flex-direction:column;gap:6px}
+.adm-drill-row{display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--bd);border-radius:10px;color:var(--tx);text-decoration:none;background:var(--sf2);min-height:48px}
+.adm-drill-row:hover{text-decoration:none;border-color:var(--ac)}
+.adm-feats{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+.adm-feats li{border-bottom:1px solid var(--bd);padding:8px 0}
+.adm-found{outline:3px solid var(--ac);outline-offset:3px;transition:outline-color .6s}
+/* الحبوب والنصوص الطويلة لا تمدّ الصفحة جانبًا (r1 #13) */
+.adm .pill{white-space:normal;height:auto;min-height:26px;line-height:1.35;padding-block:3px;max-width:100%;text-align:center}
+.adm .row{min-width:0}
+.adm code,.adm bdi{overflow-wrap:anywhere}
+.adm [data-tech] > summary{cursor:pointer;padding:4px 0}
+@media (max-width:720px){
+  .adm{grid-template-columns:minmax(0,1fr);gap:10px}
+  .adm .cols{flex-direction:column}
+  .adm .side{max-width:none}
+  .adm-cards{grid-template-columns:minmax(0,1fr)}
+  .adm .tabs{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}
+  .adm .tabs a{flex:none}
+}
+.adm-card > .row{flex-wrap:nowrap;align-items:flex-start}

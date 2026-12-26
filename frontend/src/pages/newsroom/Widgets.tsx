@@ -12,7 +12,7 @@ export function SampleBand() {
   useEffect(() => { if (me) api<{ band: string }>("/api/newsroom/band").then((r) => setBand(r.band)).catch(() => setBand("")); }, [me]);
   if (!band) return null;
   return <div className="msg warn" role="status" data-sample-band style={{ borderRadius: 0, textAlign: "center", fontWeight: 700 }}>
-    {band} · <Link to="/admin/newsroom">أزلها وعُد إلى البرنامج الحقيقي</Link></div>;
+    {band} · <Link to="/admin/data/sample">أزلها وعُد إلى البرنامج الحقيقي</Link></div>;
 }
 
 type H = { id: number; author: string; note: string; lines: string[]; created_at: string; to: string };

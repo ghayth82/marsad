@@ -49,7 +49,6 @@ export function Partners() {
   });
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-      <SemanticPanel />
       <LoadState l={l} what="المراصد الشريكة" />
       {d && <>
         <section className="card" aria-labelledby="out-h">

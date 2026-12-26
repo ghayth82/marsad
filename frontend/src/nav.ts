@@ -76,7 +76,8 @@ export function visiblePermissions(access: Access, viewAsRole: string | null): S
 /** كل الشاشات التي يحق للمستخدم فتحها (للمسارات)، بما فيها ما لا يظهر في القائمة. */
 export function visibleSections(access: Access, viewAsRole: string | null): Section[] {
   const perms = visiblePermissions(access, viewAsRole);
-  return SECTIONS.filter((s) => s.any.length === 0 || s.any.some((p) => perms.has(p)));
+  const off = new Set(access.features_hidden ?? []);  // «الإدارة ← المزايا» (E5): الميزة المطفأة تختفي من القائمة والمسارات
+  return SECTIONS.filter((s) => !off.has(s.path) && (s.any.length === 0 || s.any.some((p) => perms.has(p))));
 }
 
 /** التبويبات الظاهرة (دون الشاشات التي تُفتح من داخل قسم آخر). */

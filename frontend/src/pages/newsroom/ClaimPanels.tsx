@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { api } from "../../api";
 import { useCan } from "../../session";
+import { useFeatures } from "../../lib/features";
 import { LoadState, useLoad } from "../../ui/LoadState";
 
 type Panel = { desk_id: number | null; desks: { id: number; name: string }[]; lang: string; projects: { id: number; name: string; auto: boolean }[];
@@ -14,6 +15,7 @@ type En = { lang: string; label: string; whatsapp: string; x: string; x_len: num
 
 export function NewsroomWorkPanel({ cid }: { cid: number }) {
   const can = useCan();
+  const { on } = useFeatures();  // «الإدارة ← المزايا»: المكاتب والمشاريع، والتحالف
   const l = useLoad(() => api<Panel>(`/api/newsroom/claims/${cid}/panel`), [cid]);
   const [m, setM] = useState<{ k: string; t: string } | null>(null);
   const [pick, setPick] = useState<number[]>([]);
@@ -26,22 +28,22 @@ export function NewsroomWorkPanel({ cid }: { cid: number }) {
       <h2>المكتب والمشروع والشركاء</h2>
       {d.conflicts.map((x, i) => <div key={i} className="msg warn" role="note" data-partner-conflict>{x.note}{x.url && <> <a href={x.url} target="_blank" rel="noreferrer noopener">حكم الشريك</a></>}</div>)}
       {d.partner_working.map((x, i) => <div key={i} className="msg" role="note" data-partner-working>{x.banner}: «{x.text}»</div>)}
-      {d.desks.length > 0 && <label className="fld">المكتب
+      {on("desks_grants") && d.desks.length > 0 && <label className="fld">المكتب
         <select className="inp" value={d.desk_id ?? ""} disabled={!d.can_edit} onChange={(e) => run(() => api(`/api/newsroom/claims/${cid}/desk`, { method: "PUT", body: { desk_id: e.target.value ? Number(e.target.value) : null } }), "حُفظ المكتب.")}>
           <option value="">دون مكتب</option>{d.desks.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select></label>}
-      {d.all_projects.length > 0 && <fieldset><legend>المشاريع الممولة</legend>
+      {on("desks_grants") && d.all_projects.length > 0 && <fieldset><legend>المشاريع الممولة</legend>
         {d.all_projects.map((p) => { const on = d.projects.some((x) => x.id === p.id); return (
           <label key={p.id} className="chk"><input type="checkbox" checked={on} disabled={!(can("claims.create") || can("verdicts.approve"))} onChange={(e) => tag(p.id, e.target.checked)} />{p.name}{d.projects.find((x) => x.id === p.id)?.auto && <span className="mu"> (تلقائي)</span>}</label>); })}
       </fieldset>}
-      {d.partners.length > 0 && d.can_edit && <details><summary>«نعمل عليها» مع مراصد شريكة{d.working?.status === "working" ? " — مشاركة الآن" : ""}</summary>
+      {on("coalition") && d.partners.length > 0 && d.can_edit && <details><summary>«نعمل عليها» مع مراصد شريكة{d.working?.status === "working" ? " — مشاركة الآن" : ""}</summary>
         <span className="mu">يُشارك نص الشائعة بعد فحص الخصوصية فقط (دون أدلة ولا مصادر ولا تحقيق) في «ملف التحالف» الذي ترسله بنفسك.</span>
         {d.partners.map((p) => <label key={p.id} className="chk"><input type="checkbox" checked={(d.working?.status === "working" ? d.working.shared_with : pick).includes(p.id)}
           disabled={d.working?.status === "working"} onChange={(e) => setPick(e.target.checked ? [...pick, p.id] : pick.filter((x) => x !== p.id))} />{p.name}</label>)}
         {d.working?.status === "working"
           ? <button className="btn sm" onClick={() => run(() => api(`/api/newsroom/claims/${cid}/working`, { method: "PUT", body: { on: false } }), "أُوقفت المشاركة.")}>أوقف «نعمل عليها»</button>
-          : <button className="btn sm pri" disabled={!pick.length} onClick={() => run(() => api(`/api/newsroom/claims/${cid}/working`, { method: "PUT", body: { partners: pick } }), "سُجّلت. نزّل «ملف التحالف» من «الإدارة ← غرفة الأخبار ← التحالف» وأرسله للشريك.")}>شارِك «نعمل عليها»</button>}
+          : <button className="btn sm pri" disabled={!pick.length} onClick={() => run(() => api(`/api/newsroom/claims/${cid}/working`, { method: "PUT", body: { partners: pick } }), "سُجّلت. نزّل «ملف التحالف» من «الإدارة ← الربط والشركاء ← التحالف» وأرسله للشريك.")}>شارِك «نعمل عليها»</button>}
       </details>}
-      {d.partners.length > 0 && d.can_edit && <details><summary>حكم مشترك{d.joint.ready ? " — يحمل أسماء الشركاء" : ""}</summary>
+      {on("coalition") && d.partners.length > 0 && d.can_edit && <details><summary>حكم مشترك{d.joint.ready ? " — يحمل أسماء الشركاء" : ""}</summary>
         <span className="mu">سجّل موافقة كل شريك بعد أن يعتمد الحكم عنده. حين يوافقون جميعًا يحمل ClaimReview أسماءهم معكم.</span>
         {d.partners.map((p) => { const j = d.joint.partners.find((x) => x.feed_id === p.id); return (
           <label key={p.id} className="row"><span className="f">{p.name}</span>

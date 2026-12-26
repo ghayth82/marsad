@@ -79,14 +79,16 @@ def main() -> int:
         admin.goto(f"{BASE}/claims")  # قائمة الادّعاءات هي «الشائعات»
         expect(admin).to_have_url(f"{BASE}/rumors")
         # تبويبات الإدارة روابط ثابتة: التنقل بينها لا يُطيل العنوان ولا يعرض صفحة فارغة
+        # «الإدارة» الجديدة (E5): الرابط القديم يتحوّل، والقائمة الجانبية بعناوين المجموعات
         admin.goto(f"{BASE}/admin/users")
+        expect(admin).to_have_url(f"{BASE}/admin/team/users")
         tabs = admin.get_by_role("navigation", name="أقسام الإدارة")
-        tabs.get_by_role("link", name="الأدوار").click()
-        expect(admin).to_have_url(f"{BASE}/admin/roles")
-        tabs.get_by_role("link", name="التخزين والإعدادات").click()
-        expect(admin).to_have_url(f"{BASE}/admin/settings")
-        tabs.get_by_role("link", name="المستخدمون").click()
-        expect(admin).to_have_url(f"{BASE}/admin/users")
+        tabs.get_by_role("link", name="الأدوار", exact=True).click()
+        expect(admin).to_have_url(f"{BASE}/admin/team/roles")
+        tabs.get_by_role("link", name="التخزين", exact=True).click()
+        expect(admin).to_have_url(f"{BASE}/admin/data/storage")
+        tabs.get_by_role("link", name="المستخدمون", exact=True).click()
+        expect(admin).to_have_url(f"{BASE}/admin/team/users")
         expect(admin.get_by_role("heading", name="إضافة مستخدم")).to_be_visible()
         # «/» يضع المؤشر في البحث العام، والنتيجة الفارغة تقول ذلك بوضوح
         admin.evaluate("document.activeElement && document.activeElement.blur()")  # لا حقل نشط (النقر على زاوية قد يقع على شريط ثابت)

@@ -1,6 +1,7 @@
-// «الإدارة ← غرفة الأخبار» (K5): كل ما يحتاجه رئيس التحرير والمانح في مكان واحد. داخلي كله؛ لا شيء يُنشر تلقائيًا.
+// صفحات «غرفة الأخبار» (K5)، موزّعة منذ 27 ديسمبر (E5) على مجموعات «الإدارة»: الفريق والأدوار، والنشر والجمهور، والربط والشركاء،
+// والبيانات والنسخ. داخلي كله؛ لا شيء يُنشر تلقائيًا.
 import { useEffect, useState } from "react";
-import { Link, NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { api, apiForm } from "../../api";
 import { ExportMenu } from "../../components/ExportMenu";
 import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
@@ -22,35 +23,6 @@ function useRun(reload?: () => unknown): [M, (fn: () => Promise<unknown>, ok: st
   return [m, run, busy];
 }
 
-export const NEWSROOM_TABS = [
-  ["", "نظرة عامة"], ["policy", "السياسة التحريرية"], ["accreditation", "ملف الاعتماد"], ["impact", "الأثر والأهداف"],
-  ["projects", "المشاريع والمنح"], ["desks", "المكاتب"], ["shifts", "المناوبات"], ["training", "تدريب الفريق"],
-  ["coalition", "التحالف"], ["exit", "حزمة الخروج"],
-] as const;
-
-export function Newsroom() {
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 12 }} data-newsroom>
-      <nav className="tabs" aria-label="أقسام غرفة الأخبار">
-        {NEWSROOM_TABS.map(([to, ar]) => <NavLink key={to} end={!to} to={`/admin/newsroom${to ? `/${to}` : ""}`} className={({ isActive }) => (isActive ? "on" : "")}>{ar}</NavLink>)}
-      </nav>
-      <Routes>
-        <Route index element={<Overview />} />
-        <Route path="policy" element={<Policy />} />
-        <Route path="accreditation" element={<Accreditation />} />
-        <Route path="impact" element={<ImpactTab />} />
-        <Route path="projects" element={<Projects />} />
-        <Route path="desks" element={<Desks />} />
-        <Route path="shifts" element={<Shifts />} />
-        <Route path="training" element={<Training />} />
-        <Route path="coalition" element={<Coalition />} />
-        <Route path="exit" element={<Exit />} />
-        <Route path="*" element={<Navigate to="/admin/newsroom" replace />} />
-      </Routes>
-    </div>
-  );
-}
-
 // ---------- نظرة عامة: المساحة التجريبية وبلد غرفة الأخبار ----------
 
 type Ov = { country: string; countries: { code: string; name: string; complete: boolean }[]; sample: { active: boolean; can_load: boolean; counts: Record<string, number> };
@@ -58,20 +30,14 @@ type Ov = { country: string; countries: { code: string; name: string; complete: 
 type Pack = { code: string; name: string; complete: boolean; places: string[]; electoral_body: { name: string; website: string };
   official_bodies: { name: string; website: string }[]; seed_sources: { name: string }[]; note: string };
 
-function Overview() {
+/** «الإدارة ← البيانات والنسخ ← البيانات التجريبية» (E5). تنبيهات «نظرة عامة» القديمة انتقلت إلى «يحتاج انتباهك». */
+export function SampleCard() {
   const l = useLoad(() => api<Ov>("/api/newsroom/overview"), []);
   const [m, run, busy] = useRun(l.reload);
-  if (!l.data) return <LoadState l={l} what="غرفة الأخبار" />;
+  if (!l.data) return <LoadState l={l} what="البيانات التجريبية" />;
   const d = l.data;
   return (
     <>
-      {(d.orphaned > 0 || d.gap || d.missed_targets.length > 0) && (
-        <section className="card" aria-label="تنبيهات الإدارة">
-          {d.orphaned > 0 && <div className="msg warn">شائعات مُسندة لحساب موقوف: {d.orphaned}. <Link to="/tools/workflow">افتح لوحة سير العمل</Link> أو انقلها من «المستخدمون».</div>}
-          {d.gap && <div className="msg warn">{d.gap.text} <Link to="/admin/newsroom/shifts">جدول المناوبة</Link></div>}
-          {d.missed_targets.length > 0 && <div className="msg warn">أهداف لم تتحقق شهرين متتاليين: {d.missed_targets.join("، ")}</div>}
-        </section>
-      )}
       <section className="card" data-sample-card>
         <h2>جرّب على بيانات تجريبية</h2>
         <span className="mu">ليوم التقييم أو التدريب: 40 شائعة مخترعة في كل المراحل، مواقع وحسابات لا وجود لها، حملة وتصحيح واعتراض، وأرقام في الأثر.
@@ -87,10 +53,16 @@ function Overview() {
           حمّل المساحة التجريبية</button>}
         {!d.sample.active && !d.sample.can_load && <span className="mu">في البرنامج شائعات حقيقية؛ لا تُحمَّل البيانات التجريبية فوقها.</span>}
       </section>
-      <Country codes={d.countries} code={d.country} canManage={d.can_manage} onDone={l.reload} />
       <Msg m={m} />
     </>
   );
+}
+
+/** «الإدارة ← الفريق والأدوار ← بلد غرفة الأخبار» (E5). */
+export function CountryCard() {
+  const l = useLoad(() => api<Ov>("/api/newsroom/overview"), []);
+  if (!l.data) return <LoadState l={l} what="بلد غرفة الأخبار" />;
+  return <Country codes={l.data.countries} code={l.data.country} canManage={l.data.can_manage} onDone={l.reload} />;
 }
 
 function Country({ codes, code, canManage, onDone }: { codes: Ov["countries"]; code: string; canManage: boolean; onDone: () => unknown }) {
@@ -128,7 +100,7 @@ function Country({ codes, code, canManage, onDone }: { codes: Ov["countries"]; c
 type Pol = { rules: { key: string; title: string; where: string; why: string; value: string }[]; methodology: string; corrections: string;
   history: { at: string; by: string; action: string; target: string }[]; facts: { probation: number } };
 
-function Policy() {
+export function Policy() {
   const can = useCan();
   const l = useLoad(() => api<Pol>("/api/newsroom/policy"), []);
   const [prob, setProb] = useState(0);
@@ -159,7 +131,7 @@ function Policy() {
       </section>}
       <section className="card"><h2>منهجية التحقق (من إعداداتكم)</h2><p dir="auto">{d.methodology}</p>
         <h2>سياسة التصحيح (من إعداداتكم)</h2><p dir="auto">{d.corrections}</p>
-        <Link to="/admin/transparency">انقلها إلى صفحة الشفافية</Link></section>
+        <Link to="/admin/public/transparency">انقلها إلى صفحة الشفافية</Link></section>
       <section className="card"><h2>آخر التغييرات</h2>
         {!d.history.length && <span className="mu">لا تغييرات مسجّلة بعد.</span>}
         {d.history.map((h, i) => <div key={i} className="row"><span className="f">{h.action} <span className="mu">{h.target}</span></span><span className="mu">{h.by} · {fmtDateTimeAr(h.at)}</span></div>)}
@@ -180,7 +152,7 @@ type Bal = { total: number; by_role: { key: string; pct: number }[]; by_list: { 
 const LANG: Record<string, string> = { ar: "العربية", en: "الإنجليزية" };
 const pc = (v: number | null) => (v == null ? "—" : `${v}٪`);
 
-function Accreditation() {
+export function Accreditation() {
   const [seed, setSeed] = useState(1);
   const l = useLoad(() => api<Acc>(`/api/newsroom/accreditation?seed=${seed}`), [seed]);
   const b = useLoad(() => api<Bal>("/api/newsroom/balance"), []);
@@ -210,7 +182,7 @@ function Accreditation() {
       </section>
       <section className="card"><h2>اكتمال صفحة الشفافية</h2>
         {d.transparency.map((t) => <div key={t.key} className="row"><span className={`pill ${t.ok ? "p-ok" : "p-warn"}`}>{t.ok ? "✓" : "ناقص"}</span><span className="f">{t.title} <span className="mu">({t.criterion})</span></span></div>)}
-        <Link to="/admin/transparency">أكمل صفحة الشفافية</Link>
+        <Link to="/admin/public/transparency">أكمل صفحة الشفافية</Link>
       </section>
       <section className="card"><div style={{ display: "flex", gap: 8, alignItems: "center" }}><h2 style={{ flex: 1 }}>عيّنة عشوائية</h2>
         <button className="btn sm" onClick={() => setSeed(seed + 1)}>اسحب عيّنة أخرى</button></div>
@@ -232,7 +204,7 @@ function Accreditation() {
 
 type Tg = { targets: Record<string, number | null>; spec: Record<string, { label: string; example: number }>; progress: Target[] };
 
-function ImpactTab() {
+export function ImpactTab() {
   const can = useCan();
   const [days, setDays] = useState(30);
   const [project, setProject] = useState(0);
@@ -278,7 +250,7 @@ function ImpactTab() {
 type Proj = { id: number; name: string; funder: string; starts_on: string; ends_on: string; rules: { topics?: string[]; tags?: string[] }; note: string; active: boolean; counts: Record<string, number> };
 const EMPTY_P = { name: "", funder: "", starts_on: "", ends_on: "", topics: "", tags: "", note: "" };
 
-function Projects() {
+export function Projects() {
   const can = useCan();
   const l = useLoad(() => api<{ projects: Proj[]; kinds: Record<string, string> }>("/api/newsroom/projects"), []);
   const [f, setF] = useState(EMPTY_P);
@@ -332,7 +304,7 @@ function Projects() {
 type Desk = { id: number; name: string; lang: string; sla: Record<string, number>; members: { user_id: number; name: string; approver: boolean }[] };
 type Person = { id: number; full_name: string; email: string; is_active: boolean };
 
-function Desks() {
+export function Desks() {
   const can = useCan();
   const l = useLoad(() => api<{ desks: Desk[] }>("/api/newsroom/desks"), []);
   const u = useLoad(() => (can("users.manage") ? api<Person[]>("/api/admin/users") : Promise.resolve([] as Person[])), []);
@@ -375,7 +347,7 @@ function Desks() {
 type Slot = { id: number; user: string; kind: string; day?: string; start?: string; end?: string; date_from?: string; date_to?: string; note: string };
 type Ro = { slots: Slot[]; leave: Slot[]; days: string[]; on_duty: { id: number; name: string }[]; gap: { text: string } | null };
 
-function Shifts() {
+export function Shifts() {
   const can = useCan();
   const l = useLoad(() => api<Ro>("/api/newsroom/shifts"), []);
   const people = useLoad(() => api<{ people: { id: number; name: string }[] }>("/api/newsroom/handoffs"), []);
@@ -428,7 +400,7 @@ type Step = { key: string; title: string; done: boolean; auto: boolean };
 type Prog = { user_id: number; name: string; tracks: Record<string, { title: string; steps: Step[]; done: number; total: number; completed: boolean; cert_no: string }>;
   probation: { on: boolean; limit: number; approved: number } | null };
 
-function Training() {
+export function Training() {
   const can = useCan();
   const l = useLoad(() => api<{ people: Prog[]; probation: number }>("/api/newsroom/training"), []);
   const [m, run, busy] = useRun(l.reload);
@@ -441,7 +413,7 @@ function Training() {
           <h2 style={{ flex: 1 }}>تدريب الفريق على منهجيتنا</h2>
           <ExportMenu href="/api/newsroom/training/export" title="سجل تدريب الفريق" label="سجل تدريب الفريق" formats={["xlsx", "docx", "print", "csv"]} />
         </div>
-        <span className="mu">«مسار الصحفي»: الدروس الستة (تُحسب من تقدّمه) وخطوات عملية يؤكدها المحرّر. «مسار المحرّر» يؤكده المدير. إتمام المسار يعطي رقم شهادة يظهر في السجل للممول. فترة التجربة: {l.data.probation ? `أول ${l.data.probation} أحكام` : "متوقفة"} (<Link to="/admin/newsroom/policy">غيّرها</Link>).</span>
+        <span className="mu">«مسار الصحفي»: الدروس الستة (تُحسب من تقدّمه) وخطوات عملية يؤكدها المحرّر. «مسار المحرّر» يؤكده المدير. إتمام المسار يعطي رقم شهادة يظهر في السجل للممول. فترة التجربة: {l.data.probation ? `أول ${l.data.probation} أحكام` : "متوقفة"} (<Link to="/admin/public/policy">غيّرها</Link>).</span>
       </section>
       {l.data.people.map((p) => (
         <section key={p.user_id} className="card" aria-label={p.name}>
@@ -465,7 +437,7 @@ function Training() {
 type Co = { days: number; partners: { name: string; n: number }[]; topics: { name: string; n: number }[]; working_in: number; working_out: number; joint: number; note: string; feeds: Feed[] };
 type Feed = { id: number; name: string };
 
-function Coalition() {
+export function Coalition() {
   const can = useCan();
   const l = useLoad(() => api<Co>("/api/newsroom/coalition"), []);
   const [feed, setFeed] = useState("");
@@ -508,7 +480,7 @@ function Coalition() {
 
 type Ex = { tables: { table: string; rows: number; sensitive: string }[]; confirm: string; decrypt: string; note: string };
 
-function Exit() {
+export function Exit() {
   const l = useLoad(() => api<Ex>("/api/newsroom/exit"), []);
   const [sens, setSens] = useState(false);
   const [confirm, setConfirm] = useState("");
