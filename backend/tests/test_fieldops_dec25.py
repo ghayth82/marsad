@@ -185,7 +185,6 @@ def test_metered_slows_sources_and_limits_rechecks_and_downloads(admin, monkeypa
     from marsad.models.claims import Claim, ClaimItem
     from marsad.models.monitoring import Item
     from marsad.monitor.service import due_sources, items_to_recheck
-    from marsad.ops import netstate
 
     db = _db()
     (s,) = _sources(db, 1)
