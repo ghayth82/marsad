@@ -64,7 +64,7 @@ def test_invite_info_tells_only_if_learner(admin, make_client):
     r = admin.post("/api/admin/users", json={"email": "st@example.com", "full_name": "st", "roles": [{"key": "trainee"}]})
     assert r.status_code == 200, r.text
     c = make_client()
-    assert c.post("/api/invite/info", json={"token": r.json()["invite_token"]}).json() == {"learner": True}
+    assert c.post("/api/invite/info", json={"token": r.json()["invite_token"]}).json()["learner"] is True  # ومعه الاسم الذي كتبه المدير (r2 P3-2)
     r2 = admin.post("/api/admin/users", json={"email": "jr@example.com", "full_name": "jr", "roles": [{"key": "journalist"}]})
-    assert c.post("/api/invite/info", json={"token": r2.json()["invite_token"]}).json() == {"learner": False}
+    assert c.post("/api/invite/info", json={"token": r2.json()["invite_token"]}).json()["learner"] is False
     assert c.post("/api/invite/info", json={"token": "nope"}).json() == {"learner": False}
