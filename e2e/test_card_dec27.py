@@ -243,6 +243,16 @@ def main() -> int:
         expect(ta).to_be_focused()
         assert ta.bounding_box()["y"] < 844, "بطاقة «شائعة جديدة» في الشاشة الأولى بعد الضغط"
         jpp.screenshot(path=SHOTS / "card27-390-new-rumor.png")
+        # «واجهة كبيرة وبسيطة» تطوي فعلًا: النص وصندوق العمل والأدلة وحدها ظاهرة، والباقي في «المزيد ← العمل»
+        assert jphone.request.patch(f"{BASE}/api/me/preferences", headers=H, data={"appearance": {"big": True}}).ok
+        jpp.goto(f"{BASE}/claims/{cid1}")
+        expect(jpp.locator("[data-action-box]")).to_be_visible(timeout=20000)
+        expect(jpp.get_by_role("heading", name="شجرة الانتشار")).to_be_hidden()
+        expect(jpp.locator("[data-plan-panel]")).to_have_count(0)
+        jpp.get_by_role("tab", name="العمل").click()
+        expect(jpp.locator("[data-plan-panel]")).to_be_visible()
+        jpp.screenshot(path=SHOTS / "card27-390-big.png", full_page=True)
+        assert jphone.request.patch(f"{BASE}/api/me/preferences", headers=H, data={"appearance": {"big": False}}).ok
         browser.close()
     print("OK: بطاقة الشائعة ومكتب الاعتماد (27 ديسمبر)")
     return 0

@@ -85,6 +85,7 @@ def main() -> int:
         expect(other.locator("[data-step-status]")).to_have_text("تُخطّيت")
         panel.screenshot(path=SHOTS / "271-plan-active.png")
         page.goto(f"{BASE}/me")
+        page.locator("details.pref-fold").first.wait_for(timeout=30000)
         page.evaluate("() => document.querySelectorAll('details.pref-fold').forEach((d) => { d.open = true; })")  # «تفضيلاتي» مطوية (r2 P3-7)
         mine = page.locator("[data-my-assistant-rules]")
         rule = mine.locator("[data-my-rule]").filter(has_text=HOST)
