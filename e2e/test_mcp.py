@@ -59,7 +59,7 @@ def main() -> int:
         assert tok.startswith("mrs_"), tok
         sec.get_by_role("tab", name="opencode").click()
         cfg = json.loads(sec.locator("[data-mcp-config]").inner_text())
-        assert cfg["mcp"]["marsad"]["headers"]["Authorization"] == f"Bearer {tok}" and cfg["mcp"]["marsad"]["url"].endswith("/api/mcp")
+        assert cfg["mcp"]["marsad"]["headers"]["Authorization"] == "Bearer {env:MARSAD_MCP_TOKEN}" and cfg["mcp"]["marsad"]["url"].endswith("/api/mcp")
         sec.get_by_role("tab", name="Claude Desktop").click()
         assert "mcp-remote" in sec.locator("[data-mcp-config]").inner_text()
         sec.get_by_role("button", name="جرّب الآن").click()

@@ -214,6 +214,7 @@ def main() -> int:
         expect(e.get_by_text("تنتظر مراجعة المدرّس", exact=False).first).to_be_visible()
         expect(e.get_by_role("button", name="نُسخ إلى التدريب")).to_be_disabled()
         e.reload()
+        e.get_by_role("tab", name="العمل").click()  # «المزيد» مطويّ بعد إعادة التحميل
         expect(e.get_by_role("button", name="نُسخ إلى التدريب")).to_be_disabled()  # الحالة محفوظة لا في الذاكرة
         e.screenshot(path=SHOTS / "g4-09-copy-to-training.png", full_page=True)
         t.goto(f"{BASE}/training/sandbox")

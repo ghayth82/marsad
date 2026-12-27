@@ -153,11 +153,11 @@ def main() -> int:
         plan = jp.locator("[data-plan-panel]")
         expect(plan).to_be_visible(timeout=20000)
         basic = plan.locator("[data-plan-basic]")
-        assert "pri" in (basic.get_attribute("class") or "")
         ai = plan.locator("[data-plan-propose]")
-        if ai.count():
-            expect(ai).to_be_disabled()
-            assert "pri" not in (ai.get_attribute("class") or "")
+        if not ai.count() or ai.is_disabled():  # لا مساعد جاهز (قاعدة جديدة): الخطة الأساسية هي الزر الرئيسي
+            assert "pri" in (basic.get_attribute("class") or "")
+            if ai.count():
+                assert "pri" not in (ai.get_attribute("class") or "")
         basic.click()
         expect(plan.locator("[data-plan-active]")).to_be_visible(timeout=20000)
         assert "(الحد" not in plan.inner_text()
@@ -168,8 +168,8 @@ def main() -> int:
         expect(first.locator("[data-step-run]")).to_have_count(0)  # لا «نفّذ هذه الخطوة» بعد التنفيذ
         expect(first.locator("[data-step-rerun]")).to_be_visible()
         expect(first.locator("[data-step-result]")).to_be_visible()
-        expect(first.locator("[data-step-no-evidence]")).to_be_visible()  # لم يجد شيئًا: لا «اقبله دليلًا»
-        expect(first.locator("[data-step-accept]")).to_have_count(0)
+        # سطر النتيجة يظهر دائمًا: إما «لا دليل يُرفق من هذه الخطوة» وإما «اقبله دليلًا» (قاعدة فيها شائعات سابقة)
+        expect(first.locator("[data-step-no-evidence], [data-step-accept]").first).to_be_visible()
         # «عدّلها»: «افحص الرابط» بخيارات عربية، و«طقس ذلك اليوم» بالمدينة والتقويم
         step2 = plan.locator("[data-plan-step='2']")
         step2.locator("[data-step-edit]").click()

@@ -83,6 +83,7 @@ def main() -> int:
 
         # ---- بطاقة الشائعة: إشارات التلاعب، النشر، أثر الحكم، البطاقة 4:5 والنص البديل
         page.goto(f"{BASE}/claims/{cid}")
+        page.get_by_role("tab", name="العمل").click()  # إشارات التلاعب في «المزيد ← العمل»
         cues = page.locator("[data-cues]")
         expect(cues).to_be_visible()
         cues.locator("summary").click()
@@ -114,7 +115,7 @@ def main() -> int:
         pp = ph.new_page()
         pp.goto(f"{BASE}{path}?c=qr")
         expect(pp.locator("h1")).to_contain_text("مفبرك")
-        expect(pp.locator("[data-def]")).to_contain_text("مختلق من أساسه")
+        expect(pp.locator("[data-def]")).to_contain_text("مختلق عمدًا من أساسه")
         expect(pp.locator("[data-share]")).to_contain_text("أرسلها لمن أرسل لك الشائعة")
         assert pp.locator("meta[property='og:image']").count() == 1, "معاينة الرابط بصورة البطاقة"
         sw, iw = pp.evaluate("[document.documentElement.scrollWidth, innerWidth]")

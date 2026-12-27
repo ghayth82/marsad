@@ -127,7 +127,7 @@ def main() -> int:
         # الشرح يفتح في لوحة جانبية فوق الشاشة، ومنها «افتح الدليل كاملًا»
         admin.get_by_role("link", name="افتح الدليل كاملًا").click()
         expect(admin).to_have_url(re.compile(r"/help\?topic=sources"))
-        expect(admin.get_by_role("heading", name="قاموس المصطلحات")).to_be_visible()
+        expect(admin.get_by_role("heading", name="معاني الكلمات")).to_be_visible()
         admin.goto(BASE)
         expect(admin.get_by_role("heading", name="ماذا تريد أن تفعل؟")).to_be_visible()
         expect(admin.locator("[data-start]")).to_contain_text("ابدأ من هنا")

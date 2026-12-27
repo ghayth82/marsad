@@ -153,6 +153,7 @@ def main() -> int:
         rp = rv.new_page()
         rp.on("pageerror", lambda e: errors.append(str(e)))
         rp.goto(f"{BASE}/claims/{claim}")
+        rp.get_by_role("button", name="افتح البنود").click()  # البنود مطوية تحت «راجعتُها كلها» في صندوق العمل
         panel = rp.locator("[data-prepublish=claim]")
         expect(panel.get_by_text("قائمة تذكير وليست رأيًا قانونيًا.")).to_be_visible()
         expect(panel.get_by_text("أرقام في النص لا نجدها في الأدلة: 45")).to_be_visible()
