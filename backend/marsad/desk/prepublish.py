@@ -174,6 +174,10 @@ def is_stale(p, m: dict) -> bool:
     """تغيّر ما فُحص بعد إكمال القائمة؟ القوائم المكتملة قبل 27 ديسمبر حُفظت ببصمة نص الشائعة وحده: تبقى صالحة ما لم يُقترح حكم جديد."""
     if not (p and p.outcome and p.text_hash):
         return False
+    if m.get("has_pending") is False:
+        # لا حكم ينتظر الاعتماد: لا شيء يُطلب له إكمال جديد، والسجل بعد الاعتماد يبقى «أكملها…» أو «تجاوزها…»
+        # («كيف تحققنا» يُكتب بالقالب بعد الاعتماد فيغيّر البصمة، وليس تغييرًا فيما رُوجع)
+        return False
     if p.text_hash == text_hash(m["hash_text"]):
         return False
     return not (m.get("legacy_hash_text") is not None and not m.get("has_pending") and p.text_hash == text_hash(m["legacy_hash_text"]))

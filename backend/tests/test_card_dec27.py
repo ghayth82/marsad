@@ -203,3 +203,19 @@ def test_invite_info_prefills_name_typed_by_admin(admin, make_client):
     d = c.post("/api/invite/info", json={"token": tok}).json()
     assert d["full_name"] == "سارة" and d["learner"] is False
     assert c.post("/api/invite/info", json={"token": "x" * 40}).json() == {"learner": False}  # رابط غير صالح: لا شيء
+
+
+def test_prepublish_record_survives_howwe_template_after_approval(admin, make_client):
+    """بعد الاعتماد يُكتب «كيف تحققنا» بالقالب فتتغيّر البصمة؛ سجل «قبل النشر» يبقى «تجاوزها» لا «لم تُستعمل»."""
+    j, _ = invite_user(admin, make_client, "j@example.com", ["journalist"])
+    cid = _claim(j)
+    _propose(j, cid)
+    assert admin.post(f"/api/prepublish/claim/{cid}/override", json={"reason": "خبر عاجل راجعه المناوب"}).status_code == 200
+    vid = admin.get(f"/api/claims/{cid}").json()["proposals"][-1]["id"]
+    assert admin.post(f"/api/claims/{cid}/approve", json={"approve": True, "verdict_id": vid}).status_code == 200
+    assert admin.get(f"/api/claims/{cid}/howwe").json()["available"]
+    rec = admin.get(f"/api/prepublish/claim/{cid}").json()
+    assert rec["outcome"] == "override" and not rec["stale"]
+    # تصحيح جديد ينتظر: القائمة تُطلب من جديد
+    _propose(j, cid, label="مفبرك", correction_reason="ظهر دليل على أن الصورة مصنوعة")
+    assert admin.get(f"/api/prepublish/claim/{cid}").json()["stale"] is True

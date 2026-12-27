@@ -76,13 +76,14 @@ export function PrepublishRecord({ kind, id }: { kind: Kind; id: number }) {
   const [c, setC] = useState<Check | null>(null);
   useEffect(() => { if (allowed) api<Check>(`/api/prepublish/${kind}/${id}`).then(setC).catch(() => setC(null)); }, [kind, id, allowed]);
   if (!c) return null;
-  const done = c.items.filter((i) => i.done).length;
+  const applicable = c.items.filter((i) => !i.na);  // ما ينطبق وحده، كما في كل مكان (r2 P2-5)
+  const done = applicable.filter((i) => i.done).length;
   return (
     <section className="prepub ready" aria-label="سجل قائمة قبل النشر" data-prepublish-record={kind}>
       <div className="desk-head">
         <h3 style={{ flex: 1 }}>قبل النشر</h3>
         {c.outcome === "completed" ? <span className="pill p-ok">أُكملت</span> : c.outcome === "override" ? <span className="pill p-warn">تُجووزت بسبب</span>
-          : <span className="pill p-n">{done} من {c.items.length}</span>}
+          : <span className="pill p-n">{done} من {applicable.length}</span>}
       </div>
       <span className="mu" style={{ fontSize: 13 }}>
         {c.outcome ? `${c.outcome === "completed" ? "أكملها" : "تجاوزها"} ${c.decided_by} · ${fmtDateTimeAr(c.decided_at)}${c.reason ? ` — السبب: ${c.reason}` : ""}` : "لم تُستعمل القائمة قبل اعتماد هذا الحكم."}
