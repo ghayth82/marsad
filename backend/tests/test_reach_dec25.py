@@ -86,7 +86,7 @@ def test_about_page_off_by_default_then_methodology_and_glossary(admin, make_cli
     assert admin.put("/api/reach/settings", json={"about_page": True}).json()["about_page"] is True
     html = pub.get("/public/about").text
     assert "من نحن ومنهجيتنا" in html and "فريق تحقق مستقل" in html and "ماذا تعني أحكامنا" in html
-    assert "مختلق من أساسه" in html and "أدلة قوية" in html  # تعريف «مفبرك» ودرجات الأدلة
+    assert "مختلق عمدًا من أساسه" in html and "ولا دليل على أن أحدًا صنعه عمدًا" in html and "أدلة قوية" in html  # تعريف «مفبرك» ودرجات الأدلة
     j, _ = invite_user(admin, make_client, "j1@example.com", ["journalist"])
     assert j.put("/api/reach/settings", json={"about_page": False}).status_code == 403
 

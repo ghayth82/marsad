@@ -135,7 +135,7 @@ def test_glossary_and_partial_credit():
     from marsad.classroom.glossary import glossary, verdict_credit
 
     g = glossary()
-    assert [v["label"] for v in g["verdicts"]] == ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"]
+    assert [v["label"] for v in g["verdicts"]] == ["صحيح", "صحيح جزئيًا", "مضلل", "خطأ", "مفبرك", "غير مؤكد"]
     assert verdict_credit("صحيح جزئيًا", "مضلل") == 0.5 and verdict_credit("مضلل", "صحيح جزئيًا") == 0.5
     assert verdict_credit("صحيح", "مفبرك") == 0 and verdict_credit("مضلل", "مضلل") == 1
 
