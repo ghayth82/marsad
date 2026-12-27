@@ -104,7 +104,7 @@ def main() -> int:
         expect(admin.get_by_role("button", name="التنبيهات")).to_be_visible()
         # التلميحات: سطر تعريف الصفحة وفقاعة عند الوقوف، وتُخفى وتُظهر بزر 💡
         admin.goto(f"{BASE}/sources")
-        expect(admin.locator(".page-intro")).to_contain_text("هنا تضيف المواقع والقنوات")
+        expect(admin.locator(".page-intro")).to_contain_text("المواقع والقنوات التي يتابعها فريقك")
         admin.get_by_role("button", name="افحص الرابط").hover()
         expect(admin.get_by_role("tooltip")).to_contain_text("الصق رابط الموقع أو القناة في الخانة أولًا")  # سبب تعطّل الزر
         admin.get_by_role("heading", name="حالة الرصد").hover()

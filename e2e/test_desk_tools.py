@@ -86,6 +86,7 @@ def main() -> int:
         # ---- حدث جارٍ
         page.goto(f"{BASE}/crisis")
         page.get_by_label("اسم الحدث").fill("منخفض 24 كانون الأول")
+        page.get_by_label("نوع الحدث").select_option("storm")  # لا نوع افتراضي (r5 #7)
         page.get_by_role("button", name="افتح غرفة الحدث").click()
         expect(page.get_by_role("heading", name="منخفض 24 كانون الأول")).to_be_visible()
         page.get_by_label("ما نعرفه").fill("أغلقت الأمانة نفق الصويفية")

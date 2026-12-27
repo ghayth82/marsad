@@ -94,9 +94,10 @@ def main() -> int:
         expect(page.get_by_text("وزارة التربية تعلن تعطيل المدارس").first).to_be_visible()
         page.goto(f"{BASE}/rumors")
         page.get_by_label("نص الشائعة").fill("وزاره التربيه تعلن تعطيل المدارس في كل المحافظات يوم 15/11 بسبب المنخفض")
-        warn = page.get_by_role("alert").filter(has_text="شائعة مشابهة موجودة")
+        warn = page.get_by_role("alert").filter(has_text="تشبه شائعة موجودة")
         expect(warn).to_be_visible()
-        expect(warn.get_by_role("button", name="سجّلها رغم ذلك")).to_be_visible()
+        expect(warn.get_by_role("button", name="سجّلها مستقلة")).to_be_visible()
+        expect(warn.get_by_role("button", name="ضمّها الآن")).to_be_visible()
         page.screenshot(path=SHOTS / "B1-04-similar.png", full_page=True)
         warn.get_by_role("link", name="افتحها").click()
         expect(page).to_have_url(first)
@@ -108,7 +109,7 @@ def main() -> int:
         expect(box.get_by_text("رسالة منسوخة من واتساب")).to_be_visible()
         expect(box.get_by_text("المرسل: أبو أحمد")).to_be_visible()
         box.get_by_role("button", name=re.compile("سجّله شائعة للتحقق")).click()
-        expect(box.get_by_text("شائعة مشابهة موجودة")).to_be_visible()
+        expect(box.get_by_text(re.compile("تشبه شائعة موجودة"))).to_be_visible()
 
         # 6) صورة في الخانة ← «صورة (JPEG) من واتساب» ← مختبر الصور
         box.get_by_role("button", name="مسح").click()

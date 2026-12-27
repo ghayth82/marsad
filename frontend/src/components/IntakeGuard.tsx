@@ -41,7 +41,7 @@ export function SimilarWarning({ row, busy, onJoin, onIndependent, onCancel }: {
       <span dir="auto">«{row.text}»</span>
       <span className="mu">
         {row.status_ar}{row.owner ? ` · ${row.owner_role} ${row.owner}` : ""}{verdictLine(row) ? ` · ${verdictLine(row)}` : ""}
-        {" · "}<Link to={row.link} target="_blank" rel="noreferrer">افتحها</Link>
+        {" · "}<Link to={row.link}>افتحها</Link>
       </span>
       <div className="smart-actions">
         <button type="button" className="btn sm pri" disabled={busy} onClick={onJoin} data-join-now
