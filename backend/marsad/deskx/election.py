@@ -137,7 +137,7 @@ def speaker_page(db: Session, e: Entity, tz) -> dict:
 
 def speakers(db: Session, q: str = "") -> list[dict]:
     rows = db.execute(select(Entity, SpeakerProfile).join(SpeakerLink, SpeakerLink.entity_id == Entity.id)
-                      .outerjoin(SpeakerProfile, SpeakerProfile.entity_id == Entity.id).distinct()).all()
+                      .outerjoin(SpeakerProfile, SpeakerProfile.entity_id == Entity.id)).all()  # التكرار يُزال بـ seen: DISTINCT على عمود JSON يرفضه PostgreSQL
     seen, out = set(), []
     from marsad.analysis.core import entity_norm
 

@@ -102,6 +102,10 @@ def app_env(tmp_path, monkeypatch):
 
         eng = create_engine(url)
         with eng.begin() as conn:  # قاعدة نظيفة تمامًا، بما فيها جدول إصدار الترحيلات
+            # جلسة تركها اختبار فشل قبل أن يغلقها («idle in transaction») تحجب الحذف إلى الأبد فيعلق CI كله: تُنهى أولًا
+            conn.execute(text("SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                              "WHERE datname = current_database() AND pid <> pg_backend_pid()"))
+            conn.execute(text("SET lock_timeout = '60s'"))
             conn.execute(text("DROP SCHEMA public CASCADE; CREATE SCHEMA public"))
         eng.dispose()
     yield

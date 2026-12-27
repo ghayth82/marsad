@@ -507,16 +507,18 @@ def test_source_error_notifications_are_grouped(admin, monkeypatch):
     for n in db.scalars(select(Notification).where(Notification.kind.in_(["source.error", "source.errors"]))):
         db.delete(n)
     db.commit()
-    srcs = _sources(db, 7)
-    for _ in range(3):
-        for s in srcs:
-            check_source(db, s)
-        db.commit()
-    single = [n for n in db.scalars(select(Notification).where(Notification.kind == "source.error"))]
-    group = [n for n in db.scalars(select(Notification).where(Notification.kind == "source.errors"))]
-    assert len(single) == 3 and len(group) == 1
-    assert "تعذّر رصد 7 مصادر" in group[0].text
-    db.close()
+    try:
+        srcs = _sources(db, 7)
+        for _ in range(3):
+            for s in srcs:
+                check_source(db, s)
+            db.commit()
+        single = [n for n in db.scalars(select(Notification).where(Notification.kind == "source.error"))]
+        group = [n for n in db.scalars(select(Notification).where(Notification.kind == "source.errors"))]
+        assert len(single) == 3 and len(group) == 1
+        assert "تعذّر رصد 7 مصادر" in group[0].text
+    finally:
+        db.close()
 
 
 # ---------------------------------------------------------------- 10. الإعداد يُكتب بلا سباق

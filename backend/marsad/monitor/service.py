@@ -208,8 +208,10 @@ def _source_error(db: Session, src: Source, msg: str) -> None:
                                                                  Notification.created_at >= since)) or 0
     if recent >= 3:
         db.add(Notification(kind="source.errors", text=_group_text(db, recent + 1, since)))
+        db.flush()  # الجلسة دون autoflush: يراه العدّ التالي في المعاملة نفسها
         return
     db.add(Notification(kind="source.error", text=f"توقف رصد المصدر «{src.title or src.url}»: {msg}"))
+    db.flush()
 
 
 def _group_text(db: Session, n: int, since) -> str:
