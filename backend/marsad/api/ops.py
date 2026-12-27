@@ -251,7 +251,10 @@ def update_keys(body: KeysIn, actor: User = Depends(manage_system), db: Session 
     from marsad.ops import updates
     from marsad.org import sensitive
 
-    keys = [k.strip() for k in body.keys if k and k.strip()]
+    try:
+        keys = updates.check_keys(body.keys)  # الصيغة أولًا (422)، ثم كلمة المرور
+    except updates.UpdateError as e:
+        _err(e)
     if keys != [k for k in updates.public_keys(db) if k not in updates.builtin_keys()]:
         what = f"مفاتيح توقيع التحديث: {len(keys)}" + (" (إزالة كل المفاتيح: يُقبل الملف بمطابقة البصمة وحدها)" if not keys else "")
         try:

@@ -90,6 +90,23 @@ def public_keys(db: Session) -> list[str]:
     return list(dict.fromkeys(builtin_keys() + [k for k in _get(db, KEYS_KEY, []) if isinstance(k, str)]))
 
 
+def check_keys(keys: list[str]) -> list[str]:
+    """يتحقق من صيغة المفاتيح قبل أي شيء آخر (قبل طلب كلمة المرور): مفتاح بصيغة خاطئة يُرفض برسالة واضحة."""
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    clean = []
+    for k in keys:
+        k = (k or "").strip()
+        if not k:
+            continue
+        try:
+            Ed25519PublicKey.from_public_bytes(base64.b64decode(k, validate=True))
+        except Exception:  # noqa: BLE001 — مفتاح بصيغة خاطئة
+            raise UpdateError("المفتاح العام غير صالح: الصقه كما هو (نص base64 من 44 حرفًا).") from None
+        clean.append(k)
+    return clean
+
+
 def set_public_keys(db: Session, keys: list[str], actor=None) -> list[str]:
     """مفاتيح Ed25519 العامة (base64) التي يقبلها البرنامج توقيعًا للتحديث. المفتاح الخاص لا يدخل البرنامج أبدًا."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
