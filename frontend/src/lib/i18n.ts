@@ -81,6 +81,7 @@ export function agoAr(iso: string | Date | null | undefined, now = Date.now()): 
 /** حجم الملف بأسلوب واحد في كل الشاشات: «8 كيلوبايت»، «35 ميغابايت»، «1.2 غيغابايت». */
 export function sizeAr(bytes: number | null | undefined): string {
   const n = Math.max(0, Number(bytes) || 0);
+  if (n === 0) return "لا شيء";  // لا «1 كيلوبايت» حين لم يُستعمل شيء (r1 #16)
   const trim = (x: number) => x.toFixed(1).replace(/\.0$/, "");
   if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} كيلوبايت`;
   if (n < 1024 ** 3) { const mb = n / 1024 / 1024; return `${mb < 10 ? trim(mb) : Math.round(mb)} ميغابايت`; }

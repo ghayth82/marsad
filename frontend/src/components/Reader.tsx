@@ -10,6 +10,7 @@ import { useCan, useSession } from "../session";
 import { useMinWidth } from "../ui/SplitPane";
 import { TranslatePanel } from "./Translate";
 import { ItemImages } from "./ItemImages";
+import { SimilarWarning, firstSimilar, type SimilarRow } from "./IntakeGuard";
 
 /** العرض الذي يُثبَّت فيه القارئ بجانب قائمة الرصد بدل أن يغطيها. */
 export const DOCK_WIDTH = 1200;
@@ -98,10 +99,19 @@ function ItemActions({ it }: { it: Full }) {
   const nav = useNavigate();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const verify = async () => {
+  const [sim, setSim] = useState<SimilarRow | null>(null);  // «تشبه شائعة موجودة» قبل التسجيل (E2)
+  const verify = async (choice: "" | "independent" | "join" = "", checked = false) => {
     setBusy(true); setMsg(null);
     try {
-      const c = await api<{ id: number; existing?: boolean; message?: string }>("/api/claims", { method: "POST", body: { text: claimTextFrom(it.title, it.text), item_id: it.id } });
+      const text = claimTextFrom(it.title, it.text);
+      if (!checked) {
+        const { row } = await firstSimilar(text);
+        if (row) { setSim(row); return; }
+      }
+      setSim(null);
+      const c = await api<{ id: number; existing?: boolean; joined?: boolean; message?: string }>("/api/claims", { method: "POST", body: {
+        text, item_id: it.id, ...(choice ? { on_similar: choice, similar_id: sim?.id, version_url: it.url } : {}) } });
+      if (c.joined) { nav(`/claims/${c.id}`, { state: { notice: c.message } }); return; }
       // خبر مرتبط بادّعاء من قبل: يُفتح الادّعاء الموجود، وتقول البطاقة ذلك
       nav(`/claims/${c.id}`, c.existing ? { state: { notice: c.message } } : undefined);
     } catch (e) {
@@ -120,10 +130,12 @@ function ItemActions({ it }: { it: Full }) {
   return (
     <div className="reader-actions">
       {can("claims.create") && (
-        <button className="btn sm pri" onClick={verify} disabled={busy}
+        <button className="btn sm pri" onClick={() => verify()} disabled={busy}
           data-hint="يسجّل عنوان الخبر شائعة مرتبطة به، ويفتح بطاقتها لتجمع الأدلة وتقترح الحكم.">{busy ? "يُسجَّل…" : "تحقق من هذا الخبر"}</button>
       )}
       <button className="btn sm" onClick={copy}>انسخ الرابط</button>
+      {sim && <SimilarWarning row={sim} busy={busy} onJoin={() => verify("join", true)} onIndependent={() => verify("independent", true)}
+        onCancel={() => setSim(null)} />}
       {msg && <span className={`msg ${msg.ok ? "ok" : "err"}`} role="status">{msg.text}</span>}
     </div>
   );

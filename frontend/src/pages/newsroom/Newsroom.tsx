@@ -40,13 +40,18 @@ export function SampleCard() {
     <>
       <section className="card" data-sample-card>
         <h2>جرّب على بيانات تجريبية</h2>
-        <span className="mu">ليوم التقييم أو التدريب: 40 شائعة مخترعة في كل المراحل، مواقع وحسابات لا وجود لها، حملة وتصحيح واعتراض، وأرقام في الأثر.
+        <span className="mu">ليوم التقييم أو التدريب: 40 شائعة مخترعة في كل المراحل وبالأحكام الستة، باسم «حساب تجريبي» لا باسمك (فترى الاعتماد الثنائي كما هو)،
+          مواقع وحسابات لا وجود لها، حملة وتصحيح واعتراض، وأحكام منشورة في «سجل النشر»، وشائعتان متشابهتان لتجربة «ادمج الشائعتين».
           يظهر شريط «مساحة تجريبية — لا شيء هنا حقيقي» ما دامت محمّلة. تُحمَّل في تثبيت لم تُسجَّل فيه شائعة فقط، فلا تختلط بعملكم.</span>
         {d.sample.active ? <>
           <div className="msg warn">المساحة التجريبية محمّلة الآن.</div>
           {d.can_manage && <button className="btn danger" style={{ alignSelf: "flex-start" }} disabled={busy} onClick={async () => {
-            if (await askConfirm({ title: "إزالة المساحة التجريبية", message: "تُزال كل البيانات التجريبية التي أضافها البرنامج، ولا يُمس غيرها.", ok: "أزلها" }))
-              run(() => api("/api/newsroom/sample", { method: "DELETE" }), "أُزيلت المساحة التجريبية. عدتم إلى تثبيتكم الحقيقي.");
+            // قبل الإزالة (r1 #6): ما أضافه الزملاء على شائعات تجريبية يُذكر بعدده، والتمارين المنسوخة منها تُزال معها
+            const pre = await api<{ real: { n: number; what: string }[]; exercises: number; text: string }>("/api/newsroom/sample/removal").catch(() => null);
+            const extra = pre?.text ? ` ${pre.text}` : "";
+            if (await askConfirm({ title: "إزالة المساحة التجريبية", message: `تُزال كل البيانات التجريبية التي أضافها البرنامج، ولا يُمس غيرها.${extra}`,
+              ok: pre?.real.length ? "أزلها مع ما أُضيف عليها" : "أزلها", danger: !!pre?.real.length }))
+              run(() => api(`/api/newsroom/sample${pre?.real.length ? "?confirm=true" : ""}`, { method: "DELETE" }), "أُزيلت المساحة التجريبية. عدتم إلى تثبيتكم الحقيقي.");
           }}>أزل البيانات التجريبية وعُد إلى البرنامج الحقيقي</button>}
         </> : d.can_manage && <button className="btn pri" style={{ alignSelf: "flex-start" }} disabled={busy || !d.sample.can_load}
           onClick={() => run(() => api("/api/newsroom/sample", { method: "POST" }), "حُمّلت المساحة التجريبية. افتح «الشائعات» و«الإحصاءات» لتراها.")}>

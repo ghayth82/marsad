@@ -22,7 +22,7 @@ export function UserMenu() {
     return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", close); };
   }, [open]);
   if (!me) return null;
-  const initial = (me.full_name || me.email).trim().charAt(0);
+  const initial = avatarInitial(me.full_name || me.email);
   return (
     <div ref={box} className="user-menu" style={{ position: "relative" }}>
       <button type="button" className="av" aria-haspopup="menu" aria-expanded={open} aria-label={`قائمة الحساب: ${me.full_name || me.email}`} onClick={() => setOpen(!open)} title={me.full_name || me.email}>
@@ -45,4 +45,10 @@ export function UserMenu() {
       )}
     </div>
   );
+}
+
+/** الحرف في فقاعة الحساب: أول حرف من الاسم الأول دون «ال» («المدير» ← «م»، لا ألف تشبه I) (r1 #15). */
+export function avatarInitial(name: string): string {
+  const w = (name || "").trim().split(/\s+/)[0] ?? "";
+  return (w.length > 3 ? w.replace(/^ال/, "") : w).charAt(0).toUpperCase();
 }

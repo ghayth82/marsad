@@ -12,6 +12,7 @@ const BY = ["مواطن", "مواطنة", "شخص"];
 /** يُسجَّل أن نصًا عامًا نُسخ أو بطاقة نُزّلت، ليعرف «من وصله الحكم السابق» أين خرج إن صُحّح الحكم. */
 export function noteCopied(cid: number, what: string) {
   api(`/api/claims/${cid}/copied?what=${encodeURIComponent(what)}`, { method: "POST" }).catch(() => undefined);
+  dispatchEvent(new CustomEvent("marsad:copied", { detail: { cid, what } }));  // «هل نشرته؟ سجّل النشر» (r5 #9)
 }
 
 /** فحص الخصوصية لكل ما يخرج: الأسماء التي قد تكون لأشخاص عاديين، في نص الشائعة والشرح و«كيف تحققنا».

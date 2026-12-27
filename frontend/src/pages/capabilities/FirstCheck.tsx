@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../../session";
+import { VERDICT_LABELS } from "../../lib/verdicts";
 
 const SAMPLE = {
   message: "⚠️ عاجل: صورة الفيضان في وسط البلد اليوم! الماء وصل للطابق الأول، انشروها ليصل التحذير للجميع 🙏\n(تمت إعادة توجيهه عدة مرات)",
@@ -17,7 +18,7 @@ const SAMPLE = {
     { t: "نشرة الطقس اليوم: أمطار خفيفة في العاصمة", grade: "مؤشر قوي", ok: false },
   ],
 };
-const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
+const LABELS = VERDICT_LABELS;
 const STEPS = ["الشائعة", "الأدلة", "شوهدت من قبل؟", "الحكم", "الرد الجاهز"];
 
 export function FirstCheck() {

@@ -7,8 +7,10 @@ import { api, apiForm } from "../../api";
 import { ReplyTemplates } from "../../components/ReplyTemplates";
 import { SeenBefore, type PartnerMatch, type SeenMatch } from "../../components/SeenBefore";
 import { useCan } from "../../session";
+import { VERDICT_LABELS } from "../../lib/verdicts";
+import { IntakeGuard, useIntakeCheck } from "../../components/IntakeGuard";
 
-const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
+const LABELS = VERDICT_LABELS;
 const GRADES = ["قاطع", "مؤشر قوي", "لا يكفي"];
 const JOBS = [
   { k: "whatsapp", ar: "تحقق من رسالة أو منشور", short: "رسالة أو منشور" },
@@ -150,6 +152,8 @@ function ApprovalStep({ n, c, reload }: { n: number; c: ClaimState | null; reloa
 function ClaimStep({ n, text, setText, cid, setCid, placeholder }: { n: number; text: string; setText: (t: string) => void; cid: number | null; setCid: (n: number) => void; placeholder: string }) {
   const [seen, setSeen] = useState<(SeenMatch | PartnerMatch)[]>([]);
   const [err, setErr] = useState("");
+  const [joined, setJoined] = useState("");
+  const intake = useIntakeCheck(cid ? "" : text);
   const check = async () => {
     if (text.trim().length < 10) return;
     const fd = new FormData(); fd.append("text", text);
@@ -159,11 +163,11 @@ function ClaimStep({ n, text, setText, cid, setCid, placeholder }: { n: number; 
     <Step n={n} title="ما الذي يُتداول؟" done={!!cid}>
       <textarea className="inp" rows={4} value={text} disabled={!!cid} placeholder={placeholder} onChange={(e) => setText(e.target.value)} onBlur={check} aria-label="النص المتداول" />
       <SeenBefore matches={seen} />
-      {!cid && <button className="btn pri" disabled={text.trim().length < 10} onClick={async () => {
-        setErr("");
-        try { const r = await api<{ id: number }>("/api/claims", { method: "POST", body: { text } }); setCid(r.id); } catch (e) { setErr((e as Error).message); }
-      }}>سجّلها شائعة</button>}
+      {/* قبل الحفظ في «وضع المهمة» أيضًا (E2، r2 P2-3): «تشبه شائعة موجودة» بثلاثة أزرار، أو «يبدو هذا نفيًا رسميًا» */}
+      {!cid && <IntakeGuard text={text} check={intake} label="سجّلها شائعة" disabled={text.trim().length < 10}
+        onCancel={() => setText("")} onText={setText} onCreated={(r) => { setErr(""); setJoined(r.joined ? r.message ?? "" : ""); setCid(r.id); }} />}
       {cid && <Link to={`/claims/${cid}`}>الشائعة #{cid}</Link>}
+      {cid && joined && <div className="msg ok" role="status" data-mission-joined>{joined}</div>}
       {err && <div className="msg err" role="alert">{err}</div>}
     </Step>
   );

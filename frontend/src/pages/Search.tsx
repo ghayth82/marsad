@@ -7,7 +7,8 @@ import { labelPill } from "./claims/Rumors";
 
 type Hit = { id: number; title: string; sub: string; at: string | null; link: string; count?: number;
   verdict?: { label: string; sublabel: string; proposed: boolean } | null };
-type Group = { key: string; label: string; items: Hit[]; total: number; more: string | null };
+type Group = { key: string; label: string; items: Hit[]; total: number; more: string | null;
+  answer?: { claim_id: number; label: string; date: string; link: string; text: string; title: string } };
 type Res = { q: string; groups: Group[]; total: number };
 
 export function Search() {
@@ -47,6 +48,10 @@ export function Search() {
           <span className="mu">نصيحة: كلمة واحدة مميزة (اسم أو مكان) تعطي نتائج أكثر من جملة كاملة.</span>
         </section>
       )}
+      {/* «هل تحققنا من هذا؟» أولًا: سطر الجواب من أقرب شائعة محسومة (r2 P2-15) */}
+      {res?.groups.find((g) => g.answer)?.answer && (() => { const a = res.groups.find((g) => g.answer)!.answer!; return (
+        <Link to={a.link} className="msg ok" data-search-answer style={{ textDecoration: "none" }}>
+          <b>{a.text}</b> <span className="mu">«{a.title.slice(0, 120)}»</span></Link>); })()}
       <div className="search-groups">
         {res?.groups.map((g) => (
           <section key={g.key} className="card" aria-labelledby={`sg-${g.key}`}>

@@ -49,8 +49,10 @@ export function Board() {
       </span>
       <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
         <select className="inp" style={{ height: 30, flex: "1 1 120px" }} aria-label="المُسند إليه" disabled={!d.can_assign}
-          value={c.assignee_id ?? ""} onChange={(e) => e.target.value && setOne(c, { assignee_id: Number(e.target.value) })}>
-          <option value="">{c.assignee_id ? `${c.assignee} (موقوف)` : "غير مُسند"}</option>
+          value={c.orphaned ? "" : c.assignee_id ?? ""}
+          onChange={(e) => setOne(c, e.target.value ? { assignee_id: Number(e.target.value) } : { unassign: true })}>
+          {/* «(موقوف)» لحساب موقوف فقط؛ الخيار الأول يلغي الإسناد (r5 #16) */}
+          <option value="">{c.orphaned ? `${c.assignee} (موقوف)` : "— غير مُسند —"}</option>
           {d.people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
         </select>
         <select className="inp" style={{ height: 30, width: 90 }} aria-label="الأولوية" value={c.priority} onChange={(e) => setOne(c, { priority: e.target.value })}>

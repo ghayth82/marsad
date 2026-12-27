@@ -18,7 +18,7 @@ type Data = {
   period: { start: string; end: string };
   can_team: boolean;
   verification: { claims: Metric; decided: Metric; pending: Metric; labels: ({ label: string } & Metric)[];
-    time_to_verdict_hours: Stat; by_topic: ({ key: string } & Metric)[]; by_platform: ({ key: string } & Metric)[];
+    time_to_verdict_hours: Stat; time_to_verdict_definition?: string; by_topic: ({ key: string } & Metric)[]; by_platform: ({ key: string } & Metric)[];
     returns: Metric & { top: { claim_id: number; times: number; text: string }[] } };
   spread: { claims: { claim_id: number; text: string; topic: string; platform: string; appearances: number; verdict: string | null; spread: Spread }[] };
   geography: { governorates: ({ key: string } & Metric)[]; heatmap: ({ day: number; hour: number } & Metric)[] };
@@ -151,7 +151,7 @@ function Verification({ d, pick, open }: P & { open: (t: string, m: Metric) => (
         <Kpi label="شائعات ظهرت في الفترة" value={v.claims.n} onClick={open("شائعات الفترة", v.claims)} />
         <Kpi label="حُسمت بحكم معتمد" value={v.decided.n} sub={`بلا حكم بعد: ${v.pending.n}`} onClick={open("شائعات محسومة", v.decided)} />
         <Kpi label="وسيط زمن التحقق" value={hrs(v.time_to_verdict_hours)}
-          sub={v.time_to_verdict_hours.mean == null ? "من أول ظهور إلى اعتماد الحكم" : `المتوسط ${durationAr(v.time_to_verdict_hours.mean)} · من أول ظهور إلى الاعتماد`} />
+          sub={`${v.time_to_verdict_hours.mean == null ? "" : `المتوسط ${durationAr(v.time_to_verdict_hours.mean)} · `}${v.time_to_verdict_definition ?? "من أول ظهور إلى الاعتماد — للشائعات التي ظهرت في الفترة وحُسمت."}`} />
         <Kpi label="شائعات عادت" value={v.returns.n} onClick={open("شائعات عادت", v.returns)} />
       </div>
       <div className="cols">

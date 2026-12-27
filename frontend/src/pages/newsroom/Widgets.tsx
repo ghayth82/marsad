@@ -8,11 +8,12 @@ import { useSession } from "../../session";
 /** «مساحة تجريبية — لا شيء هنا حقيقي»: شريط دائم ما دامت البيانات التجريبية محمّلة. */
 export function SampleBand() {
   const { me } = useSession();
-  const [band, setBand] = useState("");
-  useEffect(() => { if (me) api<{ band: string }>("/api/newsroom/band").then((r) => setBand(r.band)).catch(() => setBand("")); }, [me]);
-  if (!band) return null;
+  const [band, setBand] = useState<{ band: string; can_remove?: boolean }>({ band: "" });
+  useEffect(() => { if (me) api<{ band: string; can_remove?: boolean }>("/api/newsroom/band").then(setBand).catch(() => setBand({ band: "" })); }, [me]);
+  if (!band.band) return null;
+  // رابط الإزالة لمن يملكها وحده (r1 #7، r2 P2-1)؛ غيره يرى أن مدير البرنامج يزيلها
   return <div className="msg warn" role="status" data-sample-band style={{ borderRadius: 0, textAlign: "center", fontWeight: 700 }}>
-    {band} · <Link to="/admin/data/sample">أزلها وعُد إلى البرنامج الحقيقي</Link></div>;
+    {band.band} · {band.can_remove ? <Link to="/admin/data/sample">أزلها وعُد إلى البرنامج الحقيقي</Link> : <span>يزيلها مدير البرنامج</span>}</div>;
 }
 
 type H = { id: number; author: string; note: string; lines: string[]; created_at: string; to: string };

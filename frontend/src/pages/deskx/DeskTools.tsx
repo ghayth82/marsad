@@ -99,6 +99,7 @@ type Suspect = { text: string; why: string; suggestion: string };
 type Entry = { id: number; text: string; status: string; at: string; date: string; suspects?: Suspect[] };
 type Event = { id: number; title: string; kind: string; kind_ar: string; status: string; known: string; unknown: string; public: boolean;
   public_path: string; created: string; counts: Record<string, number>; links?: CrisisLink[]; entries?: Entry[];
+  rules?: { keywords: string[]; places: string[]; since: string };
   summary?: { approved: boolean; known: string; unknown: string; stale: boolean; suspects: Suspect[] } };
 
 export function Crisis() {
@@ -110,7 +111,7 @@ function CrisisList() {
   const nav = useNavigate();
   const l = useLoad(() => api<{ events: Event[]; kinds: Record<string, string> }>("/api/crisis"), []);
   const [title, setTitle] = useState("");
-  const [kind, setKind] = useState("storm");
+  const [kind, setKind] = useState("");  // «اختر…»: لا نوع افتراضي (كان «عاصفة» لانهيار جسر، r5 #7)
   const [m, setM] = useState<M>(null);
   const [busy, submit] = useSubmit();
   const create = (e: React.FormEvent) => { e.preventDefault(); void submit(async () => {
@@ -123,8 +124,9 @@ function CrisisList() {
       <form onSubmit={create} className="row" style={{ gap: 8, flexWrap: "wrap" }}>
         <input className="inp" style={{ flex: "1 1 220px" }} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="منخفض 24 كانون الأول" aria-label="اسم الحدث" />
         <select className="inp" style={{ width: 170 }} value={kind} onChange={(e) => setKind(e.target.value)} aria-label="نوع الحدث">
+          <option value="">اختر النوع…</option>
           {Object.entries(l.data?.kinds ?? {}).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
-        <button className="btn pri" disabled={busy || title.trim().length < 3}>افتح غرفة الحدث</button>
+        <button className="btn pri" disabled={busy || title.trim().length < 3 || !kind}>افتح غرفة الحدث</button>
       </form>
       <Msg m={m} />
       <LoadState l={l} what="الأحداث" />
@@ -166,7 +168,11 @@ function CrisisRoom({ id }: { id: number }) {
     <div style={PAGE} data-crisis-room>
       <section className="card">
         <div className="row"><h2 className="f">{e.title}</h2><span className={`pill ${e.status === "active" ? "p-ac" : "p-n"}`}>{e.status === "active" ? "جارٍ" : "انتهى"}</span></div>
-        <span className="mu">{e.kind_ar} · فُتح {e.created} · <Link to="/crisis">كل الأحداث</Link></span>
+        <span className="mu">
+          <select className="inp" style={{ width: 170, height: 30, display: "inline-block" }} value={e.kind} aria-label="نوع الحدث" data-crisis-kind
+            onChange={(x) => put({ kind: x.target.value }, "غُيّر نوع الحدث.")}>
+            {Object.entries(CRISIS_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+          {" "}· فُتح {e.created} · <Link to="/crisis">كل الأحداث</Link></span>
         <div className="two">
           <label className="fld">ما نعرفه (مؤكد)
             <textarea className="inp" rows={4} value={known ?? e.known} onChange={(x) => setKnown(x.target.value)} aria-label="ما نعرفه" /></label>
@@ -190,6 +196,7 @@ function CrisisRoom({ id }: { id: number }) {
           <button className="btn sm" style={{ alignSelf: "flex-start" }} onClick={() => navigator.clipboard?.writeText(handover).then(() => setM({ k: "ok", t: "نُسخ التسليم." }), () => undefined)}>انسخ التسليم</button></>}
         <Msg m={m} />
       </section>
+      <CrisisRules id={id} e={e} busy={busy} put={put} onAdded={(x) => setE(x)} />
       <section className="card" aria-label="مواد الحدث">
         <h2>مواد الحدث</h2>
         <div className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "end" }}>
@@ -302,6 +309,7 @@ export function Election() {
           <span className="mu" style={{ fontSize: 12 }}>الحقيقة أولًا، دون عدّ للأحكام لكل مرشح. يراجعها المحرّر قبل النشر.</span></>}
         <Msg m={m} />
       </section>
+      {can("verdicts.approve") && <CoverageBalance />}
       <section className="card" aria-label="مناظرة أو مؤتمر">
         <h2>مناظرة أو مؤتمر انتخابي</h2>
         <span className="mu">جلسة مباشرة كل شائعة تُسجَّل منها تحمل اسم المتحدث وتُربط به.</span>
@@ -483,11 +491,71 @@ export function LegalRegister() {
       </section>
       <section className="card" aria-label="حق الرد">
         <h2>حق الرد: تواصل لم يُسجَّل</h2>
-        <span className="mu">شائعات حكمها «مفبرك» أو «مضلل» وصاحبها معروف بالاسم، ولم يُسجَّل تواصل معه.</span>
+        <span className="mu">شائعات حكمها «خطأ» أو «مفبرك» أو «مضلل» وصاحبها معروف بالاسم، ولم يُسجَّل تواصل معه.</span>
         <LoadState l={r} what="القائمة" />
         {r.data?.claims.map((c) => <Link key={c.id} to={c.link} className="row" style={{ textDecoration: "none" }}><span className="f">{c.text}<br /><span className="mu">{c.speaker} · {c.label}</span></span></Link>)}
         {r.data && !r.data.claims.length && <span className="mu">لا شيء ينتظر.</span>}
       </section>
     </div>
+  );
+}
+
+const CRISIS_KINDS: Record<string, string> = { disaster: "كارثة", war: "حرب أو نزاع", storm: "عاصفة أو منخفض", quake: "زلزال",
+  attack: "هجوم أو حادث أمني", other: "حدث آخر" };
+type Sug = { kind: string; ref_id: number; title: string; link: string; why: string[] };
+
+/** «يجمع الحدث وحده» (r5 #7): كلمات وأماكن ونافذة زمنية؛ ما يطابقها من شائعات وأخبار وبلاغات يُقترح، ويُضاف بضغطة. لا يُضاف شيء وحده. */
+function CrisisRules({ id, e, busy, put, onAdded }: { id: number; e: Event; busy: boolean; put: (body: object, ok?: string) => void; onAdded: (e: Event) => void }) {
+  const [kw, setKw] = useState((e.rules?.keywords ?? []).join("، "));
+  const [pl, setPl] = useState((e.rules?.places ?? []).join("، "));
+  const [sug, setSug] = useState<{ claim: Sug[]; item: Sug[]; tip: Sug[] } | null>(null);
+  const [err, setErr] = useState("");
+  const load = () => api<{ claim: Sug[]; item: Sug[]; tip: Sug[] }>(`/api/crisis/${id}/suggestions`).then(setSug).catch(() => setSug(null));
+  useEffect(() => { void load(); }, [id, e.rules?.keywords?.join(","), e.rules?.places?.join(",")]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const add = async (s: Sug) => {
+    setErr("");
+    try { onAdded(await api<Event>(`/api/crisis/${id}/links`, { method: "POST", body: { kind: s.kind, ref_id: s.ref_id } })); void load(); }
+    catch (x) { setErr((x as Error).message); }
+  };
+  const all = sug ? [...sug.claim, ...sug.item, ...sug.tip] : [];
+  const kindAr: Record<string, string> = { claim: "شائعة", item: "خبر", tip: "بلاغ" };
+  return (
+    <section className="card" aria-label="الجمع التلقائي" data-crisis-rules>
+      <h2>ما يطابق الحدث</h2>
+      <span className="mu">اكتب كلمات الحدث وأماكنه (بفاصلة). ما يُسجَّل أو يُرصد بعد فتح الحدث ويطابقها يظهر هنا اقتراحًا، تضيفه بضغطة. لا يُضاف شيء وحده.</span>
+      <div className="two">
+        <label className="fld">كلمات الحدث<input className="inp" value={kw} onChange={(x) => setKw(x.target.value)} placeholder="جسر عبدون، انهيار" aria-label="كلمات الحدث" /></label>
+        <label className="fld">الأماكن (اختياري، شرط إضافي)<input className="inp" value={pl} onChange={(x) => setPl(x.target.value)} placeholder="عمّان" aria-label="أماكن الحدث" /></label>
+      </div>
+      <button type="button" className="btn sm" style={{ alignSelf: "flex-start" }} disabled={busy}
+        onClick={() => put({ rules: { keywords: kw, places: pl, since: e.rules?.since ?? "" } }, "حُفظت كلمات الحدث.")} data-crisis-rules-save>احفظ الكلمات</button>
+      {err && <div className="msg err" role="alert">{err}</div>}
+      {sug && !all.length && (e.rules?.keywords?.length ?? 0) > 0 && <span className="mu">لا جديد يطابق الكلمات الآن.</span>}
+      {all.map((s) => (
+        <div key={`${s.kind}-${s.ref_id}`} className="row" data-crisis-suggestion>
+          <span className="f"><span className="pill p-n">{kindAr[s.kind]}</span> <Link to={s.link}>{s.title}</Link><br /><span className="mu">يطابق: {s.why.join("، ")}</span></span>
+          <button type="button" className="btn sm" onClick={() => add(s)}>أضفه إلى الحدث</button>
+        </div>))}
+    </section>
+  );
+}
+
+type Bal = { rows: { group: string; registered: number; checked: number; share: number }[]; total: number; note: string; warning: string; season: string };
+
+/** «توازن التغطية» (r5 #11): للمحرّر وحده، للمراجعة الذاتية. عدد ما سُجّل وما حُسم لكل قائمة أو حزب، دون أحكام ولا أسماء أشخاص. لا يُنشر ولا يُصدَّر. */
+function CoverageBalance() {
+  const [b, setB] = useState<Bal | null>(null);
+  useEffect(() => { api<Bal>("/api/election/balance").then(setB).catch(() => setB(null)); }, []);
+  if (!b) return null;
+  return (
+    <section className="card" aria-label="توازن التغطية" data-coverage-balance>
+      <h2>توازن التغطية</h2>
+      <span className="mu">{b.note}</span>
+      {b.warning && <div className="msg warn" role="status">{b.warning}</div>}
+      {!b.rows.length ? <span className="mu">لا شائعات مربوطة بمتحدثين بعد في هذا الموسم.</span> : <div className="tw"><table>
+        <thead><tr><th>القائمة أو الحزب</th><th>سُجّلت</th><th>حُسمت</th><th>النسبة من المسجّل</th></tr></thead>
+        <tbody>{b.rows.map((r) => <tr key={r.group}><td>{r.group}</td><td>{r.registered}</td><td>{r.checked}</td><td>{r.share}٪</td></tr>)}</tbody>
+      </table></div>}
+    </section>
   );
 }

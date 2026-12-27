@@ -4,6 +4,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { OutHints, PrivacyGate, noteCopied, type PublicPrivacy } from "./PublicOut";
+import { PublishPrompt } from "../pages/claims/DuplicatesPanels";
+
+const REPLY_KINDS = ["whatsapp", "x"];
 
 type R = { label: string; whatsapp: string; x: string; x_len: number; link: string; link_hint?: string; org_setup?: string;
   private_people: boolean; privacy?: PublicPrivacy };
@@ -32,6 +35,7 @@ export function ReplyTemplates({ cid, compact }: { cid: number; compact?: boolea
       {blocked && <span className="mu" data-copy-blocked>النسخ بعد «راجعتُ الخصوصية».</span>}
       {copied && !copied.startsWith("manual") && <div className="msg ok" role="status">نُسخ.</div>}
       {copied.startsWith("manual") && <div className="msg warn" role="status">انسخ النص من المربع يدويًا.</div>}
+      <PublishPrompt cid={cid} kinds={REPLY_KINDS} />
     </section>
   );
 }

@@ -15,6 +15,7 @@ import { isLearner, visiblePermissions } from "../nav";
 import { TrainingHome } from "./training/TrainingHome";
 import { FirstCheckBanner } from "../components/FirstCheckBanner";
 import { WhatsNew } from "../components/WhatsNew";
+import { CrisisBanner } from "../components/CrisisBanner";
 
 type Task = { id: number; text: string; priority: string; priority_ar: string; overdue: boolean; due_at: string | null };
 
@@ -35,7 +36,7 @@ type Dash = {
   rising_stories?: { id: number; title: string; outlets: number; new_items: number; link: string }[];
   new_rumors?: { items: { id: number; text: string; link: string }[]; count: number; returns: { id: number; text: string; link: string }[] };
   alerts?: { id: number; kind: string; text: string; at: string; read: boolean; link?: string; external?: boolean }[];
-  sources_status?: { ok: number; error: number; new: number; paused: number; total: number; broken: { id: number; title: string; error: string }[] };
+  sources_status?: { ok: number; error: number; new: number; paused: number; total: number; stopped?: number; broken: { id: number; title: string; error: string }[] };
   daily_brief?: { id: number; created_at: string; text: string } | null;
   my_cases?: { id: number; title: string; link: string }[];
   my_tasks?: { tasks: Task[]; review: Task[] };
@@ -85,9 +86,11 @@ export function Dashboard() {
           : <Empty t="لا تنبيهات. يصلك هنا توقف مصدر أو عودة شائعة أو مهمة جديدة." />;
       case "sources_status":
         return d.sources_status ? (<>
-          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><span className="pill p-n">{countAr(d.sources_status.total, { ...W.source, zero: "لا مصادر بعد" })}</span>{d.sources_status.total > 0 && <span className="pill p-ok">تعمل: {d.sources_status.ok}</span>}{d.sources_status.error > 0 && <span className="pill p-bad">متوقفة: {d.sources_status.error}</span>}{d.sources_status.new > 0 && <span className="pill p-n">بانتظار أول فحص: {d.sources_status.new}</span>}</div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}><span className="pill p-n">{countAr(d.sources_status.total, { ...W.source, zero: d.sources_status.stopped ? "لا مصادر تعمل" : "لا مصادر بعد" })}</span>{d.sources_status.total > 0 && <span className="pill p-ok">تعمل: {d.sources_status.ok}</span>}{d.sources_status.error > 0 && <span className="pill p-bad">متوقفة: {d.sources_status.error}</span>}{d.sources_status.new > 0 && <span className="pill p-n">بانتظار أول فحص: {d.sources_status.new}</span>}</div>
           {d.sources_status.broken.map((s) => <div key={s.id} className="row"><span className="f mu" style={{ fontSize: 12 }}>{s.title}: {s.error}</span></div>)}
-          {!d.sources_status.total && <Link to="/sources">أضف مصادر</Link>}
+          {!!d.sources_status.stopped && <span className="pill p-n" data-sources-stopped>موقوفة يدويًا: {d.sources_status.stopped}</span>}
+          {!d.sources_status.total && (perms.has("sources.manage") ? <Link to="/sources">أضف مصادر</Link>
+            : <span className="mu">اطلب مصدرًا من المحرّر.</span>)}
         </>) : <Empty t="لا صلاحية رصد." />;
       case "daily_brief":
         return d.daily_brief ? <><p style={{ whiteSpace: "pre-wrap", fontSize: 13 }}>{d.daily_brief.text}</p><Link to={`/reports/${d.daily_brief.id}`}>الموجز كاملًا</Link></>
@@ -113,6 +116,7 @@ export function Dashboard() {
   };
   return (
     <>
+      <CrisisBanner />
       <SmartInput />
       {/* «ماذا تريد أن تفعل؟» ومعها خطوات «ابدأ من هنا» تحت صندوق الإدخال مباشرة: دعوة واحدة واضحة للعمل */}
       <Goals onTour={() => nav("/?tour=1")} />

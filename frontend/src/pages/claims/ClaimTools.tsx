@@ -8,6 +8,9 @@ import "../../styles/export.css";
 import { fmtDateAr, fmtDateTimeAr } from "../../lib/i18n";
 import { SIZE_AR, amberFor, cardDims, dataUrlBytes, drawWide, loadImage, overlay, pngWithText, type CardOpts, type CardSize } from "./cardExtras";
 import { layoutFooter, safeZone } from "./cardLayout";
+import { PublishPrompt } from "./DuplicatesPanels";
+
+const CARD_KINDS = ["square", "story", "share"];
 
 export type FactCheck = { checked_at: string; configured: boolean; error: string; note?: string;
   global: { claim: string; claimant: string; publisher: string; rating: string; date: string; url: string; title: string }[];
@@ -112,7 +115,7 @@ const GRADE_PLAIN: Record<string, string> = { "قاطع": "أدلة حاسمة",
 /** لون الحكم بمعناه، ثابت في كل الأنماط: الكاذب أحمر، الصحيح أخضر، وما بينهما كهرماني. */
 export function verdictColor(label: string): { bg: string; fg: string; tone: "bad" | "ok" | "mid" } {
   const l = label.replace(/[\u064B-\u0652]/g, "");
-  if (/مفبرك|كاذب|مضلل|زائف|ملفق/.test(l)) return { bg: l.includes("مضلل") ? "#C2410C" : "#B42318", fg: "#FFFFFF", tone: "bad" };
+  if (/مفبرك|خطأ|خاطئ|كاذب|مضلل|زائف|ملفق/.test(l)) return { bg: l.includes("مضلل") ? "#C2410C" : "#B42318", fg: "#FFFFFF", tone: "bad" };
   if (/جزئي|غير مثبت|غير مؤكد|ناقص|يحتاج سياق/.test(l)) return { bg: "#B45309", fg: "#FFFFFF", tone: "mid" };
   if (/صحيح/.test(l)) return { bg: "#15803D", fg: "#FFFFFF", tone: "ok" };
   return { bg: "#475569", fg: "#FFFFFF", tone: "mid" };
@@ -306,8 +309,9 @@ export function ResultCard({ cid, extra }: { cid: number; extra?: (d: CardData, 
       {blocked && <span className="mu" data-copy-blocked>النسخ والتنزيل بعد «راجعتُ الخصوصية».</span>}
       {copied === "ok" && <div className="msg ok" role="status">نُسخ النص. الصقه في واتساب أو أي محادثة.</div>}
       {copied === "manual" && <div className="share-text" aria-label="نص المشاركة">{shareText(d, link)}</div>}
+      <PublishPrompt cid={cid} kinds={CARD_KINDS} />
       {!blocked && extra?.(d, link, probe.current ?? undefined)}
-      <span className="mu">لون الحكم بمعناه: الأحمر للمفبرك والمضلل، الأخضر للصحيح، والكهرماني لما بينهما. لأحكام الشائعات المعتمدة فقط.</span>
+      <span className="mu">لون الحكم بمعناه: الأحمر للخطأ والمفبرك والمضلل، الأخضر للصحيح، والكهرماني لما بينهما. لأحكام الشائعات المعتمدة فقط.</span>
     </section>
   );
 }

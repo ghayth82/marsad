@@ -10,6 +10,7 @@ import { LessonPage, Lessons } from "./Lessons";
 import { Sandbox, SandboxEdit } from "./Sandbox";
 import { KeyPointsEditor, MaterialPanel, type ExerciseView } from "./parts";
 import "../../styles/training.css";
+import { VERDICT_LABELS } from "../../lib/verdicts";
 
 type Ex = ExerciseView & { id: number; title: string; level: string; instructions: string; labels: string[]; grades: string[];
   answer?: { label: string; grade: string; key_points: string[]; explanation: string }; submissions: Sub[] };
@@ -202,7 +203,7 @@ function NewExercise({ onDone }: { onDone: (id: number) => void }) {
       onDone(r.id);
     } catch (x) { setErr((x as Error).message); }
   }); };
-  const L = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"], G = ["قاطع", "مؤشر قوي", "لا يكفي"];
+  const L = VERDICT_LABELS, G = ["قاطع", "مؤشر قوي", "لا يكفي"];
   return (
     <form className="card" onSubmit={go} style={{ display: "flex", flexDirection: "column", gap: 6 }} aria-label="تمرين جديد">
       <h2>تمرين جديد</h2>

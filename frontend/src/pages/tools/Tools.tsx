@@ -71,6 +71,13 @@ export function Tools() {
         <Route path="promises" element={guard("promises", <Promises />)} />
         <Route path="transcripts/:id?" element={guard("transcripts", <Transcripts />)} />
         <Route path="archive" element={guard("archive", <Archive />)} />
+        {/* مسار فرعي غير معروف (/tools/tipline): «الصفحة غير موجودة» وروابط الأدوات، لا شاشة فارغة (r5 #17) */}
+        <Route path="*" element={<section className="card" aria-label="الصفحة غير موجودة" data-notfound>
+          <h2>الصفحة غير موجودة</h2>
+          <span className="mu">هذا الرابط لا يقود إلى أداة. اختر من الأدوات:</span>
+          <div className="smart-actions">{tabs.map((t) => <Link key={t.to} className="btn sm" to={`/tools/${t.to}`}>{t.ar}</Link>)}
+            <Link className="btn sm" to="/tools">كل الأدوات</Link></div>
+        </section>} />
       </Routes>
     </div>
   );

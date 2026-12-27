@@ -4,11 +4,12 @@ import { useCan } from "../../session";
 import { fmtDateTimeAr } from "../../lib/i18n";
 import type { Batch, EngineT, Item, Output, Run } from "./types";
 import { moneyAr, pct, taskName } from "./types";
+import { VERDICT_LABELS, isFalseLabel } from "../../lib/verdicts";
 
-const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
+const LABELS = VERDICT_LABELS;
 const EVIDENCE = ["قاطع", "مؤشر قوي", "لا يكفي"];
 const pillFor = (label?: string) =>
-  label === "صحيح" ? "p-ok" : label === "مضلل" || label === "مفبرك" ? "p-bad" : label === "صحيح جزئيًا" ? "p-warn" : "p-n";
+  label === "صحيح" ? "p-ok" : isFalseLabel(label) ? "p-bad" : label === "صحيح جزئيًا" ? "p-warn" : "p-n";
 const STATUS: Record<Run["status"], string> = {
   ok: "", error: "لم يُجب هذه المرة. حاول ثانية بعد قليل.",
   invalid: "أجاب بصيغة غير مفهومة، فلم نعتمد جوابه.", limit: "توقف لأنه بلغ حد الإنفاق الشهري.",

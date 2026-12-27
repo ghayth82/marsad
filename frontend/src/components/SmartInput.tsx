@@ -11,6 +11,7 @@ import "../styles/intake.css";
 import { RumorReturn } from "./RumorReturn";
 import { SeenBefore, type SeenMatch } from "./SeenBefore";
 import { COUNTRIES } from "../lib/countries";
+import { DenialNotice, SimilarWarning, firstSimilar, type IntakeCheck, type SimilarRow } from "./IntakeGuard";
 
 /** بصمة SHA-256 لملف كبير يُرسل منه جزء للتعرّف فقط: «شوهدت من قبل» تحتاج بصمة الملف كله. */
 async function sha256Hex(f: File): Promise<string> {
@@ -178,7 +179,7 @@ type Action = { id: string; label: string; hint: string };
 type Parsed = { clean: string; links: string[]; phones: string[]; dates: string[]; whatsapp: { sender: string; time: string | null; messages: number } | null; removed: string[]; first_seen: string | null };
 type Detect = { kind: string; label: string; details: string[]; actions: Action[]; hidden: string[]; url?: string; urls?: string[]; text?: string; parsed?: Parsed;
   filename?: string; size?: number; table?: { links: number }; seen_before?: SeenMatch[] };
-type Similar = { id: number; text: string; score: number; verdict: string | null; link: string };
+type Similar = SimilarRow;
 type Case = { id: number; title: string; access: string };
 
 const SAMPLE = 6 * 1024 * 1024;
@@ -206,6 +207,7 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
   const [newCase, setNewCase] = useState("");
   const [pendingClaim, setPendingClaim] = useState<{ text: string; url: string; item: number | null } | null>(null);
   const [similar, setSimilar] = useState<Similar[]>([]);
+  const [intake, setIntake] = useState<IntakeCheck | null>(null);
   const [cases, setCases] = useState<Case[] | null>(null);
   const [caseId, setCaseId] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
@@ -258,12 +260,21 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
   };
 
   /** يسجّل الادّعاء. من رابط: الجملة نص الادّعاء، والرابط يُحفظ رابطَ مصدره (أو تُربط المادة المرصودة نفسها). */
-  const createClaim = async (body: string, skipSimilar = false, src?: { url: string; item: number | null }) => {
+  // قبل الحفظ (E2، E3): الشبيهة بصاحبها وحالتها، أو النفي الرسمي؛ لا يُحفظ شيء حتى يختار الصحفي
+  const createClaim = async (body: string, skipSimilar = false, src?: { url: string; item: number | null },
+    choice: "" | "independent" | "join" = "", denial?: { text: string; body: string }) => {
     if (!skipSimilar) {
-      const s = await api<{ similar: Similar[] }>(`/api/claims/similar?${new URLSearchParams({ text: body })}`);
-      if (s.similar.length) { setSimilar(s.similar); setPendingClaim(src ? { text: body, ...src } : null); setPanel("similar"); return; }
+      const { row, check } = await firstSimilar(body);
+      if (row || check?.denial) {
+        setIntake(check); setSimilar(row ? [row] : []); setPendingClaim({ text: body, url: src?.url ?? "", item: src?.item ?? null }); setPanel("similar");
+        return;
+      }
     }
-    const c = await api<{ id: number }>("/api/claims", { method: "POST", body: { text: body, ...(src?.item ? { item_id: src.item } : {}) } });
+    const c = await api<{ id: number; joined?: boolean; message?: string }>("/api/claims", { method: "POST", body: {
+      text: body, ...(src?.item ? { item_id: src.item } : {}),
+      ...(choice ? { on_similar: choice, similar_id: similar[0]?.id, ...(src?.url ? { version_url: src.url } : {}) } : {}),
+      ...(denial ? { denial_text: denial.text, denial_body: denial.body } : {}) } });
+    if (c.joined) { dataChanged(); nav(`/claims/${c.id}`, { state: { notice: c.message } }); return; }
     if (src?.url && !src.item) {
       await api(`/api/claims/${c.id}/evidence`, { method: "POST", body: { kind: "link", title: "رابط المصدر الذي وردت فيه الشائعة", url: src.url } }).catch(() => {});
     }
@@ -423,16 +434,19 @@ export function SmartInput({ initialText = "", initialFile = null }: { initialTe
         </div>
       )}
 
-      {panel === "similar" && (
-        <div className="msg warn similar-warn" role="alert">
-          <b>شائعة مشابهة موجودة: «{similar[0]?.text}»{similar[0]?.verdict ? ` (الحكم: ${similar[0].verdict})` : ""}</b>
-          <div className="smart-actions">
-            <Link className="btn pri" to={similar[0]?.link ?? "/rumors"}>افتحها</Link>
-            <button type="button" className="btn" disabled={!!busy}
-              onClick={() => run("rumor", () => pendingClaim ? createClaim(pendingClaim.text, true, pendingClaim) : createClaim(det?.text ?? text, true))}>سجّلها رغم ذلك</button>
-          </div>
-          {similar.length > 1 && <span className="mu">وغيره: {similar.slice(1).map((s) => <Link key={s.id} to={s.link} style={{ marginInlineEnd: 8 }}>{s.text.slice(0, 60)}</Link>)}</span>}
-        </div>
+      {panel === "similar" && pendingClaim && intake?.denial && (
+        <DenialNotice d={intake.denial} matches={intake.denial_matches ?? []} busy={!!busy}
+          onAddEvidence={(id) => run("rumor", async () => {
+            await api(`/api/claims/${id}/denial-evidence`, { method: "POST", body: { text: pendingClaim.text, body: intake.denial!.body } });
+            dataChanged(); nav(`/claims/${id}`, { state: { notice: `أُضيف النفي دليلًا «بيان رسمي» للشائعة #${id}؛ لم تُسجَّل شائعة جديدة.` } });
+          })}
+          onUseCirculating={(circ) => run("rumor", () => createClaim(circ, true, undefined, "", { text: pendingClaim.text, body: intake.denial!.body }))} />
+      )}
+      {panel === "similar" && pendingClaim && !intake?.denial && similar[0] && (
+        <SimilarWarning row={similar[0]} busy={!!busy}
+          onJoin={() => run("rumor", () => createClaim(pendingClaim.text, true, pendingClaim, "join"))}
+          onIndependent={() => run("rumor", () => createClaim(pendingClaim.text, true, pendingClaim, "independent"))}
+          onCancel={() => setPanel("")} />
       )}
       {panel === "claim" && det?.url && (
         <form className="smart-claim" aria-label="جملة الشائعة" onSubmit={(e) => {

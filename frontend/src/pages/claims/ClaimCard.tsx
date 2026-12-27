@@ -38,6 +38,8 @@ import { PlanPanel } from "../agents/PlanPanel";
 import { approveHowwe, WillPublish } from "./WillPublish";
 import { ChecklistToggle, MORE_EVT, boxState, BOX_TITLE, type BoxState } from "./ActionBox";
 import "../../styles/card-ui.css";
+import { VERDICT_LABELS } from "../../lib/verdicts";
+import { DuplicatePanels, PublicationLog, type EditorialView } from "./DuplicatesPanels";
 
 type V = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number; approved_at: string | null; created_at: string; self_approved?: boolean };
 type Proposal = { id: number; label: string; sublabel?: string; evidence_grade: string; explanation: string; status: string; author_id: number | null; created_at: string | null; note: string;
@@ -58,7 +60,7 @@ type Full = ClaimRow & { speaker: string; first_item: { id: number; title: strin
   why_chosen: { text?: string; at?: string }; why_prefill: string; claimant_contact: Record<string, string>;
   statement: { text?: string; approved?: boolean; batch_id?: number | null; approved_at?: string } };
 
-const LABELS = ["صحيح", "صحيح جزئيًا", "مضلل", "مفبرك", "غير مؤكد"];
+const LABELS = VERDICT_LABELS;
 const GRADES = ["قاطع", "مؤشر قوي", "لا يكفي"];
 const CONF: [string, string][] = [["public", "يُذكر علنًا"], ["described", "يُوصف دون اسم"], ["internal", "داخلي فقط"]];
 // دور الرابط (r2 B1): «أصل الشائعة» لا يُرسَل إليه القارئ أبدًا، فلا يكسب الموقع المضلِّل زيارات ولا روابط
@@ -216,6 +218,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
           <ActionMsg msg={msg} at="title" />
           {reopened && <div className="msg warn" role="status" data-reopened>{reopened}</div>}
           <RumorReturn claimId={c.id} />
+          <DuplicatePanels c={c as unknown as { id: number } & EditorialView} onDone={load} />
           <SeenBefore matches={(c as { seen_before_media?: SeenMatch[] }).seen_before_media} compact />
         </section>
 
@@ -389,6 +392,7 @@ function Card({ id: idProp }: { id?: string } = {}) {
             {c.has_approved && can("training.copy") && <CopyToTraining cid={c.id} />}
           </> },
           { key: "publish", label: "النشر", body: <>
+            {c.has_approved && worker && <PublicationLog cid={c.id} initial={(c as unknown as EditorialView).publications} />}
             {c.has_approved && worker && <ReachPanel cid={c.id} canSend={can("verdicts.approve")} />}
             {c.has_approved && worker && <ImpactPanel cid={c.id} />}
             {approved && worker ? <ResultCard cid={c.id} extra={(d, link, el) => <BundleButton cid={c.id} render={async () => ({ ...(await cardImages(d, link, el)), link })} />} />
