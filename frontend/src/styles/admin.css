@@ -44,3 +44,4 @@
   .adm .tabs a{flex:none}
 }
 .adm-card > .row{flex-wrap:nowrap;align-items:flex-start}
+.adm-card,.adm-card li,.adm-card span{overflow-wrap:anywhere;min-width:0}

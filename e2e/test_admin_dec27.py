@@ -128,7 +128,7 @@ def main() -> int:
         expect(mp.get_by_role("heading", name="إضافة مستخدم")).to_be_visible()
         mp.get_by_role("link", name="› الإدارة").click()
         expect(mp).to_have_url(re.compile(r"/admin$"))
-        for path in ("/admin/data/backup", "/admin/system/health", "/admin/features", "/admin/setup"):
+        for path in ("/admin", "/admin/data/backup", "/admin/system/health", "/admin/features", "/admin/setup"):
             mp.goto(f"{BASE}{path}")
             mp.wait_for_timeout(800)
             wide = mp.evaluate("document.documentElement.scrollWidth > window.innerWidth + 2")
