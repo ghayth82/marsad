@@ -1,6 +1,7 @@
 """H5 (24 ديسمبر): أداء الإحصاءات والرادار — لوحات منفصلة، تفصيل بالمرجع، حساب مسبق للمحافظات،
 ذاكرة قصيرة تُبطلها البيانات الجديدة، ومرشّح ترحيلات واحد."""
 
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -218,7 +219,9 @@ def test_stats_budget_with_thousands_of_items(admin):
         t = time.time()
         assert admin.get(f"/api/stats/panel/{name}", params={"days": 30}).json()["cached"] is True
         warm = time.time() - t
-        assert cold < 3 and warm < 0.5, (name, cold, warm)
+        # تحت قياس التغطية في CI يتباطأ كل سطر Python بضعفين أو ثلاثة: الحد نفسه مضاعفًا (على جهاز عادي نحو نصف ثانية)
+        limit = 6 if "coverage" in sys.modules else 3
+        assert cold < limit and warm < 0.5, (name, cold, warm)
     src = admin.get("/api/stats/panel/sources", params={"days": 30, "limit": 50}).json()["sources"]
     assert len(src["outlets"]) == 50 and src["total"] >= 250
     t = time.time()
