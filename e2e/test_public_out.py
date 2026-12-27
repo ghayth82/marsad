@@ -106,7 +106,7 @@ def main() -> int:
         expect(page.get_by_text("123 4567")).to_have_count(0)
         expect(sp.get_by_role("button", name="أظهر الرقم", exact=False)).to_have_count(0)
         # المدير: من يرى
-        page.goto(f"{BASE}/admin/privacy")
+        page.goto(f"{BASE}/admin/security/privacy")
         adm = page.locator("[data-senders-admin]")
         expect(adm).to_be_visible()
         adm.get_by_label("المدير والمحرّرون").check()
@@ -123,7 +123,7 @@ def main() -> int:
         expect(page.locator("[data-senders]")).to_contain_text("+962 79 123 4567")
 
         # ---- ما يخرج إلى الشركاء
-        page.goto(f"{BASE}/admin/api")
+        page.goto(f"{BASE}/admin/connect/api")
         pp = page.locator("[data-partner-preview]")
         expect(pp).to_contain_text(f"#{cid}")
         pp.get_by_role("button", name="ما يراه الشريك").first.click()

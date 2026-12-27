@@ -95,6 +95,8 @@ export function Goals({ onTour }: { onTour?: () => void }) {
         {showStart && <button className="btn sm" onClick={hide} data-hint="أخفِ علامات البداية. الجولة تبقى متاحة من «الدليل».">أخفِ علامات البداية</button>}
       </div>
       {showStart && <span className="mu" data-start>ابدأ من هنا: علامة ✓ على كل خطوة تنجزها بنفسك. {guided && can("claims.create") ? "بطاقات التحقق تأخذك خطوة بخطوة في «وضع المهمة»." : ""}</span>}
+      {showStart && g && g.claims === 0 && (can("users.manage") || can("system.manage")) && (  // r2 P2-8: التجربة على بيانات مخترعة من الرئيسية الفارغة
+        <span className="mu" data-try-sample>تريد أن ترى البرنامج ممتلئًا قبل عملكم الحقيقي؟ <Link to="/admin/data/sample">جرّب على بيانات تجريبية</Link></span>)}
       <div className="goal-grid">
         {goals.map((x) => {
           const done = showStart && x.start && g ? (g[x.start] ?? 0) > 0 : false;

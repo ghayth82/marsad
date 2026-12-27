@@ -58,7 +58,7 @@ def main() -> int:
         expect(page.get_by_role("region", name="مُسند").get_by_text(text)).to_be_visible()
         page.screenshot(path=SHOTS / "120-workflow.png", full_page=True)
         # رمز وصول يظهر مرة واحدة ويعمل
-        page.goto(f"{BASE}/admin/api")
+        page.goto(f"{BASE}/admin/connect/api")
         page.get_by_label("الاسم").fill("نظام النشر التجريبي")
         page.get_by_role("button", name="إنشاء").click()
         tok = page.locator("code.blk").inner_text()

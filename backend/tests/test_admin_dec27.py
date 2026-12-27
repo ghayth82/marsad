@@ -45,7 +45,8 @@ def test_me_reports_hidden_paths_for_the_menu(admin):
     admin.put("/api/admin/features/mcp", json={"enabled": False})
     acc = admin.get("/api/me").json()["access"]
     assert set(acc["features_off"]) == {"investigations", "mcp"}
-    assert "/cases" in acc["features_hidden"] and "/foi" in acc["features_hidden"]
+    assert "/cases" in acc["features_hidden"] and "/story-builder" in acc["features_hidden"]
+    assert "/foi" not in acc["features_hidden"]  # جهات الاتصال وطلبات المعلومات تبقى
     assert "/admin/connect/mcp" in acc["features_hidden"]
     assert admin.get("/api/cases").status_code == 404
     assert admin.get("/api/admin/mcp").status_code == 404
@@ -155,3 +156,26 @@ def test_background_ticks_skip_disabled_features(admin, monkeypatch):
     monkeypatch.setattr("marsad.reach.audio.tick", lambda db: called.append(1) or {})
     assert tasks.audio_sources_tick(timestamp=0) == {"skipped": "feature_off"}
     assert not called
+
+
+def test_investigations_off_hides_case_action_in_intake(admin):
+    from marsad.api import intake
+    from marsad.models import User
+    from marsad.db import get_db
+
+    db = next(get_db())
+    try:
+        u = db.query(User).first()
+        assert any(a["id"] == "case" for a in intake._actions(u, ["case", "rumor"]))
+        admin.put("/api/admin/features/investigations", json={"enabled": False})
+        assert [a["id"] for a in intake._actions(u, ["case", "rumor"])] == ["rumor"]
+    finally:
+        db.close()
+
+
+def test_policy_links_point_to_new_admin_pages(admin):
+    from marsad.newsroom.policy import RULES
+
+    links = {r[0]: r[2] for r in RULES}
+    assert links["four_eyes"] == "/admin/team/approval"
+    assert links["public_pages"] == "/admin/public/pages"

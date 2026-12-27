@@ -480,7 +480,7 @@ export function SystemHealth() {
                   <b>{r.p95_ms} مللي ثانية (الأبطأ {r.max_ms})</b></div>
               ))}
             </section>
-            <HealthMore h={h} reload={load} />
+            <HealthMore h={h} reload={load} diag={false} />
             {h.indexes.length > 0 && (
               <section className="card" aria-label="أكبر الجداول والفهارس">
                 <h2>أكبر الجداول والفهارس</h2>

@@ -27,7 +27,7 @@ def main() -> int:
             assert ctx.request.post(f"{BASE}/api/setup", data=ADMIN, headers=H).ok
         else:
             assert ctx.request.post(f"{BASE}/api/auth/login", data=ADMIN, headers=H).ok
-        page.goto(f"{BASE}/admin/settings")
+        page.goto(f"{BASE}/admin/connect/services")  # «الربط والشركاء ← الخدمات الخارجية» (E5)
         card = page.get_by_label("موصلات التواصل")
         expect(card).to_contain_text("ينتظر مزوّدًا")
         row = card.locator("[data-platform='x']")

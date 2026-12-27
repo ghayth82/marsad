@@ -40,7 +40,7 @@ def main() -> int:
                                                                  if u["email"] == "leaving-e2e@example.com")
 
         # المساحة التجريبية (إن كان التثبيت بلا شائعات)، وإلا شائعات قليلة حقيقية للاختبار
-        page.goto(f"{BASE}/admin/newsroom")
+        page.goto(f"{BASE}/admin/data/sample")  # «البيانات والنسخ ← البيانات التجريبية» (E5)
         expect(page.get_by_role("heading", name="جرّب على بيانات تجريبية")).to_be_visible()
         sample = page.get_by_role("button", name="حمّل المساحة التجريبية")
         loaded = sample.is_enabled()
@@ -81,10 +81,10 @@ def main() -> int:
         expect(page.locator("[data-orphaned]")).to_have_count(0)
 
         # السياسة التحريرية وملف الاعتماد والأثر
-        page.goto(f"{BASE}/admin/newsroom/policy")
+        page.goto(f"{BASE}/admin/public/policy")
         expect(page.locator("[data-policy]")).to_contain_text("المراجعة الثنائية")
         page.screenshot(path=SHOTS / "k5-03-policy.png", full_page=True)
-        page.goto(f"{BASE}/admin/newsroom/accreditation")
+        page.goto(f"{BASE}/admin/public/accreditation")
         expect(page.locator("[data-accreditation]")).to_contain_text("يراجع الحكم غير كاتبه")
         page.screenshot(path=SHOTS / "k5-04-accreditation.png", full_page=True)
         page.goto(f"{BASE}/stats?tab=impact")
@@ -92,7 +92,7 @@ def main() -> int:
         page.screenshot(path=SHOTS / "k5-05-impact.png", full_page=True)
 
         # الشفافية المنظمة
-        page.goto(f"{BASE}/admin/transparency")
+        page.goto(f"{BASE}/admin/public/transparency")
         sec = page.locator("[data-transparency-structured]")
         sec.get_by_role("button", name="أضف ممولًا").click()
         sec.get_by_label("اسم الجهة").fill("مؤسسة مانحة تجريبية")
@@ -112,7 +112,7 @@ def main() -> int:
         m = browser.new_context(viewport={"width": 390, "height": 844}, locale="ar", storage_state=ctx.storage_state())
         mp = m.new_page()
         mp.on("pageerror", lambda e: errors.append(str(e)))
-        for path, name in (("/admin/newsroom", "k5-06-mobile-newsroom"), ("/tools/workflow", "k5-07-mobile-board")):
+        for path, name in (("/admin/data/sample", "k5-06-mobile-newsroom"), ("/tools/workflow", "k5-07-mobile-board")):
             mp.goto(f"{BASE}{path}")
             mp.wait_for_load_state("networkidle")
             mp.screenshot(path=SHOTS / f"{name}.png", full_page=True)

@@ -273,7 +273,7 @@ function SettingsSearch({ pages }: { pages: AdminPage[] }) {
   return (
     <div className="adm-search" role="search">
       <input className="inp" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="ابحث في الإعدادات: «تيليغرام»، «الطقس»…"
-        aria-label="ابحث في الإعدادات" aria-controls="adm-hits" aria-expanded={!!q.trim()}
+        aria-label="اعثر على إعداد" aria-controls="adm-hits" aria-expanded={!!q.trim()}
         onKeyDown={(e) => { if (e.key === "Enter" && hits[0]) go(hits[0].page, hits[0].label); if (e.key === "Escape") setQ(""); }} />
       {q.trim().length > 1 && (
         <ul id="adm-hits" className="adm-hits" aria-label="نتائج البحث في الإعدادات">

@@ -179,6 +179,22 @@ def _newsroom_cards(db: Session) -> list[dict]:
     """تنبيهات «غرفة الأخبار» القديمة (شائعات حساب موقوف، فجوة المناوبة، أهداف لم تتحقق) انتقلت إلى هنا."""
     out: list[dict] = []
     try:
+        from marsad.newsroom import offboard, sample, shifts
+
+        n = len(offboard.orphaned(db))
+        if n:
+            out.append({"key": "orphaned", "level": "warn", "title": "شائعات مُسندة لحساب موقوف", "text": f"عددها {n}. انقلها إلى زميل.",
+                        "count": n, "to": "/tools/workflow", "action": "لوحة سير العمل"})
+        gap = shifts.coverage_gap(db)
+        if gap:
+            out.append({"key": "shift_gap", "level": "warn", "title": "فجوة في المناوبة", "text": gap["text"],
+                        "to": "/admin/team/shifts", "action": "جدول المناوبة"})
+        if sample.state(db).get("active"):
+            out.append({"key": "sample", "level": "warn", "title": "المساحة التجريبية محمّلة", "text": "لا شيء فيها حقيقي. أزلها قبل العمل الحقيقي.",
+                        "to": "/admin/data/sample", "action": "البيانات التجريبية"})
+    except Exception:  # noqa: BLE001 — تنبيه إضافي: لا تفشل الصفحة لأجله
+        db.rollback()
+    try:
         from marsad.newsroom.impact import missed_twice
 
         missed = missed_twice(db)

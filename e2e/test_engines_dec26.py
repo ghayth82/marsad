@@ -88,7 +88,7 @@ def main() -> int:
             req.put(f"{BASE}/api/engines/prices/url", headers=H, data={"url": ""})
 
             # ---------- 3. قاموس المصطلحات في الإدارة ----------
-            page.goto(f"{BASE}/admin/glossary")
+            page.goto(f"{BASE}/admin/assistant/glossary")
             admin = page.locator("[data-glossary-admin]")
             expect(admin.get_by_role("heading", name="قاموس المصطلحات")).to_be_visible()
             expect(page.locator("[data-glossary-builtin]").get_by_text("لا يُترجم: الروابط")).to_be_visible()
@@ -133,7 +133,7 @@ def main() -> int:
             phone.request.post(f"{BASE}/api/auth/login", data=ADMIN, headers=H)
             pp = phone.new_page()
             pp.on("pageerror", lambda e: errors.append(str(e)))
-            pp.goto(f"{BASE}/admin/glossary")
+            pp.goto(f"{BASE}/admin/assistant/glossary")
             expect(pp.locator("[data-glossary-admin]").get_by_role("heading", name="قاموس المصطلحات")).to_be_visible()
             pp.screenshot(path=SHOTS / "192b-glossary-admin-390.png", full_page=True)
             pp.goto(f"{BASE}/engines/settings")

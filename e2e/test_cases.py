@@ -133,7 +133,7 @@ def main() -> int:
         assert "SHA-256" in text and "[وثيقة" not in text, text[:500]
         page.screenshot(path=SHOTS / "62-story-builder.png", full_page=True)
         # «أين ملفاتي؟»: مجلد لكل وظيفة باسمه العربي، ومسودة Word المصدَّرة حُفظت في «القصص»، وخيار تشفير الوثائق
-        page.goto(f"{BASE}/admin/settings")
+        page.goto(f"{BASE}/admin/data/storage")
         card = page.locator("section.card", has=page.get_by_role("heading", name="أين ملفاتي؟"))
         expect(card.locator(".row", has_text="التحقيقات")).to_contain_text("ملف")
         expect(card.locator(".row", has_text="القصص")).to_contain_text("ملف واحد")

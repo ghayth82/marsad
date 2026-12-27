@@ -105,7 +105,7 @@ def metrics(db: Session, s: datetime, e: datetime, ids: set[int] | None = None) 
         ("appeals", "اعتراضات وطلبات تصحيح", len(aps), str(len(aps)), "/rumors"),
         ("appeals_upheld", "اعتراضات قُبلت فصُحّح الحكم", sum(a.status == "upheld" for a in aps), str(sum(a.status == "upheld" for a in aps)), "/rumors"),
         ("appeals_on_time_pct", "رُدّ عليها في المهلة ٪", pct(len(on_time), len(decided)), f"{pct(len(on_time), len(decided))}٪" if decided else "—", "/rumors"),
-        ("page_views", "مشاهدات صفحات «كيف تحققنا»", views, str(views), "/admin/public"),
+        ("page_views", "مشاهدات صفحات «كيف تحققنا»", views, str(views), "/admin/public/pages"),
         ("self_approved", "أحكام اعتُمدت ذاتيًا", self_ap, str(self_ap), "/stats?tab=team"),
     ]
     if ids is None:
@@ -292,6 +292,6 @@ def run_monthly(db: Session, now: datetime | None = None) -> str | None:
     for u in db.scalars(select(User).where(User.is_active.is_(True))):
         if "users.manage" in effective_permissions(u):  # للمديرين وحدهم
             db.add(Notification(user_id=u.id, kind="report.management",
-                                text=f"📊 تقرير الإدارة لشهر {s.strftime('%m/%Y')} جاهز (نسخة في مجلد «التقارير»).\n/admin/newsroom/impact"))
+                                text=f"📊 تقرير الإدارة لشهر {s.strftime('%m/%Y')} جاهز (نسخة في مجلد «التقارير»).\n/admin/public/impact"))
     set_setting(db, MONTHLY_KEY, {**(get_setting(db, MONTHLY_KEY, {}) or {}), "last": s.strftime("%Y-%m"), "file": path or ""})
     return path

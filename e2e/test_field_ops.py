@@ -97,7 +97,7 @@ def main() -> int:
         c3.close()
 
         # 4) صحة النظام: الإصدار والتحديث والاتصال والصيانة والجهاز
-        page.goto(f"{BASE}/admin/health")
+        page.goto(f"{BASE}/admin/system/updates")  # الإصدار والاتصال والجهاز: «التحديث والجهاز» (E5)
         up = page.locator("[data-ops-update]")
         expect(up).to_be_visible(timeout=20000)
         expect(up.get_by_text("الإصدار الحالي")).to_be_visible()
@@ -125,7 +125,7 @@ def main() -> int:
         # 5) الهاتف 390
         m = browser.new_context(viewport={"width": 390, "height": 844}, storage_state=ctx.storage_state(), ignore_https_errors=INSECURE)
         mp = m.new_page()
-        mp.goto(f"{BASE}/admin/health")
+        mp.goto(f"{BASE}/admin/system/updates")
         expect(mp.locator("[data-ops-update]")).to_be_visible(timeout=20000)
         mp.screenshot(path=str(SHOTS / "k4-health-390.png"), full_page=True)
         mp.goto(f"{BASE}/field")

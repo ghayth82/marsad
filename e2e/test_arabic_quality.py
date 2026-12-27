@@ -64,7 +64,7 @@ def main() -> int:
         page.screenshot(path=SHOTS / "K3-03-card-dialect.png", full_page=True)
 
         # 5) صفحة «جودة التحليل العربي»: شغّل الفحص
-        page.goto(f"{BASE}/admin/quality")
+        page.goto(f"{BASE}/admin/assistant/quality")
         expect(page.get_by_role("heading", name="جودة التحليل العربي")).to_be_visible()
         page.get_by_role("button", name="شغّل الفحص").click()
         expect(page.locator("[data-task=dates]")).to_contain_text("100")

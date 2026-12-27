@@ -79,7 +79,7 @@ def main() -> int:
         page.goto(BASE)
         expect(page.locator("[data-banner=setup]")).to_be_visible()
         shot(page, "setup-1")
-        page.goto(f"{BASE}/admin/health#setup")
+        page.goto(f"{BASE}/admin/setup")
         wz = page.locator("[data-setup-wizard]")
         expect(wz).to_be_visible()
         wz.get_by_label("الاسم").fill("غرفة أخبار الشمال")

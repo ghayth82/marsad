@@ -33,7 +33,7 @@ BROADCAST: list[tuple[str, tuple[str, ...]]] = [
 FALLBACK = ("system.manage", "users.manage")  # نوع غير معروف: للمدراء
 
 # صفحة كل نوع حين لا يحمل نصه رابطًا
-DEFAULT_LINK = {"source.": "/sources", "backup.": "/admin/backup", "engine.": "/engines", "tip.": "/tools/tips",
+DEFAULT_LINK = {"source.": "/sources", "backup.": "/admin/data/backup", "engine.": "/engines", "tip.": "/tools/tips",
                 "promise.": "/tools/promises", "report.": "/reports", "campaign": "/rumors", "rumor.": "/rumors"}
 # مسارات قديمة تكتبها بعض الخدمات ← مسار الشاشة الفعلي
 ALIASES = {"/tips": "/tools/tips", "/promises": "/tools/promises", "/figures": "/tools/figures",

@@ -42,7 +42,7 @@ def main() -> int:
         page.on("pageerror", lambda e: errors.append(str(e)))
 
         # ---- حماية البيانات الشخصية
-        page.goto(f"{BASE}/admin/privacy")
+        page.goto(f"{BASE}/admin/security/privacy")
         expect(page.get_by_text("مراجعة محامٍ").first).to_be_visible()
         page.get_by_label("صاحب الطلب").fill("سامي العبدالله")
         page.get_by_role("button", name="سجّل الطلب").click()
@@ -54,8 +54,9 @@ def main() -> int:
         page.screenshot(path=SHOTS / "300-privacy.png", full_page=True)
 
         # ---- المراصد الشريكة والمطابقة بالمعنى
-        page.goto(f"{BASE}/admin/partners")
+        page.goto(f"{BASE}/admin/assistant/semantic")  # المطابقة بالمعنى صفحة في «المساعد الذكي» (E5)
         expect(page.get_by_role("heading", name="المطابقة بالمعنى (اللهجات والصياغات المختلفة)")).to_be_visible()
+        page.goto(f"{BASE}/admin/connect/partners")
         expect(page.get_by_text("مطفأ", exact=True)).to_be_visible()
         page.get_by_role("button", name="افتح الموجز").click()
         expect(page.get_by_text("الرمز يظهر مرة واحدة")).to_be_visible()
@@ -137,7 +138,7 @@ def main() -> int:
         assert phone.request.post(f"{BASE}/api/auth/login", data=ADMIN, headers=H).ok
         pp = phone.new_page()
         pp.on("pageerror", lambda e: errors.append(str(e)))
-        for path, shot in (("/mission?job=image", "307-mission-390.png"), ("/admin/privacy", "308-privacy-390.png"),
+        for path, shot in (("/mission?job=image", "307-mission-390.png"), ("/admin/security/privacy", "308-privacy-390.png"),
                            ("/live-session", "309-live-session-390.png")):
             pp.goto(f"{BASE}{path}")
             pp.wait_for_timeout(500)

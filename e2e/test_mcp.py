@@ -38,7 +38,7 @@ def main() -> int:
         page = ctx.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(f"{BASE}/admin/api")
+        page.goto(f"{BASE}/admin/connect/mcp")  # صفحة MCP وحدها (E5)
         sec = page.locator("[data-mcp]")
         expect(sec.get_by_role("heading", name="أدوات الذكاء الاصطناعي (MCP)")).to_be_visible()
         sw = sec.get_by_label(SWITCH)
@@ -81,7 +81,7 @@ def main() -> int:
         m = browser.new_context(ignore_https_errors=INSECURE, viewport={"width": 390, "height": 844},
                                 storage_state=ctx.storage_state())
         mp = m.new_page()
-        mp.goto(f"{BASE}/admin/api")
+        mp.goto(f"{BASE}/admin/connect/mcp")
         expect(mp.locator("[data-mcp]").get_by_label(SWITCH)).to_be_checked()
         wide = mp.evaluate("document.documentElement.scrollWidth > window.innerWidth + 2")
         mp.locator("[data-mcp]").screenshot(path=SHOTS / "261-mcp-390.png")

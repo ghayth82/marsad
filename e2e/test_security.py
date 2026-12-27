@@ -43,7 +43,7 @@ def main() -> int:
             page.screenshot(path=str(SHOTS / f"security-sessions-{w}.png"), full_page=False)
 
             # صحة النسخ: النسخة اليومية مشفّرة، وعبارتها تُعرض بكلمة المرور
-            page.goto(f"{BASE}/admin/backup")
+            page.goto(f"{BASE}/admin/data/backup")
             health = page.get_by_role("region", name="صحة النسخ")
             expect(health).to_contain_text("النسخة اليومية")
             expect(health).to_contain_text("مشفّرة")
@@ -62,8 +62,10 @@ def main() -> int:
             page.screenshot(path=str(SHOTS / f"security-backup-health-{w}.png"))
 
             # صحة النظام
-            page.goto(f"{BASE}/admin/health")
-            expect(page.get_by_role("region", name="صحة النظام")).to_contain_text("قاعدة البيانات")
+            page.goto(f"{BASE}/admin/system/health")
+            expect(page.get_by_role("region", name="صحة النظام")).to_contain_text("ما يحتاج إصلاحًا")
+            page.locator("details[data-tech] > summary").click()  # التفاصيل التقنية مطوية (E5)
+            expect(page.get_by_role("region", name="القاعدة والأقراص")).to_contain_text("قاعدة البيانات")
             expect(page.get_by_role("region", name="أبطأ الطلبات")).to_contain_text("/api/")  # أبطأ عشرة، أيًا كانت الطريقة
             page.screenshot(path=str(SHOTS / f"security-system-health-{w}.png"), full_page=True)
 

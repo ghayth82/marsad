@@ -48,7 +48,7 @@ def main() -> int:
             expect(page.locator(f"[data-desk-link='{k}']")).to_be_visible()
 
         # ---- الإدارة: الصفحات العامة والطقس
-        page.goto(f"{BASE}/admin/public")
+        page.goto(f"{BASE}/admin/public/pages")
         expect(page.get_by_role("heading", name="الصفحات العامة", exact=True)).to_be_visible()
         expect(page.get_by_text("(الافتراضي، دون مفتاح)")).to_be_visible()
         page.get_by_text("Copernicus ERA5", exact=False).first.click()

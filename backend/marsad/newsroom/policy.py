@@ -83,11 +83,11 @@ def drift(db: Session, saved: dict, f: dict | None = None) -> list[str]:
 
 
 RULES = [
-    ("four_eyes", "المراجعة الثنائية", "/admin/settings",
+    ("four_eyes", "المراجعة الثنائية", "/admin/team/approval",
      "حكم يعتمده غير كاتبه أقل عرضة للخطأ، وهو شرط شبكات التحقق الدولية.",
      lambda f: ("مفعّلة: لا يعتمد أحد حكمًا كتبه بنفسه" + ("" if f["approvers"] >= 2 else "، لكن معتمِد واحد فقط الآن فيُسمح له استثناءً ويُكتب «اعتماد ذاتي»"))
      if f["four_eyes"] else "متوقفة: يجوز للمحرّر اعتماد عمله، ويُكتب «اعتماد ذاتي» على الحكم وفي السجل والتصدير"),
-    ("probation", "فترة التجربة للصحفي الجديد", "/admin/newsroom/training",
+    ("probation", "فترة التجربة للصحفي الجديد", "/admin/team/training",
      "أحكام الصحفي الجديد الأولى يراجعها غيره حتى لو توقفت المراجعة الثنائية.",
      lambda f: f"أول {count_ar(f['probation'], 'verdict')} لكل صحفي جديد يعتمدها غيره" if f["probation"] else "غير مضبوطة"),
     ("sla", "مهل التحقق", "/tools/workflow",
@@ -99,11 +99,11 @@ RULES = [
     ("prepublish", "قائمة «قبل النشر»", "/tools/prepublish",
      "تذكير بالخصوصية والقاصرين والتشهير وحق الرد قبل الاعتماد والتصدير.",
      lambda f: f"{count_ar(f['prepublish_items'], ('بند', 'بندان', 'بنود', 'بندًا', False))}، " + ("تُطلب قبل الاعتماد" if f["prepublish_mode"] == "confirm" else "تذكير فقط")),
-    ("tip_reply", "الرد على المبلّغين", "/admin/privacy",
+    ("tip_reply", "الرد على المبلّغين", "/admin/security/privacy",
      "الرد يمر بفحص الخصوصية دائمًا.", lambda f: "بضغطة المحرّر" if f["tip_reply"] == "manual" else "تلقائيًا بعد فحص الخصوصية"),
     ("corrections", "سجل التصحيحات العلني", "/tools/corrections",
      "سجل التصحيحات المنشور شرط من شروط الشفافية.", lambda f: "منشور" if f["corrections_public"] else "داخلي"),
-    ("public_pages", "الصفحات العامة", "/admin/public",
+    ("public_pages", "الصفحات العامة", "/admin/public/pages",
      "صفحة «كيف تحققنا» ونموذج البلاغ العام.",
      lambda f: "، ".join(x for x, on in (("صفحات «كيف تحققنا»", f["public_pages"].get("verdict_pages")),
                                          ("نموذج البلاغ العام", f["public_pages"].get("tip_form"))) if on) or "مغلقة"),

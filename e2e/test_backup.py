@@ -33,7 +33,7 @@ def main() -> int:
         page = ctx.new_page()
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
-        page.goto(f"{BASE}/admin/backup")
+        page.goto(f"{BASE}/admin/data/backup")
         expect(page.locator(".page-intro")).to_contain_text("باقات النسخ الاحتياطي")
 
         # النسخة اليومية موجودة من البداية: قاعدة البيانات وحدها، ويختار المدير ما يضيفه إليها
@@ -48,11 +48,11 @@ def main() -> int:
         dform.get_by_role("button", name="حفظ الباقة").click()
         expect(daily).to_contain_text("التحقيقات")
         # «أين ملفاتي؟» لم يعد يذكر التحقيقات بين ما لا يُنسخ
-        page.goto(f"{BASE}/admin/settings")
+        page.goto(f"{BASE}/admin/data/storage")
         warn = page.locator("section.card", has=page.get_by_role("heading", name="أين ملفاتي؟")).locator(".msg.warn")
         expect(warn).to_contain_text("لا تُنسخ تلقائيًا")
         expect(warn).not_to_contain_text("التحقيقات")
-        page.goto(f"{BASE}/admin/backup")
+        page.goto(f"{BASE}/admin/data/backup")
 
         # باقة جديدة: الاختيار من القائمة يُظهر ما يُضاف تلقائيًا
         page.get_by_role("button", name="باقة جديدة").click()
@@ -116,9 +116,11 @@ def main() -> int:
         # «صحة النظام»: ما يحتاج إصلاحًا وما العمل، وفهرس البحث، وملف التشخيص
         for w, h in ((1440, 900), (390, 844)):
             page.set_viewport_size({"width": w, "height": h})
-            page.goto(f"{BASE}/admin/health")
+            page.goto(f"{BASE}/admin/system/health")
             sysh = page.get_by_role("region", name="صحة النظام")
             expect(sysh).to_contain_text("ما العمل", timeout=15000)  # العامل لا يعمل مع uvicorn وحده
+            expect(page.get_by_role("region", name="فهرس البحث")).to_have_count(0)  # التفاصيل التقنية مطوية (E5، r2 P2-7)
+            page.locator("details[data-tech] > summary").click()  # التفاصيل التقنية مطوية (E5)
             expect(page.get_by_role("region", name="فهرس البحث")).to_be_visible()
             expect(page.get_by_role("link", name="نزّل ملف التشخيص")).to_be_visible()
             expect(page.get_by_role("region", name="أبطأ الطلبات")).not_to_contain_text("{path:path}")
@@ -128,11 +130,14 @@ def main() -> int:
             page.get_by_role("link", name="نزّل ملف التشخيص").click()
         assert dl.value.suggested_filename.startswith("marsad-diagnostics-"), dl.value.suggested_filename
 
-        # «التخزين والإعدادات»: إنهاء الجلسة بعد عدم النشاط، وفتح ملف نقل، والمسار المطلق
-        page.goto(f"{BASE}/admin/settings")
+        # «الأمان والخصوصية ← الدخول والجلسات»: إنهاء الجلسة بعد عدم النشاط؛ «البيانات والنسخ»: فتح ملف نقل، والمسار المطلق
+        page.goto(f"{BASE}/admin/security/login")
         idle = page.get_by_role("region", name="إنهاء الجلسة بعد عدم النشاط")
         expect(idle.get_by_label("مدة عدم النشاط للجميع")).to_have_value("60")
+        page.goto(f"{BASE}/admin/data/transfer")
         expect(page.get_by_text("فتح ملف نقل هنا")).to_be_visible()
+        page.goto(f"{BASE}/admin/data/storage")
+        expect(page.get_by_role("heading", name="التخزين", exact=True)).to_be_visible()
         expect(page.locator("code", has_text="./data")).to_have_count(0)
         page.screenshot(path=SHOTS / "74-settings-idle-import.png", full_page=True)
 

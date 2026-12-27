@@ -164,7 +164,7 @@ def main() -> int:
         page.wait_for_url(re.compile(r".*/claims/\d+"), timeout=60000)
         expect(page.get_by_label("الأدلة").locator("[data-evidence]")).to_have_count(1, timeout=30000)
         # الإدارة: قائمة الجهات الموثوقة لشهادة المصدر مضمَّنة
-        page.goto(f"{BASE}/admin/settings")
+        page.goto(f"{BASE}/admin/assistant/lab")  # «المساعد الذكي ← أدوات المختبر» (E5)
         expect(page.locator("[data-c2pa-trust]")).to_contain_text("القائمة الرسمية", timeout=30000)
         expect(page.locator("[data-lab-tools]")).to_contain_text("مطفأة")
         page.screenshot(path=SHOTS / "45-admin-lab-tools.png", full_page=True)

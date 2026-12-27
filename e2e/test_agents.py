@@ -94,7 +94,7 @@ def main() -> int:
         expect(rule).to_have_count(0)
 
         # «الإدارة ← المساعد الذكي»: قاعدة «امنع» تُحفظ، و«جرّب» يقول أثرها
-        page.goto(f"{BASE}/admin/assistant")
+        page.goto(f"{BASE}/admin/assistant/rules")
         rules = page.locator("[data-assistant-rules]")
         expect(rules.get_by_role("heading", name="ما يُسمح للمساعد الذكي")).to_be_visible()
         before = rules.locator("[data-rule-row]").count()
@@ -117,7 +117,7 @@ def main() -> int:
         assert req.put(f"{BASE}/api/assistant/rules", data={"rules": keep}, headers=H).ok
 
         # «الإدارة ← وكلاء التحقق»: الأمثلة الأربعة متوقفة، والمحرر يعرض الأخطاء بأرقام الأسطر
-        page.goto(f"{BASE}/admin/agents")
+        page.goto(f"{BASE}/admin/assistant/agents")
         ag = page.locator("[data-agents-admin]")
         img = ag.locator("[data-agent='وكيل الروابط والمواقع']")
         expect(img).to_be_visible()
@@ -187,7 +187,7 @@ def main() -> int:
             wide = page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 2")
             assert not wide, "تمرير أفقي على الهاتف"
             page.locator("[data-plan-panel]").screenshot(path=SHOTS / "275-plan-mobile.png")
-            page.goto(f"{BASE}/admin/agents")
+            page.goto(f"{BASE}/admin/assistant/agents")
             expect(page.locator("[data-agents-admin]")).to_be_visible()
             assert not page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 2"), "تمرير أفقي في وكلاء التحقق"
             page.screenshot(path=SHOTS / "276-agents-mobile.png")

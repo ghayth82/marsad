@@ -105,7 +105,7 @@ export function HealthWarnings({ h }: { h: HealthSignals }) {
 }
 
 /** بقية الإشارات: الطوابير، العالق، الذاكرة، نمو القاعدة، فهرس البحث، وتجربة الاسترداد، وملف التشخيص. */
-export function HealthMore({ h, reload }: { h: HealthSignals; reload: () => void }) {
+export function HealthMore({ h, reload, diag = true }: { h: HealthSignals; reload: () => void; diag?: boolean }) {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const rebuild = async () => {
@@ -150,11 +150,11 @@ export function HealthMore({ h, reload }: { h: HealthSignals; reload: () => void
         </>}
         {msg && <div className="msg" role="status">{msg}</div>}
       </section>
-      <section className="card" aria-label="ملف التشخيص">
+      {diag && <section className="card" aria-label="ملف التشخيص">
         <h2>ملف التشخيص</h2>
         <span className="mu" style={{ fontSize: 12 }}>لمن يساعدك في عطل: آخر جزء من سجلات التشغيل (بلا أرقام هواتف ولا بريد)، والإصدار، وهذه الصفحة. لا يحوي شائعات ولا أخبارًا ولا جهات اتصال.</span>
         <a className="btn sm" href="/api/admin/system-health/diagnostics" download>نزّل ملف التشخيص</a>
-      </section>
+      </section>}
     </>
   );
 }

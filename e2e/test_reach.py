@@ -68,7 +68,7 @@ def main() -> int:
         page.on("pageerror", lambda e: errors.append(str(e)))
 
         # ---- الإدارة: الوصول والتفاعل
-        page.goto(f"{BASE}/admin/public")
+        page.goto(f"{BASE}/admin/public/pages")
         box = page.locator("[data-reach-admin]")
         expect(box.get_by_role("heading", name="الوصول والتفاعل")).to_be_visible()
         rq.put(f"{BASE}/api/reach/settings", data={"about_page": False, "public_search": False}, headers=H)  # بداية ثابتة ولو أُعيد الفحص
@@ -204,7 +204,7 @@ def main() -> int:
         mp = m.new_page()
         mp.on("pageerror", lambda e: errors.append(str(e)))
         for url, shot in ((f"/claims/{cid}", "k6-11-claim-390.png"), ("/prebunk", "k6-12-prebunk-390.png"), ("/lab-tools/compare", "k6-13-labtools-390.png"),
-                          ("/admin/public", "k6-14-admin-390.png")):
+                          ("/admin/public/pages", "k6-14-admin-390.png")):
             mp.goto(f"{BASE}{url}")
             if url.startswith("/claims"):
                 mp.get_by_role("tab", name="النشر").click()
