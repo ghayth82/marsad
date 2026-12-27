@@ -214,7 +214,8 @@ def test_similar_claims(admin):
     s = admin.get("/api/claims/similar", params={"text": "ارتفاع أسعار الذهب في السوق المحلي اليوم"}).json()
     assert s["similar"] == []
     s = admin.get("/api/claims/similar", params={"text": WA}).json()
-    assert s["whatsapp"]["sender"] == "أبو أحمد" and s["length"] > 10 and s["first_seen"]
+    assert s["whatsapp"]["sender"] == "المرسل 1"  # «سيُحفظ هكذا» كما يُحفظ (r6 #4)
+    assert s["length"] > 10 and s["first_seen"]
 
 
 # ---------- الإدخال الذكي ----------
