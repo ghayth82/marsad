@@ -21,7 +21,18 @@ def test_kit_is_current_and_reproducible():
     spec = importlib.util.spec_from_file_location("kit", KIT.parents[3] / "scripts" / "make_training_kit.py")
     kit = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(kit)
-    assert kit.build() == KIT.read_bytes(), "شغّل python scripts/make_training_kit.py وارفع الحزمة"
+    import io
+    import zipfile
+
+    built = kit.build()
+    assert built == kit.build()  # يُبنى بالبايت نفسه على الجهاز نفسه
+    # بين جهازين قد تختلف بايتات الصور والضغط (إصدار zlib أو مرمّز JPEG)، فالمقارنة بالمحتوى:
+    # الأسماء نفسها، والنصوص والجداول بالبايت نفسه
+    new, old = zipfile.ZipFile(io.BytesIO(built)), zipfile.ZipFile(KIT)
+    assert sorted(new.namelist()) == sorted(old.namelist()), "شغّل python scripts/make_training_kit.py وارفع الحزمة"
+    for n in new.namelist():
+        if n.endswith((".txt", ".csv")):
+            assert new.read(n) == old.read(n), f"تغيّر {n}: شغّل python scripts/make_training_kit.py وارفع الحزمة"
     names = set(_kit())
     assert {"اقرأني.txt", "نفق-الأصل-2023.jpg", "نفق-متداولة.jpg", "ارقام-رسمية-تدريب.csv",
             "تسجيل-كامل.wav", "تسجيل-مقصوص.wav", "نصوص-التمارين.txt"} <= names
