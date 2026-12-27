@@ -146,7 +146,7 @@ def _claim_material(db: Session, cid: int) -> dict | None:
             secret += [x for x in [(e.data or {}).get("source_name", ""), *name_candidates(f"{e.title}\n{e.note}")] if x]
     label = pending[-1].label if pending else (c.verdicts[-1].label if c.verdicts else "")
     return {"text": text, "hash_text": _claim_hash_text(db, c, pending), "legacy_hash_text": c.text,
-            "has_pending": bool(pending), "corpus": "\n".join(x for x in corpus if x), "images": images,
+            "has_pending": bool(pending), "has_approved": any(v.status == "approved" for v in c.verdicts), "corpus": "\n".join(x for x in corpus if x), "images": images,
             "speaker": c.speaker or "", "linked_contacts": _contact_entities(db, "claim", cid),
             "public_text": "\n".join(public), "claim_text": c.text, "label": label, "named_sources": len(named),
             "secondary_only": bool(named) and all((e.data or {}).get("source_level") == "secondary" for e in named),
@@ -174,7 +174,7 @@ def is_stale(p, m: dict) -> bool:
     """تغيّر ما فُحص بعد إكمال القائمة؟ القوائم المكتملة قبل 27 ديسمبر حُفظت ببصمة نص الشائعة وحده: تبقى صالحة ما لم يُقترح حكم جديد."""
     if not (p and p.outcome and p.text_hash):
         return False
-    if m.get("has_pending") is False:
+    if m.get("has_pending") is False and m.get("has_approved"):
         # لا حكم ينتظر الاعتماد: لا شيء يُطلب له إكمال جديد، والسجل بعد الاعتماد يبقى «أكملها…» أو «تجاوزها…»
         # («كيف تحققنا» يُكتب بالقالب بعد الاعتماد فيغيّر البصمة، وليس تغييرًا فيما رُوجع)
         return False
