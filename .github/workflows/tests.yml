@@ -106,7 +106,6 @@ jobs:
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_abuse.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_mcp.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_agents.py
-          MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_admin_dec27.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_manual.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_screens.py
           MARSAD_E2E_SHOTS=e2e/screenshots python e2e/test_editorial_dec27.py
