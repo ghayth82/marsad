@@ -152,6 +152,76 @@ struct Running {
     pg_data: PathBuf,
     url: String,
     logs: PathBuf,
+    /// محرك البحث (أول عنصر في children إن وُجد): يُعاد تشغيله وحده إن توقف
+    meili: Option<MeiliSpec>,
+    meili_restarts: u64,
+}
+
+/// ما يلزم لتشغيل Meilisearch من جديد بالمنفذ والمفتاح نفسيهما.
+struct MeiliSpec {
+    exe: PathBuf,
+    dir: PathBuf,
+    port: u16,
+    key: String,
+    low: bool,
+    logs: PathBuf,
+}
+
+fn spawn_meili(m: &MeiliSpec) -> std::io::Result<Child> {
+    let child = hidden(
+        Command::new(&m.exe)
+            .arg("--db-path").arg(m.dir.join("data.ms"))
+            .arg("--dump-dir").arg(m.dir.join("dumps"))
+            .arg("--http-addr").arg(format!("127.0.0.1:{}", m.port))
+            .arg("--master-key").arg(&m.key)
+            .args(["--no-analytics", "--env", "production"])
+            .args(ops::meili_args(m.low)) // حد لذاكرة الفهرسة (الافتراضي حتى ثلثي ذاكرة الجهاز)
+            .current_dir(&m.dir)
+            .stdout(log_file(&m.logs, "meilisearch.log"))
+            .stderr(log_file(&m.logs, "meilisearch.log")),
+    )
+    .spawn()?;
+    ops::job::adopt(&child); // يموت مع البرنامج (Job Object)
+    Ok(child)
+}
+
+/// فهرس البحث من إصدار Meilisearch آخر لا يفتحه المضمَّن فيتوقف محرك البحث عند كل بدء: يُنقل جانبًا (لا يُحذف)
+/// ويُعلَّم «أعد البناء»، فيبنيه الخادم الداخلي من القاعدة في الخلفية.
+fn meili_check_index(exe: &Path, dir: &Path, report: &dyn Fn(&str)) {
+    let db = dir.join("data.ms");
+    let Ok(index) = fs::read_to_string(db.join("VERSION")) else { return };
+    let bundled = hidden(Command::new(exe).arg("--version")).output().ok()
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string());
+    let (iv, bv) = (ops::meili_version(&index), bundled.as_deref().and_then(ops::meili_version));
+    if ops::meili_mismatch(iv.as_deref(), bv.as_deref()) {
+        report("فهرس البحث من إصدار سابق: يُبنى من جديد في الخلفية، والبحث يعمل من القاعدة حتى يكتمل…");
+        let kept = dir.join(format!("data.ms - إصدار {} {}", iv.unwrap_or_default(),
+                                    pgversion::stamp_now().replace(|c: char| !c.is_ascii_alphanumeric(), "")));
+        if fs::rename(&db, &kept).is_ok() {
+            let _ = fs::write(dir.join("reindex-needed"), b"1");
+        }
+    }
+}
+
+/// نقل مجلد البيانات (طلب من «التخزين والإعدادات») ينسخ المجلد كله: قاعدة بيانات بقيت تعمل من تشغيل سابق
+/// (أُغلق البرنامج من «مدير المهام» أو توقف فجأة) تُنسخ نصف مكتوبة. تُوقف إيقافًا سليمًا قبل النقل.
+fn stop_pg_before_move(l: &Layout, report: &dyn Fn(&str)) {
+    let Some(cfg) = read_json(&l.config.join("storage.json")) else { return };
+    if cfg["pending"].is_null() {
+        return;
+    }
+    let raw = cfg["data_dir"].as_str().unwrap_or_default();
+    if raw.is_empty() {
+        return;
+    }
+    let p = Path::new(raw);
+    let root = if p.is_absolute() { p.to_path_buf() } else { l.home.join(p) };
+    let pg_data = pg_path(&root).join("db");
+    let pg_ctl = pg_path(&l.resources.join("pgsql")).join("bin").join(format!("pg_ctl{EXE}"));
+    if pg_data.join("PG_VERSION").exists() && quiet_status(Command::new(&pg_ctl).arg("status").arg("-D").arg(&pg_data)) {
+        report("إغلاق قاعدة البيانات قبل نقل مجلد البيانات…");
+        quiet_status(Command::new(&pg_ctl).arg("stop").arg("-D").arg(&pg_data).args(["-m", "fast", "-w", "-t", "1800"]));
+    }
 }
 
 /// بداية رسالة خطأ تعني «أعد التشغيل مرة» (الرجوع التلقائي إلى الإصدار السابق).
@@ -315,11 +385,36 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
 
     // 1) طلب تغيير المكان (إن وُجد) وإنشاء المجلدات الناقصة
     report("تجهيز مجلدات البيانات…");
+    stop_pg_before_move(l, report);
     let mut prep = Command::new(&bundled_server);
     prep.arg("prepare");
     prep.env("PYTHONUTF8", "1").env("PYTHONIOENCODING", "utf-8");
     base_env(&mut prep);
-    let out = hidden(&mut prep).output().map_err(|e| format!("تعذّر تشغيل الخادم الداخلي: {e}"))?;
+    // نقل مجلد كبير قد يطول دقائق: يُعرض تقدّمه (config/move-progress.json) بدل «تجهيز…» ثابتة يظنها الصحفي توقفًا
+    let child = hidden(prep.stdout(Stdio::piped()).stderr(Stdio::piped()))
+        .spawn()
+        .map_err(|e| format!("تعذّر تشغيل الخادم الداخلي: {e}"))?;
+    let out = {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(child.wait_with_output());
+        });
+        let mut last = String::new();
+        loop {
+            match rx.recv_timeout(Duration::from_millis(700)) {
+                Ok(r) => break r.map_err(|e| format!("تعذّر تشغيل الخادم الداخلي: {e}"))?,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if let Some(t) = ops::move_progress(&l.config) {
+                        if t != last {
+                            report(&t);
+                            last = t;
+                        }
+                    }
+                }
+                Err(_) => return Err("تعذّر تشغيل الخادم الداخلي".into()),
+            }
+        }
+    };
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
@@ -335,7 +430,14 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
     let sec = secrets(l, &data_root)?;
     let s = |k: &str| sec[k].as_str().unwrap_or_default().to_string();
     // التحديث من ملف: الإصدار الجديد من مجلد البيانات، أو السابق عند الرجوع (updates/active.json)
-    let act = ops::active(&data_root);
+    let mut act = ops::active(&data_root);
+    // ثُبّت مثبِّت أحدث فوق تحديث طُبّق من ملف: يعمل المضمَّن الأحدث، ويبقى مجلد التحديث للسجل
+    if ops::superseded(env!("CARGO_PKG_VERSION"), &act) {
+        let old = act.as_ref().map(|a| a.version.clone()).unwrap_or_default();
+        ops::set_state(&data_root, "superseded",
+                       &format!("ثُبّت الإصدار {} فوق التحديث {old} المطبَّق من ملف", env!("CARGO_PKG_VERSION")));
+        act = ops::active(&data_root);
+    }
     let res = ops::resources_for(&l.resources, &data_root, &ops::chosen_dir(&act));
     let server = res.join("marsad-server").join(format!("marsad-server{EXE}"));
 
@@ -422,7 +524,27 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
         let snap = ops::db_snapshot_name(&a.version);
         if a.state == "pending" {
             report(&format!("تجهيز الإصدار {}: نسخة من قاعدة البيانات قبله…", a.version));
-            if let Err(e) = psql(&format!("CREATE DATABASE \"{snap}\" TEMPLATE marsad")) {
+            // النسخة بحجم القاعدة كلها على قرص البيانات: لا تُؤخذ إن لم تتسع (يعمل الإصدار السابق كما هو)
+            let size = run_quiet(
+                Command::new(pgbin.join(format!("psql{EXE}")))
+                    .args(["-h", "127.0.0.1", "-p", &pg_port.to_string(), "-U", "marsad", "-d", "postgres", "-At", "-c",
+                           "SELECT pg_database_size('marsad')"])
+                    .env("PGPASSWORD", s("pg_password")),
+                "psql",
+            ).ok().and_then(|t| t.trim().parse::<u64>().ok());
+            if let (Some(db), Some(free)) = (size, ops::free_bytes(&pg_data)) {
+                if !ops::snapshot_fits(db, free) {
+                    let gb = |b: u64| format!("{:.1}", b as f64 / 1073741824.0);
+                    let why = format!("نسخة القاعدة قبل التحديث تحتاج نحو {} غيغابايت، وفي قرص البيانات {} غيغابايت حرة. \
+                                       أفرغ مساحة («صحة النظام» ← «أفرغ المساحة» يحذف نسخ التحديثات القديمة) ثم طبّق التحديث من جديد.",
+                                      gb(db + db / 10), gb(free));
+                    ops::set_state(&data_root, "failed", &why);
+                    return Err(format!("{RETRY}لم يُطبَّق التحديث: {why} يعمل الإصدار السابق."));
+                }
+            }
+            // FILE_COPY: نسخ ملفات القاعدة مباشرة (ثوانٍ إلى دقائق)؛ الافتراضي في PostgreSQL 15+ (WAL_LOG) يكتب القاعدة كلها
+            // في سجل المعاملات، وهو أبطأ كثيرًا على قرص HDD
+            if let Err(e) = psql(&format!("CREATE DATABASE \"{snap}\" TEMPLATE marsad STRATEGY = FILE_COPY")) {
                 if !e.contains("already exists") {
                     ops::set_state(&data_root, "failed", &format!("تعذّرت نسخة القاعدة قبل التحديث: {e}"));
                     return Err(format!("{RETRY}لم يُطبَّق التحديث: تعذّرت نسخة القاعدة قبله. يعمل الإصدار السابق.\n{e}"));
@@ -461,22 +583,12 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
     let search_dir = data_root.join("search");
     let _ = fs::create_dir_all(&search_dir);
     let meili = l.resources.join(format!("meilisearch{EXE}"));
+    let mut meili_spec = None;
     if meili.exists() {
-        let child = hidden(
-            Command::new(&meili)
-                .arg("--db-path").arg(search_dir.join("data.ms"))
-                .arg("--dump-dir").arg(search_dir.join("dumps"))
-                .arg("--http-addr").arg(format!("127.0.0.1:{meili_port}"))
-                .arg("--master-key").arg(s("meili_key"))
-                .args(["--no-analytics", "--env", "production"])
-                .args(ops::meili_args(low)) // حد لذاكرة الفهرسة (الافتراضي حتى ثلثي ذاكرة الجهاز)
-                .current_dir(&search_dir)
-                .stdout(log_file(&logs, "meilisearch.log"))
-                .stderr(log_file(&logs, "meilisearch.log")),
-        )
-        .spawn()
-        .map_err(|e| format!("تعذّر تشغيل محرك البحث: {e}"))?;
-        children.push(child);
+        meili_check_index(&meili, &search_dir, report);
+        let spec = MeiliSpec { exe: meili.clone(), dir: search_dir.clone(), port: meili_port, key: s("meili_key"), low, logs: logs.clone() };
+        children.push(spawn_meili(&spec).map_err(|e| format!("تعذّر تشغيل محرك البحث: {e}"))?);
+        meili_spec = Some(spec);
     }
 
     // 4) الخادم الداخلي (الواجهة والعامل في عملية واحدة)
@@ -500,12 +612,15 @@ fn start(l: &Layout, report: &dyn Fn(&str)) -> Result<Running, String> {
     .stdout(log_file(&logs, "server.log"))
     .stderr(log_file(&logs, "server.log"));
     if low {
-        cmd.env("MARSAD_DB_POOL", "3").env("MARSAD_WORKER_MONITOR", "2");
+        // MARSAD_LOW_SPEC: سياق النموذج المحلي 8192 بدل 16384 (ذاكرة أقل)
+        cmd.env("MARSAD_DB_POOL", "3").env("MARSAD_WORKER_MONITOR", "2").env("MARSAD_LOW_SPEC", "1");
     }
     let _ = fs::remove_file(logs.join("startup.json")); // مراحل هذا التشغيل وحده
-    children.push(hidden(&mut cmd).spawn().map_err(|e| format!("تعذّر تشغيل الخادم: {e}"))?);
+    let server_child = hidden(&mut cmd).spawn().map_err(|e| format!("تعذّر تشغيل الخادم: {e}"))?;
+    ops::job::adopt(&server_child); // هو وما يشغّله (llama-server) يموتون مع البرنامج (Job Object)
+    children.push(server_child);
 
-    let mut running = Running { children, pg_ctl, pg_data, url: url.clone(), logs: logs.clone() };
+    let mut running = Running { children, pg_ctl, pg_data, url: url.clone(), logs: logs.clone(), meili: meili_spec, meili_restarts: 0 };
     report("انتظار جاهزية البرنامج…");
     // لا مهلة ثابتة: ما دام الخادم حيًا ونسخة الأمان أو الترحيل يتقدّمان ننتظر ونعرض المرحلة (ops.rs)
     let health_url = url.clone();
@@ -590,6 +705,7 @@ fn upgrade_pg(old_bin: &Path, new_bin: &Path, pg_data: &Path, from: &str, passwo
 }
 
 fn stop(mut r: Running) {
+    ops::job::terminate_all(); // الخادم ومحرك البحث وما شغّله الخادم (llama-server) معًا
     for c in r.children.iter_mut() {
         let _ = c.kill();
         let _ = c.wait();
@@ -668,7 +784,34 @@ fn watchdog(app: AppHandle, gen: u64) {
             let mut g = st.running.lock().unwrap();
             match g.as_mut() {
                 None => return,
-                Some(r) => r.children.iter_mut().any(|c| !matches!(c.try_wait(), Ok(None))).then(|| r.logs.clone()),
+                Some(r) => {
+                    let server_alive = r.children.last_mut().map(|c| matches!(c.try_wait(), Ok(None))).unwrap_or(false);
+                    let search_alive = if r.meili.is_some() && r.children.len() > 1 {
+                        r.children.first_mut().map(|c| matches!(c.try_wait(), Ok(None)))
+                    } else {
+                        None
+                    };
+                    match ops::which_dead(server_alive, search_alive) {
+                        ops::Dead::None => None,
+                        ops::Dead::Server => Some(r.logs.clone()),
+                        ops::Dead::Search => {
+                            // محرك البحث وحده: يُعاد تشغيله (حتى 3 مرات)، ثم يعمل البحث من القاعدة (أبطأ) دون إيقاف البرنامج.
+                            // «صحة النظام» تقول «محرك البحث لا يجيب؛ البحث يعمل من القاعدة».
+                            ops::record_crash(&r.logs, "search");
+                            r.meili_restarts += 1;
+                            let again = if r.meili_restarts <= ops::MEILI_RESTARTS { r.meili.as_ref().and_then(|m| spawn_meili(m).ok()) } else { None };
+                            match again {
+                                Some(c) => r.children[0] = c,
+                                None => {
+                                    let mut c = r.children.remove(0);
+                                    let _ = c.wait();
+                                    r.meili = None;
+                                }
+                            }
+                            None
+                        }
+                    }
+                }
             }
         };
         let Some(logs) = dead else { continue };

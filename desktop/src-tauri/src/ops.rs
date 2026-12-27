@@ -222,12 +222,83 @@ pub fn resources_for(bundled: &Path, data_root: &Path, dir: &str) -> PathBuf {
     }
 }
 
-/// المجلد الذي يعمل منه الإصدار حسب حالة التحديث: الجديد (pending/active) أو السابق (rollback وما بعده).
+/// المجلد الذي يعمل منه الإصدار حسب حالة التحديث: الجديد (pending/active) أو السابق (rollback وما بعده)،
+/// أو المضمَّن مع المثبِّت إن ثُبّت إصدار أحدث فوق التحديث من ملف (superseded).
 pub fn chosen_dir(a: &Option<Active>) -> String {
     match a {
+        Some(a) if a.state == "superseded" => String::new(),
         Some(a) if a.state == "pending" || a.state == "active" => a.dir.clone(),
         Some(a) => a.previous_dir.clone(),
         None => String::new(),
+    }
+}
+
+/// أجزاء الإصدار الرقمية: «1.4.0» ← [1,4,0]، «v2026.12.27-abc» ← [2026,12,27] (الحروف بعد الأرقام لا تُحسب).
+pub fn version_parts(v: &str) -> Vec<u64> {
+    let v = v.trim().trim_start_matches(['v', 'V']);
+    let mut out = Vec::new();
+    for part in v.split(['.', '-', '+', '_']) {
+        match part.parse::<u64>() {
+            Ok(n) => out.push(n),
+            Err(_) => break,
+        }
+    }
+    out
+}
+
+/// a أحدث من b؟ (إصدار غير مفهوم لا يُعدّ أحدث)
+pub fn version_newer(a: &str, b: &str) -> bool {
+    let (x, y) = (version_parts(a), version_parts(b));
+    !x.is_empty() && !y.is_empty() && x > y
+}
+
+/// ثُبّت المثبِّت (أو النسخة المحمولة) بإصدار أحدث من التحديث المطبَّق من ملف: يعمل المضمَّن، ويبقى مجلد التحديث للسجل.
+/// لا يُمس رجوع طُلب ولم يكتمل بعد (rollback).
+pub fn superseded(bundled: &str, a: &Option<Active>) -> bool {
+    match a {
+        Some(a) if a.state != "superseded" && a.state != "rollback" => version_newer(bundled, &a.version),
+        _ => false,
+    }
+}
+
+/// هل تتسع نسخة القاعدة قبل التحديث؟ (بحجم القاعدة تقريبًا، وهامش العُشر و512 ميغابايت)
+pub fn snapshot_fits(db_bytes: u64, free_bytes: u64) -> bool {
+    free_bytes >= db_bytes + db_bytes / 10 + 512 * 1024 * 1024
+}
+
+/// إصدار Meilisearch من «meilisearch --version» («meilisearch 1.12.8») أو من ملف VERSION في data.ms («1.12.8»).
+pub fn meili_version(text: &str) -> Option<String> {
+    let t = text.split_whitespace().find(|w| w.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false))?;
+    Some(t.trim().to_string())
+}
+
+/// فهرس Meilisearch من إصدار آخر (رئيسي أو فرعي مختلف) لا يفتحه البرنامج المضمَّن فيتوقف محرك البحث.
+/// يُعاد بناؤه من القاعدة بدل ذلك (يُنقل الفهرس القديم جانبًا ولا يُحذف).
+pub fn meili_mismatch(index_version: Option<&str>, bundled: Option<&str>) -> bool {
+    match (index_version.map(version_parts), bundled.map(version_parts)) {
+        (Some(a), Some(b)) if a.len() >= 2 && b.len() >= 2 => a[..2] != b[..2],
+        _ => false,
+    }
+}
+
+/// المراقب: أي عملية توقفت؟ محرك البحث وحده يُعاد تشغيله (حتى MEILI_RESTARTS مرات)، ثم يعمل البحث من القاعدة؛
+/// أما الخادم الداخلي فيُعاد تشغيل البرنامج كله كما كان.
+pub const MEILI_RESTARTS: u64 = 3;
+
+#[derive(Debug, PartialEq)]
+pub enum Dead {
+    None,
+    Search,
+    Server,
+}
+
+pub fn which_dead(server_alive: bool, search_alive: Option<bool>) -> Dead {
+    if !server_alive {
+        Dead::Server
+    } else if search_alive == Some(false) {
+        Dead::Search
+    } else {
+        Dead::None
     }
 }
 
@@ -311,6 +382,135 @@ pub fn is_fixed_drive(root: &str) -> bool {
 #[cfg(not(windows))]
 pub fn is_fixed_drive(_root: &str) -> bool {
     true
+}
+
+// ---------- Job Object (ويندوز): العمليات الفرعية تموت مع البرنامج ----------
+// TerminateProcess على الخادم الداخلي لا يقتل ما شغّله هو (llama-server)، ولا يعمل atexit في بايثون بعده؛ فيبقى نموذج
+// بخمسة غيغابايت في الذاكرة، وتُحمَّل نسخة ثانية بعد إعادة التشغيل. كل عملية نشغّلها (البحث والخادم) تُضاف إلى Job
+// بخاصية KILL_ON_JOB_CLOSE، وما تشغّله يرثه: حين يُغلق البرنامج (أو يتوقف فجأة) يُغلق ويندوز الـJob فيُوقفها كلها.
+// PostgreSQL ليس فيها: يُوقف بـ pg_ctl stop إيقافًا سليمًا.
+
+#[cfg(windows)]
+pub mod job {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::sync::OnceLock;
+
+    type Handle = *mut c_void;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct BasicLimit {
+        per_process_user_time_limit: i64,
+        per_job_user_time_limit: i64,
+        limit_flags: u32,
+        minimum_working_set_size: usize,
+        maximum_working_set_size: usize,
+        active_process_limit: u32,
+        affinity: usize,
+        priority_class: u32,
+        scheduling_class: u32,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct IoCounters {
+        read_ops: u64,
+        write_ops: u64,
+        other_ops: u64,
+        read_bytes: u64,
+        write_bytes: u64,
+        other_bytes: u64,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ExtendedLimit {
+        basic: BasicLimit,
+        io: IoCounters,
+        process_memory_limit: usize,
+        job_memory_limit: usize,
+        peak_process_memory_used: usize,
+        peak_job_memory_used: usize,
+    }
+
+    const KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    const EXTENDED_LIMIT_INFORMATION: i32 = 9;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(attrs: *mut c_void, name: *const u16) -> Handle;
+        fn SetInformationJobObject(job: Handle, class: i32, info: *mut c_void, len: u32) -> i32;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn TerminateJobObject(job: Handle, code: u32) -> i32;
+    }
+
+    static JOB: OnceLock<Option<usize>> = OnceLock::new();
+
+    fn handle() -> Option<Handle> {
+        JOB.get_or_init(|| unsafe {
+            let h = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+            if h.is_null() {
+                return None;
+            }
+            let mut info = ExtendedLimit::default();
+            info.basic.limit_flags = KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(h, EXTENDED_LIMIT_INFORMATION, &mut info as *mut ExtendedLimit as *mut c_void,
+                                             std::mem::size_of::<ExtendedLimit>() as u32);
+            if ok == 0 { None } else { Some(h as usize) }
+        })
+        .map(|h| h as Handle)
+    }
+
+    /// يضيف العملية (وما ستشغّله) إلى الـJob. الفشل لا يوقف البدء (يبقى ملف llama.pid ضمانًا ثانيًا).
+    pub fn adopt(child: &std::process::Child) -> bool {
+        match handle() {
+            Some(h) => unsafe { AssignProcessToJobObject(h, child.as_raw_handle() as Handle) != 0 },
+            None => false,
+        }
+    }
+
+    /// يوقف كل ما في الـJob الآن (إعادة التشغيل، الإيقاف): الخادم ومحرك البحث وllama-server معًا.
+    pub fn terminate_all() {
+        if let Some(h) = handle() {
+            unsafe {
+                TerminateJobObject(h, 1);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+pub mod job {
+    pub fn adopt(_child: &std::process::Child) -> bool {
+        false
+    }
+    pub fn terminate_all() {}
+}
+
+// ---------- المساحة الحرة (ويندوز) ----------
+
+#[cfg(windows)]
+pub fn free_bytes(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(dir: *const u16, free: *mut u64, total: *mut u64, total_free: *mut u64) -> i32;
+    }
+    let w: Vec<u16> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let (mut free, mut total, mut tf) = (0u64, 0u64, 0u64);
+    let ok = unsafe { GetDiskFreeSpaceExW(w.as_ptr(), &mut free, &mut total, &mut tf) };
+    (ok != 0).then_some(free)
+}
+
+#[cfg(not(windows))]
+pub fn free_bytes(_dir: &Path) -> Option<u64> {
+    None
+}
+
+/// نص تقدّم نقل مجلد البيانات (config/move-progress.json يكتبه الخادم الداخلي أثناء prepare).
+pub fn move_progress(config: &Path) -> Option<String> {
+    read_json(&config.join("move-progress.json")).and_then(|v| v["text"].as_str().map(str::to_string))
 }
 
 #[cfg(test)]
@@ -398,6 +598,43 @@ mod tests {
         assert_eq!(seen.borrow().as_slice(), ["نسخة أمان…"]);
         let r = wait_ready(&logs, &|| false, &mut || false, &|_| {});
         assert!(matches!(r, Wait::Exited));
+    }
+
+    #[test]
+    fn newer_installer_supersedes_file_update() {
+        assert!(version_newer("1.5.0", "1.4.9"));
+        assert!(version_newer("v2026.12.28-abc", "2026.12.27"));
+        assert!(!version_newer("1.4.0", "1.4.0"));
+        assert!(!version_newer("1.4", "1.4.0") || version_parts("1.4") > version_parts("1.4.0"));
+        assert!(!version_newer("dev", "1.0.0"));
+        let a = |state: &str, v: &str| Some(Active { state: state.into(), version: v.into(), dir: format!("versions/{v}"),
+                                                       previous_dir: String::new(), previous_version: "1.3.0".into(), reason: String::new() });
+        assert!(superseded("1.5.0", &a("active", "1.4.0")));
+        assert!(!superseded("1.4.0", &a("active", "1.4.0")));
+        assert!(!superseded("1.3.0", &a("active", "1.4.0")));
+        assert!(!superseded("1.5.0", &a("rollback", "1.4.0"))); // رجوع لم يكتمل: يكتمل أولًا
+        assert!(!superseded("1.5.0", &None));
+        assert_eq!(chosen_dir(&a("superseded", "1.4.0")), "");
+        assert_eq!(chosen_dir(&a("active", "1.4.0")), "versions/1.4.0");
+    }
+
+    #[test]
+    fn snapshot_space_and_meili_version() {
+        let gb = 1024 * 1024 * 1024u64;
+        assert!(snapshot_fits(2 * gb, 3 * gb));
+        assert!(!snapshot_fits(2 * gb, 2 * gb));
+        assert_eq!(meili_version("meilisearch 1.12.8\n").as_deref(), Some("1.12.8"));
+        assert_eq!(meili_version("1.11.3").as_deref(), Some("1.11.3"));
+        assert!(meili_mismatch(Some("1.11.3"), Some("1.12.8")));
+        assert!(!meili_mismatch(Some("1.12.1"), Some("1.12.8"))); // إصدار تصحيحي: الفهرس نفسه
+        assert!(!meili_mismatch(None, Some("1.12.8")));
+        assert_eq!(which_dead(true, Some(false)), Dead::Search);
+        assert_eq!(which_dead(false, Some(false)), Dead::Server);
+        assert_eq!(which_dead(true, None), Dead::None);
+        let d = tmp("move");
+        assert_eq!(move_progress(&d), None);
+        fs::write(d.join("move-progress.json"), r#"{"text":"نقل مجلد البيانات: نُسخ 1.0 من 4.0 غيغابايت (25%)."}"#).unwrap();
+        assert!(move_progress(&d).unwrap().contains("25%"));
     }
 
     #[test]
