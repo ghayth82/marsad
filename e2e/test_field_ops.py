@@ -61,7 +61,12 @@ def main() -> int:
         page.wait_for_url(f"{BASE}/field")
         expect(page.get_by_role("heading", name="التقط من الميدان")).to_be_visible(timeout=15000)
         page.wait_for_load_state("networkidle")
-        allowed = page.evaluate("() => (document.permissionsPolicy || document.featurePolicy)?.allowsFeature('geolocation')")
+        for _ in range(3):  # عامل الخدمة قد يعيد تحميل الصفحة مرة عند أول تثبيت: نعيد السؤال بعد التحميل
+            try:
+                allowed = page.evaluate("() => (document.permissionsPolicy || document.featurePolicy)?.allowsFeature('geolocation')")
+                break
+            except Exception:  # noqa: BLE001
+                page.wait_for_load_state("load")
         assert allowed is True, f"الموقع غير مسموح بعد فتح /field من داخل البرنامج: {allowed}"
 
         # 2) دون اتصال بعد إعادة الفتح: الهوية المحفوظة
