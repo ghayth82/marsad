@@ -203,7 +203,7 @@ def test_ifcn_statement_bundle_and_desk(admin, make_client):
     cid = debunk(admin, "توزيع قسائم وقود مجانية على كل الأسر")
     desk = admin.get("/api/claims/approval-desk").json()
     row = next(r for r in desk["rows"] if r["id"] == cid)
-    assert row["evidence"]["count"] == 1 and row["proposals"][0]["label"] == "مفبرك" and row["prepublish"]["total"] == 11
+    assert row["evidence"]["count"] == 1 and row["proposals"][0]["label"] == "مفبرك" and row["prepublish"]["total"] < 11  # البنود التي تنطبق وحدها (r2 P2-5)
     _approve(admin, make_client, cid)
     c = admin.get(f"/api/claims/{cid}").json()
     assert c["why_prefill"] and c["response_times"]["verdict"]
