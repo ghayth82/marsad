@@ -162,6 +162,8 @@ def main() -> int:
         expect(app).to_have_attribute("data-density", "compact")
         expect(app).to_have_attribute("data-contrast", "1")
         assert "Naskh" in app.evaluate("e => getComputedStyle(e).fontFamily")
+        admin.locator("details.pref-fold").first.wait_for(timeout=30000)
+        admin.evaluate("() => document.querySelectorAll('details.pref-fold').forEach((d) => { d.open = true; })")  # مطوية بعد إعادة التحميل
         admin.get_by_role("button", name="إرجاع المظهر الافتراضي").click()
         expect(app).to_have_attribute("data-accent", "teal")
         expect(app).to_have_attribute("data-density", "comfortable")

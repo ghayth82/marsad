@@ -183,7 +183,7 @@ jobs:
           function SelfTest($name) {
             $p = Start-Process "$port/marsad.exe" -ArgumentList '--selftest' -Wait -PassThru -NoNewWindow `
                  -RedirectStandardOutput "out/$name.txt" -RedirectStandardError "out/$name-err.txt"
-            Get-Content "out/$name.txt", "out/$name-err.txt"
+            Get-Content "out/$name.txt", "out/$name-err.txt" | Out-Host  # للسجل فقط، لا جزءًا مما تُرجعه الدالة
             if ($p.ExitCode -ne 0) { throw "فشل الفحص: $name" }
             return (Get-Content "out/$name.txt" -Raw)
           }
