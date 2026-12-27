@@ -86,7 +86,6 @@ def ops_snapshots_prune(actor: User = Depends(manage_system), db: Session = Depe
     return r
 
 
-
 class MeteredIn(BaseModel):
     mode: str = Field(max_length=10)
 
