@@ -19,6 +19,8 @@ from marsad.models.claims import Claim, Verdict
 PRIORITY = {"urgent": "عاجل", "high": "مهم", "normal": "عادي"}
 URGENT_SLA_H = 6  # إن لم تُحدَّد مهلة للشائعة العاجلة
 NOTE = "داخلي للفريق: يصف سرعة العمل لا يرتّب الأشخاص، ولا يُنشر."
+# تعريف واحد مكتوب (r5 #8): هذا التبويب يعدّ الأحكام التي اعتُمدت في الفترة؛ تبويب «التحقق» يعدّ الشائعات التي ظهرت فيها
+DEFINITION = "من أول ظهور إلى الاعتماد — للأحكام التي اعتُمدت في الفترة (أول اعتماد لكل شائعة؛ التصحيح لا يُعدّ استجابة جديدة)."
 
 
 def _aware(d: datetime | None) -> datetime | None:
@@ -81,7 +83,26 @@ def compute(db: Session, start: datetime, end: datetime) -> dict:
     for r in topics:
         r["publisher_corrected"] = corrected_by_topic.get(r["label"], 0)
     overall = _row("الكل", all_h)
+    # «زمن النشر» (r5 #9): من الاعتماد إلى أول نشر مسجّل، ومن أول ظهور إلى أول نشر، للأحكام المعتمدة في الفترة نفسها
+    from marsad.claims.publications import first_publication
+
+    firsts = first_publication(db, list(claims))
+    to_pub, seen_to_pub = [], []
+    for cid, at in firsts.items():
+        c = claims.get(cid)
+        fa = an.first_approval(c) if c is not None else None
+        if fa is None or not (start <= _aware(fa.approved_at) < end):
+            continue
+        to_pub.append(max(0.0, (at - _aware(fa.approved_at)).total_seconds() / 3600))
+        seen_to_pub.append(max(0.0, (at - _aware(c.first_seen_at or c.created_at)).total_seconds() / 3600))
+    pub = _row("من الاعتماد إلى أول نشر", to_pub)
+    pub_seen = _row("من أول ظهور إلى أول نشر", seen_to_pub)
     return {
+        "definition": DEFINITION,
+        "publish": {"approval_to_publish": {**pub, "median_text": hours_text(pub["median_h"])},
+                    "seen_to_publish": {**pub_seen, "median_text": hours_text(pub_seen["median_h"])},
+                    "unpublished": max(0, overall["n"] - len(to_pub)),
+                    "note": "من سجل النشر على بطاقة الشائعة («سجّلتُ النشر»). الحكم الذي لم يُسجَّل نشره لا يدخل هذا الرقم."},
         "overall": {**overall, "median_text": hours_text(overall["median_h"])},
         "by_priority": [_row(p, by_pri[p]) for p in ("عاجل", "مهم", "عادي") if by_pri.get(p)],
         "by_topic": topics, "by_platform": table(by_plat),

@@ -8,7 +8,7 @@ from datetime import timedelta
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from marsad.api.deps import current_user, require
@@ -75,7 +75,8 @@ CLAIM_STATUSES = {"new", "assigned", "investigating", "proposed", "verdict", "di
 
 @router.get("/claims")
 def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool = False, priority: str | None = None,
-           approved_today: bool = False, user: User = Depends(viewer), db: Session = Depends(get_db)):
+           approved_today: bool = False, sort: str = "new", unassigned: bool = False, open_only: bool = False,
+           user: User = Depends(viewer), db: Session = Depends(get_db)):
     """سجل الشائعات. فلاتر الفرز اليومي: «مسندة إليّ» (mine)، «عاجل» (priority=urgent)، «بانتظار الاعتماد» (status=proposed)،
     «معتمدة اليوم» (approved_today، بتوقيت عمّان)."""
     from marsad import search
@@ -85,7 +86,9 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool =
         raise HTTPException(422, "حالة غير معروفة")
     if priority and priority not in ("normal", "high", "urgent"):
         raise HTTPException(422, "أولوية غير معروفة")
-    narrowed = mine or priority or approved_today
+    if sort not in TRIAGE_SORTS:
+        raise HTTPException(422, "ترتيب غير معروف")
+    narrowed = mine or priority or approved_today or unassigned or open_only
     hit = search.search_ids("claims", q, filters=[search.eq("status", status)] if status else None,
                             sort=["created_ts:desc"], limit=limit) if q.strip() and not narrowed else None
 
@@ -95,6 +98,10 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool =
             stmt = stmt.where(Claim.status == status)
         if mine:
             stmt = stmt.where(Claim.assignee_id == user.id)
+        if unassigned:  # «لم تُسند بعد»: مفتوحة دون صاحب
+            stmt = stmt.where(Claim.assignee_id.is_(None), Claim.status.in_(("new", "triage", "investigating")))
+        if open_only:
+            stmt = stmt.where(Claim.status.in_(OPEN_STATES))
         if priority:
             stmt = stmt.where(Claim.priority == priority)
         if approved_today:
@@ -121,8 +128,45 @@ def claims(q: str = "", status: str | None = None, limit: int = 50, mine: bool =
         # ما سُجّل للتو قد لا يكون فُهرس بعد (طابور الفهرسة مشغول): يُضاف من القاعدة في أول القائمة
         seen = {c.id for c in rows}
         fresh = [c for c in db_query(utcnow() - timedelta(minutes=10)) if c.id not in seen]
-        return _with_names(db, [claim_row(c) for c in _travel((fresh + rows)[:limit], db, user)])
-    return _with_names(db, [claim_row(c) for c in _travel(db_query(), db, user)])
+        return _triage(db, _with_names(db, [claim_row(c) for c in _travel((fresh + rows)[:limit], db, user)]), sort)
+    return _triage(db, _with_names(db, [claim_row(c) for c in _travel(db_query(), db, user)]), sort)
+
+
+TRIAGE_SORTS = {"new", "spread", "harm", "deadline"}
+OPEN_STATES = ("new", "assigned", "investigating", "proposed", "triage")
+
+
+def _triage(db: Session, rows: list[dict], sort: str) -> list[dict]:
+    """الفرز (r5 #6): «خطر محتمل» على كل صف، والانتشار (الظهورات والبلاغات والتحويلات)، والمهلة بالساعات.
+    الترتيب: الأحدث (الافتراضي)، الأوسع انتشارًا، الأخطر، الأقرب مهلة (والعاجل دون مهلة بمهلته الافتراضية: ست ساعات)."""
+    from datetime import datetime as _dt
+
+    from marsad import worthiness
+    from marsad.deskx.turnaround import URGENT_SLA_H
+    from marsad.models.tools import Tip
+
+    ids = [r["id"] for r in rows]
+    tips = dict(db.execute(select(Tip.claim_id, func.count(Tip.id)).where(Tip.claim_id.in_(ids or [-1])).group_by(Tip.claim_id)).all())
+    now = utcnow()
+    for r in rows:
+        h = worthiness.harm(r["text"])
+        r["harm"], r["harm_reasons"] = h["harm"], h["reasons"]
+        r["tips"] = tips.get(r["id"], 0)
+        r["spread"] = r["appearances"] + r["tips"] + r.get("versions", 0)
+        due = _dt.fromisoformat(r["due_at"]) if r.get("due_at") else None
+        if due is None and r.get("priority") == "urgent" and r["status"] in OPEN_STATES and r.get("first_seen_at"):
+            due = _dt.fromisoformat(r["first_seen_at"]) + timedelta(hours=URGENT_SLA_H)
+            r["due_default"] = True
+        if due is not None and due.tzinfo is None:
+            due = due.replace(tzinfo=now.tzinfo)
+        r["due_in_h"] = round((due - now).total_seconds() / 3600, 1) if due is not None and r["status"] in OPEN_STATES else None
+    if sort == "spread":
+        rows.sort(key=lambda r: (-r["spread"], -r["id"]))
+    elif sort == "harm":
+        rows.sort(key=lambda r: (-r["harm"], -r["spread"], -r["id"]))
+    elif sort == "deadline":
+        rows.sort(key=lambda r: (r["due_in_h"] is None, r["due_in_h"] if r["due_in_h"] is not None else 0, -r["id"]))
+    return rows
 
 
 def _place_for(e, user: User) -> dict:

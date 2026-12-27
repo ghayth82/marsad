@@ -471,6 +471,7 @@ ACTIONS.update({
     "claim.version_add": "«ضمّها الآن»: رواية أخرى لشائعة موجودة", "claim.merge": "دمج شائعتين", "claim.unmerge": "فكّ دمج شائعتين",
     "publication.add": "تسجيل نشر الحكم", "publication.remove": "حذف سطر من سجل النشر",
     "crisis.rules": "تغيير قواعد الجمع في «حدث جارٍ»", "crisis.kind": "تغيير نوع «حدث جارٍ»",
+    "workflow.unassign": "إلغاء إسناد شائعة",
 })
 GROUPS.update({"publication": "النشر"})
 STATUS.update({"merged": "مدموجة", "dismissed": "أُغلقت (لا تستحق)"})

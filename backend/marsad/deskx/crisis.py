@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import secrets
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from marsad.audit import record
@@ -47,7 +47,18 @@ def create(db: Session, actor: User, title: str, kind: str = "other") -> CrisisE
 
 
 def update(db: Session, actor: User, e: CrisisEvent, *, title: str | None = None, known: str | None = None,
-           unknown: str | None = None, status: str | None = None) -> CrisisEvent:
+           unknown: str | None = None, status: str | None = None, kind: str | None = None,
+           rules: dict | None = None) -> CrisisEvent:
+    if kind is not None and kind != e.kind:  # النوع يُصحَّح بعد الفتح (r5 #7: «عاصفة» افتراضيًا لانهيار جسر)
+        if kind not in KINDS:
+            raise CrisisError("اختر نوع الحدث من القائمة.")
+        record(db, actor, "crisis.kind", "crisis", str(e.id), {"kind": e.kind}, {"kind": kind})
+        e.kind = kind
+    if rules is not None:
+        clean = _rules(rules)
+        if clean != (e.rules or {}):
+            record(db, actor, "crisis.rules", "crisis", str(e.id), e.rules or {}, clean)
+            e.rules = clean
     if title is not None and len(title.strip()) >= 3:
         e.title = " ".join(clean_input(title).split())[:300]
     if known is not None:
@@ -61,6 +72,96 @@ def update(db: Session, actor: User, e: CrisisEvent, *, title: str | None = None
     e.updated_at = utcnow()
     db.flush()
     return e
+
+
+def _words(v) -> list[str]:
+    if isinstance(v, str):
+        v = v.replace("،", ",").replace("\n", ",").split(",")
+    out = []
+    for w in v or []:
+        w = " ".join(clean_input(str(w)).split())[:60]
+        if len(w) >= 2 and w not in out:
+            out.append(w)
+    return out[:30]
+
+
+def _rules(r: dict) -> dict:
+    """قواعد الجمع: كلمات وأماكن (قائمة أو نص بفواصل)، وبداية النافذة الزمنية (افتراضيًا وقت فتح الحدث)."""
+    from datetime import datetime
+
+    since = (r or {}).get("since") or ""
+    if since:
+        try:
+            since = datetime.fromisoformat(str(since)).isoformat()
+        except ValueError:
+            raise CrisisError("اكتب وقت البداية بصيغة صحيحة.") from None
+    return {"keywords": _words((r or {}).get("keywords")), "places": _words((r or {}).get("places")), "since": since}
+
+
+def _since(e: CrisisEvent):
+    from datetime import datetime, timedelta
+
+    s = (e.rules or {}).get("since")
+    base = datetime.fromisoformat(s) if s else e.created_at - timedelta(hours=6)
+    return base if base.tzinfo else base.replace(tzinfo=utcnow().tzinfo)
+
+
+def _matches(text: str, words: list[str]) -> list[str]:
+    from marsad.text import normalize_ar
+
+    n = normalize_ar(text or "")
+    return [w for w in words if normalize_ar(w) and normalize_ar(w) in n]
+
+
+def suggestions(db: Session, e: CrisisEvent, limit: int = 20) -> dict:
+    """ما يطابق قواعد الحدث ولم يُضف بعد: شائعات وأخبار مرصودة وبلاغات منذ بداية النافذة. اقتراح يُضاف بضغطة، لا وحده.
+    تكفي كلمة واحدة من الكلمات، والمكان (إن كُتب) شرط إضافي."""
+    from marsad.models.claims import Claim
+    from marsad.models.monitoring import Item
+    from marsad.models.tools import Tip
+
+    r = e.rules or {}
+    kws, places = r.get("keywords") or [], r.get("places") or []
+    out: dict = {"claim": [], "item": [], "tip": [], "rules": {**{"keywords": [], "places": [], "since": ""}, **r}}
+    if not kws:
+        return out
+    since = _since(e)
+    have = {(x.kind, x.ref_id) for x in db.scalars(select(CrisisLink).where(CrisisLink.event_id == e.id))}
+
+    def ok(text: str) -> list[str]:
+        hit = _matches(text, kws)
+        if not hit or (places and not _matches(text, places)):
+            return []
+        return hit + _matches(text, places)
+
+    for c in db.scalars(select(Claim).where(Claim.created_at >= since, Claim.status.notin_(("archived", "merged")))
+                        .order_by(Claim.id.desc()).limit(500)):
+        if ("claim", c.id) not in have and (hit := ok(c.text)):
+            out["claim"].append({"kind": "claim", "ref_id": c.id, "title": c.text[:200], "link": f"/claims/{c.id}", "why": hit})
+    for it in db.scalars(select(Item).where(Item.captured_at >= since).order_by(Item.id.desc()).limit(1500)):
+        if ("item", it.id) not in have and (hit := ok(f"{it.title} {(it.text or '')[:2000]}")):
+            out["item"].append({"kind": "item", "ref_id": it.id, "title": (it.title or "")[:200], "link": f"/item/{it.id}", "why": hit})
+    for t in db.scalars(select(Tip).where(Tip.received_at >= since).order_by(Tip.id.desc()).limit(500)):
+        if ("tip", t.id) not in have and (hit := ok(t.text or "")):
+            out["tip"].append({"kind": "tip", "ref_id": t.id, "title": (t.text or "")[:200], "link": "/tools/tips", "why": hit})
+    for k in ("claim", "item", "tip"):
+        out[k] = out[k][:limit]
+    return out
+
+
+def active_banner(db: Session) -> list[dict]:
+    """«حدث جارٍ: انهيار جسر عبدون — 4 شائعات، 2 بانتظار الاعتماد» على الرئيسية وصفحة الشائعات."""
+    from marsad.models.claims import Claim
+
+    out = []
+    for e in db.scalars(select(CrisisEvent).where(CrisisEvent.status == "active").order_by(CrisisEvent.updated_at.desc()).limit(3)):
+        cids = list(db.scalars(select(CrisisLink.ref_id).where(CrisisLink.event_id == e.id, CrisisLink.kind == "claim")))
+        pending = db.scalar(select(func.count(Claim.id)).where(Claim.id.in_(cids or [-1]), Claim.status == "proposed")) or 0
+        sug = suggestions(db, e, limit=50)
+        n_sug = sum(len(sug[k]) for k in ("claim", "item", "tip"))
+        out.append({"id": e.id, "title": e.title, "kind_ar": KINDS.get(e.kind, ""), "claims": len(cids), "pending": pending,
+                    "suggested": n_sug, "link": f"/crisis/{e.id}"})
+    return out
 
 
 def _exists(db: Session, kind: str, ref: int) -> bool:
@@ -234,7 +335,8 @@ def view(db: Session, e: CrisisEvent, tz, full: bool = True) -> dict:
     out = {"id": e.id, "title": e.title, "kind": e.kind, "kind_ar": KINDS.get(e.kind, ""), "status": e.status,
            "known": e.known, "unknown": e.unknown, "public": bool(e.public_token),
            "public_path": f"/public/live/{e.public_token}" if e.public_token else "",
-           "created": date_ar(e.created_at.astimezone(tz)), "updated_at": e.updated_at.isoformat()}
+           "created": date_ar(e.created_at.astimezone(tz)), "updated_at": e.updated_at.isoformat(),
+           "rules": {**{"keywords": [], "places": [], "since": ""}, **(e.rules or {})}}
     links = list(db.scalars(select(CrisisLink).where(CrisisLink.event_id == e.id).order_by(CrisisLink.id.desc())))
     out["counts"] = {k: sum(1 for x in links if x.kind == k) for k in LINK_KINDS}
     if full:

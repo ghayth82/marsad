@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -268,3 +268,48 @@ def weekly(db: Session, tz, days: int = 7) -> dict:
     if not items:
         lines.append("لا أحكام معتمدة على ادّعاءات الحملات هذا الأسبوع.")
     return {"items": items, "text": "\n".join(lines).strip(), "note": "الحقيقة أولًا، ودون عدّ للأحكام لكل مرشح. يراجعها المحرّر قبل النشر."}
+
+
+BALANCE_NOTE = "للمراجعة الذاتية، لا يُنشر: يعدّ ما سجّلناه وما حسمناه لكل قائمة أو حزب، دون أحكام ودون أسماء أشخاص."
+
+
+def balance(db: Session, days: int | None = None) -> dict:
+    """«توازن التغطية» (r5 #11، IFCN المبدأ 1): كم شائعة سُجّلت وكم حُسمت لكل قائمة أو حزب في الموسم، للمحرّرين وحدهم.
+    لا تسميات أحكام ولا عدّ لكل مرشح، ولا يدخل في أي تصدير."""
+    from collections import Counter
+
+    s = season(db)
+    start = None
+    if days:
+        start = utcnow() - timedelta(days=days)
+    elif s.get("election_day"):
+        try:
+            start = datetime.combine(date.fromisoformat(s["election_day"]) - timedelta(days=90), datetime.min.time(), tzinfo=timezone.utc)
+        except ValueError:
+            start = None
+    rows = db.execute(select(SpeakerLink.claim_id, SpeakerLink.entity_id)).all()
+    reg, checked = Counter(), Counter()
+    profiles = {p.entity_id: p for p in db.scalars(select(SpeakerProfile))}
+    for cid, eid in rows:
+        c = db.get(Claim, cid)
+        if c is None or c.status in ("merged", "archived") or (start and c.created_at and _aw(c.created_at) < start):
+            continue
+        p = profiles.get(eid)
+        e = db.get(Entity, eid)
+        group = (p.list_name if p and p.list_name else "") or (e.name if e is not None and p is not None and p.role in ("حزب", "قائمة") else "")
+        group = group or "دون قائمة أو حزب"
+        reg[group] += 1
+        if _approved(c) is not None:
+            checked[group] += 1
+    total = sum(reg.values())
+    out = [{"group": g, "registered": n, "checked": checked.get(g, 0), "share": round(100 * n / total, 1) if total else 0.0}
+           for g, n in reg.most_common()]
+    top = out[0]["share"] if out else 0
+    warn = (f"قائمة واحدة تأخذ {top}% من الشائعات المسجّلة. راجعوا: هل نرصد القوائم الأخرى بالقدر نفسه؟"
+            if len(out) >= 2 and top >= 60 else "")
+    return {"rows": out, "total": total, "since": start.isoformat() if start else None, "note": BALANCE_NOTE, "warning": warn,
+            "season": s.get("name", "")}
+
+
+def _aw(d):
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)

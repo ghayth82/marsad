@@ -98,7 +98,10 @@ def _sources(db: Session) -> dict:
     total = sum(rows.values())
     broken = [{"id": s.id, "title": s.title or s.url, "error": s.last_error[:160]}
               for s in db.scalars(select(Source).where(Source.active.is_(True), Source.status == "error").limit(10))]
-    return {"ok": ok, "error": error, "new": total - ok - error - paused, "paused": paused, "total": total, "broken": broken}
+    # الموقوفة يدويًا (active=False) تُعدّ وحدها، فلا تقول البطاقة «لا مصادر بعد» وصفحة المصادر فيها أربعة (r2 P2-16)
+    stopped = db.scalar(select(func.count(Source.id)).where(Source.active.is_(False))) or 0
+    return {"ok": ok, "error": error, "new": total - ok - error - paused, "paused": paused, "total": total, "broken": broken,
+            "stopped": stopped}
 
 
 def build(db: Session, kind: str, now: datetime | None = None, since: datetime | None = None) -> dict:

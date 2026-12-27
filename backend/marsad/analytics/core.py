@@ -197,6 +197,8 @@ def verification(db: Session, start: datetime, end: datetime, topic: str | None 
         "labels": [{"label": lb, **m(labels.get(lb, []), "claims")} for lb in VERDICT_LABELS]
         + [{"label": lb, **m(ids_, "claims")} for lb, ids_ in labels.items() if lb not in VERDICT_LABELS and ids_],
         "time_to_verdict_hours": _stat(ttv),
+        # تعريف مكتوب (r5 #8): غير «سرعة الاستجابة» التي تعدّ الأحكام المعتمدة في الفترة
+        "time_to_verdict_definition": "من أول ظهور إلى الاعتماد — للشائعات التي ظهرت في الفترة وحُسمت.",
         "by_topic": sorted(({"key": k, **m(v, "claims")} for k, v in by_topic.items()), key=lambda x: -x["n"]),
         "by_platform": sorted(({"key": k, **m(v, "claims")} for k, v in by_platform.items()), key=lambda x: -x["n"]),
         "returns": {**m([cid for cid, _ in returns], "claims"),

@@ -460,8 +460,12 @@ def _attach(db: Session, user: User, m: MediaFile, c: Claim, note: str = "") -> 
     if dup is not None:  # الملف نفسه مرفق بالشائعة من قبل
         return {"evidence_id": dup.id, "grade": dup.grade, "grade_text": GRADE_SHOWN.get(dup.grade, dup.grade), "summary": because,
                 "date_check": cmp, "gps": gps, "media_id": m.id, "already": True}
-    e = Evidence(claim_id=c.id, kind="check", title=f"فحص {m.filename or lab.KIND_LABEL.get(m.kind, m.kind)}: {because or 'لا نتيجة حاسمة'}"[:400],
-                 url=m.url, file_path=m.path, sha256=m.sha256, grade=o["grade"], note=note or (cmp["text"] if cmp else ""),
+    # العنوان قصير «فحص photo.jpg — مؤشر»، والملخص الطويل (البيانات الوصفية، C2PA، ELA، الأرشيف) في «التفاصيل» (r1 #17)
+    name = m.filename or lab.KIND_LABEL.get(m.kind, m.kind)
+    summary = because or "لا نتيجة حاسمة"
+    e = Evidence(claim_id=c.id, kind="check", title=f"فحص {name} — {GRADE_SHOWN.get(o['grade'], o['grade']) or 'لا نتيجة حاسمة'}"[:400],
+                 url=m.url, file_path=m.path, sha256=m.sha256, grade=o["grade"],
+                 note=note or "\n".join(x for x in (summary, cmp["text"] if cmp else "") if x),
                  added_by=user.id, is_conclusive=o["grade"] == "قاطع",
                  data={"media_id": m.id, "media_kind": m.kind, "grade_text": GRADE_SHOWN.get(o["grade"], o["grade"]), "date_check": cmp,
                        "gps": gps, "checks": [{"check": k.check, "grade": k.grade, "summary": k.summary} for k in m.checks]})

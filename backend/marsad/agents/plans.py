@@ -211,13 +211,17 @@ def propose(db: Session, user: User, c, *, agent_id: int | None = None, mode: st
 
 _NUM = re.compile(r"[0-9٠-٩]+(?:[.,٫][0-9٠-٩]+)?\s*(?:٪|%|بالمئة|مليون|ألف|مليار)?")
 _IMG = re.compile(r"(صورة|صور|فيديو|مقطع|تسجيل مصور)")
-_OFFICIAL = re.compile(r"(وزير|وزارة|الحكومة|رئيس الوزراء|الناطق|المتحدث|مديرية|دائرة|هيئة|بيان رسمي|مسؤول)")
+_OFFICIAL = re.compile(r"(وزير|وزارة|الحكومة|رئيس الوزراء|الناطق|المتحدث|مديرية|دائرة|هيئة|بيان رسمي|مسؤول|الأمن العام|الامن العام|"
+                       r"الشرطة|الدفاع المدني|القوات المسلحة|الجيش|أمانة|امانة|بلدية|سلطة|مؤسسة)")
 
 
 def basic_steps(db: Session, c, tools: list[str], max_steps: int) -> list[dict]:
     """خطة أساسية بقواعد ثابتة (دون مساعد): تعمل دون اتصال ودون مفتاح."""
     text = c.text or ""
     want: list[tuple[str, str, dict]] = [("seen_before", "هل مرّت هذه الشائعة على المكتب من قبل؟", {})]
+    official = bool(_OFFICIAL.search(text) or c.speaker)
+    if official:  # تُنسب إلى جهة رسمية: حسابها الرسمي قبل البحث العكسي (r5 #19)
+        want.append(("official_sources", "راجع الحساب الرسمي للجهة المذكورة: هل نشرت هذا أو نفته؟", {}))
     if T._claim_urls(c):
         want.append(("link_check", "في الشائعة رابط: إلى أين يصل ومن يملكه؟", {"url": T._claim_urls(c)[0], "mode": "offline"}))
     if _IMG.search(text):
@@ -225,11 +229,11 @@ def basic_steps(db: Session, c, tools: list[str], max_steps: int) -> list[dict]:
                  ("media_lab", "افحص الملف نفسه (البيانات الوصفية والمصدر).", {})]
     if _NUM.search(text):
         want.append(("official_figures", "في الشائعة رقم: هل يطابق الرقم الرسمي؟", {}))
-    if _OFFICIAL.search(text) or c.speaker:
-        want.append(("official_sources", "تُنسب إلى جهة رسمية: ماذا نشرت الجهة نفسها؟", {}))
-    want += [("factcheck_archive", "هل تحققت منها منصة أخرى؟", {}),
-             ("search_archive", "ما الذي في أرشيف المرصد عن الموضوع؟", {}),
+    # «هل ظهرت من قبل؟» مرة واحدة: الخطوة الأولى تبحث في الأرشيف، فلا تتكرر «ما في أرشيف المرصد» بعدها (r5 #19)
+    want += [("factcheck_archive", "هل تحققت منها منصة تحقق أخرى؟", {}),
              ("ask_human", "اسأل الجهة المعنية أو شاهدًا مباشرة.", {})]
+    if "seen_before" not in tools:
+        want.insert(-1, ("search_archive", "ما الذي في أرشيف المرصد عن الموضوع؟", {}))
     out, seen = [], set()
     for tool, why, params in want:
         if tool in tools and tool not in seen:

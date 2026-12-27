@@ -109,6 +109,8 @@ def is_executable(raw: bytes, filename: str) -> bool:
 def size_ar(n: int | float) -> str:
     """حجم الملف بأسلوب واحد: «8 كيلوبايت»، «35 ميغابايت»، «1.2 غيغابايت»."""
     n = float(n or 0)
+    if n <= 0:  # «لا شيء» لا «1 كيلوبايت» حين لم يُستعمل شيء (r1 #16)
+        return "لا شيء"
     if n < 1024 * 1024:
         return f"{max(1, round(n / 1024))} كيلوبايت"
     if n < 1024 ** 3:

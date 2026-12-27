@@ -173,8 +173,19 @@ def register(router: APIRouter) -> None:
             rows.sort(key=lambda r: (-(r["reach"]["appearances"] + 2 * r["reach"]["tips"]), r["due_at"] or far))
         elif sort == "oldest":
             rows.sort(key=lambda r: r["age_from"] or far)
-        else:  # المهلة أولًا، ثم الأولوية، ثم الانتشار
-            rows.sort(key=lambda r: (r["due_at"] or far, pri.get(r["priority"], 2), -r["reach"]["appearances"]))
+        else:  # المهلة أولًا، ثم الأولوية، ثم الانتشار. دون مهلة: المهلة الافتراضية من أول ظهور (r5 #20)، لا آخر القائمة
+            from datetime import datetime as _dt
+            from datetime import timedelta as _td
+
+            from marsad.org.workflow import sla as _sla
+
+            sla = {"urgent": 6, "high": 24, "normal": 72, **_sla(db)}  # مهل المؤسسة كما ضبطها المدير
+            for r in rows:
+                if not r["due_at"] and r["age_from"]:
+                    r["due_default"] = (_dt.fromisoformat(r["age_from"]) + _td(hours=sla.get(r["priority"], 72))).isoformat()
+            rows.sort(key=lambda r: (_dt.fromisoformat(r["due_at"] or r.get("due_default") or "9999-01-01T00:00:00+00:00").timestamp()
+                                     if (r["due_at"] or r.get("due_default")) else float("inf"),
+                                     pri.get(r["priority"], 2), -r["reach"]["appearances"]))
         return {"rows": rows, "count": len(rows), "sort": sort if sort in ("reach", "oldest") else "sla"}
 
     @router.get("/claims/export/claimreview/missing")

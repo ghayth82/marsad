@@ -22,7 +22,7 @@ SLA_KEY = "workflow.sla_hours"
 DEFAULT_SLA = {"urgent": 2, "high": 8, "normal": 24}
 PRIORITIES = {"urgent": "عاجل", "high": "مهم", "normal": "عادي"}
 STATES = {"new": "جديد", "assigned": "مُسند", "investigating": "قيد التحقق", "proposed": "بانتظار المراجعة",
-          "verdict": "معتمد", "dismissed": "مرفوض", "archived": "مؤرشف"}
+          "verdict": "معتمد", "dismissed": "أُغلقت (لا تستحق)", "archived": "مؤرشف"}
 OPEN = ("new", "assigned", "investigating", "proposed")
 SOON_FRACTION = 0.25  # التنبيه حين يبقى ربع المهلة
 SOON_MIN = timedelta(minutes=30)
@@ -83,6 +83,18 @@ def assign(db: Session, actor: User, c: Claim, assignee: User | None, priority: 
     c.meta = {**(c.meta or {}), "sla_alerts": []}
     record(db, actor, "workflow.assign", "claim", str(c.id), before,
            {"assignee_id": c.assignee_id, "priority": c.priority, "due_at": c.due_at.isoformat() if c.due_at else None})
+    return c
+
+
+def unassign(db: Session, actor: User, c: Claim) -> Claim:
+    """«— غير مُسند —» في لوحة سير العمل (r5 #16): تعود الشائعة بلا صاحب، والمُسندة فقط تعود «جديدة»."""
+    if c.assignee_id is None:
+        return c
+    before = {"assignee_id": c.assignee_id, "due_at": c.due_at.isoformat() if c.due_at else None}
+    c.assignee_id, c.assigned_at, c.due_at = None, None, None
+    if c.status == "assigned":
+        c.status = "new"
+    record(db, actor, "workflow.unassign", "claim", str(c.id), before, {"assignee_id": None})
     return c
 
 

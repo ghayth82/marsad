@@ -239,6 +239,14 @@ def election_debate(body: DebateIn, user: User = Depends(WORK), db: Session = De
     return {**livesession.view(db, s, with_segments=False), "link": f"/live-session/{s.id}"}
 
 
+@router.get("/election/balance")
+def election_balance(days: int | None = None, _: User = Depends(EDITOR), db: Session = Depends(get_db)):
+    """«توازن التغطية»: للمحرّرين وحدهم، للمراجعة الذاتية، لا يُنشر ولا يُصدَّر (r5 #11)."""
+    from marsad.deskx import election as el
+
+    return el.balance(db, max(1, min(days, 730)) if days else None)
+
+
 @router.get("/election/weekly")
 def election_weekly(_: User = Depends(WORK), db: Session = Depends(get_db)):
     from marsad.deskx import election as el
@@ -476,6 +484,8 @@ class CrisisUpdateIn(BaseModel):
     known: str | None = Field(None, max_length=8000)
     unknown: str | None = Field(None, max_length=8000)
     status: str | None = None
+    kind: str | None = None  # يُصحَّح النوع بعد الفتح
+    rules: dict | None = None  # {keywords, places, since}: ما يطابقها يُقترح للإضافة بضغطة
 
 
 class CrisisLinkIn(BaseModel):
@@ -528,6 +538,22 @@ def crisis_create(body: CrisisIn, user: User = Depends(WORK), db: Session = Depe
     return crisis.view(db, e, _tz(db))
 
 
+@router.get("/crisis/active")
+def crisis_active(_: User = Depends(WORK), db: Session = Depends(get_db)):
+    """الأحداث المفتوحة للشريط على الرئيسية وصفحة الشائعات (r5 #7)."""
+    from marsad.deskx import crisis
+
+    return {"events": crisis.active_banner(db)}
+
+
+@router.get("/crisis/{eid}/suggestions")
+def crisis_suggestions(eid: int, _: User = Depends(WORK), db: Session = Depends(get_db)):
+    """ما يطابق كلمات الحدث وأماكنه منذ بدايته ولم يُضف بعد: يُضاف بضغطة، ولا يُضاف شيء وحده."""
+    from marsad.deskx import crisis
+
+    return crisis.suggestions(db, _event(db, eid))
+
+
 @router.get("/crisis/{eid}")
 def crisis_get(eid: int, _: User = Depends(WORK), db: Session = Depends(get_db)):
     from marsad.deskx import crisis
@@ -542,7 +568,11 @@ def crisis_update(eid: int, body: CrisisUpdateIn, user: User = Depends(WORK), db
     e = _event(db, eid)
     if body.status is not None and "verdicts.approve" not in effective_permissions(user) and e.created_by != user.id:
         raise HTTPException(403, "يغلق الحدث المحرّر أو من فتحه")
-    crisis.update(db, user, e, title=body.title, known=body.known, unknown=body.unknown, status=body.status)
+    try:
+        crisis.update(db, user, e, title=body.title, known=body.known, unknown=body.unknown, status=body.status,
+                      kind=body.kind, rules=body.rules)
+    except crisis.CrisisError as x:
+        raise HTTPException(422, str(x)) from None
     db.commit()
     return crisis.view(db, e, _tz(db))
 

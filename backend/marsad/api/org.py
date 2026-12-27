@@ -97,6 +97,7 @@ class AssignIn(BaseModel):
     assignee_id: int | None = None
     priority: str | None = None
     due_at: str | None = None
+    unassign: bool = False  # «— غير مُسند —»: للمحرّر
 
 
 @router.put("/claims/{cid}/workflow")
@@ -105,6 +106,12 @@ def assign(cid: int, body: AssignIn, user: User = Depends(claim_workers), db: Se
     # الإسناد لغيرك للمحرّر؛ الصحفي يسند لنفسه أو يغيّر الأولوية فقط
     if body.assignee_id not in (None, user.id) and "verdicts.approve" not in effective_permissions(user):
         raise HTTPException(403, "إسناد الادّعاء لزميل للمحرّر")
+    if body.unassign:
+        if "verdicts.approve" not in effective_permissions(user) and c.assignee_id != user.id:
+            raise HTTPException(403, "إلغاء إسناد زميل للمحرّر")
+        workflow.unassign(db, user, c)
+        db.commit()
+        return workflow.view(c, {u.id: u.full_name for u in db.scalars(select(User))})
     who = db.get(User, body.assignee_id) if body.assignee_id else None
     if body.assignee_id and who is None:
         raise HTTPException(404, "المستخدم غير موجود")

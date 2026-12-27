@@ -368,3 +368,133 @@ def test_publication_time_rules(admin):
     assert admin.post(f"/api/claims/{cid}/publications", json={"channel": "tv", "at": future}).status_code == 422
     past = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
     assert admin.post(f"/api/claims/{cid}/publications", json={"channel": "tv", "at": past}).status_code == 422  # قبل الاعتماد
+
+
+# ---------- الفرز في قائمة الشائعات (r5 #6) ----------
+
+def test_rumor_list_triage_sorts_and_unassigned_filter(admin):
+    a = _claim(admin, "تحذير: لقاح الأطفال الجديد يسبب الوفاة خلال أيام من تلقيه")["id"]
+    b = _claim(admin, "افتتاح حديقة جديدة في وسط المدينة الأسبوع المقبل للعائلات")["id"]
+    admin.put(f"/api/claims/{b}/workflow", json={"priority": "urgent"})
+    rows = admin.get("/api/claims", params={"sort": "harm"}).json()
+    assert rows[0]["id"] == a and rows[0]["harm"] > 0 and rows[0]["harm_reasons"]
+    assert all("spread" in r and "due_in_h" in r for r in rows)
+    dl = admin.get("/api/claims", params={"sort": "deadline"}).json()
+    if any(r["id"] == b and r["priority"] == "urgent" for r in dl):
+        assert dl[0]["id"] == b and dl[0]["due_in_h"] is not None  # العاجل دون مهلة: ست ساعات افتراضيًا
+    un = admin.get("/api/claims", params={"unassigned": True}).json()
+    assert {r["id"] for r in un} == {a, b}
+    assert admin.get("/api/claims", params={"sort": "bogus"}).status_code == 422
+
+
+def test_approval_desk_claim_without_deadline_gets_default_sla(admin):
+    old = _claim(admin, "إغلاق الطريق الصحراوي بالكامل شهرًا للصيانة ابتداء من الغد")["id"]
+    new = _claim(admin, "انهيار جزء من جسر عبدون صباح اليوم وإغلاقه أمام السيارات")["id"]
+    admin.put(f"/api/claims/{new}/workflow", json={"priority": "urgent"})
+    admin.put(f"/api/claims/{old}/workflow", json={"due_at": "2099-01-01T00:00:00+00:00"})
+    for cid in (old, new):
+        assert admin.post(f"/api/claims/{cid}/verdict", json={"label": "خطأ", "evidence_grade": "مؤشر قوي",
+                                                              "explanation": "شرح يكفي للمكتب هنا."}).status_code == 200
+    rows = admin.get("/api/claims/approval-desk").json()["rows"]
+    assert rows[0]["id"] == new and rows[0].get("due_default")
+
+
+# ---------- «حدث جارٍ» (r5 #7) ----------
+
+def test_crisis_banner_rules_suggestions_and_kind_edit(admin):
+    e = admin.post("/api/crisis", json={"title": "انهيار جسر عبدون", "kind": "storm"}).json()
+    assert admin.post("/api/crisis", json={"title": "حدث بلا نوع", "kind": ""}).status_code == 422
+    r = admin.put(f"/api/crisis/{e['id']}", json={"kind": "disaster", "rules": {"keywords": "جسر عبدون، انهيار", "places": ""}})
+    assert r.status_code == 200 and r.json()["kind"] == "disaster" and r.json()["rules"]["keywords"] == ["جسر عبدون", "انهيار"]
+    cid = _claim(admin, "صور لانهيار جزء من جسر عبدون في عمّان تنتشر الآن")["id"]
+    _claim(admin, "رفع أسعار المحروقات في الشهر القادم بنسبة كبيرة")
+    sug = admin.get(f"/api/crisis/{e['id']}/suggestions").json()
+    assert [x["ref_id"] for x in sug["claim"]] == [cid]  # اقتراح فقط: لا يُضاف وحده
+    assert admin.get(f"/api/crisis/{e['id']}").json()["counts"]["claim"] == 0
+    ban = admin.get("/api/crisis/active").json()["events"][0]
+    assert ban["title"] == "انهيار جسر عبدون" and ban["suggested"] == 1 and ban["claims"] == 0
+    assert admin.post(f"/api/crisis/{e['id']}/links", json={"kind": "claim", "ref_id": cid}).status_code == 200
+    assert admin.get(f"/api/crisis/{e['id']}/suggestions").json()["claim"] == []
+    acts = {a["action"] for a in admin.get("/api/admin/audit").json()}
+    assert {"crisis.kind", "crisis.rules"} <= acts
+
+
+# ---------- زمن التحقق وزمن النشر (r5 #8، #9) ----------
+
+def test_turnaround_definitions_and_publish_time(admin):
+    cid = _claim(admin, "صورة لطوابير أمام المخابز في العاصمة صباح اليوم")["id"]
+    approve(admin, cid)
+    assert admin.post(f"/api/claims/{cid}/publications", json={"channel": "site", "url": "https://newsroom.example/1"}).status_code == 200
+    t = admin.get("/api/stats/turnaround").json()
+    assert "للأحكام التي اعتُمدت في الفترة" in t["definition"]
+    assert t["publish"]["approval_to_publish"]["n"] == 1 and t["publish"]["unpublished"] == 0
+    s = admin.get("/api/stats/verification", params={"days": 30})
+    if s.status_code == 200:
+        assert "للشائعات التي ظهرت في الفترة" in s.json()["time_to_verdict_definition"]
+
+
+# ---------- توازن التغطية (r5 #11) ----------
+
+def test_election_balance_is_editor_only_counts_groups_without_labels(admin, make_client):
+    j, _ = invite_user(admin, make_client, "j2@example.org", ["journalist"])
+    ids = [_claim(admin, f"المرشح يعد بخفض الضرائب إلى النصف في الدورة رقم {i} القادمة")["id"] for i in range(3)]
+    for i, cid in enumerate(ids):
+        r = admin.put(f"/api/claims/{cid}/speaker", json={"name": ["مرشح أ", "مرشح أ", "مرشح ب"][i]})
+        assert r.status_code == 200, r.text
+    ents = admin.get("/api/election", params={"q": "مرشح"}).json()
+    assert len(ents["speakers"]) == 2
+    for sp in ents["speakers"]:
+        r = admin.put(f"/api/speakers/{sp['entity_id']}",
+                      json={"role": "مرشح", "list_name": "قائمة الأمل" if sp["name"] == "مرشح أ" else "قائمة النور"})
+        assert r.status_code == 200, r.text
+    approve(admin, ids[0])
+    assert j.get("/api/election/balance").status_code == 403
+    b = admin.get("/api/election/balance").json()
+    assert b["total"] == 3 and "لا يُنشر" in b["note"]
+    assert not any("label" in r for r in b["rows"]) and sum(r["checked"] for r in b["rows"]) == 1
+
+
+# ---------- البحث والرئيسية والقياسات الصغيرة ----------
+
+def test_search_lists_rumours_with_answer_line_before_news(admin):
+    cid = _claim(admin, "انقطاع الكهرباء عن العاصمة يومين بسبب عطل في المحطة")["id"]
+    approve(admin, cid, label="خطأ", expl="شركة الكهرباء أكدت أن الانقطاع ساعتان فقط.")
+    r = admin.get("/api/search/all", params={"q": "الكهرباء"}).json()
+    keys = [g["key"] for g in r["groups"]]
+    assert keys[0] == "claims" and r["groups"][0]["answer"]["text"].startswith("حُكم عليها: خطأ ·")
+
+
+def test_size_zero_and_stopped_sources_counted(admin):
+    from marsad.core.arabic import size_ar
+
+    assert size_ar(0) == "لا شيء" and size_ar(2048) == "2 كيلوبايت"
+    assert admin.post("/api/newsroom/sample").status_code == 200
+    with _db() as db:
+        from marsad.reports.core import _sources
+
+        assert _sources(db)["stopped"] == 4
+
+
+def test_basic_plan_starts_with_official_account_and_no_repeated_archive_step(admin):
+    from marsad.agents import plans
+    from marsad.agents import tools as T
+    from marsad.models.claims import Claim
+
+    cid = _claim(admin, "الأمن العام يعلن إغلاق جسر عبدون بعد صورة انهيار جزء منه")["id"]
+    with _db() as db:
+        c = db.get(Claim, cid)
+        steps = [s["tool"] for s in plans.basic_steps(db, c, list(T.TOOLS), 10)]
+    assert steps[:2] == ["seen_before", "official_sources"] and "search_archive" not in steps
+    assert steps.index("official_sources") < steps.index("reverse_image")
+
+
+def test_sample_rumours_do_not_match_each_other_as_returns(admin):
+    from marsad.claims.core import lexical_score
+    from marsad.newsroom import sample
+
+    texts = [r[0] for r in sample.RUMORS]
+    pair = set(sample.SIMILAR_PAIR)
+    for i, a in enumerate(texts):
+        for k, b in enumerate(texts):
+            if i < k and not ({i, k} == pair):
+                assert lexical_score(a, b) < 0.55, (a, b)
