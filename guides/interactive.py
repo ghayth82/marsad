@@ -55,7 +55,8 @@ def _pack(out: Path) -> dict:
 def build(out: Path, shots: Path, cap: dict, extras: dict, rows: list[dict]) -> Path:
     if out.exists():
         shutil.rmtree(out)
-    (out / "shots").mkdir(parents=True)
+    stage = out / ".stage"
+    (stage / "shots").mkdir(parents=True)
     units: list[dict] = []
     first_img: dict[str, str] = {}
     for ui, li, uname, les in B.lessons():
@@ -73,11 +74,11 @@ def build(out: Path, shots: Path, cap: dict, extras: dict, rows: list[dict]) -> 
             if s and s.get("plain") and ex.get("illustrations"):
                 s = None
             if s and (shots / s["image"]).exists():
-                img = _shot(shots / s["image"], out / "shots")
+                img = _shot(shots / s["image"], stage / "shots")
             elif ex.get("illustrations", {}).get(st["n"]):
                 p = B.HERE / "illustrations" / ex["illustrations"][st["n"]]
                 if p.exists():
-                    img, illus = _shot(p, out / "shots"), True
+                    img, illus = _shot(p, stage / "shots"), True
             text = B.boldify(st["text"], controls)
             subs = [B.boldify(re.sub(r"^- ", "", x), controls) for x in st["sub"]]
             steps.append({"n": st["n"], "html": _md_inline(text), "sub": [_md_inline(x) for x in subs], "img": img, "illus": illus})
@@ -92,18 +93,34 @@ def build(out: Path, shots: Path, cap: dict, extras: dict, rows: list[dict]) -> 
     tests = [{"id": r["id"], "lesson": r["lesson"], "unit": r["unit"], "title": r["title"],
               "steps": [_md_inline(s) for s in r["steps"]], "expected": _md_inline(r["expected"]), "needs": r["needs"],
               "img": first_img.get(r["title"])} for r in rows]
-    first = next((t["img"] for t in tests if t.get("img")), None)
-    if first:
-        im = Image.open(out / first).convert("RGB")
-        im.thumbnail((1200, 630))
-        im.save(out / "thumb.jpg", "JPEG", quality=80)
-    packs = _pack(out)
-    payload = json.dumps({"version": B.version(), "units": units, "tests": tests, "packs": packs}, ensure_ascii=False)
-    payload = payload.replace("</", "<\\/")
-    html = TEMPLATE.replace("/*DATA*/null", payload)
-    dst = out / "index.html"
-    dst.write_text(html, encoding="utf-8")
-    return dst
+    made = None
+    for mode, title in (("train", "دليل التدريب: مرصد التحقق"), ("test", "دليل الفحص: مرصد التحقق")):
+        d = out / ("training" if mode == "train" else "testing")
+        (d / "shots").mkdir(parents=True)
+        need = {st["img"] for u in units for l in u["lessons"] for st in l["steps"] if st["img"]} if mode == "train" \
+            else {t["img"] for t in tests if t.get("img")}
+        for rel in need:
+            shutil.copy(stage / rel, d / rel)
+        first = next((t["img"] for t in tests if t.get("img")), None)
+        if first:
+            im = Image.open(d / first).convert("RGB")
+            im.thumbnail((1200, 630))
+            im.save(d / "thumb.jpg", "JPEG", quality=80)
+        packs = _pack(d)
+        data = {"version": B.version(), "mode": mode, "packs": packs,
+                "units": units if mode == "train" else [], "tests": tests if mode == "test" else []}
+        payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+        html = TEMPLATE.replace("/*DATA*/null", payload).replace("__TITLE__", title).replace("__SEARCH__", SEARCH[mode])
+        (d / "index.html").write_text(html, encoding="utf-8")
+        made = made or d / "index.html"
+    shutil.rmtree(stage)
+    return out
+
+
+SEARCH = {
+    "train": "دليل تدريب تفاعلي لبرنامج مرصد التحقق: قائمة دروس جانبية، وفي الوسط خطوة الدرس مع لقطة الشاشة المعلَّمة بإطار أحمر ورقم، وزرّا التالي والسابق. يعمل على الحاسوب والهاتف.",
+    "test": "دليل فحص تفاعلي لبرنامج مرصد التحقق: اختبار لكل وظيفة بخطواته ونتيجته المتوقعة، وأزرار نجح وفشل ولا ينطبق، وملاحظات، وإرفاق صور أو ملفات لكل اختبار، وتصدير النتائج إلى Excel. يعمل على الحاسوب والهاتف.",
+}
 
 
 TEMPLATE = r"""<!DOCTYPE html>
@@ -112,8 +129,8 @@ TEMPLATE = r"""<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="artifact-thumbnail" href="thumb.jpg">
-<title>دليل مرصد التحقق التفاعلي</title>
-<meta name="claude:search" content="دليل تفاعلي لبرنامج مرصد التحقق: قائمة دروس جانبية، وفي الوسط خطوة الدرس مع لقطة الشاشة المعلَّمة بإطار أحمر ورقم، وزرّا التالي والسابق. وضع «الفحص» يعرض اختبارًا لكل وظيفة مع أزرار نجح وفشل ولا ينطبق وملاحظات، ويصدّر النتائج إلى Excel. يعمل على الحاسوب والهاتف.">
+<title>__TITLE__</title>
+<meta name="claude:search" content="__SEARCH__">
 <style>
 :root{--bg:#EEF0F2;--sf:#FFFFFF;--sf2:#F6F7F8;--bd:#DDE1E5;--tx:#18202A;--mu:#5B6673;--nav:#18202A;--navtx:#B7C0CA;--navon:#26313D;
 --ac:#0F766E;--acs:#E6F4F2;--act:#0B5A54;--ok:#146C2E;--oks:#E7F5EC;--bad:#B42318;--bads:#FDECEA;--na:#5B6673;--nas:#ECEEF1;--warn:#8A4B00;--warns:#FDF1E1}
@@ -178,6 +195,13 @@ ol.ts{margin:0;padding-inline-start:22px}
 .track{height:8px;border-radius:4px;background:var(--nas);overflow:hidden;display:flex;margin:8px 0 2px}
 .track i{display:block;height:100%}
 .intro{color:var(--mu);font-size:15px}
+.att{margin-top:12px;display:flex;flex-direction:column;gap:8px}
+.files{display:flex;flex-wrap:wrap;gap:8px}
+.file{position:relative;border:1px solid var(--bd);border-radius:10px;background:var(--sf2);padding:6px 10px;display:flex;align-items:center;max-width:100%}
+.file img{display:block;width:120px;height:80px;object-fit:cover;border-radius:6px}
+.file a{color:var(--act);word-break:break-all;font-size:14px}
+.rm{position:absolute;top:-10px;inset-inline-end:-10px;width:28px;height:28px;border-radius:50%;border:1px solid var(--bd);background:var(--sf);color:var(--bad);padding:0;font-size:18px;line-height:1}
+.add{display:inline-flex;align-items:center;width:max-content}
 @media (max-width:820px){
  .shell{display:block;height:auto}
  nav{position:fixed;inset:0 0 0 auto;width:min(88vw,340px);z-index:5;transform:translateX(100%);transition:transform .2s}
@@ -195,11 +219,7 @@ ol.ts{margin:0;padding-inline-start:22px}
 <body>
 <div class="shell">
  <nav id="nav" aria-label="الدروس">
-  <header><h1>دليل مرصد التحقق</h1><div class="ver" id="ver"></div></header>
-  <div class="mode" role="group" aria-label="الوضع">
-   <button type="button" id="m-train" aria-pressed="true">التدريب</button>
-   <button type="button" id="m-test" aria-pressed="false">الفحص</button>
-  </div>
+  <header><h1>__TITLE__</h1><div class="ver" id="ver"></div></header>
   <input class="find" id="find" type="search" placeholder="ابحث عن درس" aria-label="ابحث عن درس">
   <div class="list" id="list"></div>
  </nav>
@@ -210,10 +230,24 @@ ol.ts{margin:0;padding-inline-start:22px}
 </div>
 <script>
 const D = /*DATA*/null;
-const KEY = "marsad-guide-v1";
-let store = {mode: "train", lesson: "1.1", step: 0, test: 0, results: {}};
+const KEY = "marsad-guide-" + D.mode + "-v1";
+let store = {lesson: "1.1", step: 0, test: 0, results: {}};
 try { Object.assign(store, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
+store.mode = D.mode;
 function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }
+/* test results live in the page's storage when it is available, so they reach every device; the browser copy is a fallback */
+let DB = null, ASSETS = null, DLD = null;
+const timers = {};
+function persist(id) {
+  save();
+  if (!DB) return;
+  clearTimeout(timers[id]);
+  timers[id] = setTimeout(() => {
+    const r = store.results[id] || {};
+    DB.doc("results/" + id).set({s: r.s || "", note: r.note || "", at: r.at || "", files: r.files || []}).catch(() => setSync("تعذّر الحفظ في الصفحة، وبقيت النتيجة في هذا المتصفح."));
+  }, 600);
+}
+function setSync(t) { const el = document.getElementById("sync"); if (el) el.textContent = t; }
 const lessons = D.units.flatMap(u => u.lessons.map(l => ({...l, unit: u.name, un: u.n})));
 const byId = Object.fromEntries(lessons.map(l => [l.id, l]));
 const ST = {ok: "نجح", bad: "فشل", na: "لا ينطبق"};
@@ -321,31 +355,46 @@ function renderTest() {
   let h = `<div class="card"><div class="sum"><span><b>${c.ok}</b> نجح</span><span><b>${c.bad}</b> فشل</span><span><b>${c.na}</b> لا ينطبق</span><span><b>${c.left}</b> لم يُختبر</span>` +
           `<button class="btn" type="button" id="xlsx" style="margin-inline-start:auto">صدّر إلى Excel</button></div>` +
           `<div class="track" aria-hidden="true"><i style="width:${c.ok / N * 100}%;background:var(--ok)"></i><i style="width:${c.bad / N * 100}%;background:var(--bad)"></i><i style="width:${c.na / N * 100}%;background:var(--na)"></i></div>` +
-          `<div class="intro">النتائج تُحفظ في هذا المتصفح وحده. صدّرها إلى Excel لتحتفظ بها أو ترسلها.</div></div>`;
+          `<div class="intro" id="sync">${DB ? "النتائج والمرفقات تُحفظ مع الصفحة، فتراها من أي جهاز." : "النتائج تُحفظ في هذا المتصفح. صدّرها إلى Excel لتحتفظ بها."}</div></div>`;
   h += `<div class="crumb">${esc(t.unit)} · الدرس ${t.lesson}</div><h2>${t.id} ${esc(t.title)}</h2>`;
   h += `<div class="card"><h3>الخطوات</h3><ol class="ts">${t.steps.map(s => `<li>${s}</li>`).join("")}</ol>` +
        (t.needs ? `<div class="need">يحتاج: ${esc(t.needs)}</div>` : "") + fig(t.img, false) + `</div>`;
   h += `<div class="card"><h3>النتيجة المتوقعة</h3><p>${t.expected || "—"}</p></div>`;
   h += `<div class="card"><h3>نتيجتك</h3><div class="verdict" role="group" aria-label="نتيجة الاختبار">` +
        ["ok", "bad", "na"].map(k => `<button type="button" class="${k}" data-k="${k}" aria-pressed="${r.s === k}">${ST[k]}</button>`).join("") +
-       `</div><label class="crumb" for="note" style="display:block;margin-top:10px">ملاحظات</label><textarea id="note" placeholder="ما الذي حدث؟ اكتب رسالة الخطأ إن ظهرت.">${esc(r.note || "")}</textarea></div>`;
+       `</div><label class="crumb" for="note" style="display:block;margin-top:10px">ملاحظات</label><textarea id="note" placeholder="ما الذي حدث؟ اكتب رسالة الخطأ إن ظهرت.">${esc(r.note || "")}</textarea>` +
+       `<div class="att"><div class="crumb">صور وملفات</div><div class="files" id="files">${(r.files || []).map((f, j) => fileChip(f, j)).join("")}</div>` +
+       (ASSETS ? `<label class="btn add" for="up">أضف صورة أو ملفًا</label><input id="up" type="file" multiple accept="image/*,video/*,application/pdf,text/plain,.csv,.json,.md" hidden><div class="crumb" id="upmsg"></div>`
+               : `<div class="crumb">إرفاق الملفات يعمل في الصفحة المحفوظة على حسابك.</div>`) + `</div></div>`;
   h += `<div class="nav2"><button class="btn" type="button" id="prev"${store.test > 0 ? "" : " disabled"}>الاختبار السابق</button>` +
        `<span class="crumb">${store.test + 1} من ${N}</span>` +
        `<button class="btn pri" type="button" id="next"${store.test < N - 1 ? "" : " disabled"}>الاختبار التالي</button></div>`;
   $("view").innerHTML = h;
-  const set = (patch) => { store.results[t.id] = {...(store.results[t.id] || {}), ...patch, at: new Date().toISOString()}; save(); };
+  const set = (patch) => { store.results[t.id] = {...(store.results[t.id] || {}), ...patch, at: new Date().toISOString()}; persist(t.id); };
   $("view").querySelectorAll(".verdict button").forEach(b => b.onclick = () => {
     const k = b.dataset.k; set({s: (store.results[t.id] || {}).s === k ? "" : k}); renderList(); renderTest(); fillImgs();
   });
   $("note").oninput = e => set({note: e.target.value});
+  $("files").onclick = e => {
+    const b = e.target.closest("[data-rm]"); if (!b) return;
+    const files = [...((store.results[t.id] || {}).files || [])]; files.splice(+b.dataset.rm, 1); set({files}); renderTest(); fillImgs();
+  };
+  if ($("up")) $("up").onchange = async e => {
+    const list = [...e.target.files]; if (!list.length) return;
+    $("upmsg").textContent = `يُرفع ${list.length}…`;
+    const files = [...((store.results[t.id] || {}).files || [])];
+    for (const f of list) {
+      try { const a = await ASSETS.upload(f); files.push({id: a.id, name: f.name, type: a.contentType || f.type, size: a.sizeBytes || f.size}); }
+      catch (err) { $("upmsg").textContent = (err && err.message) || "تعذّر رفع الملف."; }
+    }
+    set({files}); renderTest(); fillImgs();
+  };
   $("prev").onclick = () => { store.test--; save(); render(); toTop(); };
   $("next").onclick = () => { store.test++; save(); render(); toTop(); };
   $("xlsx").onclick = exportXlsx;
 }
 
 function render() {
-  $("m-train").setAttribute("aria-pressed", store.mode === "train");
-  $("m-test").setAttribute("aria-pressed", store.mode === "test");
   $("find").placeholder = store.mode === "train" ? "ابحث عن درس" : "ابحث عن اختبار";
   renderList();
   store.mode === "train" ? renderTrain() : renderTest();
@@ -354,8 +403,6 @@ function render() {
 function toTop() { $("main").scrollTop = 0; window.scrollTo(0, 0); }
 function closeNav() { $("nav").classList.remove("open"); }
 $("open").onclick = () => $("nav").classList.toggle("open");
-$("m-train").onclick = () => { store.mode = "train"; save(); render(); };
-$("m-test").onclick = () => { store.mode = "test"; save(); render(); };
 $("find").oninput = renderList;
 document.addEventListener("keydown", e => {
   if (e.target.closest("textarea,input")) return;
@@ -400,15 +447,15 @@ function sheet(rows, widths, extra) {
     `<sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${body}</sheetData>${extra || ""}</worksheet>`;
 }
 function exportXlsx() {
-  const head = ["رقم الاختبار", "الدرس", "الوحدة", "الاختبار", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات", "وقت التسجيل"];
+  const head = ["رقم الاختبار", "الدرس", "الوحدة", "الاختبار", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات", "المرفقات", "وقت التسجيل"];
   const rows = [head];
   for (const t of D.tests) {
     const r = store.results[t.id] || {};
-    rows.push([t.id, t.lesson, t.unit, t.title, t.steps.map((s, i) => `${i + 1}. ${plain(s)}`).join("\n"), plain(t.expected), t.needs, r.s ? ST[r.s] : "لم يُختبر", r.note || "", r.at ? new Date(r.at).toLocaleString("ar") : ""]);
+    rows.push([t.id, t.lesson, t.unit, t.title, t.steps.map((s, i) => `${i + 1}. ${plain(s)}`).join("\n"), plain(t.expected), t.needs, r.s ? ST[r.s] : "لم يُختبر", r.note || "", (r.files || []).map(f => f.name).join("، "), r.at ? new Date(r.at).toLocaleString("ar") : ""]);
   }
   const n = rows.length;
   const dv = `<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="H2:H${n}"><formula1>"نجح,فشل,لا ينطبق,لم يُختبر"</formula1></dataValidation></dataValidations>`;
-  const s1 = sheet(rows, [12, 8, 26, 34, 60, 40, 22, 12, 34, 18], dv);
+  const s1 = sheet(rows, [12, 8, 26, 34, 60, 40, 22, 12, 34, 26, 18], dv);
   const sum = [["الحالة", "العدد"], ...["نجح", "فشل", "لا ينطبق", "لم يُختبر"].map(k => [k, {f: `COUNTIF('الاختبارات'!H2:H${n},"${k}")`}]), ["المجموع", {f: "SUM(B2:B5)"}],
                ["نسبة النجاح من المختبَر", {f: 'IF((B2+B3)=0,"",ROUND(B2/(B2+B3)*100,1))'}], ["الإصدار", D.version]];
   const s2 = sheet(sum, [26, 14]);
@@ -438,7 +485,30 @@ function exportXlsx() {
 }
 /* inside the hosted page, files are saved through the page's downloads permission */
 if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { window.__dl = d; }).catch(() => {});
+function fileChip(f, j) {
+  const url = "/_blob/" + encodeURIComponent(f.id), img = /^image\//.test(f.type || "");
+  return `<div class="file">${img ? `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt=""></a>` : `<a href="${url}" target="_blank" rel="noopener">${esc(f.name)}</a>`}` +
+         `<button type="button" class="rm" data-rm="${j}" aria-label="أزل ${esc(f.name)}">×</button></div>`;
+}
 render();
+if (D.mode === "test" && window.claude && window.claude.use) {
+  window.claude.use("assets").then(a => { ASSETS = a; if (a) render(); }).catch(() => {});
+  window.claude.use("db").then(async db => {
+    if (!db) return;
+    DB = db;
+    try {
+      const snap = await db.collection("results").get();
+      for (const d of snap.docs) {
+        const v = d.data(), id = d.id, mine = store.results[id];
+        if (!mine || (v.at || "") >= (mine.at || "")) store.results[id] = {s: v.s, note: v.note, at: v.at, files: v.files || []};
+        else persist(id);
+      }
+      for (const id of Object.keys(store.results)) if (!snap.docs.some(d => d.id === id)) persist(id);
+      save();
+    } catch (e) { setSync("تعذّر تحميل النتائج المحفوظة، والصفحة تعمل بنسخة هذا المتصفح."); }
+    render();
+  }).catch(() => {});
+}
 </script>
 </body>
 </html>
