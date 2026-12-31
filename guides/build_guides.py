@@ -118,8 +118,8 @@ def jpeg_for_doc(src: Path, cache: Path) -> Path:
     dst = cache / src.name
     if not dst.exists():
         im = Image.open(src).convert("RGB")
-        im.thumbnail((1200, 1200))
-        im.save(dst, "JPEG", quality=70, optimize=True)
+        im.thumbnail((1100, 1100))
+        im.save(dst, "JPEG", quality=62, optimize=True, progressive=True)
     return dst
 
 
@@ -152,7 +152,7 @@ def build_training(out: Path, shots: Path, cap: dict, extras: dict) -> Path:
         rec = cap.get((les["file"], les["title"]), {})
         step_img = {s["n"]: s for s in rec.get("steps", []) if s.get("image")}
         controls = {c for s in rec.get("steps", []) for c in s.get("controls", [])}
-        W.para(doc, f"{ui}.{li} {les['title']}", style="Heading 2")
+        W.para(doc, f"{li}. {les['title']}", style="Heading 2")
         for field in ORDER:
             if field == "الخطوات":
                 if not data["الخطوات"]:
@@ -163,6 +163,8 @@ def build_training(out: Path, shots: Path, cap: dict, extras: dict) -> Path:
                     for sub in st["sub"]:
                         W.para(doc, "    " + boldify(re.sub(r"^- ", "• ", sub), controls))
                     s = step_img.get(st["n"])
+                    if s and s.get("plain") and ex.get("illustrations"):
+                        s = None  # a drawn illustration explains an outside step better than the app's start screen
                     if s and (shots / s["image"]).exists():
                         W.image(doc, jpeg_for_doc(shots / s["image"], cache), width_cm=13.5)
                     elif ex.get("illustrations", {}).get(st["n"]):
@@ -195,10 +197,10 @@ def tests_rows(extras: dict, only: set[str] | None = None) -> list[dict]:
         data = parse_lesson(lesson_md(les["file"], les["title"]))
         ex = extras.get(les["title"], {})
         n += 1
-        steps = ex.get("test_steps") or [re.sub(r"[«»]", "", s["text"]) for s in data["الخطوات"]]
+        steps = ex.get("test_steps") or [re.sub(r"[«»`]", "", s["text"]) for s in data["الخطوات"]]
         expected = ex.get("expected") or data.get("ما ستراه", "")
-        rows.append({"id": f"ف{n:03d}", "lesson": f"{ui}.{li}", "unit": uname, "title": les["title"], "file": les["file"],
-                     "steps": steps, "expected": re.sub(r"[«»]", "", expected), "needs": ex.get("needs", "")})
+        rows.append({"id": f"ف{n:03d}", "lesson": f"{ui}.{li}", "ui": ui, "li": li, "unit": uname, "title": les["title"], "file": les["file"],
+                     "steps": steps, "expected": re.sub(r"[«»`]", "", expected), "needs": ex.get("needs", "")})
     return rows
 
 
@@ -217,7 +219,7 @@ def build_test_docx(out: Path, name: str, title: str, intro: list[str], rows: li
         if r.get("unit") and r["unit"] != last_unit:
             W.para(doc, r["unit"], style="Heading 1")
             last_unit = r["unit"]
-        W.para(doc, f"{r['id']} — {r['title']} (الدرس {r['lesson']})", style="Heading 3")
+        W.para(doc, f"{r['id']} — {r['title']}" + (f" (الدرس {r['li']} من الوحدة {r['ui']})" if r.get("ui") else ""), style="Heading 3")
         if r["lesson"] not in seen_lessons:
             seen_lessons.add(r["lesson"])
             rec = cap.get((r.get("file"), r["title"]), {})

@@ -31,6 +31,27 @@ def _shot(src: Path, dst_dir: Path) -> str:
     return f"shots/{src.name}"
 
 
+PER_PACK = 80  # pictures per script file: few files to publish, few data URIs per file
+
+
+def _pack(out: Path) -> dict:
+    """Bundle the screenshots into shots/pack-N.js files (window.__shots(N, {name: dataURI})); returns name -> N."""
+    import base64
+
+    names = sorted(p.name for p in (out / "shots").glob("*.jpg"))
+    where = {}
+    for i in range(0, len(names), PER_PACK):
+        n = i // PER_PACK
+        chunk = {}
+        for name in names[i:i + PER_PACK]:
+            chunk[name] = "data:image/jpeg;base64," + base64.b64encode((out / "shots" / name).read_bytes()).decode()
+            where[f"shots/{name}"] = n
+        (out / "shots" / f"pack-{n}.js").write_text(f"window.__shots({n},{json.dumps(chunk)});\n", encoding="utf-8")
+    for name in names:
+        (out / "shots" / name).unlink()
+    return where
+
+
 def build(out: Path, shots: Path, cap: dict, extras: dict, rows: list[dict]) -> Path:
     if out.exists():
         shutil.rmtree(out)
@@ -49,6 +70,8 @@ def build(out: Path, shots: Path, cap: dict, extras: dict, rows: list[dict]) -> 
         for st in data["الخطوات"]:
             img, illus = None, False
             s = step_img.get(st["n"])
+            if s and s.get("plain") and ex.get("illustrations"):
+                s = None
             if s and (shots / s["image"]).exists():
                 img = _shot(shots / s["image"], out / "shots")
             elif ex.get("illustrations", {}).get(st["n"]):
@@ -69,7 +92,13 @@ def build(out: Path, shots: Path, cap: dict, extras: dict, rows: list[dict]) -> 
     tests = [{"id": r["id"], "lesson": r["lesson"], "unit": r["unit"], "title": r["title"],
               "steps": [_md_inline(s) for s in r["steps"]], "expected": _md_inline(r["expected"]), "needs": r["needs"],
               "img": first_img.get(r["title"])} for r in rows]
-    payload = json.dumps({"version": B.version(), "units": units, "tests": tests}, ensure_ascii=False)
+    first = next((t["img"] for t in tests if t.get("img")), None)
+    if first:
+        im = Image.open(out / first).convert("RGB")
+        im.thumbnail((1200, 630))
+        im.save(out / "thumb.jpg", "JPEG", quality=80)
+    packs = _pack(out)
+    payload = json.dumps({"version": B.version(), "units": units, "tests": tests, "packs": packs}, ensure_ascii=False)
     payload = payload.replace("</", "<\\/")
     html = TEMPLATE.replace("/*DATA*/null", payload)
     dst = out / "index.html"
@@ -82,7 +111,9 @@ TEMPLATE = r"""<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="artifact-thumbnail" href="thumb.jpg">
 <title>دليل مرصد التحقق التفاعلي</title>
+<meta name="claude:search" content="دليل تفاعلي لبرنامج مرصد التحقق: قائمة دروس جانبية، وفي الوسط خطوة الدرس مع لقطة الشاشة المعلَّمة بإطار أحمر ورقم، وزرّا التالي والسابق. وضع «الفحص» يعرض اختبارًا لكل وظيفة مع أزرار نجح وفشل ولا ينطبق وملاحظات، ويصدّر النتائج إلى Excel. يعمل على الحاسوب والهاتف.">
 <style>
 :root{--bg:#EEF0F2;--sf:#FFFFFF;--sf2:#F6F7F8;--bd:#DDE1E5;--tx:#18202A;--mu:#5B6673;--nav:#18202A;--navtx:#B7C0CA;--navon:#26313D;
 --ac:#0F766E;--acs:#E6F4F2;--act:#0B5A54;--ok:#146C2E;--oks:#E7F5EC;--bad:#B42318;--bads:#FDECEA;--na:#5B6673;--nas:#ECEEF1;--warn:#8A4B00;--warns:#FDF1E1}
@@ -225,9 +256,24 @@ function renderList() {
   const cur = L.querySelector('[aria-current="true"]'); if (cur) cur.scrollIntoView({block: "nearest"});
 }
 
+const PACKS = {}, WAIT = {};
+window.__shots = (n, map) => { PACKS[n] = map; (WAIT[n] || []).forEach(f => f()); delete WAIT[n]; };
+function loadPack(n, done) {
+  if (PACKS[n]) return done();
+  if (WAIT[n]) { WAIT[n].push(done); return; }
+  WAIT[n] = [done];
+  const s = document.createElement("script"); s.src = `shots/pack-${n}.js`; document.body.appendChild(s);
+}
+function fillImgs() {
+  document.querySelectorAll("img[data-src]").forEach(img => {
+    const src = img.dataset.src, n = D.packs[src];
+    if (n === undefined) return;
+    loadPack(n, () => { img.src = PACKS[n][src.slice(6)] || ""; });
+  });
+}
 function fig(src, illus) {
   if (!src) return "";
-  return `<figure><img src="${src}" alt="" loading="lazy">${illus ? "<figcaption>صورة توضيحية</figcaption>" : ""}</figure>`;
+  return `<figure><img data-src="${src}" alt=""${illus ? "" : ' style="min-height:120px"'}>${illus ? "<figcaption>صورة توضيحية</figcaption>" : ""}</figure>`;
 }
 
 function renderTrain() {
@@ -289,7 +335,7 @@ function renderTest() {
   $("view").innerHTML = h;
   const set = (patch) => { store.results[t.id] = {...(store.results[t.id] || {}), ...patch, at: new Date().toISOString()}; save(); };
   $("view").querySelectorAll(".verdict button").forEach(b => b.onclick = () => {
-    const k = b.dataset.k; set({s: (store.results[t.id] || {}).s === k ? "" : k}); renderList(); renderTest();
+    const k = b.dataset.k; set({s: (store.results[t.id] || {}).s === k ? "" : k}); renderList(); renderTest(); fillImgs();
   });
   $("note").oninput = e => set({note: e.target.value});
   $("prev").onclick = () => { store.test--; save(); render(); toTop(); };
@@ -303,6 +349,7 @@ function render() {
   $("find").placeholder = store.mode === "train" ? "ابحث عن درس" : "ابحث عن اختبار";
   renderList();
   store.mode === "train" ? renderTrain() : renderTest();
+  fillImgs();
 }
 function toTop() { $("main").scrollTop = 0; window.scrollTo(0, 0); }
 function closeNav() { $("nav").classList.remove("open"); }
@@ -380,12 +427,17 @@ function exportXlsx() {
     ["xl/worksheets/sheet1.xml", s1],
     ["xl/worksheets/sheet2.xml", s2],
   ];
+  const blob = zip(files), name = `نتائج-فحص-مرصد-${D.version}.xlsx`;
+  const dl = window.__dl;
+  if (dl) { dl.save({filename: name, data: blob}).catch(() => {}); return; }
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(zip(files));
-  a.download = `نتائج-فحص-مرصد-${D.version}.xlsx`;
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+/* inside the hosted page, files are saved through the page's downloads permission */
+if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { window.__dl = d; }).catch(() => {});
 render();
 </script>
 </body>

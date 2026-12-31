@@ -170,12 +170,30 @@ def shoot(page, el, n: str, path: Path) -> None:
     page.wait_for_timeout(120)
     x, y, w, h = page.evaluate(MARK_JS, [el.element_handle(), n])
     # crop around the control: at least 760×420, centred on it, inside the viewport
-    cw, ch = max(760, min(VIEW["width"], w + 360)), max(420, min(VIEW["height"], h + 260))
+    # wide enough to read whole lines: the working area's width when the control fits in it
+    main = page.evaluate("() => { const m = document.querySelector('div.main'); if (!m) return null; const r = m.getBoundingClientRect(); return [r.left, r.right]; }")
+    cw = max(980, min(VIEW["width"], w + 360))
+    if main and main[1] - main[0] >= w + 40:
+        cw = max(cw, min(VIEW["width"], main[1] - main[0]))
+    ch = max(480, min(VIEW["height"], h + 280))
     cx, cy = x + w / 2, y + h / 2
     left = min(max(0, cx - cw / 2), VIEW["width"] - cw)
+    if main and main[1] - main[0] >= w + 40 and cw >= main[1] - main[0]:
+        left = max(0, min(main[0], VIEW["width"] - cw))
     top = min(max(0, cy - ch / 2), VIEW["height"] - ch)
     page.screenshot(path=str(path), type="jpeg", quality=74, clip={"x": left, "y": top, "width": cw, "height": ch})
     page.evaluate("() => document.querySelectorAll('.guide-mark').forEach(e => e.remove())")
+
+
+def shoot_plain(page, path: Path) -> None:
+    """The whole working area, unmarked: for a step that has no control to press but whose screen just changed."""
+    page.wait_for_timeout(150)
+    box = page.evaluate("() => { const m = document.querySelector('div.main') || document.body; const r = m.getBoundingClientRect();"
+                        " return [Math.max(0, r.left), Math.max(0, r.top), Math.min(innerWidth, r.right), Math.min(innerHeight, r.bottom)]; }")
+    x0, y0, x1, y1 = box
+    if x1 - x0 < 300 or y1 - y0 < 200:
+        x0, y0, x1, y1 = 0, 0, VIEW["width"], VIEW["height"]
+    page.screenshot(path=str(path), type="jpeg", quality=74, clip={"x": x0, "y": y0, "width": x1 - x0, "height": y1 - y0})
 
 
 def act(page, el, step_text: str) -> str:
@@ -300,11 +318,18 @@ def main(argv: list[str]) -> int:
                 ctx.request.delete(f"{BASE}/api/me/preferences", headers=H)
                 ctx.request.patch(f"{BASE}/api/me/preferences", data={"tour_done": True}, headers=H)
                 rec = {"key": key, "unit": unit["unit"], "lesson": les["title"], "file": les["file"], "steps": []}
+                start = start_path(les["title"], les["file"], paths, objs)
                 try:
-                    page.goto(BASE + start_path(les["title"], les["file"], paths, objs))
+                    page.goto(BASE + start)
                     settle(page)
                 except Exception as e:  # noqa: BLE001
                     rec["error"] = str(e)[:200]
+                start_img = OUT / f"{key}-start.jpg"
+                try:
+                    shoot_plain(page, start_img)
+                except Exception:  # noqa: BLE001
+                    start_img = None
+                changed = False  # the previous step pressed something, so this step shows a new screen
                 for st in steps_of(lesson_text(les["file"], les["title"])):
                     srec = {"n": st["n"], "image": None, "controls": []}
                     try:
@@ -327,9 +352,23 @@ def main(argv: list[str]) -> int:
                             srec["controls"].append(part)
                             srec["action"] = act(page, el, st["text"])
                             break
+                        if not srec["image"] and changed:
+                            img = f"{key}-{st['n']}.jpg"
+                            shoot_plain(page, OUT / img)
+                            srec["image"], srec["plain"] = img, True
                     except Exception as e:  # noqa: BLE001 — one step never stops the guide
                         srec["error"] = str(e)[:200]
+                    changed = srec.get("action") == "pressed"
                     rec["steps"].append(srec)
+                # the start screen stands in for a lesson without pictures, unless the lesson has no screen of its own
+                own_screen = start not in ("", "/") or "الرئيسية" in les["title"]
+                if own_screen and rec["steps"] and not any(s["image"] for s in rec["steps"]) and start_img and start_img.exists():
+                    first = rec["steps"][0]
+                    first["image"] = f"{key}-{first['n']}.jpg"
+                    first["plain"] = True
+                    start_img.replace(OUT / first["image"])
+                elif start_img and start_img.exists():
+                    start_img.unlink()
                 got = sum(1 for s in rec["steps"] if s["image"])
                 print(f"{key} {les['title'][:40]}: {got}/{len(rec['steps'])}", flush=True)
                 manifest.append(rec)

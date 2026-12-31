@@ -44,7 +44,7 @@ def new_document() -> Document:
     rpr.append(_el("w:rtl"))
     rpr.append(_el("w:sz", **{"w:val": "23"}))
     rpr.append(_el("w:szCs", **{"w:val": "23"}))
-    rpr.append(_el("w:lang", **{"w:val": "ar-JO", "w:bidi": "ar-JO"}))
+    rpr.append(_el("w:lang", **{"w:val": "en-US", "w:bidi": "ar-JO"}))
     ppd = dd.find(qn("w:pPrDefault"))
     if ppd is None:
         ppd = _el("w:pPrDefault")
