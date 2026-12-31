@@ -73,7 +73,8 @@ def split_material(material: dict | None) -> tuple[str, list[str]]:
 
 
 def seed(db: Session) -> int:
-    if db.scalar(select(func.count()).select_from(Exercise)):
+    # المحذوف يُعدّ أيضًا: من حذف التمارين الجاهزة كلها لا تعود إليه وحدها
+    if db.scalar(select(func.count()).select_from(Exercise).execution_options(include_deleted=True)):
         _refresh_seed(db)
         return 0
     for e in SEED:

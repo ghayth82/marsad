@@ -475,3 +475,12 @@ ACTIONS.update({
 })
 GROUPS.update({"publication": "النشر"})
 STATUS.update({"merged": "مدموجة", "dismissed": "أُغلقت (لا تستحق)"})
+
+# محرّر الدروس والمحذوفات (31 ديسمبر)
+ACTIONS.update({
+    "lesson.create": "إضافة درس", "lesson.edit": "تعديل درس", "lesson.hide": "إخفاء درس عن الطلاب",
+    "lesson.show": "إظهار درس للطلاب", "lesson.reset": "إرجاع درس إلى نسخته الأصلية", "lesson.delete": "حذف درس إلى المحذوفات",
+    "class.delete": "حذف صف إلى المحذوفات", "assignment.delete": "حذف واجب إلى المحذوفات", "exercise.delete": "حذف تمرين إلى المحذوفات",
+    "class.restore": "استرجاع صف من المحذوفات", "assignment.restore": "استرجاع واجب من المحذوفات",
+    "exercise.restore": "استرجاع تمرين من المحذوفات", "lesson.restore": "استرجاع درس من المحذوفات",
+})

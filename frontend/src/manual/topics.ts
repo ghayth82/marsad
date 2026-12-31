@@ -82,6 +82,8 @@ export const UNIT_FOR_PATH: [string, string][] = [
   ["/reports", "الموجزات والتقارير"],
   ["/observatory", "النشرة الأسبوعية: المسودة والتحرير"],
   ["/stats", "الإحصاءات: الفلاتر والتبويبات"],
+  ["/training/lessons/manage", "تعديل الدروس وإضافة درس (للمدير والمدرّس)"],
+  ["/training/trash", "المحذوفات: حذف صف أو واجب أو تمرين واسترجاعه"],
   ["/training/lessons", "الدروس والأسئلة"],
   ["/training/classes", "إنشاء صف (للمدرّس)"],
   ["/training/assignments", "حل الواجب وتسليمه (للطالب)"],

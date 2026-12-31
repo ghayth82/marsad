@@ -55,6 +55,8 @@ class Exercise(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # open = في قائمة التمارين للجميع؛ class = للواجبات والتحدي فقط (فلا يُرى حلّه النموذجي قبل التسليم)
     scope: Mapped[str] = mapped_column(String(8), default="open", server_default="open")
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
+    deleted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     meta: Mapped[dict | None] = mapped_column(JSON, nullable=True, default=dict)  # {"origin": "claim"، "claim_id"، "replaced": عدد ما جُهّل، "reviewed_by"}
 
 

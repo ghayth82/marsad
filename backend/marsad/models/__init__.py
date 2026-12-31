@@ -22,7 +22,7 @@ from marsad.models.cases import Case, CaseDocument, CaseMember, CaseRecord, Cust
 from marsad.models.reports import AlertDelivery, Exercise, Report, Submission  # noqa: F401
 from marsad.models.classroom import (  # noqa: F401
     Assignment, AssignmentAnswer, ChallengeEntry, ClassMember, LessonProgress, TrainingClass, WeeklyChallenge,
-    Certificate, ClassInvite, HintUse, PeerReview,
+    Certificate, ClassInvite, CustomLesson, HintUse, PeerReview,
 )
 from marsad.models.tools import OfficialFigure, Promise, Snapshot, Tip  # noqa: F401
 from marsad.models.org import ApiToken, ApprovalRequest, Correction, Webhook, WebhookDelivery  # noqa: F401
@@ -45,3 +45,5 @@ from marsad.models.reach import AudioSource, CardCode, OsmFeature, Prebunk, Reac
 from marsad.models.agents import AssistantGrant, VerificationAgent, VerificationPlan  # noqa: F401 — المساعد ووكلاء التحقق وخططه (O2)
 from marsad.models.glossary import GlossaryTerm  # noqa: F401 — قاموس المصطلحات للترجمة والعربيزي (O1)
 from marsad.models.editorial import ClaimMerge, Publication  # noqa: F401 — الدمج وسجل النشر (Q2، 0043)
+
+import marsad.classroom.trash  # noqa: E402,F401 — يُخفي المحذوفات من كل استعلام (يُسجَّل عند تحميل النماذج)

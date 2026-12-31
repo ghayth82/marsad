@@ -50,7 +50,8 @@ export function Classes() {
   const [qs] = useSearchParams();
   const [code, setCode] = useState(() => qs.get("code") ?? "");  // رمز QR المعروض في الحصة يفتح الصفحة والرمز مكتوب
   const [name, setName] = useState("");
-  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
+  const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(() => (qs.get("deleted")
+    ? { k: "ok", t: "حُذف الصف مع واجباته. تستطيع استرجاعه من «المحذوفات» خلال 30 يومًا." } : null));
   const [busy, guard] = useSubmit();
   const join = (e: React.FormEvent) => { e.preventDefault(); return guard(async () => {
     setM(null);
@@ -229,6 +230,7 @@ export function ClassPage() {
 
 function ClassSettings({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
   const [open, setOpen] = useState(false);
+  const nav = useNavigate();
   const [name, setName] = useState(c.name);
   const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
   const [busy, guard] = useSubmit();
@@ -247,6 +249,12 @@ function ClassSettings({ c, onDone }: { c: ClassFull; onDone: () => unknown }) {
         if (!c.archived && !(await askConfirm({ message: "أرشفة الصف تمنع الانضمام إليه برمزه، وتبقى واجباته ودرجاته محفوظة.", ok: "أرشف الصف" }))) return;
         put({ archived: !c.archived }, c.archived ? "أُعيد الصف من الأرشيف." : "أُرشف الصف.");
       }}>{c.archived ? "أعده من الأرشيف" : "أرشف الصف"}</button>
+      <button type="button" className="btn sm danger" disabled={busy} onClick={() => guard(async () => {
+        if (!(await askConfirm({ title: "حذف الصف", danger: true, ok: "احذف الصف",
+          message: "يُحذف الصف مع واجباته، ولا يراه الطلاب بعدها. يبقى 30 يومًا في «المحذوفات» (التدريب ← المحذوفات) وتستطيع استرجاعه بدرجاته، ثم يُحذف نهائيًا." }))) return;
+        try { await api(`/api/classroom/classes/${c.id}`, { method: "DELETE" }); nav("/training/classes?deleted=1"); }
+        catch (x) { setM({ k: "err", t: (x as Error).message }); }
+      })}>احذف الصف</button>
       <label className="chk" style={{ flexBasis: "100%" }}><input type="checkbox" checked={!!c.cert_show_teacher} disabled={busy}
         onChange={(e) => put({ cert_show_teacher: e.target.checked }, e.target.checked ? "يظهر اسمك واسم الصف في شهادات طلابه." : "لا يظهر اسمك في الشهادات.")} />
         <span>اذكر اسمي واسم الصف في شهادات طلاب هذا الصف</span></label>
@@ -701,6 +709,7 @@ function Analysis({ cid }: { cid: number }) {
 
 function TeacherAssignment({ a, reload }: { a: AssignFull; reload: () => unknown }) {
   const [edit, setEdit] = useState(false);
+  const nav = useNavigate();
   const [rows, setRows] = useState<{ answers: TAns[]; students: { user_id: number; name: string }[] } | null>(null);
   const [m, setM] = useState<{ k: "ok" | "err"; t: string } | null>(null);
   const [busy, guard] = useSubmit();
@@ -734,6 +743,12 @@ function TeacherAssignment({ a, reload }: { a: AssignFull; reload: () => unknown
           {!a.published && <button type="button" className="btn pri" disabled={busy} onClick={publish}>انشر الواجب للطلاب</button>}
           {a.published && <span className="pill p-ok">منشور</span>}
           <button type="button" className="btn" onClick={() => setEdit(!edit)}>{edit ? "أغلق التعديل" : "عدّل الواجب ومعاييره"}</button>
+          <button type="button" className="btn danger" disabled={busy} onClick={() => guard(async () => {
+            if (!(await askConfirm({ title: "حذف الواجب", danger: true, ok: "احذف الواجب",
+              message: "يختفي الواجب وإجاباته ودرجاته من الصف وجدول الدرجات. يبقى 30 يومًا في «المحذوفات» وتستطيع استرجاعه كما هو، ثم يُحذف نهائيًا." }))) return;
+            try { await api(`/api/classroom/assignments/${a.id}`, { method: "DELETE" }); nav(`/training/classes/${a.class_id}`); }
+            catch (x) { setM({ k: "err", t: (x as Error).message }); }
+          })}>احذف الواجب</button>
         </div>
         <Msg m={m} />
         {a.exercises.some((e) => (e.evidence_total ?? 0) > 0) && (

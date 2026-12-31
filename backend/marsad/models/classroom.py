@@ -28,6 +28,9 @@ class TrainingClass(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     # يوافق المدرّس على ذكر اسمه واسم الصف في شهادات طلابه
     cert_show_teacher: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())
+    # المحذوفات: يبقى المحذوف 30 يومًا ثم يُحذف نهائيًا (marsad.classroom.trash)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
+    deleted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
 
 class ClassMember(Base):
@@ -58,6 +61,8 @@ class Assignment(Base):
     published: Mapped[bool] = mapped_column(Boolean, default=False)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
+    deleted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # الأدلة التي كشفها المدرّس لكل تمرين خطوةً بعد خطوة: {"<رقم التمرين>": عددها}
     released: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     peer_review: Mapped[bool] = mapped_column(Boolean, default=False, server_default=sa_false())  # تقييم الزملاء للتعليل
@@ -194,3 +199,26 @@ class HintUse(Base):
     ref_id: Mapped[int] = mapped_column(Integer, default=0)  # رقم الواجب أو التحدي، 0 للتمرين الحر
     n: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class CustomLesson(Base):
+    """درس كتبه المدير أو المدرّس، أو تعديل المدير لأحد الدروس الأصلية (المفتاح نفسه).
+
+    scope: all = يراه الجميع (المدير وحده)؛ class = طلاب صفوف المدرّس المذكورة في class_ids.
+    builtin_key: مفتاح الدرس الأصلي إن كان هذا تعديلًا له؛ hidden: الدرس الأصلي مخفي دون حذف.
+    """
+
+    __tablename__ = "custom_lessons"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    builtin_key: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    scope: Mapped[str] = mapped_column(String(8), default="all")
+    class_ids: Mapped[list] = mapped_column(JSON, default=list)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+    hidden: Mapped[bool] = mapped_column(Boolean, default=False)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True, index=True)
+    deleted_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

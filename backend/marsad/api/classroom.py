@@ -1098,16 +1098,17 @@ def verdict_glossary(_: User = Depends(participant)):
 def lesson_list(user: User = Depends(participant), db: Session = Depends(get_db)):
     prog = lessons.progress(db, user)
     return [{"key": d["key"], "title": d["title"], "summary": d.get("summary", ""), "minutes": d.get("minutes"),
-             **lessons.summary(prog.get(d["key"]), d)} for d in lessons.all_lessons()]
+             "custom": bool(d.get("custom")), **lessons.summary(prog.get(d["key"]), d)} for d in lessons.catalog(db, user)]
 
 
 @router.get("/classroom/lessons/{key}")
 def lesson(key: str, user: User = Depends(participant), db: Session = Depends(get_db)):
-    d = lessons.get(key)
+    cat = lessons.catalog(db, user)
+    d = next((x for x in cat if x["key"] == key), None)
     if d is None:
         raise HTTPException(404, "الدرس غير موجود")
     p = lessons.progress(db, user).get(key)
-    keys = [x["key"] for x in lessons.all_lessons()]
+    keys = [x["key"] for x in cat]
     i = keys.index(key)
     # ما حُلّ من قبل يُعرض بجوابه وتعليله (بصيغة السؤال التي رآها الطالب)
     qs = lessons.practice_for(d, user.id, p)
@@ -1206,7 +1207,7 @@ def certificate(request: Request, auto: bool = False, user: User = Depends(parti
     و«شهادة مشاركة» بما نجح فيه إن نجح في بعضها؛ ومن لم ينجح في أي درس تظهر له الدروس التي يعيدها وموعد الإعادة.
     لكل شهادة رقم تسلسلي ورابط تحقق عام (الاسم والتاريخ ونوع الشهادة فقط). علامة «مرصد التحقق» وحدها: لا جامعة ولا معهد."""
     prog = lessons.progress(db, user)
-    all_ = lessons.all_lessons()
+    all_ = lessons.catalog(db, user)
     passed = [(d, prog[d["key"]]) for d in all_ if d["key"] in prog and prog[d["key"]].passed_at]
     if not passed:
         todo = []
@@ -1291,7 +1292,7 @@ def verify_certificate(code: str, db: Session = Depends(get_db)):
 def overview(user: User = Depends(participant), db: Session = Depends(get_db)):
     """ملخص صفحة التدريب: الدروس المتممة، والواجبات المفتوحة، والمسودات المنتظرة للمدرّس."""
     prog = lessons.progress(db, user)
-    total = len(lessons.all_lessons())
+    total = len(lessons.catalog(db, user))
     done = sum(1 for p in prog.values() if p.completed_at)
     classes = list(db.scalars(select(TrainingClass).join(ClassMember, ClassMember.class_id == TrainingClass.id).where(ClassMember.user_id == user.id)))
     open_ = []
@@ -1508,7 +1509,7 @@ def portfolio(auto: bool = False, user: User = Depends(participant), db: Session
     prog = lessons.progress(db, user)
     les = "".join(f"<li>{escape(d['title'])}: {'نجح' if prog.get(d['key']) and prog[d['key']].passed_at else 'لم ينجح بعد'}"
                   f" ({(prog[d['key']].best_first or 0) if d['key'] in prog else 0} من {len(d['practice'])} من أول محاولة)</li>"
-                  for d in lessons.all_lessons() if d["key"] in prog)
+                  for d in lessons.catalog(db, user) if d["key"] in prog)
     from marsad.classroom.glossary import glossary
 
     rubric = "".join(f"<li>{escape(r['name'])}</li>" for r in core.RUBRIC_TEMPLATES["ifcn"]["rubric"])

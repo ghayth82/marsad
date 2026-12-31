@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
+import { askConfirm } from "../../ui/confirm";
 import { countAr } from "../../lib/i18n";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 import { KeyPointsEditor } from "./parts";
@@ -191,6 +192,12 @@ function Editor({ e }: { e: Full }) {
         <button className="btn pri" disabled={busy || !f.title.trim() || !f.text.trim() || (draft && !checked)}
           title={draft && !checked ? "ضع علامة «راجعتُ التجهيل» أولًا" : undefined}>{busy ? "يُحفظ…" : e.published ? "احفظ" : "انشر"}</button>
         <button type="button" className="btn" disabled={busy} onClick={() => save(false)}>{e.published ? "أوقف النشر" : "احفظ دون نشر"}</button>
+        <button type="button" className="btn danger" disabled={busy} onClick={() => guard(async () => {
+          if (!(await askConfirm({ title: "حذف التمرين", danger: true, ok: "احذف التمرين",
+            message: "يختفي التمرين من القوائم. يبقى 30 يومًا في «المحذوفات» وتستطيع استرجاعه، ثم يُحذف نهائيًا. التمرين المستعمل في واجب لا يُحذف قبل إزالته من الواجب." }))) return;
+          try { await api(`/api/classroom/exercises/${e.id}`, { method: "DELETE" }); nav("/training/sandbox"); }
+          catch (x) { setErr((x as Error).message); }
+        })}>احذف التمرين</button>
       </section>
     </form>
   );

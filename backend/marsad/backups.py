@@ -90,7 +90,7 @@ DB_GROUPS: dict[str, dict] = {
     "reports": {"label": "التقارير والتنبيهات والتدريب", "hint": "الموجز والتقارير، التنبيهات وإرسالها، التمارين وإجاباتها، والصفوف والواجبات والدروس",
                 "tables": ["reports", "notifications", "alert_deliveries", "exercises", "submissions", "webhook_deliveries",
                            "bulletins", "season_rules",
-                           "training_classes", "class_members", "assignments", "assignment_answers", "lesson_progress",
+                           "training_classes", "class_members", "assignments", "assignment_answers", "lesson_progress", "custom_lessons",
                            "weekly_challenges", "challenge_entries", "certificates", "class_invites", "peer_reviews", "hint_uses",
                            "eval_examples", "eval_runs"]},  # أمثلة فحص جودة التحليل العربي وسجله (K3)
 }

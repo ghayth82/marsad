@@ -7,6 +7,7 @@ import { useCan } from "../../session";
 import { LoadState, NotFound, PageNotFound, useLoad, useSubmit } from "../../ui/LoadState";
 import { AssignmentPage, ClassPage, Classes, MyGrades } from "./Classes";
 import { LessonPage, Lessons } from "./Lessons";
+import { LessonEditorForm, LessonEditorList, Trash } from "./LessonEditor";
 import { Sandbox, SandboxEdit } from "./Sandbox";
 import { KeyPointsEditor, MaterialPanel, type ExerciseView } from "./parts";
 import "../../styles/training.css";
@@ -25,7 +26,9 @@ export function Training() {
     { to: "/training/classes", ar: "الصفوف", ok: true },
     { to: "/training/grades", ar: "درجاتي", ok: !can("classes.teach") },
     { to: "/training/sandbox", ar: "حالات للتدريب", ok: can("training.manage") },
+    { to: "/training/trash", ar: "المحذوفات", ok: can("classes.teach") || can("training.manage") || can("users.manage") },
   ].filter((t) => t.ok);
+  const editor = can("classes.teach") || can("users.manage");
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
       <nav className="tabs" aria-label="أقسام التدريب">
@@ -34,7 +37,10 @@ export function Training() {
       <Routes>
         <Route index element={<List />} />
         <Route path="lessons" element={<Lessons />} />
+        <Route path="lessons/manage" element={editor ? <LessonEditorList /> : <PageNotFound />} />
+        <Route path="lessons/manage/:key" element={editor ? <LessonEditorForm /> : <PageNotFound />} />
         <Route path="lessons/:key" element={<LessonPage />} />
+        <Route path="trash" element={editor || can("training.manage") ? <Trash /> : <PageNotFound />} />
         <Route path="classes" element={<Classes />} />
         <Route path="classes/:id" element={<ClassPage />} />
         <Route path="assignments/:id" element={<AssignmentPage />} />

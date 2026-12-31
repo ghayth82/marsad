@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api } from "../../api";
+import { useCan } from "../../session";
 import { countAr, fmtDateTimeAr, W } from "../../lib/i18n";
 import { LoadState, NotFound, useLoad, useSubmit } from "../../ui/LoadState";
 
@@ -17,6 +18,7 @@ type Check = { correct: boolean; answer?: number; why?: string; hint?: string; r
 const LESSON_FORMS = { one: "درس", two: "درسين", few: "دروس", many: "درسًا", zero: "لا دروس" };
 
 export function Lessons() {
+  const can = useCan();
   const l = useLoad(() => api<Row[]>("/api/classroom/lessons"), []);
   const rows = l.data ?? [];
   const done = rows.filter((r) => r.passed).length;
@@ -26,6 +28,7 @@ export function Lessons() {
       <section className="card grow" aria-labelledby="ls-h">
         <h2 id="ls-h">دروس التحقق</h2>
         <span className="mu">كل درس: شرح قصير، ثم مثال محلول خطوة بخطوة، ثم أسئلة تعرف جوابها فورًا. تقدّمك محفوظ.</span>
+        {(can("classes.teach") || can("users.manage")) && <Link className="btn sm" style={{ alignSelf: "flex-start" }} to="/training/lessons/manage">تعديل الدروس: أضف درسًا أو عدّله أو احذفه</Link>}
         <LoadState l={l} what="الدروس" />
         <ol className="lesson-list">
           {rows.map((r, i) => (

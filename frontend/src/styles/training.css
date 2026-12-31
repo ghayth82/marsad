@@ -38,3 +38,11 @@ mark.suspect{background:#fde68a;color:inherit;border-radius:3px;padding:0 2px;bo
 .suspects{margin:0;padding-inline-start:18px;font-size:14px;line-height:1.9}
 .review-check{background:var(--sf2);border-radius:8px;padding:8px}
 @media (max-width:900px){.compare{grid-template-columns:1fr}}
+
+/* محرّر الدروس (31 ديسمبر) */
+.fs{border:1px solid var(--bd);border-radius:10px;padding:10px 12px;margin:0;display:flex;flex-direction:column;gap:8px;min-width:0}
+.fs>legend{font-weight:700;padding:0 6px}
+.fs.inner{border-style:dashed}
+.q-edit{border:1px solid var(--bd);border-radius:10px;padding:8px 12px;display:flex;flex-direction:column;gap:8px}
+.q-edit>summary{cursor:pointer;padding:4px 0}
+.q-edit[open]>summary{margin-bottom:6px}
