@@ -904,7 +904,7 @@ fn open_external(url: String) -> Result<(), String> {
         return Err("رابط غير مقبول".into());
     }
     #[cfg(windows)]
-    let r = hidden(Command::new("rundll32")).args(["url.dll,FileProtocolHandler", u]).spawn();
+    let r = hidden(&mut Command::new("rundll32")).args(["url.dll,FileProtocolHandler", u]).spawn();
     #[cfg(not(windows))]
     let r = Command::new("xdg-open").arg(u).spawn();
     r.map(|_| ()).map_err(|e| e.to_string())
