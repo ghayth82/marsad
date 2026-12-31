@@ -5,6 +5,7 @@ import { fmtDateTimeAr } from "../../lib/i18n";
 import type { Batch, EngineT, Item, Output, Run } from "./types";
 import { moneyAr, pct, taskName } from "./types";
 import { VERDICT_LABELS, isFalseLabel } from "../../lib/verdicts";
+import { Estimate } from "../../components/Estimate";
 
 const LABELS = VERDICT_LABELS;
 const EVIDENCE = ["قاطع", "مؤشر قوي", "لا يكفي"];
@@ -30,9 +31,10 @@ export function PlainAnswer({ batch }: { batch: Batch }) {
         <>
           <div className="as-verdict">
             <span>{ok.length > 1 ? "رأي أغلب المحركات:" : "رأي المساعد:"}</span>
-            <span className={`pill ${pillFor(cmp.suggested ?? out.label)}`}>{cmp.suggested ?? out.label}</span>
+            <span className={`pill ${pillFor(cmp.suggested ?? out.label)}`}>{batch.confidence ? `${batch.confidence.band} أنه ` : ""}{cmp.suggested ?? out.label}</span>
             {out.evidence && <span className="mu">قوة الدليل: {out.evidence}</span>}
           </div>
+          <Estimate e={batch.confidence} open />
           {out.reasoning && <p><b>لماذا؟</b> {out.reasoning}</p>}
         </>
       ) : batch.task === "summarize" ? <p>{out.summary}</p>

@@ -1,3 +1,4 @@
+import type { Est } from "../../components/Estimate";
 // منطق صفحة «الحملات المنسّقة» دون واجهة (يُختبر وحده).
 import { countAr, type Forms } from "../../lib/i18n";
 
@@ -5,7 +6,7 @@ export const ACCOUNTS: Forms = { one: "حساب", two: "حسابان", few: "ح�
 export const POSTS: Forms = { one: "منشور", two: "منشوران", few: "منشورات", many: "منشورًا" };
 
 export type CampaignRow = { id: number; text: string; accounts: string[]; accounts_count: number; size: number; first_account: string;
-  first_at: string | null; last_at: string | null; span_minutes: number; span_text: string; similarity: number; status: string;
+  first_at: string | null; last_at: string | null; span_minutes: number; span_text: string; similarity: number; status: string; estimate?: Est | null;
   status_ar: string; claim_id: number | null; note: string; detected_at: string; kinds: string[]; tier?: "copy" | "near" | "slow" | "image"; tier_ar?: string; near_accounts?: string[];
   hidden?: number; hidden_note?: string };
 export type CampaignItem = { id: number; account: string; outlet: string; kind: string; title: string; url: string; time: string; similarity: number; near?: boolean;

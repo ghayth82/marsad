@@ -110,6 +110,9 @@ def _by_words(db: Session, text: str, seen: set[int], scan: int = 2000) -> list[
     return out
 
 
+from marsad import estimates  # noqa: E402
+
+
 def candidates(db: Session, text: str, exclude: int | None = None, limit: int = 3) -> list[dict]:
     """الشائعات الشبيهة بنص قبل حفظه، في كل الحالات (حتى المقترح حكمها ولم يُعتمد)، دون المؤرشفة والمدموجة."""
     out = []
@@ -120,7 +123,8 @@ def candidates(db: Session, text: str, exclude: int | None = None, limit: int = 
         if c is None or c.status in CLOSED or c.id == exclude:
             continue
         out.append({**describe(db, c), "score": x["score"], **({"differs_ar": x["differs_ar"]} if x.get("differs_ar") else {}),
-                    **({"by": x["by"]} if x.get("by") else {})})
+                    **({"by": x["by"]} if x.get("by") else {}),
+                    "estimate": estimates.text_similarity(x["score"], x.get("by"), text, c.text, x.get("differs_ar", ""))})
     # الشبيهة حقًا أولًا؛ «شبيهة لكن تختلف في…» تبقى ظاهرة بعلامتها
     return sorted(out, key=lambda x: (bool(x.get("differs_ar")), -x["score"]))[:limit]
 

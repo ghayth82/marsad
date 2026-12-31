@@ -1,6 +1,7 @@
 // «جلسة مباشرة»: الميكروفون (قطع كل 15 ثانية)، أو تسجيل من مختبر الصوت، أو نص يُكتب أو يُلصق.
 // كل جملة بتوقيتها ودرجة «جدارة التحقق» وأسبابها، ومعها «سجّله ادّعاءً». يعمل دون إنترنت بالنماذج المحلية،
 // وإن لم يتوفر التفريغ يقال ذلك ويبقى الإدخال اليدوي.
+import { Estimate, type Est } from "../../components/Estimate";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api, apiForm } from "../../api";
@@ -9,7 +10,7 @@ import { LoadState, useLoad, useSubmit } from "../../ui/LoadState";
 import { AudioNav } from "../labs/AudioLab";
 
 type Seg = { id: number; seq: number; start: number; at: string; text: string; reasons: string[]; why: string; score: number; worthy: boolean; claim_id: number | null;
-  harm?: number; harm_reasons?: string[] };
+  harm?: number; harm_reasons?: string[]; estimate?: Est | null; harm_estimate?: Est | null };
 type Avail = { available: boolean; engine: string; reason: string };
 type Sess = { id: number; title: string; source: string; status: string; created_at: string; segments: Seg[]; worthy: number; transcription: Avail };
 
@@ -146,6 +147,7 @@ function LiveSessionView({ id }: { id: number }) {
             <span className="mu" dir="ltr" style={{ minWidth: 64 }}>{g.at}</span>
             <span className="f"><span dir="auto" style={g.worthy ? { fontWeight: 600 } : undefined}>{g.text}</span>
               {g.worthy && <span className="mu" style={{ display: "block", fontSize: 12 }}>يستحق التحقق: {g.why}</span>}
+              {g.worthy && <Estimate e={g.estimate} compact />}
               {(g.harm_reasons?.length ?? 0) > 0 && <span className="pill p-warn" data-harm style={{ fontSize: 12 }}>خطر محتمل: {g.harm_reasons!.join("، ")}</span>}</span>
             {g.claim_id ? <Link className="btn sm" to={`/claims/${g.claim_id}`}>الشائعة #{g.claim_id}</Link>
               : <button className={`btn sm${g.worthy ? " pri" : ""}`} disabled={busy} onClick={() => toClaim(g)}>سجّلها شائعة</button>}

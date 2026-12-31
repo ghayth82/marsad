@@ -225,11 +225,15 @@ def _ts(sec) -> str:
     return f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
 
 
+from marsad import estimates  # noqa: E402
+
+
 def seg_view(r: LiveSegment) -> dict:
     hz = worthiness.harm(r.text)  # «خطر محتمل» يُحسب من النص عند العرض (قواعد ظاهرة، دون حفظ)
     return {"id": r.id, "seq": r.seq, "start": r.start, "end": r.end, "at": _ts(r.start), "text": r.text, "reasons": r.reasons,
             "why": worthiness.explain(r.reasons), "score": r.score, "worthy": r.score >= MIN_SCORE or hz["harm"] >= HARM_FLAG,
-            "harm": hz["harm"], "harm_reasons": hz["reasons"], "claim_id": r.claim_id}
+            "harm": hz["harm"], "harm_reasons": hz["reasons"], "claim_id": r.claim_id,
+            "estimate": estimates.worthiness(r.score or 0.0, r.reasons or []), "harm_estimate": estimates.harm(hz["harm"], hz["reasons"])}
 
 
 def view(db: Session, s: LiveSession, with_segments: bool = True) -> dict:

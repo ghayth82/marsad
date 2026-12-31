@@ -38,11 +38,15 @@ def _parse_when(s: str | None) -> datetime | None:
     return d
 
 
+from marsad import estimates  # noqa: E402
+
+
 def view(m: MediaFile, user: User | None = None) -> dict:
     return {"case_id": m.case_id, "confidential_seen": _conf_seen(m, user), "id": m.id, "kind": m.kind, "mime": m.mime, "filename": m.filename, "size": m.size, "sha256": m.sha256,
             "phash": m.phash, "width": m.width, "height": m.height, "duration": m.duration, "origin": m.origin, "url": m.url,
             "seen_at": m.seen_at.isoformat(), "overall": lab.overall(m),
-            "checks": [{"id": c.id, "check": c.check, "label": LABELS.get(c.check, c.check), "grade": c.grade, "summary": _summary(c), "result": c.result}
+            "checks": [{"id": c.id, "check": c.check, "label": LABELS.get(c.check, c.check), "grade": c.grade, "summary": _summary(c), "result": c.result,
+                        "estimate": estimates.for_check(c.check, c.result), "no_estimate_why": estimates.no_estimate_why(c.check)}
                        for c in m.checks],
             "reverse_links": lab.reverse_search_links(m.url), "reused": bool(getattr(m, "reused", False)),
             "seen_before": _travel_seen(m, user), "found_earlier": (m.data or {}).get("found_earlier", [])}

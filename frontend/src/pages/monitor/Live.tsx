@@ -1,3 +1,4 @@
+import { Estimate, type Est } from "../../components/Estimate";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { fmtPublished } from "../../lib/time";
@@ -12,7 +13,7 @@ import { useCan } from "../../session";
 
 type It = { id: number; url: string; title: string; excerpt: string; source_title: string; source_kind: string; published_at: string | null; published_date_only?: boolean; published_tz?: string; published_tz_label?: string; published_tz_assumed?: boolean;
   captured_at: string; status: "live" | "edited" | "deleted"; version: number; media: { type: string; url: string }[]; author: string;
-  worthiness?: number; reasons?: string[]; harm?: number; harm_reasons?: string[]; why_top?: string[]; reach?: number; in_campaign?: boolean };
+  worthiness?: number; reasons?: string[]; harm?: number; harm_reasons?: string[]; why_top?: string[]; reach?: number; in_campaign?: boolean; estimate?: Est | null; harm_estimate?: Est | null };
 type Status = { sources: number; ok: number; error: number; items_24h: number; captured_24h?: number; edited_24h: number; deleted_24h: number; items_total: number };
 
 /** الفترات السريعة: من بداية اليوم بتوقيت الجهاز. */
@@ -129,6 +130,8 @@ export function Live() {
             {worthy && !!i.reasons?.length && <span className="worthy-why" style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>{i.reasons.slice(0, 3).map((r) => <span key={r} className="pill p-ac">{r}</span>)}</span>}
             {worthy && !!i.harm_reasons?.length && <span className="pill p-warn" data-harm title="الضرر لو كان الخبر كاذبًا (قواعد ظاهرة)">خطر محتمل: {i.harm_reasons.join("، ")}</span>}
             {worthy && !!i.why_top?.length && <span className="mu" data-why-top style={{ fontSize: 12 }}>لماذا في الأعلى؟ {i.why_top.join(" · ")}</span>}
+            {worthy && i.estimate && <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+              <Estimate e={i.estimate} compact /><Estimate e={i.harm_estimate} compact /></span>}
             {i.status === "edited" && <span className="pill p-warn">عُدّل ({i.version - 1})</span>}
             {i.status === "deleted" && <span className="pill p-bad">محذوف</span>}
             {i.media.some((m) => m.type === "video") && <span className="pill p-n">فيديو</span>}

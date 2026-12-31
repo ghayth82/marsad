@@ -95,7 +95,7 @@ export function LinkCheck() {
 // ---------- الحدث الجاري ----------
 
 type CrisisLink = { id: number; kind: string; kind_ar: string; ref_id: number; title: string; link: string; extra: string; note: string };
-type Suspect = { text: string; why: string; suggestion: string };
+type Suspect = { text: string; why: string; suggestion: string; estimate?: { label: string; pct: number } | null };
 type Entry = { id: number; text: string; status: string; at: string; date: string; suspects?: Suspect[] };
 type Event = { id: number; title: string; kind: string; kind_ar: string; status: string; known: string; unknown: string; public: boolean;
   public_path: string; created: string; counts: Record<string, number>; links?: CrisisLink[]; entries?: Entry[];
@@ -255,7 +255,7 @@ function EntryNames({ x, busy, onApprove }: { x: Entry; busy: boolean; onApprove
     <div style={{ display: "flex", flexDirection: "column", gap: 4, flexBasis: "100%" }} data-entry-names>
       {(x.suspects ?? []).map((n) => (
         <div key={n.text} className="row" style={{ gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-          <b>{n.text}</b><span className="mu" style={{ fontSize: 12 }}>{n.why}</span>
+          <b>{n.text}</b><span className="mu" style={{ fontSize: 12 }}>{n.why}{n.estimate ? ` · ${n.estimate.label} ${n.estimate.pct}%` : ""}</span>
           <button type="button" className={`btn sm${names[n.text] === n.suggestion ? " pri" : ""}`} aria-pressed={names[n.text] === n.suggestion} onClick={() => setNames({ ...names, [n.text]: n.suggestion })}>استبدله بـ«{n.suggestion}»</button>
           <button type="button" className={`btn sm${names[n.text] === "keep" ? " pri" : ""}`} aria-pressed={names[n.text] === "keep"} onClick={() => setNames({ ...names, [n.text]: "keep" })}>أبقِه</button>
         </div>

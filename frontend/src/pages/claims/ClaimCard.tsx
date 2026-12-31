@@ -18,6 +18,7 @@ import { gradeText, labPath, mapUrl, type Attached, type Media } from "../labs/c
 import { Rumors, STATUS, labelPill, type ClaimRow } from "./Rumors";
 import { RumorReturn } from "../../components/RumorReturn";
 import { SeenBefore, type SeenMatch } from "../../components/SeenBefore";
+import { Estimate, type Est } from "../../components/Estimate";
 import { CopyToTraining } from "../training/Sandbox";
 import { ReplyTemplates } from "../../components/ReplyTemplates";
 import { ReachPanel, SendersPanel, TriageBar } from "../../components/PublicOut";
@@ -696,7 +697,7 @@ function AttachResult({ m, a }: { m: Media; a: Attached }) {
 }
 
 type Run = { id: number; engine: string; status: string; error: string; output: { label?: string; evidence?: string; reasoning?: string } | null };
-type Batch = { id: number; status: string; runs: Run[]; comparison: { succeeded?: number; votes?: Record<string, number>; unanimous?: boolean; suggested?: string | null } };
+type Batch = { id: number; status: string; runs: Run[]; comparison: { succeeded?: number; votes?: Record<string, number>; unanimous?: boolean; suggested?: string | null }; confidence?: Est | null };
 type Suggestion = { label: string; evidence: string; reasoning: string };
 
 /** اقتراح الحكم داخل البطاقة: كل محرك باقتراحه بكلمات واضحة، والخلاف ظاهر، والقرار للصحفي. */
@@ -748,6 +749,7 @@ function EngineSuggest({ cid, onUse }: { cid: number; onUse: (o: Suggestion) => 
             : <div className="msg" role="status">اقتراحات المساعد الذكي متفقة على «{labels[0]}» ({grades[0]}). اقتراح لا حكم: القرار لك.</div>)}
           {ok.length === 1 && <div className="msg" role="status">اقتراح واحد من المساعد الذكي، لا حكم. القرار لك.</div>}
           {!ok.length && <div className="msg err" role="status">لم يُعد المساعد الذكي اقتراحًا صالحًا.</div>}
+          <Estimate e={b.confidence} open />
           {b.runs.map((r) => (
             <div key={r.id} className="eng-run">
               <div className="hd"><b>{r.engine}</b>

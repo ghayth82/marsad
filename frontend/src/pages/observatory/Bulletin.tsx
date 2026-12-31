@@ -12,7 +12,7 @@ import { blocks, boldParts, htmlToMd, mdToHtml } from "./format";
 type Section = { key: string; title: string; body: string };
 type Row = { id: number; title: string; status: "draft" | "approved"; auto: boolean; period_start: string; period_end: string;
   created_at: string; approved_at: string | null; updated_at: string | null };
-type Flag = { section: string; section_title: string; text: string; why: string; suggestion: string };
+type Flag = { section: string; section_title: string; text: string; why: string; suggestion: string; estimate?: { label: string; pct: number } | null };
 type Full = Row & { sections: Section[]; approved_by: string; updated_by: string; warning?: string;
   privacy?: Flag[]; tip_channel?: string; views?: number; shares?: number; pinned?: number | null; pin_options?: Record<string, string>;
   data?: { unverified_spread?: { id: number; text: string; n: number }[]; verdicts?: number[] } };
@@ -326,7 +326,7 @@ function Editor({ id, canEdit, canApprove, onChanged }: { id: number; canEdit: b
           <b>أسماء قد تكون لأشخاص عاديين.</b> الهواتف والبريد وأرقام الهوية والحسابات حُذفت تلقائيًا. هذه الأسماء يقرر فيها المحرر: أبقِها إن كان صاحبها شخصية عامة، أو استبدلها.
           <ul className="ob-flags">
             {flags.map((f, i) => (
-              <li key={i}><mark>{f.text}</mark> <span className="mu">({f.section_title}: {f.why})</span>
+              <li key={i}><mark>{f.text}</mark> <span className="mu">({f.section_title}: {f.why}{f.estimate ? ` · ${f.estimate.label} ${f.estimate.pct}%` : ""})</span>
                 {canEdit && ["مواطن", "مواطنة", "شخص"].map((x) => (
                   <button key={x} type="button" className={`btn sm${x === f.suggestion ? " pri" : ""}`} disabled={busy || dirty}
                     onClick={() => replace(f.text, x)}>استبدل بـ«{x}»</button>

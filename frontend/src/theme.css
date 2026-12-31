@@ -378,3 +378,19 @@ input[type="checkbox"],input[type="radio"]{width:20px;height:20px;margin:2px;fle
 .split .card.side{max-width:none;flex:none}
 /* صفحة دون صلاحية: لا وصف للقسم فوق «ليست لديك صلاحية» (يوحي بأن الأداة متاحة) */
 main:has(section[aria-label="لا صلاحية"]) .page-intro,#main:has(section[aria-label="لا صلاحية"]) .page-intro{display:none}
+/* التقديرات: نسبة باسمها وسطور «لماذا؟» (components/Estimate.tsx) */
+.est{display:flex;flex-direction:column;gap:4px;border:1px solid var(--bd);border-radius:10px;padding:8px 10px;background:var(--sf2);font-size:14px;max-width:560px}
+.est-c{padding:6px 8px;font-size:13px}
+.est-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px}
+.est-l{color:var(--mu)}
+.est-v{font-size:17px}
+.est-b{font-weight:600}
+.est-hi .est-b{color:var(--act)}.est-mid .est-b{color:var(--warn)}.est-lo .est-b{color:var(--mu)}
+.est-early{font-size:12px;border:1px dashed var(--bd);border-radius:999px;padding:0 8px;color:var(--mu)}
+.est-bar{height:6px;border-radius:3px;background:var(--bd);overflow:hidden}
+.est-bar i{display:block;height:100%;background:var(--ac)}
+.est-mid .est-bar i{background:var(--warn)}.est-lo .est-bar i{background:var(--mu)}
+.est-why summary{cursor:pointer;color:var(--act);font-size:13px}
+.est-why ul{margin:4px 0 0;padding-inline-start:18px;line-height:1.7}
+.est-why p{margin:4px 0 0}
+.est-none{font-size:13px}

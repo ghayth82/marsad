@@ -220,7 +220,7 @@ def entry_suspects(text: str) -> list[dict]:
     """الأسماء المُبرزة في سطر قبل اعتماده، لعرض «استبدله بـ«مواطن»» و«أبقِه» كما في البطاقة."""
     from marsad.observatory import privacy
 
-    return [{"text": f["text"], "why": f["why"], "suggestion": f["suggestion"]} for f in privacy.scan(text)]
+    return [{"text": f["text"], "why": f["why"], "suggestion": f["suggestion"], "estimate": f.get("estimate")} for f in privacy.scan(text)]
 
 
 def approve_entry(db: Session, actor: User, x: CrisisEntry, privacy_ok: bool, names: dict | None = None) -> CrisisEntry:

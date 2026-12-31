@@ -1,3 +1,4 @@
+import type { Est } from "../../components/Estimate";
 export type EngineT = {
   id: number; name: string; provider: string; provider_label: string; model: string; base_url: string;
   local: boolean; has_key: boolean; key_hint: string; price_in: number | null; price_out: number | null;
@@ -55,6 +56,8 @@ export type Batch = {
     suggested?: string | null; evidence?: Record<string, string>; unanimous?: boolean;
     disagreement?: "none" | "minor" | "major"; items?: Item[] };
   total_cost_usd: number | null;
+  /** درجة الثقة في اقتراح الحكم مع أسبابها (marsad/estimates.py) */
+  confidence?: Est | null;
   /** أثناء التشغيل: «ينتظر المزوّد… (المحاولة 3 من 10)» لكل محرك يُعاد معه */
   waiting?: { engine: string; attempt: number; total: number; kind: string; text: string }[];
   decision: { output: Output; source: string; note: string; decided_by: number; decided_at: string } | null;

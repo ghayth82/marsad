@@ -1,3 +1,4 @@
+import type { Est } from "../../components/Estimate";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { SplitPane, useMinWidth } from "../../ui/SplitPane";
@@ -24,7 +25,7 @@ const TIMES = { one: "مرة", two: "مرتين", few: "مرات", many: "مرة
 export type ClaimRow = { id: number; text: string; status: string; origin: string; first_seen_at: string | null; appearances: number; returns: number;
   verdict: { label: string; evidence_grade: string; status: string } | null; priority?: string; assignee?: string;
   // الفرز (r5 #6) والمكررة (E2)
-  harm?: number; harm_reasons?: string[]; spread?: number; due_in_h?: number | null; due_default?: boolean; similar_to?: number | null; versions?: number };
+  harm?: number; harm_reasons?: string[]; harm_estimate?: Est | null; spread?: number; due_in_h?: number | null; due_default?: boolean; similar_to?: number | null; versions?: number };
 /** «الترتيب» فوق القائمة: الأحدث، الأوسع انتشارًا، الأخطر، الأقرب مهلة. */
 export const SORTS: [string, string][] = [["new", "الأحدث"], ["spread", "الأوسع انتشارًا"], ["harm", "الأخطر"], ["deadline", "الأقرب مهلة"]];
 /** «المهلة بعد 3 ساعات» أو «تجاوزت المهلة بساعتين». */
@@ -161,7 +162,7 @@ export function Rumors() {
               <span className="f"><Link to={openLink(c.id)}>{c.text}</Link><br />
                 <span className="mu">{countAr(c.appearances, { ...APPEAR, zero: "لم تظهر في الأخبار بعد" })}{c.returns ? ` · عادت ${countAr(c.returns, TIMES)}` : ""}{c.origin === "auto" ? " · رُصدت تلقائيًا" : ""}{seenLine(c)}{c.versions ? ` · ${countAr(c.versions, { one: "رواية أخرى", two: "روايتان أخريان", few: "روايات أخرى", many: "رواية أخرى" })}` : ""}</span>
                 {(c.due_in_h != null || c.assignee) && <span className="mu" data-row-triage>{c.assignee ? `مُسندة إلى ${firstName(c.assignee)}` : ""}{c.assignee && c.due_in_h != null ? " · " : ""}<span style={c.due_in_h != null && c.due_in_h < 0 ? { color: "var(--bad, #B42318)", fontWeight: 700 } : undefined}>{dueText(c.due_in_h, c.due_default)}</span></span>}</span>
-              {(c.harm ?? 0) >= 0.4 && <span className="pill p-bad" title={`خطر محتمل: ${(c.harm_reasons ?? []).join("، ")}`} data-harm>خطر محتمل</span>}
+              {(c.harm ?? 0) >= 0.4 && <span className="pill p-bad" title={(c.harm_estimate?.why ?? [`خطر محتمل: ${(c.harm_reasons ?? []).join("، ")}`]).join(" ")} data-harm>خطر محتمل{c.harm_estimate ? ` ${c.harm_estimate.pct}%` : ""}</span>}
               {c.similar_to && <Link className="pill p-warn" to={`/claims/${c.similar_to}`} title="تشبه شائعة أخرى؛ يدمجهما المحرّر إن كانتا واحدة" data-similar-pill>تشبه #{c.similar_to}</Link>}
               {c.priority === "urgent" && <span className="pill p-bad">عاجل</span>}{c.priority === "high" && <span className="pill p-warn">مهم</span>}
               {c.assignee && <span className="pill p-n" title={`مُسندة إلى ${c.assignee}`} aria-label={`مُسندة إلى ${c.assignee}`}>{initials(c.assignee)}</span>}

@@ -358,7 +358,7 @@ def privacy_flags(db: Session, b: Bulletin) -> list[dict]:
                 continue
             seen.add(k)
             out.append({"section": sec.get("key"), "section_title": sec.get("title", ""), "text": f["text"], "why": f["why"],
-                        "suggestion": f["suggestion"]})
+                        "suggestion": f["suggestion"], "estimate": f.get("estimate")})
     return out
 
 

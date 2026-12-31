@@ -38,6 +38,9 @@ def _view(c: Campaign, full: bool = False) -> dict:
          "near_accounts": sorted({x.get("account") for x in (c.items or []) if x.get("near")} - {None}),
          # منشورات فيها حروف مخفية أو فارسية مدسوسة (حيلة للتهرّب من الكشف)
          "hidden": sum(1 for x in (c.items or []) if x.get("hidden")), "hidden_note": core.HIDDEN_NOTE}
+    from marsad import estimates
+
+    d["estimate"] = estimates.campaign_confidence(c.similarity, d["accounts_count"], mins, d["hidden"], d["tier"])
     if full:
         d["items"] = c.items or []
         d["params"] = c.params or {}

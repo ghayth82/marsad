@@ -1,11 +1,12 @@
 // «يطابق حكمًا سابقًا»: البلاغ يشبه ادّعاءً له حكم معتمد. الرد الجاهز يُراجع ويُعدَّل، ولا يُرسل إلا بضغطة المحرّر.
 // حكم المرصد الشريك يظهر للاستئناس فقط، ولا يُرسل باسمنا.
+import { Estimate, type Est } from "./Estimate";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 
 type Match = { kind: "ours" | "partner"; claim_id?: number; partner?: string; verdict: string; text: string; score: number; by: string;
-  banner: string; reply?: string; link?: string; url?: string; age_text?: string; diffs?: string[]; needs_confirm?: boolean; confirm_text?: string };
+  banner: string; reply?: string; link?: string; url?: string; age_text?: string; diffs?: string[]; needs_confirm?: boolean; confirm_text?: string; estimate?: Est | null };
 
 export function TipMatches({ tipId, count, canReply, onSent }: { tipId: number; count: number; canReply: boolean; onSent: () => void }) {
   const [ms, setMs] = useState<Match[] | null>(null);
@@ -27,6 +28,7 @@ export function TipMatches({ tipId, count, canReply, onSent }: { tipId: number; 
         <div key={i} style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <b>{m.banner}</b>
           <span dir="auto">«{m.text}»</span>
+          <Estimate e={m.estimate} compact />
           {m.needs_confirm && <div className="msg err" data-stale>
             <b>{m.age_text}</b>{m.diffs?.length ? " — وفي البلاغ وقائع مختلفة:" : "."}
             {m.diffs?.map((x) => <div key={x}>{x}</div>)}

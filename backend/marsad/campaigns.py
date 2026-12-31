@@ -594,6 +594,13 @@ def rumor_returns(db: Session, text: str, exclude: int | None = None, now: datet
         out.append({"claim_id": c.id, "text": c.text, "label": v.label, "evidence_grade": v.evidence_grade,
                     "explanation": v.explanation[:400], "approved_at": at.isoformat(), "age_days": (now - at).days,
                     "score": round(min(score, 1.0), 2), "link": f"/claims/{c.id}"})
+    from marsad import estimates
+
+    for x in out:
+        e = estimates.text_similarity(x["score"], "words", text, x["text"])
+        if e:
+            e["why"].insert(1, f"حُكم فيها قبل {x['age_days']} يومًا: «{x['label']}».")
+        x["estimate"] = e
     return sorted(out, key=lambda x: -x["score"])[:limit]
 
 

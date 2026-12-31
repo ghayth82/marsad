@@ -114,10 +114,14 @@ def media_seen_before(db: Session, *, sha: str = "", phash: str = "", frames: li
             continue
         label, vstatus = _verdict(c)
         out.append({**b, "text": c.text[:300], "status": c.status, "verdict": label, "verdict_status": vstatus,
-                    "link": f"/claims/{c.id}", "banner": banner(b["exact"], c.id, label, vstatus)})
+                    "link": f"/claims/{c.id}", "banner": banner(b["exact"], c.id, label, vstatus),
+                    "estimate": estimates.image_similarity(b["exact"], b["distance"])})
         if len(out) >= limit:
             break
     return out
+
+
+from marsad import estimates  # noqa: E402
 
 
 def banner(exact: bool, claim_id: int, verdict: str | None, vstatus: str | None, kind: str = "image") -> str:
@@ -170,7 +174,7 @@ def text_seen_before(db: Session, text: str, limit: int = 3) -> list[dict]:
             continue
         out.append({"claim_id": c.id, "text": c.text[:300], "status": c.status, "verdict": label, "verdict_status": vstatus,
                     "score": s["score"], "exact": s["score"] >= 0.95 and s.get("by") != "meaning", "distance": 0, "link": f"/claims/{c.id}",
-                    "by": s.get("by", "words"),
+                    "by": s.get("by", "words"), "estimate": estimates.text_similarity(s["score"], s.get("by", "words"), text, c.text),
                     "banner": banner(True, c.id, label, vstatus, "text").replace("نفسه دليل في", "قريب بالمعنى من نص" if s.get("by") == "meaning" else "يشبه نص")})
         if len(out) >= limit:
             break

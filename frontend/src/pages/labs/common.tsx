@@ -7,9 +7,11 @@ import { ClaimPicker, type PickedClaim } from "../../components/ClaimPicker";
 import { DropZone, MEDIA_LIMITS } from "../../components/DropZone";
 import { fmtDateTimeAr, sizeAr } from "../../lib/i18n";
 import { type SeenMatch } from "../../components/SeenBefore";
+import { Estimate, NoEstimate, type Est } from "../../components/Estimate";
 import "../../styles/evidence.css";
 
-export type Check = { id: number; check: string; label: string; grade: string; summary: string; result: Record<string, any> };
+export type Check = { id: number; check: string; label: string; grade: string; summary: string; result: Record<string, any>;
+  estimate?: Est | null; no_estimate_why?: string };
 export type Media = {
   id: number; kind: string; mime: string; filename: string; size: number; sha256: string; phash: string; width: number; height: number;
   duration: number; origin: string; url: string; seen_at: string; overall: { grade: string; because: { check: string; summary: string }[] };
@@ -115,7 +117,8 @@ export function Checks({ m }: { m: Media }) {
   const tech = shown.filter((c) => TECH.has(c.check));
   const row = (c: Check) => (
     <div key={c.id} className="row" data-check={c.check}>
-      <span className="f"><b>{c.label}</b><br /><span className="mu">{c.summary}</span></span>
+      <span className="f"><b>{c.label}</b><br /><span className="mu">{c.summary}</span>
+        <Estimate e={c.estimate} compact /><NoEstimate why={c.no_estimate_why} /></span>
       {c.grade && c.grade !== "—" && <span className={`pill ${gradePill(c.grade)}`}>{c.grade === "مؤشر" ? "مؤشر" : gradeText(c.grade)}</span>}
     </div>
   );

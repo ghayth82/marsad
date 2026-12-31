@@ -1,4 +1,5 @@
 // «الحملات المنسّقة»: نص متقارب نشرته حسابات أو جهات مختلفة خلال وقت قصير. كل مجموعة مؤشر، والقرار للصحفي.
+import { Estimate, estimateText } from "../../components/Estimate";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../../api";
@@ -65,6 +66,7 @@ export function Campaigns() {
                   style={{ background: "none", border: "none", textAlign: "start", font: "inherit", color: "inherit", padding: 0, cursor: "pointer", minWidth: 0 }}>
                   <b style={{ display: "block", overflowWrap: "anywhere" }}>«{c.text.length > 160 ? c.text.slice(0, 160) + "…" : c.text}»</b>
                   <span className="mu">{summary(c)} · أول من نشر: <bdi>{c.first_account}</bdi> · {fmtDateTimeAr(c.first_at)}{c.kinds.length ? ` · ${kindsAr(c.kinds)}` : ""}</span>
+                  {c.estimate && <span className="mu" style={{ display: "block" }}>{estimateText(c.estimate)}</span>}
                 </button>
                 <span className={`pill ${PILL[c.status] ?? "p-n"}`}>{c.status_ar}</span>
               </li>
@@ -118,6 +120,7 @@ function Detail({ id, onChanged }: { id: string; onChanged: () => unknown }) {
       <h3 style={{ fontSize: 15, margin: "10px 0 4px" }}>النص المشترك</h3>
       <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere", margin: 0 }} dir="auto">{c.text}</p>
       <span className="mu">{summary(c)} · أدنى تشابه بين المنشورات وأولها {pct(c.similarity)}</span>
+      <Estimate e={c.estimate} open />
       <h3 style={{ fontSize: 15, margin: "12px 0 4px" }}>التوقيت</h3>
       <Timeline points={c.timeline} bucket="hour" />
       <h3 style={{ fontSize: 15, margin: "12px 0 4px" }}>أول من نشر</h3>

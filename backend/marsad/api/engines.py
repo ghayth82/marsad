@@ -505,6 +505,15 @@ def glossary_text(n: int) -> str:
     return violations_text(n)
 
 
+def _confidence(db: Session, b) -> dict | None:
+    """درجة الثقة في اقتراح الحكم، مع أسبابها (marsad/estimates.py)."""
+    if b.task != "classify_verdict" or b.status != "done":
+        return None
+    from marsad import estimates
+
+    return estimates.verdict_confidence(db, b)
+
+
 def batch_out(db: Session, b: EngineBatch, user: User | None = None) -> dict:
     """الكلفة لمن يدير المحركات فقط (user=None: كاملة، للاستعمال الداخلي)."""
     d = db.scalar(select(EngineDecision).where(EngineDecision.batch_id == b.id))
@@ -524,6 +533,7 @@ def batch_out(db: Session, b: EngineBatch, user: User | None = None) -> dict:
                     "cost_usd": next((r.cost_usd for r in b.runs if r.id == m.engine_run_id), None),
                     "created_at": m.created_at.isoformat()} for m in b.merges],
         "comparison": svc.compare(b),
+        "confidence": _confidence(db, b),
         "total_cost_usd": round(sum(r.cost_usd or 0 for r in b.runs), 6),
         "decision": None if d is None else {"output": d.output, "source": d.source, "note": d.note,
                                             "decided_by": d.decided_by, "decided_at": d.decided_at.isoformat()},

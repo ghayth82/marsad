@@ -421,7 +421,7 @@ def worthy_items(q: str = "", status: str | None = None, date_from: datetime | N
                  limit: int = 60, _: User = Depends(MONITOR), db: Session = Depends(get_db)):
     """أحدث 400 خبر في الفترة، مرتبة بدرجة «جدارة التحقق» مع أسبابها. الترتيب لا يحكم على صحة الخبر."""
     from marsad import search as search_mod
-    from marsad import worthiness, worthiness_model
+    from marsad import estimates, worthiness, worthiness_model
     from marsad.api.sources import item_out
 
     if status and status not in ("live", "edited", "deleted"):
@@ -446,7 +446,9 @@ def worthy_items(q: str = "", status: str | None = None, date_from: datetime | N
             why_top.append("تعلّم من قرارات المكتب: " + "، ".join(lm["words"][:3]))
         out.append({**item_out(i), "worthiness": check, "priority": pr, "harm": s["harm"], "harm_reasons": s["harm_reasons"],
                     "reach": r, "in_campaign": camp, "reasons": [x for x in rs if x != "رأي لا واقعة"],
-                    "why": worthiness.explain(rs), "why_top": why_top})
+                    "why": worthiness.explain(rs), "why_top": why_top,
+                    "estimate": estimates.worthiness(check, rs, lm, s["score"] if lm else None),
+                    "harm_estimate": estimates.harm(s["harm"], s["harm_reasons"])})
     return {"total": min(total, 400), "engine": how, "by": "worthy", "items": out, "learned": bool(learned),
             "note": "الترتيب: قابلية الفحص (رقم، نسبة، جهة رسمية، حكم مطلق…) × «خطر محتمل» (صحة، أطفال، مال، سلامة، تحريض، "
                     "ضغط للنشر) × الانتشار (عدد الجهات، الحملات المنسّقة). يقول أين يوجد ما يُفحص أولًا، لا ما هو كاذب."}

@@ -1,12 +1,13 @@
 // قبل حفظ شائعة من أي مدخل (قرار غيث E2 وE3، 26/12): تنبيه «تشبه شائعة موجودة» بصاحبها وحالتها وثلاثة أزرار
 // («ضمّها الآن» / «سجّلها مستقلة» / «ألغِ»)، وتعرّف النفي الرسمي الملصوق («أضفه دليلًا للشائعة #N»، أو سجّل ما يُتداول
 // والنفي دليلًا معه). يُستعمل في «الشائعات» و«ابدأ بما لديك» و«وضع المهمة» و«تحقق من هذا الخبر».
+import { Estimate, type Est } from "./Estimate";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 
 export type SimilarRow = { id: number; text: string; status: string; status_ar: string; owner: string; owner_role: string;
-  verdict: string | null; verdict_status: string | null; verdict_grade: string | null; link: string; score: number; differs_ar?: string; versions?: number };
+  verdict: string | null; verdict_status: string | null; verdict_grade: string | null; link: string; score: number; differs_ar?: string; versions?: number; estimate?: Est | null };
 export type Denial = { body: string; circulating: string; word: string };
 export type IntakeCheck = { similar: SimilarRow[]; denial: Denial | null; denial_matches?: SimilarRow[] };
 export type Created = { id: number; joined?: boolean; existing?: boolean; message?: string };
@@ -39,6 +40,7 @@ export function SimilarWarning({ row, busy, onJoin, onIndependent, onCancel }: {
     <div className="msg warn similar-warn" role="alert" data-similar-warning>
       <b>تشبه شائعة موجودة: #{row.id}</b>
       <span dir="auto">«{row.text}»</span>
+      <Estimate e={row.estimate} compact />
       <span className="mu">
         {row.status_ar}{row.owner ? ` · ${row.owner_role} ${row.owner}` : ""}{verdictLine(row) ? ` · ${verdictLine(row)}` : ""}
         {" · "}<Link to={row.link}>افتحها</Link>

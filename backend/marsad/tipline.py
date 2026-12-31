@@ -94,6 +94,9 @@ def suggestions(db: Session, tip: Tip) -> list[dict]:
             m["link"] = f"/claims/{c.id}"
             m.update(staleness(tip.text or "", c))
             m["banner"] = f"يطابق حكمًا سابقًا: الشائعة #{c.id} (حكمها: {m['verdict']})" + (" — قريب بالمعنى" if m.get("by") == "meaning" else "")
+            from marsad import estimates
+
+            m["estimate"] = estimates.text_similarity(m.get("score"), m.get("by"), tip.text or "", c.text)
         else:
             m["banner"] = f"حكم من مرصد شريك ({m.get('partner')}): {m.get('verdict') or 'بلا وصف'} — للاستئناس، لا يُرسل باسمنا"
         out.append(m)

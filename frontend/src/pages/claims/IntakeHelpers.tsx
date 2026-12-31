@@ -1,11 +1,12 @@
 // مساعدات «شائعة جديدة» (K3): «شبيهة لكن تختلف»، الجملة القابلة للتحقق المقترحة، العربيزي، و«أضف كمثال للفحص».
+import { Estimate, type Est } from "../../components/Estimate";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../api";
 import { ASSISTANT_SETUP } from "../engines/types";
 import { GlossaryNote, type GlossaryViolation } from "../../components/Glossary";
 
-export type SimRow = { id: number; text: string; score: number; verdict: string | null; link: string; differs?: string[]; differs_ar?: string };
+export type SimRow = { id: number; text: string; score: number; verdict: string | null; link: string; differs?: string[]; differs_ar?: string; estimate?: Est | null };
 
 /** شائعات قريبة لكنها تختلف في الرقم أو الاتجاه أو المحافظة: تبقى ظاهرة بعلامتها، والصحفي يقرر. */
 export function NearButDifferent({ rows }: { rows: SimRow[] }) {
@@ -14,7 +15,7 @@ export function NearButDifferent({ rows }: { rows: SimRow[] }) {
     <div className="msg" role="status" data-near-different>
       {rows.slice(0, 3).map((s) => (
         <div key={s.id} style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-          <span style={{ flex: 1 }}><b>{s.differs_ar}</b><br />«{s.text}»{s.verdict ? ` (الحكم: ${s.verdict})` : ""}</span>
+          <span style={{ flex: 1 }}><b>{s.differs_ar}</b><br />«{s.text}»{s.verdict ? ` (الحكم: ${s.verdict})` : ""}<Estimate e={s.estimate} compact /></span>
           <Link className="btn sm" to={s.link}>افتحها</Link>
         </div>
       ))}

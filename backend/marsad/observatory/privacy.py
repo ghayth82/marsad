@@ -117,6 +117,10 @@ def scan(text: str, known: set[str] | frozenset = frozenset()) -> list[dict]:
                         or public_context(text, h["start"], h["end"]):
                     continue
                 out.append({**h, "suggestion": suggestion(h["text"])})
+    from marsad import estimates
+
+    for x in out:
+        x["estimate"] = estimates.privacy_name(x.get("why", ""))
     return sorted(out, key=lambda x: x["start"])
 
 

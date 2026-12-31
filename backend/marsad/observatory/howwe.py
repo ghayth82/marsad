@@ -341,4 +341,4 @@ def view(db: Session, c: Claim, n: VerificationNote | None) -> dict:
 def _privacy(text: str) -> list[dict]:
     from marsad.observatory import privacy
 
-    return [{"text": f["text"], "why": f["why"], "suggestion": f["suggestion"]} for f in privacy.scan(text)]
+    return [{"text": f["text"], "why": f["why"], "suggestion": f["suggestion"], "estimate": f.get("estimate")} for f in privacy.scan(text)]

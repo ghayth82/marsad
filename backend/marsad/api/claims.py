@@ -141,7 +141,7 @@ def _triage(db: Session, rows: list[dict], sort: str) -> list[dict]:
     الترتيب: الأحدث (الافتراضي)، الأوسع انتشارًا، الأخطر، الأقرب مهلة (والعاجل دون مهلة بمهلته الافتراضية: ست ساعات)."""
     from datetime import datetime as _dt
 
-    from marsad import worthiness
+    from marsad import estimates, worthiness
     from marsad.deskx.turnaround import URGENT_SLA_H
     from marsad.models.tools import Tip
 
@@ -151,6 +151,7 @@ def _triage(db: Session, rows: list[dict], sort: str) -> list[dict]:
     for r in rows:
         h = worthiness.harm(r["text"])
         r["harm"], r["harm_reasons"] = h["harm"], h["reasons"]
+        r["harm_estimate"] = estimates.harm(h["harm"], h["reasons"])
         r["tips"] = tips.get(r["id"], 0)
         r["spread"] = r["appearances"] + r["tips"] + r.get("versions", 0)
         due = _dt.fromisoformat(r["due_at"]) if r.get("due_at") else None

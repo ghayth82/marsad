@@ -1,9 +1,10 @@
 // «شوهدت من قبل»: الملف نفسه (أو صورة شبيهة جدًا، أو نص يشبهه) دليل في شائعة سجّلناها من قبل، برابطها وحكمها.
 // الشبه البصري مؤشر يحتاج نظر الصحفي؛ التطابق التام يعني أنه الملف نفسه. القرار للصحفي.
+import { Estimate, type Est } from "./Estimate";
 import { Link } from "react-router-dom";
 
 export type SeenMatch = { claim_id: number; text: string; verdict: string | null; verdict_status: string | null; exact: boolean;
-  distance: number; link: string; banner: string; score?: number; by?: string };
+  distance: number; link: string; banner: string; score?: number; by?: string; estimate?: Est | null };
 // حكم من مرصد شريك (أرشيف الأحكام المشترك): ليس حكمًا لنا، برابط مقال الشريك
 export type PartnerMatch = { kind: "partner"; partner_id: number; partner: string; text: string; verdict: string; url: string; banner: string; by?: string };
 
@@ -36,6 +37,7 @@ export function SeenBefore({ matches: all, compact }: { matches?: (SeenMatch | P
         <Link className="btn sm pri" to={m.link}>افتح الشائعة #{m.claim_id}</Link>
         {more.map((x) => <Link key={x.claim_id} className="btn sm" to={x.link}>الشائعة #{x.claim_id}{x.verdict ? ` (${x.verdict})` : ""}</Link>)}
       </div>
+      <Estimate e={m.estimate} compact />
       {!m.exact && <span className="mu" style={{ display: "block", marginTop: 4, fontSize: 12 }}>
         {m.score != null ? (m.by === "meaning" ? "قريب بالمعنى لا بالكلمات (ربما بلهجة أخرى): اقرأ الشائعة السابقة قبل أن تقرر." : "تشابه في النص لا تطابق: اقرأ الشائعة السابقة قبل أن تقرر.") : "شبه بصري لا تطابق تام: قارن الصورتين بعينك قبل أن تقرر."}</span>}
     </div>
