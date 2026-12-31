@@ -207,3 +207,27 @@ def check_rtl(path: Path) -> dict:
     if bad:
         raise SystemExit(f"{path.name}: RTL check failed {bad} {out}")
     return out
+
+
+def card(doc, title: str, lines: list[str], fill: str = "E6F4F2"):
+    """A shaded one-column box: a bold title row, then one paragraph per line (**bold** allowed)."""
+    t = doc.add_table(rows=1, cols=1)
+    t.style = "Table Grid"
+    t._tbl.tblPr.append(_el("w:bidiVisual"))
+    c = t.cell(0, 0)
+    tcpr = c._tc.get_or_add_tcPr()
+    tcpr.append(_el("w:shd", **{"w:val": "clear", "w:color": "auto", "w:fill": fill}))
+    c.text = ""
+    head = c.paragraphs[0].add_run(title)
+    head.bold = True
+    head._r.get_or_add_rPr().append(_el("w:bCs"))
+    for line in lines:
+        p = c.add_paragraph()
+        for k, chunk in enumerate(re.split(r"\*\*", line)):
+            if chunk:
+                r = p.add_run(chunk)
+                if k % 2 == 1:
+                    r.bold = True
+                    r._r.get_or_add_rPr().append(_el("w:bCs"))
+    doc.add_paragraph()
+    return t

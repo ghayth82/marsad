@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 
 from PIL import Image
+from docx.shared import RGBColor
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -129,16 +130,25 @@ def build_training(out: Path, shots: Path, cap: dict, extras: dict) -> Path:
     doc = W.new_document()
     cache = out / ".img"
     cache.mkdir(parents=True, exist_ok=True)
+    from datetime import date
+
+    import whatis
+
     W.para(doc, "دليل التدريب", style="Title")
-    W.para(doc, f"مرصد التحقق — الإصدار {version()}", size=13)
+    W.para(doc, "مرصد التحقق", size=20, bold_all=True)
+    W.para(doc, f"الإصدار {version()}", size=28, bold_all=True, color=RGBColor(0x0F, 0x76, 0x6E))
+    W.para(doc, f"بُني من هذا الإصدار نفسه في {date.today().strftime('%d/%m/%Y')}. كل صورة فيه من شاشات الإصدار {version()}.", size=12)
+    W.page_break(doc)
     W.para(doc, "يأخذك هذا الدليل خطوة بخطوة على كل وظائف البرنامج، مرتبة بترتيب التعلّم: من التثبيت إلى الإدارة.")
     W.para(doc, "**كيف تقرأ الصور:** في كل صورة إطار أحمر حول الزر أو الخانة التي تستعملها، وعليه دائرة حمراء فيها رقم الخطوة نفسه في النص.")
     W.para(doc, "**أسماء الأزرار** مكتوبة بالخط العريض كما تظهر في البرنامج تمامًا، والعلامة **›** تعني: افتح ما قبلها ثم اختر ما بعدها.")
+    W.para(doc, "**بطاقة «ما هذا؟»:** في أول كل درس: ما هذه الشاشة، وما يفعله كل زر تضغطه في الدرس، ومعنى المصطلحات حيث ترد أول مرة. نصّها من تلميحات البرنامج نفسه.")
     W.para(doc, "**الصورة التوضيحية:** الخطوات التي تحدث خارج البرنامج (نوافذ ويندوز، الهاتف، برامج أخرى) لها رسم توضيحي مكتوب تحته «صورة توضيحية».")
     W.para(doc, "الوحدات", style="Heading 2")
     plan = json.loads((HERE / "plan.json").read_text(encoding="utf-8"))
     W.table(doc, [["الوحدة", "الدروس"]] + [[f"{i}. {u['unit']}", str(len(u["lessons"]))] for i, u in enumerate(plan, 1)])
     last_unit = None
+    seen_terms: set[str] = set()
     for ui, li, uname, les in lessons():
         if ui != last_unit:
             W.page_break(doc)
@@ -153,6 +163,12 @@ def build_training(out: Path, shots: Path, cap: dict, extras: dict) -> Path:
         step_img = {s["n"]: s for s in rec.get("steps", []) if s.get("image")}
         controls = {c for s in rec.get("steps", []) for c in s.get("controls", [])}
         W.para(doc, f"{li}. {les['title']}", style="Heading 2")
+        body = lesson_md(les["file"], les["title"])
+        bolded = [boldify(st["text"], controls) for st in data["الخطوات"]]
+        pressed = [m for b in bolded for m in re.findall(r"\*\*([^*]+)\*\*", b)]
+        lines = whatis.card_lines(les["title"], les["file"], body, list(controls) + pressed, seen_terms)
+        if lines:
+            W.card(doc, "ما هذا؟", lines)
         for field in ORDER:
             if field == "الخطوات":
                 if not data["الخطوات"]:
@@ -218,46 +234,115 @@ def fingerprint(title: str, steps: str, expected: str) -> str:
     return hashlib.sha1(f"{norm(title)}|{norm(steps)}|{norm(expected)}".encode("utf-8")).hexdigest()[:12]
 
 
-def load_previous(xlsx: Path) -> dict:
-    """A completed full test sheet: lesson title -> {fp, status, notes}. Works for sheets made before fingerprints existed."""
-    from openpyxl import load_workbook
-
-    ws = load_workbook(xlsx, data_only=True)["الاختبارات"]
+def _read_sheet(ws, tester_default: str = "") -> list[dict]:
     head = [str(c.value or "").strip() for c in ws[1]]
     col = {h: i for i, h in enumerate(head)}
-    need = ["الدرس", "الخطوات", "النتيجة المتوقعة", "الحالة"]
-    if any(h not in col for h in need):
-        raise SystemExit(f"{xlsx.name}: ليس جدول الفحص الشامل (الأعمدة: {head})")
-    out = {}
+    if any(h not in col for h in ("الدرس", "الخطوات", "النتيجة المتوقعة", "الحالة")):
+        raise SystemExit(f"ليس جدول الفحص الشامل (الأعمدة: {head})")
+    out = []
     for row in ws.iter_rows(min_row=2, values_only=True):
         title = str(row[col["الدرس"]] or "").strip()
         if not title:
             continue
-        out[title] = {"fp": fingerprint(title, row[col["الخطوات"]], row[col["النتيجة المتوقعة"]]),
-                      "status": str(row[col["الحالة"]] or "لم يُختبر").strip(),
-                      "notes": str(row[col["ملاحظات"]] or "").strip() if "ملاحظات" in col else ""}
+        key = str(row[col["المعرّف"]] or "").strip() if "المعرّف" in col else ""
+        out.append({"title": title, "key": key or fingerprint(title, row[col["الخطوات"]], row[col["النتيجة المتوقعة"]]),
+                    "status": str(row[col["الحالة"]] or "لم يُختبر").strip(),
+                    "notes": str(row[col["ملاحظات"]] or "").strip() if "ملاحظات" in col else "",
+                    "files": str(row[col["المرفقات"]] or "").strip() if "المرفقات" in col else "",
+                    "tester": (str(row[col["الفاحص"]] or "").strip() if "الفاحص" in col else "") or tester_default})
     return out
 
 
+def _read_any(path: Path, attach_dir: Path | None) -> list[dict]:
+    """A completed sheet (.xlsx), a results file from the offline copy (.zip: sheet + attachments), or rows read from the
+    test page's storage (.json: [{key, title, status, notes, tester}])."""
+    import io
+    import zipfile
+
+    from openpyxl import load_workbook
+
+    if path.suffix.lower() == ".json":
+        return json.loads(path.read_text(encoding="utf-8"))
+    if path.suffix.lower() == ".zip":
+        rows = []
+        with zipfile.ZipFile(path) as z:
+            for n in z.namelist():
+                if n.lower().endswith(".xlsx"):
+                    wb = load_workbook(io.BytesIO(z.read(n)), data_only=True)
+                    rows += _read_sheet(wb["الاختبارات"] if "الاختبارات" in wb.sheetnames else wb.active)
+                elif attach_dir is not None and not n.endswith("/"):
+                    dst = attach_dir / path.stem / Path(n).name
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    dst.write_bytes(z.read(n))
+        return rows
+    wb = load_workbook(path, data_only=True)
+    return _read_sheet(wb["الاختبارات"] if "الاختبارات" in wb.sheetnames else wb.active)
+
+
+ORDER_FAIL = {"فشل": 3, "نجح": 2, "لا ينطبق": 1, "لم يُختبر": 0, "": 0}
+
+
+def load_previous(paths: list[Path], attach_dir: Path | None = None) -> dict:
+    """Completed results from one or more files, merged per test key: «فشل» wins over «نجح» over «لا ينطبق»; notes keep
+    each tester's name. Returns {"by_key": {key: {...}}, "by_title": {title: {...}}}."""
+    by_key: dict[str, dict] = {}
+    by_title: dict[str, dict] = {}
+    for p in paths:
+        for r in _read_any(Path(p), attach_dir):
+            cur = by_key.setdefault(r["key"], {"status": "لم يُختبر", "notes": [], "files": [], "testers": []})
+            if ORDER_FAIL.get(r["status"], 0) > ORDER_FAIL.get(cur["status"], 0):
+                cur["status"] = r["status"]
+            who = r.get("tester") or ""
+            if r.get("notes"):
+                cur["notes"].append(f"{who}: {r['notes']}" if who else r["notes"])
+            if r.get("files"):
+                cur["files"].append(r["files"])
+            if who and r["status"] not in ("", "لم يُختبر"):
+                cur["testers"].append(f"{who} ({r['status']})")
+            by_title.setdefault(r["title"], cur)
+    for v in by_key.values():
+        v["notes"] = " | ".join(dict.fromkeys(v["notes"]))
+        if v["testers"] and len(set(v["testers"])) > 1:
+            v["notes"] = (v["notes"] + " | " if v["notes"] else "") + "الفاحصون: " + "، ".join(dict.fromkeys(v["testers"]))
+        v["files"] = "، ".join(v["files"])
+    return {"by_key": by_key, "by_title": by_title}
+
+
+KEYS = HERE / "test_keys.json"
+
+
+def mark_versions(rows: list[dict]) -> None:
+    """Each test key remembers the version it first appeared in; tests new or changed in this version are marked."""
+    cur = version()
+    hist = json.loads(KEYS.read_text(encoding="utf-8")) if KEYS.exists() else {"baseline": cur, "keys": {}}
+    for r in rows:
+        r["key"] = r.get("fp") or fingerprint(r["title"], steps_cell(r), r["expected"])
+        r["since"] = hist["keys"].setdefault(r["key"], cur)
+        r["change"] = f"جديد أو معدّل في {r['since']}" if r["since"] != hist["baseline"] else ""
+    KEYS.write_text(json.dumps(hist, ensure_ascii=False, indent=1, sort_keys=True), encoding="utf-8")
+
+
 def carry_over(rows: list[dict], prev: dict | None) -> dict:
-    """Keep the tester's result for every test that did not change; a changed or new test goes back to «لم يُختبر»."""
+    """Keep the testers' results for every test whose key did not change; a changed or new test goes back to «لم يُختبر»."""
     counts = {"kept": 0, "changed": 0, "new": 0}
     for r in rows:
         r["fp"] = fingerprint(r["title"], steps_cell(r), r["expected"])
-        r["status"], r["notes"], r["change"] = "لم يُختبر", "", ""
-        if prev is None:
-            continue
-        old = prev.get(r["title"])
-        if old is None:
-            r["change"] = "جديد"
-            counts["new"] += 1
-        elif old["fp"] != r["fp"]:
-            r["change"] = "عُدّل: أعد الفحص"
-            r["notes"] = f"قبل التعديل: {old['status']}" + (f" — {old['notes']}" if old["notes"] else "")
-            counts["changed"] += 1
-        else:
-            r["status"], r["notes"] = old["status"] or "لم يُختبر", old["notes"]
+        r["status"], r["notes"], r["files"] = "لم يُختبر", "", ""
+    mark_versions(rows)
+    if prev is None:
+        return counts
+    for r in rows:
+        old = prev["by_key"].get(r["key"])
+        if old is not None:
+            r["status"], r["notes"], r["files"] = old["status"] or "لم يُختبر", old["notes"], old["files"]
             counts["kept"] += 1
+            continue
+        was = prev["by_title"].get(r["title"])
+        if was is None:
+            counts["new"] += 1
+        else:
+            counts["changed"] += 1
+            r["notes"] = f"قبل التعديل: {was['status']}" + (f" — {was['notes']}" if was["notes"] else "")
     return counts
 
 
@@ -277,8 +362,7 @@ def build_test_docx(out: Path, name: str, title: str, intro: list[str], rows: li
             W.para(doc, r["unit"], style="Heading 1")
             last_unit = r["unit"]
         W.para(doc, f"{r['id']} — {r['title']}" + (f" (الدرس {r['li']} من الوحدة {r['ui']})" if r.get("ui") else ""), style="Heading 3")
-        if r.get("change"):
-            W.para(doc, f"**{r['change']}** في الإصدار {version()}.")
+        W.para(doc, f"المعرّف: {r.get('key', '')}" + (f" · **{r['change']}**" if r.get("change") else ""), size=10)
         if r["lesson"] not in seen_lessons:
             seen_lessons.add(r["lesson"])
             rec = cap.get((r.get("file"), r["title"]), {})
@@ -309,7 +393,7 @@ def build_test_xlsx(out: Path, name: str, rows: list[dict], tail_rows: list[dict
     ws = wb.active
     ws.title = "الاختبارات"
     ws.sheet_view.rightToLeft = True
-    head = ["رقم الاختبار", "رقم الدرس", "الوحدة", "الدرس", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات", "التغيير", "البصمة"]
+    head = ["رقم الاختبار", "رقم الدرس", "الوحدة", "الدرس", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات", "التغيير", "المعرّف", "المرفقات"]
     ws.append(head)
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
@@ -319,20 +403,19 @@ def build_test_xlsx(out: Path, name: str, rows: list[dict], tail_rows: list[dict
     for r in allr:
         ws.append([r["id"], r["lesson"], r.get("unit", ""), r["title"], steps_cell(r),
                    r["expected"], r["needs"], r.get("status") or "لم يُختبر", r.get("notes", ""), r.get("change", ""),
-                   r.get("fp") or fingerprint(r["title"], steps_cell(r), r["expected"])])
+                   r.get("key") or fingerprint(r["title"], steps_cell(r), r["expected"]), r.get("files", "")])
     last = len(allr) + 1
     dv = DataValidation(type="list", formula1='"' + ",".join(STATUSES) + '"', allow_blank=False,
                         error="اختر من القائمة", errorTitle="الحالة")
     ws.add_data_validation(dv)
     dv.add(f"H2:H{last}")
-    for col, w in zip("ABCDEFGHIJK", (11, 9, 26, 34, 60, 50, 18, 13, 30, 16, 14)):
+    for col, w in zip("ABCDEFGHIJKL", (11, 9, 26, 34, 60, 50, 18, 13, 30, 20, 14, 24)):
         ws.column_dimensions[col].width = w
-    ws.column_dimensions["K"].hidden = True  # the test's fingerprint, to carry results over to the next version
     for row in ws.iter_rows(min_row=2, max_row=last):
         for c in row:
             c.alignment = Alignment(vertical="top", wrap_text=True)
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:J{last}"
+    ws.auto_filter.ref = f"A1:L{last}"
     sm = wb.create_sheet("الملخص")
     sm.sheet_view.rightToLeft = True
     sm.append(["الحالة", "العدد", "النسبة"])
@@ -344,7 +427,7 @@ def build_test_xlsx(out: Path, name: str, rows: list[dict], tail_rows: list[dict
     sm.append(["المجموع", f"=COUNTA(الاختبارات!A2:A{last})", ""])
     sm.append(["نُفّذ (نجح + فشل)", "=B2+B3", "=IF(B7=0,0,B8/B7)"])
     sm["C8"].number_format = "0%"
-    sm.append(["عُدّل أو جديد (يحتاج فحصًا)", f'=COUNTIF(الاختبارات!J2:J{last},"عُدّل*")+COUNTIF(الاختبارات!J2:J{last},"جديد")', ""])
+    sm.append(["جديد أو معدّل في هذا الإصدار", f'=COUNTIF(الاختبارات!J2:J{last},"جديد*")', ""])
     sm.column_dimensions["A"].width = 26
     sm.column_dimensions["B"].width = 10
     dst = out / f"{name}.xlsx"
@@ -375,19 +458,37 @@ def to_pdf(docx: Path) -> Path:
 
 # ---------------------------------------------------------------- main
 
+def offline_zip(out: Path) -> Path:
+    """The test page as files, for testers without an account: open index.html in a browser, no internet needed."""
+    import zipfile
+
+    src = out / "interactive" / "testing"
+    dst = out / f"دليل-الفحص-بلا-إنترنت-{version()}.zip"
+    readme = (f"دليل الفحص الشامل لمرصد التحقق، الإصدار {version()}، يعمل دون إنترنت ودون حساب.\n\n"
+              "1. فك ضغط هذا الملف في مجلد.\n2. افتح index.html في متصفح (Chrome أو Edge أو Firefox).\n"
+              "3. اكتب اسمك في أعلى الصفحة، ثم افحص كل اختبار: نجح أو فشل أو لا ينطبق، وملاحظاتك، وما تشاء من صور وملفات.\n"
+              "4. نتائجك تبقى في هذا المتصفح حتى لو أغلقته. حين تنتهي اضغط «نزّل النتائج (ملف واحد)» وأرسل الملف الناتج.\n")
+    with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("دليل-الفحص/اقرأني.txt", readme)
+        for f in sorted(src.rglob("*")):
+            if f.is_file():
+                z.write(f, "دليل-الفحص/" + str(f.relative_to(src)))
+    return dst
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--shots", default="/tmp/gshots")
     ap.add_argument("--out", default=str(ROOT / "dist" / "guides"))
     ap.add_argument("--only", action="append")
     ap.add_argument("--no-pdf", action="store_true")
-    ap.add_argument("--previous", help="the completed full test sheet (.xlsx): unchanged tests keep their results")
+    ap.add_argument("--previous", action="append", help="completed results (.xlsx sheet, offline .zip, or page .json); repeat for several testers")
     a = ap.parse_args()
     shots, out = Path(a.shots), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cap, extras = load_capture(shots), load_extras()
     want = set(a.only or ["training", "tests", "interactive"])
-    prev = load_previous(Path(a.previous)) if a.previous else None
+    prev = load_previous([Path(x) for x in a.previous], out / "مرفقات-الفاحصين") if a.previous else None
     made = []
     if "training" in want:
         d = build_training(out, shots, cap, extras)
@@ -400,8 +501,8 @@ def main() -> int:
         intro = ["اختبار لكل وظيفة، بترتيب دليل التدريب، وبجانب كل اختبار رقم درسه. «يحتاج» مكتوب فقط حين لا يعمل الاختبار دونه.",
                  "سجّل النتائج في «جدول الفحص الشامل» (Excel): عمود «الحالة» قائمة، وورقة «الملخص» تحسب الأعداد."]
         if prev is not None:
-            intro.append(f"مقارنة بجدولك المكتمل: بقيت نتيجة {counts['kept']} اختبارًا كما هي، و{counts['changed']} عُدّلت "
-                         f"و{counts['new']} جديدة تحتاج فحصًا (عمود «التغيير»).")
+            intro.append(f"مقارنة بالنتائج المكتملة: بقيت نتيجة {counts['kept']} اختبارًا كما هي، و{counts['changed']} عُدّلت "
+                         f"و{counts['new']} جديدة، وتعود هذه إلى «لم يُختبر». إن اختلف فاحصان فـ«فشل» يغلب، والملاحظات بأسمائهم.")
             print("carried over:", counts)
         made.append(build_test_docx(out, "دليل-الفحص-الشامل", "دليل الفحص الشامل", intro, rows, shots, cap))
         x = build_test_xlsx(out, "جدول-الفحص-الشامل", rows)
@@ -429,6 +530,7 @@ def main() -> int:
         irows = tests_rows(extras)
         carry_over(irows, None)
         made.append(interactive.build(out / "interactive", shots, cap, extras, irows))
+        made.append(offline_zip(out))
     for m in made:
         print(m)
     return 0

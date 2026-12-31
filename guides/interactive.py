@@ -15,6 +15,7 @@ from pathlib import Path
 from PIL import Image
 
 import build_guides as B
+import whatis
 
 
 def _md_inline(text: str) -> str:
@@ -59,6 +60,7 @@ def build(out: Path, shots: Path, cap: dict, extras: dict, rows: list[dict]) -> 
     stage = out / ".stage"
     (stage / "shots").mkdir(parents=True)
     units: list[dict] = []
+    seen_terms: set[str] = set()
     first_img: dict[str, str] = {}
     for ui, li, uname, les in B.lessons():
         if not units or units[-1]["n"] != ui:
@@ -90,11 +92,14 @@ def build(out: Path, shots: Path, cap: dict, extras: dict, rows: list[dict]) -> 
             v = data.get(k) or (ex.get(k) if k in ("متى تستعمله", "نصائح وأخطاء شائعة") else "")
             if v:
                 fields[k] = _md_inline(B.boldify(v, controls))
-        units[-1]["lessons"].append({"id": f"{ui}.{li}", "title": les["title"], "fields": fields, "steps": steps})
+        pressed = [m for st in data["الخطوات"] for m in re.findall(r"\*\*([^*]+)\*\*", B.boldify(st["text"], controls))]
+        card = whatis.card_lines(les["title"], les["file"], B.lesson_md(les["file"], les["title"]), list(controls) + pressed, seen_terms)
+        units[-1]["lessons"].append({"id": f"{ui}.{li}", "title": les["title"], "fields": fields, "steps": steps,
+                                     "whatis": [_md_inline(x) for x in card]})
     tests = [{"id": r["id"], "lesson": r["lesson"], "unit": r["unit"], "title": r["title"],
               "steps": [_md_inline(s) for s in r["steps"]], "expected": _md_inline(r["expected"]), "needs": r["needs"],
-              "img": first_img.get(r["title"]), "fp": r.get("fp", ""),
-              "key": hashlib.sha1(r["title"].encode("utf-8")).hexdigest()[:12]} for r in rows]
+              "img": first_img.get(r["title"]), "key": r.get("key") or hashlib.sha1(r["title"].encode("utf-8")).hexdigest()[:12],
+              "change": r.get("change", "")} for r in rows]
     made = None
     for mode, title in (("train", "دليل التدريب: مرصد التحقق"), ("test", "دليل الفحص: مرصد التحقق")):
         d = out / ("training" if mode == "train" else "testing")
@@ -169,6 +174,7 @@ h2{margin:2px 0 12px;font-size:23px;line-height:1.5}
 .card{background:var(--sf);border:1px solid var(--bd);border-radius:12px;padding:14px 16px;margin-bottom:14px}
 .card h3{margin:0 0 4px;font-size:15px;color:var(--act)}
 .card p{margin:0}
+.whatis{background:var(--acs)}.whatis p+p{margin-top:6px}
 .step{display:flex;gap:12px;align-items:flex-start}
 .badge{flex:none;width:34px;height:34px;border-radius:50%;background:#D7261E;color:#fff;font-weight:700;display:flex;align-items:center;justify-content:center}
 .step .t{flex:1;min-width:0;font-size:17px}
@@ -232,23 +238,44 @@ ol.ts{margin:0;padding-inline-start:22px}
 </div>
 <script>
 const D = /*DATA*/null;
-const KEY = "marsad-guide-" + D.mode + "-v2";
+const KEY = "marsad-guide-" + D.mode + "-v3";
 let store = {lesson: "1.1", step: 0, test: 0, results: {}};
 try { Object.assign(store, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
 store.mode = D.mode;
 function save() { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (e) {} }
-/* test results live in the page's storage when it is available, so they reach every device; the browser copy is a fallback */
-let DB = null, ASSETS = null, DLD = null;
+/* Test results, by the test's stable key (taken from its text: a changed test gets a new key and starts again).
+   Hosted page: each tester's results under reports/<their id>/results/<key>; only the owner reads everyone's.
+   Offline copy (no account): this browser, attachments in IndexedDB, and one results file (.zip) to send. */
+let DB = null, ASSETS = null, USER = null, ME = "", OWNER = false;
+const OFFLINE = !(window.claude && window.claude.use);
 const timers = {};
-function persist(id) {
+function persist(key) {
   save();
-  if (!DB) return;
-  clearTimeout(timers[id]);
-  timers[id] = setTimeout(() => {
-    const r = store.results[id] || {};
-    DB.doc("results/" + id).set({s: r.s || "", note: r.note || "", at: r.at || "", files: r.files || [], fp: r.fp || ""}).catch(() => setSync("تعذّر الحفظ في الصفحة، وبقيت النتيجة في هذا المتصفح."));
+  if (!DB || !ME) return;
+  clearTimeout(timers[key]);
+  timers[key] = setTimeout(() => {
+    const r = store.results[key] || {};
+    DB.doc(`reports/${ME}/results/${key}`).set({s: r.s || "", note: r.note || "", at: r.at || "", files: r.files || [], title: r.title || ""})
+      .then(() => DB.doc(`reports/${ME}`).set({at: new Date().toISOString()}))
+      .catch(() => setSync("تعذّر الحفظ في الصفحة، وبقيت النتيجة في هذا المتصفح."));
   }, 600);
 }
+/* offline attachments */
+let IDB = null;
+function idb() {
+  if (IDB) return IDB;
+  IDB = new Promise((ok, no) => {
+    try {
+      const rq = indexedDB.open("marsad-test-files", 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore("files", {keyPath: "id"});
+      rq.onsuccess = () => ok(rq.result); rq.onerror = () => no(rq.error);
+    } catch (e) { no(e); }
+  });
+  return IDB;
+}
+async function idbPut(rec) { const d = await idb(); return new Promise((ok, no) => { const tx = d.transaction("files", "readwrite"); tx.objectStore("files").put(rec); tx.oncomplete = ok; tx.onerror = () => no(tx.error); }); }
+async function idbGet(id) { const d = await idb(); return new Promise((ok) => { const rq = d.transaction("files").objectStore("files").get(id); rq.onsuccess = () => ok(rq.result); rq.onerror = () => ok(null); }); }
+async function idbDel(id) { const d = await idb(); return new Promise((ok) => { const tx = d.transaction("files", "readwrite"); tx.objectStore("files").delete(id); tx.oncomplete = ok; tx.onerror = ok; }); }
 function setSync(t) { const el = document.getElementById("sync"); if (el) el.textContent = t; }
 const lessons = D.units.flatMap(u => u.lessons.map(l => ({...l, unit: u.name, un: u.n})));
 const byId = Object.fromEntries(lessons.map(l => [l.id, l]));
@@ -321,6 +348,7 @@ function renderTrain() {
   $("bar-t").textContent = `${l.id} ${l.title}`;
   let h = `<div class="crumb">الوحدة ${l.un}: ${esc(l.unit)}</div><h2>${l.id} ${esc(l.title)}</h2>`;
   if (store.step === 0) {
+    if (l.whatis && l.whatis.length) h += `<div class="card whatis"><h3>ما هذا؟</h3>${l.whatis.map(x => `<p>${x}</p>`).join("")}</div>`;
     for (const k of ["الهدف", "متى تستعمله", "ما تحتاجه"]) if (l.fields[k]) h += `<div class="card"><h3>${k}</h3><p>${l.fields[k]}</p></div>`;
   }
   if (s) {
@@ -345,8 +373,10 @@ function renderTrain() {
 
 /* a result recorded on an earlier wording of the test no longer counts: the test goes back to «لم يُختبر» */
 function res(t) {
-  const r = store.results[t.key] || {};
-  return r.fp && t.fp && r.fp !== t.fp ? {...r, s: "", stale: true} : r;
+  return store.results[t.key] || {};
+}
+function older(t) {
+  return Object.entries(store.results).find(([k, r]) => k !== t.key && r.title === t.title && r.s)?.[1] || null;
 }
 function counts() {
   const c = {ok: 0, bad: 0, na: 0};
@@ -360,11 +390,18 @@ function renderTest() {
   const c = counts(), N = D.tests.length;
   $("bar-t").textContent = `${t.id} ${t.title}`;
   let h = `<div class="card"><div class="sum"><span><b>${c.ok}</b> نجح</span><span><b>${c.bad}</b> فشل</span><span><b>${c.na}</b> لا ينطبق</span><span><b>${c.left}</b> لم يُختبر</span>` +
-          `<button class="btn" type="button" id="xlsx" style="margin-inline-start:auto">صدّر إلى Excel</button></div>` +
+          `<span style="margin-inline-start:auto;display:flex;gap:8px;flex-wrap:wrap">` +
+          (OFFLINE ? `<button class="btn pri" type="button" id="zipout">نزّل النتائج (ملف واحد)</button>` : `<button class="btn" type="button" id="xlsx">نزّل Excel</button>`) +
+          (OWNER ? `<button class="btn" type="button" id="all">تقارير الفاحصين</button>` : "") + `</span></div>` +
           `<div class="track" aria-hidden="true"><i style="width:${c.ok / N * 100}%;background:var(--ok)"></i><i style="width:${c.bad / N * 100}%;background:var(--bad)"></i><i style="width:${c.na / N * 100}%;background:var(--na)"></i></div>` +
-          `<div class="intro" id="sync">${DB ? "النتائج والمرفقات تُحفظ مع الصفحة، فتراها من أي جهاز." : "النتائج تُحفظ في هذا المتصفح. صدّرها إلى Excel لتحتفظ بها."}</div></div>`;
-  h += `<div class="crumb">${esc(t.unit)} · الدرس ${t.lesson}</div><h2>${t.id} ${esc(t.title)}</h2>`;
-  if (r.stale) h += `<div class="card" style="border-color:var(--warn)"><b>عُدّل هذا الاختبار بعد فحصك، فأعد فحصه.</b> <span class="crumb">نتيجتك السابقة: ${ST[(store.results[t.key] || {}).s] || "—"}${r.note ? " — " + esc(r.note) : ""}</span></div>`;
+          `<div class="intro" id="sync">${DB ? (OWNER ? "نتائجك تُحفظ مع الصفحة. تقارير الفاحصين الآخرين تراها أنت وحدك." : "نتائجك تُحفظ مع الصفحة باسمك. يراها صاحب الدليل وحده.")
+            : OFFLINE ? "نسخة بلا إنترنت: النتائج والمرفقات تبقى في هذا المتصفح. حين تنتهي اضغط «نزّل النتائج» وأرسل الملف." : "النتائج تُحفظ في هذا المتصفح."}</div>` +
+          (OFFLINE ? `<label class="crumb" for="tester" style="display:block;margin-top:8px">اسمك (يظهر مع نتائجك)</label><input id="tester" class="inp" value="${esc(store.tester || "")}" style="height:40px;border:1px solid var(--bd);border-radius:10px;padding:0 10px;font:inherit;width:100%;max-width:320px;background:var(--sf2);color:var(--tx)">` : "") +
+          `</div>`;
+  h += `<div class="crumb">${esc(t.unit)} · الدرس ${t.lesson} · المعرّف ${esc(t.key)}</div><h2>${t.id} ${esc(t.title)}</h2>`;
+  if (t.change) h += `<div class="need" style="margin-bottom:10px">${esc(t.change)}</div>`;
+  const old = !r.s && older(t);
+  if (old) h += `<div class="card" style="border-color:var(--warn)"><b>عُدّل هذا الاختبار بعد فحصك، فأعد فحصه.</b> <span class="crumb">نتيجتك السابقة: ${ST[old.s] || "—"}${old.note ? " — " + esc(old.note) : ""}</span></div>`;
   h += `<div class="card"><h3>الخطوات</h3><ol class="ts">${t.steps.map(s => `<li>${s}</li>`).join("")}</ol>` +
        (t.needs ? `<div class="need">يحتاج: ${esc(t.needs)}</div>` : "") + fig(t.img, false) + `</div>`;
   h += `<div class="card"><h3>النتيجة المتوقعة</h3><p>${t.expected || "—"}</p></div>`;
@@ -372,34 +409,46 @@ function renderTest() {
        ["ok", "bad", "na"].map(k => `<button type="button" class="${k}" data-k="${k}" aria-pressed="${r.s === k}">${ST[k]}</button>`).join("") +
        `</div><label class="crumb" for="note" style="display:block;margin-top:10px">ملاحظات</label><textarea id="note" placeholder="ما الذي حدث؟ اكتب رسالة الخطأ إن ظهرت.">${esc(r.note || "")}</textarea>` +
        `<div class="att"><div class="crumb">صور وملفات</div><div class="files" id="files">${(r.files || []).map((f, j) => fileChip(f, j)).join("")}</div>` +
-       (ASSETS ? `<label class="btn add" for="up">أضف صورة أو ملفًا</label><input id="up" type="file" multiple accept="image/*,video/*,application/pdf,text/plain,.csv,.json,.md" hidden><div class="crumb" id="upmsg"></div>`
-               : `<div class="crumb">إرفاق الملفات يعمل في الصفحة المحفوظة على حسابك.</div>`) + `</div></div>`;
+       ((ASSETS || OFFLINE) ? `<label class="btn add" for="up">أضف صورة أو ملفًا</label><input id="up" type="file" multiple accept="image/*,video/*,application/pdf,text/plain,.csv,.json,.md" hidden><div class="crumb" id="upmsg"></div>`
+               : `<div class="crumb">إرفاق الملفات يحتاج إذن الإضافة من صاحب الدليل.</div>`) + `</div></div>`;
   h += `<div class="nav2"><button class="btn" type="button" id="prev"${store.test > 0 ? "" : " disabled"}>الاختبار السابق</button>` +
        `<span class="crumb">${store.test + 1} من ${N}</span>` +
        `<button class="btn pri" type="button" id="next"${store.test < N - 1 ? "" : " disabled"}>الاختبار التالي</button></div>`;
   $("view").innerHTML = h;
-  const set = (patch) => { store.results[t.key] = {...(store.results[t.key] || {}), ...patch, fp: t.fp, at: new Date().toISOString()}; persist(t.key); };
+  const set = (patch) => { store.results[t.key] = {...(store.results[t.key] || {}), ...patch, title: t.title, at: new Date().toISOString()}; persist(t.key); };
   $("view").querySelectorAll(".verdict button").forEach(b => b.onclick = () => {
     const k = b.dataset.k; set({s: (store.results[t.key] || {}).s === k ? "" : k}); renderList(); renderTest(); fillImgs();
   });
   $("note").oninput = e => set({note: e.target.value});
   $("files").onclick = e => {
     const b = e.target.closest("[data-rm]"); if (!b) return;
-    const files = [...((store.results[t.key] || {}).files || [])]; files.splice(+b.dataset.rm, 1); set({files}); renderTest(); fillImgs();
+    const files = [...((store.results[t.key] || {}).files || [])]; const [gone] = files.splice(+b.dataset.rm, 1);
+    if (OFFLINE && gone) idbDel(gone.id); set({files}); renderTest(); fillImgs(); localImgs();
   };
   if ($("up")) $("up").onchange = async e => {
     const list = [...e.target.files]; if (!list.length) return;
     $("upmsg").textContent = `يُرفع ${list.length}…`;
     const files = [...((store.results[t.key] || {}).files || [])];
     for (const f of list) {
-      try { const a = await ASSETS.upload(f); files.push({id: a.id, name: f.name, type: a.contentType || f.type, size: a.sizeBytes || f.size}); }
-      catch (err) { $("upmsg").textContent = (err && err.message) || "تعذّر رفع الملف."; }
+      try {
+        if (OFFLINE) {
+          const id = "f" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+          await idbPut({id, key: t.key, name: f.name, type: f.type, blob: f});
+          files.push({id, name: f.name, type: f.type, size: f.size, local: true});
+        } else {
+          const a = await ASSETS.upload(f); files.push({id: a.id, name: f.name, type: a.contentType || f.type, size: a.sizeBytes || f.size});
+        }
+      } catch (err) { $("upmsg").textContent = (err && err.message) || "تعذّر حفظ الملف."; }
     }
-    set({files}); renderTest(); fillImgs();
+    set({files}); renderTest(); fillImgs(); localImgs();
   };
   $("prev").onclick = () => { store.test--; save(); render(); toTop(); };
   $("next").onclick = () => { store.test++; save(); render(); toTop(); };
-  $("xlsx").onclick = exportXlsx;
+  if ($("xlsx")) $("xlsx").onclick = () => saveFile(xlsxBlob(myRows()), `نتائج-فحص-مرصد-${D.version}.xlsx`);
+  if ($("zipout")) $("zipout").onclick = offlineZip;
+  if ($("all")) $("all").onclick = allReports;
+  if ($("tester")) $("tester").oninput = e => { store.tester = e.target.value; save(); };
+  localImgs();
 }
 
 function render() {
@@ -424,13 +473,13 @@ function crc32(b) { let c = 0xFFFFFFFF; for (let i = 0; i < b.length; i++) c = C
 function zip(files) {
   const enc = new TextEncoder(), parts = [], central = []; let off = 0;
   for (const [name, text] of files) {
-    const nb = enc.encode(name), db = enc.encode(text), crc = crc32(db);
+    const nb = enc.encode(name), db = typeof text === "string" ? enc.encode(text) : text, crc = crc32(db);
     const h = new DataView(new ArrayBuffer(30));
-    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true);
+    h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true); h.setUint16(8, 0, true); h.setUint16(12, 33, true);
     h.setUint32(14, crc, true); h.setUint32(18, db.length, true); h.setUint32(22, db.length, true); h.setUint16(26, nb.length, true);
     parts.push(new Uint8Array(h.buffer), nb, db);
     const c = new DataView(new ArrayBuffer(46));
-    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true);
+    c.setUint32(0, 0x02014b50, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x0800, true); c.setUint16(14, 33, true);
     c.setUint32(16, crc, true); c.setUint32(20, db.length, true); c.setUint32(24, db.length, true); c.setUint16(28, nb.length, true); c.setUint32(42, off, true);
     central.push(new Uint8Array(c.buffer), nb);
     off += 30 + nb.length + db.length;
@@ -438,7 +487,7 @@ function zip(files) {
   const size = central.reduce((a, b) => a + b.length, 0);
   const e = new DataView(new ArrayBuffer(22));
   e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, off, true);
-  return new Blob([...parts, ...central, new Uint8Array(e.buffer)], {type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  return new Blob([...parts, ...central, new Uint8Array(e.buffer)], {type: "application/zip"});
 }
 function x(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, ""); }
 function plain(h) { const d = document.createElement("div"); d.innerHTML = h; return d.textContent; }
@@ -454,16 +503,18 @@ function sheet(rows, widths, extra) {
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
     `<sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${body}</sheetData>${extra || ""}</worksheet>`;
 }
-function exportXlsx() {
-  const head = ["رقم الاختبار", "رقم الدرس", "الوحدة", "الدرس", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات", "المرفقات", "وقت التسجيل"];
-  const rows = [head];
-  for (const t of D.tests) {
-    const r = res(t);
-    rows.push([t.id, t.lesson, t.unit, t.title, t.steps.map((s, i) => `${i + 1}. ${plain(s)}`).join("\n"), plain(t.expected), t.needs, r.s ? ST[r.s] : "لم يُختبر", r.note || "", (r.files || []).map(f => f.name).join("، "), r.at ? new Date(r.at).toLocaleString("ar") : ""]);
-  }
+const HEAD = ["رقم الاختبار", "رقم الدرس", "الوحدة", "الدرس", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات", "التغيير", "المعرّف", "المرفقات", "الفاحص", "وقت التسجيل"];
+function rowFor(t, r, who) {
+  return [t.id, t.lesson, t.unit, t.title, t.steps.map((s, i) => `${i + 1}. ${plain(s)}`).join("\n"), plain(t.expected), t.needs,
+          r.s ? ST[r.s] : "لم يُختبر", r.note || "", t.change || "", t.key, (r.files || []).map(f => (OFFLINE ? `${t.id}-` : "") + f.name).join("، "),
+          who || "", r.at ? new Date(r.at).toLocaleString("ar") : ""];
+}
+function myRows() { return D.tests.map(t => rowFor(t, res(t), OFFLINE ? (store.tester || "") : "")); }
+function xlsxBlob(body, extra) {
+  const rows = [HEAD, ...body];
   const n = rows.length;
   const dv = `<dataValidations count="1"><dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="H2:H${n}"><formula1>"نجح,فشل,لا ينطبق,لم يُختبر"</formula1></dataValidation></dataValidations>`;
-  const s1 = sheet(rows, [12, 8, 26, 34, 60, 40, 22, 12, 34, 26, 18], dv);
+  const s1 = sheet(rows, [12, 8, 26, 34, 60, 40, 22, 12, 34, 20, 14, 26, 18, 18], dv);
   const sum = [["الحالة", "العدد"], ...["نجح", "فشل", "لا ينطبق", "لم يُختبر"].map(k => [k, {f: `COUNTIF('الاختبارات'!H2:H${n},"${k}")`}]), ["المجموع", {f: "SUM(B2:B5)"}],
                ["نسبة النجاح من المختبَر", {f: 'IF((B2+B3)=0,"",ROUND(B2/(B2+B3)*100,1))'}], ["الإصدار", D.version]];
   const s2 = sheet(sum, [26, 14]);
@@ -482,7 +533,13 @@ function exportXlsx() {
     ["xl/worksheets/sheet1.xml", s1],
     ["xl/worksheets/sheet2.xml", s2],
   ];
-  const blob = zip(files), name = `نتائج-فحص-مرصد-${D.version}.xlsx`;
+  if (extra) { files[2][1] = files[2][1].replace("</sheets>", `<sheet name="الفاحصون" sheetId="3" r:id="rId4"/></sheets>`);
+    files[3][1] = files[3][1].replace("</Relationships>", `<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/></Relationships>`);
+    files[0][1] = files[0][1].replace("</Types>", `<Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`);
+    files.push(["xl/worksheets/sheet3.xml", sheet([HEAD, ...extra], [12, 8, 26, 34, 60, 40, 22, 12, 34, 20, 14, 26, 18, 18])]); }
+  return zip(files);
+}
+function saveFile(blob, name) {
   const dl = window.__dl;
   if (dl) { dl.save({filename: name, data: blob}).catch(() => {}); return; }
   const a = document.createElement("a");
@@ -491,29 +548,76 @@ function exportXlsx() {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+/* offline: one file with the sheet and every attachment, named «<test number>-<file name>» as in the sheet */
+async function offlineZip() {
+  const files = [[`نتائج-فحص-مرصد-${D.version}.xlsx`, new Uint8Array(await xlsxBlob(myRows()).arrayBuffer())]];
+  for (const t of D.tests) for (const f of (res(t).files || [])) {
+    const rec = await idbGet(f.id);
+    if (rec) files.push([`المرفقات/${t.id}-${f.name}`, new Uint8Array(await rec.blob.arrayBuffer())]);
+  }
+  saveFile(zip(files), `نتائج-فحص-مرصد-${D.version}-${(store.tester || "فاحص").replace(/[\\/:*?"<>|]+/g, "-")}.zip`);
+}
+/* owner only: every tester's results, merged («فشل» wins) with names on the notes, and one sheet per tester row */
+async function allReports() {
+  const btn = $("all"); btn.disabled = true; btn.textContent = "يجمع التقارير…";
+  try {
+    const people = (await DB.collection("reports").get()).docs.map(d => d.id);
+    const names = USER ? await USER.profiles(people) : {};
+    const per = {};
+    for (const id of people) per[id] = Object.fromEntries((await DB.collection(`reports/${id}/results`).get()).docs.map(d => [d.id, d.data()]));
+    const rank = {bad: 3, ok: 2, na: 1, "": 0};
+    const merged = [], each = [];
+    for (const t of D.tests) {
+      let best = {s: ""}; const notes = [], files = [], who = [];
+      for (const id of people) {
+        const r = per[id][t.key]; if (!r) continue;
+        const nm = (names[id] && names[id].name) || "فاحص";
+        if ((rank[r.s] || 0) > (rank[best.s] || 0)) best = r;
+        if (r.note) notes.push(`${nm}: ${r.note}`);
+        if (r.s) who.push(`${nm} (${ST[r.s]})`);
+        for (const f of r.files || []) files.push(f);
+        each.push(rowFor(t, r, nm));
+      }
+      merged.push(rowFor(t, {s: best.s, note: notes.join(" | ") + (who.length > 1 ? (notes.length ? " | " : "") + "الفاحصون: " + who.join("، ") : ""), files, at: best.at}, who.length ? `${who.length}` : ""));
+    }
+    saveFile(xlsxBlob(merged, each), `تقارير-الفاحصين-مرصد-${D.version}.xlsx`);
+    btn.textContent = `تقارير الفاحصين (${people.length})`;
+  } catch (e) { btn.textContent = "تعذّر جمع التقارير"; }
+  btn.disabled = false;
+}
 /* inside the hosted page, files are saved through the page's downloads permission */
 if (window.claude && window.claude.use) window.claude.use("downloads").then(d => { window.__dl = d; }).catch(() => {});
 function fileChip(f, j) {
-  const url = "/_blob/" + encodeURIComponent(f.id), img = /^image\//.test(f.type || "");
+  const img = /^image\//.test(f.type || "");
+  if (f.local) return `<div class="file">${img ? `<img data-local="${esc(f.id)}" alt="">` : `<span>${esc(f.name)}</span>`}` +
+         `<button type="button" class="rm" data-rm="${j}" aria-label="أزل ${esc(f.name)}">×</button></div>`;
+  const url = "/_blob/" + encodeURIComponent(f.id);
   return `<div class="file">${img ? `<a href="${url}" target="_blank" rel="noopener"><img src="${url}" alt=""></a>` : `<a href="${url}" target="_blank" rel="noopener">${esc(f.name)}</a>`}` +
          `<button type="button" class="rm" data-rm="${j}" aria-label="أزل ${esc(f.name)}">×</button></div>`;
 }
 render();
-if (D.mode === "test" && window.claude && window.claude.use) {
+function localImgs() {
+  document.querySelectorAll("img[data-local]").forEach(async img => {
+    const rec = await idbGet(img.dataset.local); if (rec) img.src = URL.createObjectURL(rec.blob);
+  });
+}
+if (D.mode === "test" && !OFFLINE) {
   window.claude.use("assets").then(a => { ASSETS = a; if (a) render(); }).catch(() => {});
-  window.claude.use("db").then(async db => {
-    if (!db) return;
+  Promise.all([window.claude.use("user"), window.claude.use("db")]).then(async ([u, db]) => {
+    USER = u;
+    if (!db || !u) return;
+    ME = await u.id(); OWNER = (await u.isOwner()) || false;
     DB = db;
     try {
-      const snap = await db.collection("results").get();
+      const snap = await db.collection(`reports/${ME}/results`).get();
       for (const d of snap.docs) {
         const v = d.data(), id = d.id, mine = store.results[id];
-        if (!mine || (v.at || "") >= (mine.at || "")) store.results[id] = {s: v.s, note: v.note, at: v.at, files: v.files || [], fp: v.fp || ""};
+        if (!mine || (v.at || "") >= (mine.at || "")) store.results[id] = {s: v.s, note: v.note, at: v.at, files: v.files || [], title: v.title || ""};
         else persist(id);
       }
       for (const id of Object.keys(store.results)) if (!snap.docs.some(d => d.id === id)) persist(id);
       save();
-    } catch (e) { setSync("تعذّر تحميل النتائج المحفوظة، والصفحة تعمل بنسخة هذا المتصفح."); }
+    } catch (e) { setSync("تعذّر تحميل نتائجك المحفوظة، والصفحة تعمل بنسخة هذا المتصفح."); }
     render();
   }).catch(() => {});
 }
