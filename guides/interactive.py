@@ -6,6 +6,7 @@ and a note each, kept in the browser between visits, and exports the sheet as an
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -92,7 +93,8 @@ def build(out: Path, shots: Path, cap: dict, extras: dict, rows: list[dict]) -> 
         units[-1]["lessons"].append({"id": f"{ui}.{li}", "title": les["title"], "fields": fields, "steps": steps})
     tests = [{"id": r["id"], "lesson": r["lesson"], "unit": r["unit"], "title": r["title"],
               "steps": [_md_inline(s) for s in r["steps"]], "expected": _md_inline(r["expected"]), "needs": r["needs"],
-              "img": first_img.get(r["title"])} for r in rows]
+              "img": first_img.get(r["title"]), "fp": r.get("fp", ""),
+              "key": hashlib.sha1(r["title"].encode("utf-8")).hexdigest()[:12]} for r in rows]
     made = None
     for mode, title in (("train", "دليل التدريب: مرصد التحقق"), ("test", "دليل الفحص: مرصد التحقق")):
         d = out / ("training" if mode == "train" else "testing")
@@ -230,7 +232,7 @@ ol.ts{margin:0;padding-inline-start:22px}
 </div>
 <script>
 const D = /*DATA*/null;
-const KEY = "marsad-guide-" + D.mode + "-v1";
+const KEY = "marsad-guide-" + D.mode + "-v2";
 let store = {lesson: "1.1", step: 0, test: 0, results: {}};
 try { Object.assign(store, JSON.parse(localStorage.getItem(KEY) || "{}")); } catch (e) {}
 store.mode = D.mode;
@@ -244,7 +246,7 @@ function persist(id) {
   clearTimeout(timers[id]);
   timers[id] = setTimeout(() => {
     const r = store.results[id] || {};
-    DB.doc("results/" + id).set({s: r.s || "", note: r.note || "", at: r.at || "", files: r.files || []}).catch(() => setSync("تعذّر الحفظ في الصفحة، وبقيت النتيجة في هذا المتصفح."));
+    DB.doc("results/" + id).set({s: r.s || "", note: r.note || "", at: r.at || "", files: r.files || [], fp: r.fp || ""}).catch(() => setSync("تعذّر الحفظ في الصفحة، وبقيت النتيجة في هذا المتصفح."));
   }, 600);
 }
 function setSync(t) { const el = document.getElementById("sync"); if (el) el.textContent = t; }
@@ -279,7 +281,7 @@ function renderList() {
     D.tests.forEach((t, i) => {
       if (q && !t.title.includes(q)) return;
       if (t.unit !== last) { box = document.createElement("div"); box.className = "unit"; box.innerHTML = `<div>${esc(t.unit)}</div>`; L.appendChild(box); last = t.unit; }
-      const r = store.results[t.id] || {};
+      const r = res(t);
       const b = document.createElement("button"); b.type = "button";
       b.innerHTML = `<span class="num">${t.id}</span><span>${esc(t.title)}</span>` + (r.s ? `<span class="st ${r.s}">${ST[r.s]}</span>` : "");
       if (i === store.test) b.setAttribute("aria-current", "true");
@@ -341,15 +343,20 @@ function renderTrain() {
   $("next").onclick = () => { if (!lastStep) store.step++; else if (i < lessons.length - 1) { store.lesson = lessons[i + 1].id; store.step = 0; } save(); render(); toTop(); };
 }
 
+/* a result recorded on an earlier wording of the test no longer counts: the test goes back to «لم يُختبر» */
+function res(t) {
+  const r = store.results[t.key] || {};
+  return r.fp && t.fp && r.fp !== t.fp ? {...r, s: "", stale: true} : r;
+}
 function counts() {
   const c = {ok: 0, bad: 0, na: 0};
-  for (const t of D.tests) { const r = store.results[t.id]; if (r && c[r.s] !== undefined) c[r.s]++; }
+  for (const t of D.tests) { const r = res(t); if (r && c[r.s] !== undefined) c[r.s]++; }
   c.left = D.tests.length - c.ok - c.bad - c.na; return c;
 }
 
 function renderTest() {
   const t = D.tests[store.test] || D.tests[0];
-  const r = store.results[t.id] || {};
+  const r = res(t);
   const c = counts(), N = D.tests.length;
   $("bar-t").textContent = `${t.id} ${t.title}`;
   let h = `<div class="card"><div class="sum"><span><b>${c.ok}</b> نجح</span><span><b>${c.bad}</b> فشل</span><span><b>${c.na}</b> لا ينطبق</span><span><b>${c.left}</b> لم يُختبر</span>` +
@@ -357,6 +364,7 @@ function renderTest() {
           `<div class="track" aria-hidden="true"><i style="width:${c.ok / N * 100}%;background:var(--ok)"></i><i style="width:${c.bad / N * 100}%;background:var(--bad)"></i><i style="width:${c.na / N * 100}%;background:var(--na)"></i></div>` +
           `<div class="intro" id="sync">${DB ? "النتائج والمرفقات تُحفظ مع الصفحة، فتراها من أي جهاز." : "النتائج تُحفظ في هذا المتصفح. صدّرها إلى Excel لتحتفظ بها."}</div></div>`;
   h += `<div class="crumb">${esc(t.unit)} · الدرس ${t.lesson}</div><h2>${t.id} ${esc(t.title)}</h2>`;
+  if (r.stale) h += `<div class="card" style="border-color:var(--warn)"><b>عُدّل هذا الاختبار بعد فحصك، فأعد فحصه.</b> <span class="crumb">نتيجتك السابقة: ${ST[(store.results[t.key] || {}).s] || "—"}${r.note ? " — " + esc(r.note) : ""}</span></div>`;
   h += `<div class="card"><h3>الخطوات</h3><ol class="ts">${t.steps.map(s => `<li>${s}</li>`).join("")}</ol>` +
        (t.needs ? `<div class="need">يحتاج: ${esc(t.needs)}</div>` : "") + fig(t.img, false) + `</div>`;
   h += `<div class="card"><h3>النتيجة المتوقعة</h3><p>${t.expected || "—"}</p></div>`;
@@ -370,19 +378,19 @@ function renderTest() {
        `<span class="crumb">${store.test + 1} من ${N}</span>` +
        `<button class="btn pri" type="button" id="next"${store.test < N - 1 ? "" : " disabled"}>الاختبار التالي</button></div>`;
   $("view").innerHTML = h;
-  const set = (patch) => { store.results[t.id] = {...(store.results[t.id] || {}), ...patch, at: new Date().toISOString()}; persist(t.id); };
+  const set = (patch) => { store.results[t.key] = {...(store.results[t.key] || {}), ...patch, fp: t.fp, at: new Date().toISOString()}; persist(t.key); };
   $("view").querySelectorAll(".verdict button").forEach(b => b.onclick = () => {
-    const k = b.dataset.k; set({s: (store.results[t.id] || {}).s === k ? "" : k}); renderList(); renderTest(); fillImgs();
+    const k = b.dataset.k; set({s: (store.results[t.key] || {}).s === k ? "" : k}); renderList(); renderTest(); fillImgs();
   });
   $("note").oninput = e => set({note: e.target.value});
   $("files").onclick = e => {
     const b = e.target.closest("[data-rm]"); if (!b) return;
-    const files = [...((store.results[t.id] || {}).files || [])]; files.splice(+b.dataset.rm, 1); set({files}); renderTest(); fillImgs();
+    const files = [...((store.results[t.key] || {}).files || [])]; files.splice(+b.dataset.rm, 1); set({files}); renderTest(); fillImgs();
   };
   if ($("up")) $("up").onchange = async e => {
     const list = [...e.target.files]; if (!list.length) return;
     $("upmsg").textContent = `يُرفع ${list.length}…`;
-    const files = [...((store.results[t.id] || {}).files || [])];
+    const files = [...((store.results[t.key] || {}).files || [])];
     for (const f of list) {
       try { const a = await ASSETS.upload(f); files.push({id: a.id, name: f.name, type: a.contentType || f.type, size: a.sizeBytes || f.size}); }
       catch (err) { $("upmsg").textContent = (err && err.message) || "تعذّر رفع الملف."; }
@@ -447,10 +455,10 @@ function sheet(rows, widths, extra) {
     `<sheetViews><sheetView rightToLeft="1" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>${cols}<sheetData>${body}</sheetData>${extra || ""}</worksheet>`;
 }
 function exportXlsx() {
-  const head = ["رقم الاختبار", "الدرس", "الوحدة", "الاختبار", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات", "المرفقات", "وقت التسجيل"];
+  const head = ["رقم الاختبار", "رقم الدرس", "الوحدة", "الدرس", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات", "المرفقات", "وقت التسجيل"];
   const rows = [head];
   for (const t of D.tests) {
-    const r = store.results[t.id] || {};
+    const r = res(t);
     rows.push([t.id, t.lesson, t.unit, t.title, t.steps.map((s, i) => `${i + 1}. ${plain(s)}`).join("\n"), plain(t.expected), t.needs, r.s ? ST[r.s] : "لم يُختبر", r.note || "", (r.files || []).map(f => f.name).join("، "), r.at ? new Date(r.at).toLocaleString("ar") : ""]);
   }
   const n = rows.length;
@@ -500,7 +508,7 @@ if (D.mode === "test" && window.claude && window.claude.use) {
       const snap = await db.collection("results").get();
       for (const d of snap.docs) {
         const v = d.data(), id = d.id, mine = store.results[id];
-        if (!mine || (v.at || "") >= (mine.at || "")) store.results[id] = {s: v.s, note: v.note, at: v.at, files: v.files || []};
+        if (!mine || (v.at || "") >= (mine.at || "")) store.results[id] = {s: v.s, note: v.note, at: v.at, files: v.files || [], fp: v.fp || ""};
         else persist(id);
       }
       for (const id of Object.keys(store.results)) if (!snap.docs.some(d => d.id === id)) persist(id);

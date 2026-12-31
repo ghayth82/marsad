@@ -204,6 +204,63 @@ def tests_rows(extras: dict, only: set[str] | None = None) -> list[dict]:
     return rows
 
 
+# ---------------------------------------------------------------- carrying results over between versions
+
+def steps_cell(r: dict) -> str:
+    return "\n".join(f"{i}. {s}" for i, s in enumerate(r["steps"], 1))
+
+
+def fingerprint(title: str, steps: str, expected: str) -> str:
+    """What a test asks, as written in the sheet. A changed step or expected result changes it."""
+    import hashlib
+
+    norm = lambda t: " ".join(str(t or "").replace("*", "").split())  # noqa: E731
+    return hashlib.sha1(f"{norm(title)}|{norm(steps)}|{norm(expected)}".encode("utf-8")).hexdigest()[:12]
+
+
+def load_previous(xlsx: Path) -> dict:
+    """A completed full test sheet: lesson title -> {fp, status, notes}. Works for sheets made before fingerprints existed."""
+    from openpyxl import load_workbook
+
+    ws = load_workbook(xlsx, data_only=True)["الاختبارات"]
+    head = [str(c.value or "").strip() for c in ws[1]]
+    col = {h: i for i, h in enumerate(head)}
+    need = ["الدرس", "الخطوات", "النتيجة المتوقعة", "الحالة"]
+    if any(h not in col for h in need):
+        raise SystemExit(f"{xlsx.name}: ليس جدول الفحص الشامل (الأعمدة: {head})")
+    out = {}
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        title = str(row[col["الدرس"]] or "").strip()
+        if not title:
+            continue
+        out[title] = {"fp": fingerprint(title, row[col["الخطوات"]], row[col["النتيجة المتوقعة"]]),
+                      "status": str(row[col["الحالة"]] or "لم يُختبر").strip(),
+                      "notes": str(row[col["ملاحظات"]] or "").strip() if "ملاحظات" in col else ""}
+    return out
+
+
+def carry_over(rows: list[dict], prev: dict | None) -> dict:
+    """Keep the tester's result for every test that did not change; a changed or new test goes back to «لم يُختبر»."""
+    counts = {"kept": 0, "changed": 0, "new": 0}
+    for r in rows:
+        r["fp"] = fingerprint(r["title"], steps_cell(r), r["expected"])
+        r["status"], r["notes"], r["change"] = "لم يُختبر", "", ""
+        if prev is None:
+            continue
+        old = prev.get(r["title"])
+        if old is None:
+            r["change"] = "جديد"
+            counts["new"] += 1
+        elif old["fp"] != r["fp"]:
+            r["change"] = "عُدّل: أعد الفحص"
+            r["notes"] = f"قبل التعديل: {old['status']}" + (f" — {old['notes']}" if old["notes"] else "")
+            counts["changed"] += 1
+        else:
+            r["status"], r["notes"] = old["status"] or "لم يُختبر", old["notes"]
+            counts["kept"] += 1
+    return counts
+
+
 def build_test_docx(out: Path, name: str, title: str, intro: list[str], rows: list[dict], shots: Path, cap: dict,
                     tail_rows: list[dict] | None = None) -> Path:
     doc = W.new_document()
@@ -220,6 +277,8 @@ def build_test_docx(out: Path, name: str, title: str, intro: list[str], rows: li
             W.para(doc, r["unit"], style="Heading 1")
             last_unit = r["unit"]
         W.para(doc, f"{r['id']} — {r['title']}" + (f" (الدرس {r['li']} من الوحدة {r['ui']})" if r.get("ui") else ""), style="Heading 3")
+        if r.get("change"):
+            W.para(doc, f"**{r['change']}** في الإصدار {version()}.")
         if r["lesson"] not in seen_lessons:
             seen_lessons.add(r["lesson"])
             rec = cap.get((r.get("file"), r["title"]), {})
@@ -250,7 +309,7 @@ def build_test_xlsx(out: Path, name: str, rows: list[dict], tail_rows: list[dict
     ws = wb.active
     ws.title = "الاختبارات"
     ws.sheet_view.rightToLeft = True
-    head = ["رقم الاختبار", "رقم الدرس", "الوحدة", "الدرس", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات"]
+    head = ["رقم الاختبار", "رقم الدرس", "الوحدة", "الدرس", "الخطوات", "النتيجة المتوقعة", "يحتاج", "الحالة", "ملاحظات", "التغيير", "البصمة"]
     ws.append(head)
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
@@ -258,20 +317,22 @@ def build_test_xlsx(out: Path, name: str, rows: list[dict], tail_rows: list[dict
         c.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     allr = rows + (tail_rows or [])
     for r in allr:
-        ws.append([r["id"], r["lesson"], r.get("unit", ""), r["title"], "\n".join(f"{i}. {s}" for i, s in enumerate(r["steps"], 1)),
-                   r["expected"], r["needs"], "لم يُختبر", ""])
+        ws.append([r["id"], r["lesson"], r.get("unit", ""), r["title"], steps_cell(r),
+                   r["expected"], r["needs"], r.get("status") or "لم يُختبر", r.get("notes", ""), r.get("change", ""),
+                   r.get("fp") or fingerprint(r["title"], steps_cell(r), r["expected"])])
     last = len(allr) + 1
     dv = DataValidation(type="list", formula1='"' + ",".join(STATUSES) + '"', allow_blank=False,
                         error="اختر من القائمة", errorTitle="الحالة")
     ws.add_data_validation(dv)
     dv.add(f"H2:H{last}")
-    for col, w in zip("ABCDEFGHI", (11, 9, 26, 34, 60, 50, 18, 13, 30)):
+    for col, w in zip("ABCDEFGHIJK", (11, 9, 26, 34, 60, 50, 18, 13, 30, 16, 14)):
         ws.column_dimensions[col].width = w
+    ws.column_dimensions["K"].hidden = True  # the test's fingerprint, to carry results over to the next version
     for row in ws.iter_rows(min_row=2, max_row=last):
         for c in row:
             c.alignment = Alignment(vertical="top", wrap_text=True)
     ws.freeze_panes = "A2"
-    ws.auto_filter.ref = f"A1:I{last}"
+    ws.auto_filter.ref = f"A1:J{last}"
     sm = wb.create_sheet("الملخص")
     sm.sheet_view.rightToLeft = True
     sm.append(["الحالة", "العدد", "النسبة"])
@@ -283,7 +344,8 @@ def build_test_xlsx(out: Path, name: str, rows: list[dict], tail_rows: list[dict
     sm.append(["المجموع", f"=COUNTA(الاختبارات!A2:A{last})", ""])
     sm.append(["نُفّذ (نجح + فشل)", "=B2+B3", "=IF(B7=0,0,B8/B7)"])
     sm["C8"].number_format = "0%"
-    sm.column_dimensions["A"].width = 22
+    sm.append(["عُدّل أو جديد (يحتاج فحصًا)", f'=COUNTIF(الاختبارات!J2:J{last},"عُدّل*")+COUNTIF(الاختبارات!J2:J{last},"جديد")', ""])
+    sm.column_dimensions["A"].width = 26
     sm.column_dimensions["B"].width = 10
     dst = out / f"{name}.xlsx"
     wb.save(dst)
@@ -319,11 +381,13 @@ def main() -> int:
     ap.add_argument("--out", default=str(ROOT / "dist" / "guides"))
     ap.add_argument("--only", action="append")
     ap.add_argument("--no-pdf", action="store_true")
+    ap.add_argument("--previous", help="the completed full test sheet (.xlsx): unchanged tests keep their results")
     a = ap.parse_args()
     shots, out = Path(a.shots), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cap, extras = load_capture(shots), load_extras()
-    want = set(a.only or ["training", "tests", "release", "interactive"])
+    want = set(a.only or ["training", "tests", "interactive"])
+    prev = load_previous(Path(a.previous)) if a.previous else None
     made = []
     if "training" in want:
         d = build_training(out, shots, cap, extras)
@@ -332,8 +396,13 @@ def main() -> int:
             made.append(to_pdf(d))
     if "tests" in want:
         rows = tests_rows(extras)
+        counts = carry_over(rows, prev)
         intro = ["اختبار لكل وظيفة، بترتيب دليل التدريب، وبجانب كل اختبار رقم درسه. «يحتاج» مكتوب فقط حين لا يعمل الاختبار دونه.",
                  "سجّل النتائج في «جدول الفحص الشامل» (Excel): عمود «الحالة» قائمة، وورقة «الملخص» تحسب الأعداد."]
+        if prev is not None:
+            intro.append(f"مقارنة بجدولك المكتمل: بقيت نتيجة {counts['kept']} اختبارًا كما هي، و{counts['changed']} عُدّلت "
+                         f"و{counts['new']} جديدة تحتاج فحصًا (عمود «التغيير»).")
+            print("carried over:", counts)
         made.append(build_test_docx(out, "دليل-الفحص-الشامل", "دليل الفحص الشامل", intro, rows, shots, cap))
         x = build_test_xlsx(out, "جدول-الفحص-الشامل", rows)
         made.append(x)
@@ -357,7 +426,9 @@ def main() -> int:
     if "interactive" in want:
         import interactive
 
-        made.append(interactive.build(out / "interactive", shots, cap, extras, tests_rows(extras)))
+        irows = tests_rows(extras)
+        carry_over(irows, None)
+        made.append(interactive.build(out / "interactive", shots, cap, extras, irows))
     for m in made:
         print(m)
     return 0
