@@ -31,7 +31,7 @@ export function NotesPanel({ cid }: { cid: number }) {
             <br />{n.body}<br /><span className="mu" style={{ fontSize: 12 }}>{fmtDateTimeAr(n.at)}{n.mentions.length ? ` · إلى ${n.mentions.join("، ")}` : ""}</span></span>
         </div>
       ))}
-      <textarea className="inp" rows={2} value={body} onChange={(e) => setBody(e.target.value)} aria-label="ملاحظة داخلية" placeholder="مثلًا: @سارة هل اتصلتِ بالوزارة؟" />
+      <textarea className="inp" rows={2} value={body} onChange={(e) => setBody(e.target.value)} aria-label="ملاحظة داخلية" placeholder="مثلًا: @غيث هل اتصلت بالوزارة؟" />
       {err && <div className="msg err" role="alert">{err}</div>}
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         <button type="button" className="btn sm pri" disabled={busy || body.trim().length < 2} onClick={() => send(false)}>أضف الملاحظة</button>

@@ -69,7 +69,7 @@ export function InviteTeam({ onCreated }: { onCreated: () => unknown }) {
     <section className="card" data-invite-team>
       <h2>ادعُ فريقًا</h2>
       <span className="mu">سطر لكل شخص: الاسم، البريد، الدور (صحفي، محرّر، مدير، باحث، متدرّب، مدرّس). بفاصلة أو فاصلة منقوطة. تُعرض المعاينة أولًا.</span>
-      <textarea className="inp" rows={4} style={{ height: "auto" }} dir="auto" value={text} onChange={(e) => setText(e.target.value)} aria-label="قائمة الفريق" placeholder={"سارة أحمد، sara@example.org، صحفي\nمحمد علي، m@example.org، محرّر"} />
+      <textarea className="inp" rows={4} style={{ height: "auto" }} dir="auto" value={text} onChange={(e) => setText(e.target.value)} aria-label="قائمة الفريق" placeholder={"غيث المحادين، ghayth@example.org، صحفي\nغيث — محرّر، editor@example.org، محرّر"} />
       <div className="row" style={{ gap: 8 }}>
         <button type="button" className="btn sm" disabled={!text.trim()} onClick={() => send(true)}>عاين</button>
         {!!prev?.preview?.length && <button type="button" className="btn sm pri" onClick={() => send(false)}>أنشئ {prev.preview.length} حسابات</button>}
