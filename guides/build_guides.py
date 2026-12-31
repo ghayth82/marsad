@@ -343,7 +343,7 @@ def main() -> int:
         cur = rel[0]
         rows = tests_rows(extras, set(cur["lessons"]))
         tail = [{"id": "ف-آخر", "lesson": "—", "unit": "التحقق من الإصدار", "title": "رقم الإصدار", "file": "",
-                 "steps": ["افتح **الإعدادات** › **حول**."], "expected": f"رقم الإصدار يظهر في الإعدادات › حول: {cur['version']}", "needs": ""}]
+                 "steps": ["افتح **تفضيلاتي** › **حول البرنامج**."], "expected": f"رقم الإصدار يظهر في تفضيلاتي › حول البرنامج: {cur['version']}", "needs": ""}]
         intro = [f"ما الجديد في الإصدار {cur['version']} مقارنة بالإصدار {cur['previous']}:"] + [f"• {x}" for x in cur["new"]] + \
                 ["تجد أدناه اختبارات الجديد فقط، وآخرها التأكد من رقم الإصدار."]
         name = f"دليل-فحص-الإصدار-{cur['version']}"

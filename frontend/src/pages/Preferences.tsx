@@ -310,9 +310,24 @@ export function Preferences() {
           <Sessions />
           <ShareTokens />
         </PrefFold>
+        <About />
         <button className="btn" onClick={logout}>تسجيل الخروج</button>
       </div>
     </div>
+  );
+}
+
+/** «حول البرنامج»: رقم الإصدار لكل مستخدم، ليكتبه في جدول الفحص أو في بلاغ عطل. */
+function About() {
+  const [v, setV] = useState("");
+  useEffect(() => {
+    api<{ version?: string }>("/api/ops/status").then((r) => setV(r.version ?? "")).catch(() => setV(""));
+  }, []);
+  return (
+    <section className="card" id="about" aria-labelledby="about-h">
+      <h2 id="about-h">حول البرنامج</h2>
+      <div className="row"><span className="f">مرصد التحقق</span><span>{v ? `الإصدار ${v}` : "…"}</span></div>
+    </section>
   );
 }
 
