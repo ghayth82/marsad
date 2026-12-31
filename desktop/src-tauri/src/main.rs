@@ -893,6 +893,23 @@ async fn restart_services(app: AppHandle) {
     std::thread::spawn(move || restart(app));
 }
 
+/// رابط خارجي (محرك بحث بالصورة، موقع مصدر…) يُفتح في المتصفح الافتراضي: نافذة البرنامج لا تفتح «تبويبًا جديدًا»
+/// وحدها، فكان الضغط على «Google Lens» وأمثاله لا يفعل شيئًا. http وhttps فقط، ودون المرور بـ cmd
+/// (رمز & في الرابط يقطعه cmd).
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    let u = url.trim();
+    let ok = (u.starts_with("https://") || u.starts_with("http://")) && u.len() < 8192 && !u.chars().any(|c| c.is_control());
+    if !ok {
+        return Err("رابط غير مقبول".into());
+    }
+    #[cfg(windows)]
+    let r = hidden(Command::new("rundll32")).args(["url.dll,FileProtocolHandler", u]).spawn();
+    #[cfg(not(windows))]
+    let r = Command::new("xdg-open").arg(u).spawn();
+    r.map(|_| ()).map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn desktop_info() -> Value {
     let l = layout();
@@ -940,7 +957,7 @@ fn main() {
             Some(vec!["--minimized"]),
         ))
         .manage(AppState { running: Mutex::new(None), gen: AtomicU64::new(0), fails: AtomicU64::new(0) })
-        .invoke_handler(tauri::generate_handler![pick_folder, restart_services, desktop_info])
+        .invoke_handler(tauri::generate_handler![pick_folder, restart_services, desktop_info, open_external])
         .setup(move |app| {
             let l = layout();
             let first = first_run_files(&l).unwrap_or(false);

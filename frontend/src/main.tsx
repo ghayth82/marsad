@@ -30,6 +30,9 @@ import { installPreloadRecovery, withRetry } from "./lib/chunkRetry";
 import { saveData } from "./lib/netsave";
 import { offlineAllowed } from "./lib/offlineIdentity";
 import { NeedsConnection } from "./components/OpsBanner";
+import { installExternalLinks } from "./lib/externalLinks";
+
+installExternalLinks();
 
 // الصفحات الثقيلة تُحمَّل حين تُفتح أول مرة (ملفات منفصلة)، فتفتح الواجهة أسرع. بعد هدوء الصفحة تُجلب كلها في الخلفية
 // ليحفظها عامل الخدمة فتعمل دون شبكة كما كانت.
