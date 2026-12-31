@@ -32,8 +32,8 @@ from marsad.text import normalize_ar
 
 KEY = "newsroom.sample"
 BAND = "مساحة تجريبية — لا شيء هنا حقيقي"
-OUTLETS = ["صحيفة الأفق (تجريبي)", "موقع المدار (تجريبي)", "قناة الواحة (تجريبي)", "شبكة النخلة (تجريبي)"]
-USERS = [("sample.journalist@sample.invalid", "حساب تجريبي — صحفية"), ("sample.editor@sample.invalid", "حساب تجريبي — محرّر")]
+OUTLETS = ["موقع إخباري تجريبي 1", "موقع إخباري تجريبي 2", "قناة تجريبية 1", "شبكة تجريبية 1"]
+USERS = [("sample.journalist@sample.invalid", "غيث — صحفي (تجريبي)"), ("sample.editor@sample.invalid", "غيث — محرّر (تجريبي)")]
 PUBLISHED = "https://newsroom.example/fact-checks/"  # نطاق example محجوز للأمثلة: لا موقع حقيقي
 
 # (النص، الحكم، الدرجة، الشرح، التصنيف الفرعي). الحكم والدرجة يُستعملان لما بلغ «حكم مقترح» أو «حكم معتمد».
